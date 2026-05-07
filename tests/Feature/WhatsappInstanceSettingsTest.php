@@ -1,0 +1,214 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class WhatsappInstanceSettingsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_it_lists_whatsapp_instances(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Secretaria',
+            'provider' => 'evolution_go',
+            'instance_key' => 'secretaria',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'pending',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/settings/whatsapp-instances')
+            ->assertOk()
+            ->assertSee('WhatsApp Secretaria')
+            ->assertDontSee('secret-key');
+    }
+
+    public function test_it_creates_whatsapp_instance_with_encrypted_api_key(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->post('/settings/whatsapp-instances', [
+            'name' => 'WhatsApp Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'principal',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'plain-secret',
+            'phone_number' => '5511999999999',
+            'status' => 'pending',
+            'is_active' => '1',
+        ])->assertRedirect('/settings/whatsapp-instances');
+
+        $instance = WhatsappInstance::query()->firstOrFail();
+
+        $this->assertSame('plain-secret', $instance->api_key);
+        $this->assertDatabaseMissing('whatsapp_instances', [
+            'api_key' => 'plain-secret',
+        ]);
+    }
+
+    public function test_it_updates_instance_without_requiring_api_key_again(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Antigo',
+            'provider' => 'evolution_go',
+            'instance_key' => 'principal',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'pending',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->put("/settings/whatsapp-instances/{$instance->id}", [
+            'name' => 'WhatsApp Atualizado',
+            'provider' => 'evolution_go',
+            'instance_key' => 'principal',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => '',
+            'phone_number' => '',
+            'status' => 'connected',
+            'is_active' => '1',
+        ])->assertRedirect('/settings/whatsapp-instances');
+
+        $instance->refresh();
+
+        $this->assertSame('WhatsApp Atualizado', $instance->name);
+        $this->assertSame('secret-key', $instance->api_key);
+        $this->assertSame('connected', $instance->status);
+    }
+
+    public function test_it_stores_selected_message_template_profile_in_settings(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->post('/settings/whatsapp-instances', [
+                'name' => 'WhatsApp Principal',
+                'provider' => 'evolution_go',
+                'instance_key' => 'principal',
+                'base_url' => 'https://evolution.example.test',
+                'api_key' => 'plain-secret',
+                'phone_number' => '5511999999999',
+                'status' => 'pending',
+                'is_active' => '1',
+                'message_template_profile' => 'school',
+            ])->assertRedirect('/settings/whatsapp-instances');
+
+        $instance = WhatsappInstance::query()->firstOrFail();
+
+        $this->assertSame('school', $instance->settings['message_template_profile']);
+    }
+
+    public function test_manager_can_access_whatsapp_instance_settings(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Secretaria',
+            'provider' => 'evolution_go',
+            'instance_key' => 'secretaria',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'pending',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_MANAGER,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/settings/whatsapp-instances')
+            ->assertOk()
+            ->assertSee('WhatsApp Secretaria');
+
+        $this->actingAs($user)
+            ->get("/settings/whatsapp-instances/{$instance->id}/edit")
+            ->assertOk()
+            ->assertSee('WhatsApp Secretaria');
+    }
+
+    public function test_attendant_cannot_access_whatsapp_instance_settings(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Secretaria',
+            'provider' => 'evolution_go',
+            'instance_key' => 'secretaria',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'pending',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/settings/whatsapp-instances')
+            ->assertForbidden();
+
+        $this->actingAs($user)
+            ->get("/settings/whatsapp-instances/{$instance->id}/edit")
+            ->assertForbidden();
+    }
+}

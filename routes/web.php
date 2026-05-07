@@ -1,0 +1,93 @@
+<?php
+
+use App\Http\Controllers\ConversationController;
+use App\Http\Controllers\ConversationAttachmentController;
+use App\Http\Controllers\ConversationContactController;
+use App\Http\Controllers\ConversationMessageController;
+use App\Http\Controllers\ContactSettingsController;
+use App\Http\Controllers\DepartmentSettingsController;
+use App\Http\Controllers\StudentSettingsController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\EvolutionGoWebhookController;
+use App\Http\Controllers\OrganizationSettingsController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\AttendantSettingsController;
+use App\Http\Controllers\WhatsappInstanceController;
+use App\Http\Controllers\HelpController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', function () {
+    return auth()->check()
+        ? redirect()->route('conversations.index')
+        : redirect()->route('login');
+});
+
+Route::get('/login', [AuthController::class, 'showLogin'])->middleware('guest')->name('login');
+Route::post('/login', [AuthController::class, 'login'])->middleware('guest')->name('login.store');
+Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
+
+Route::post('/webhooks/evolution-go', [EvolutionGoWebhookController::class, 'handle'])
+    ->name('webhooks.evolution-go');
+
+Route::middleware('auth')->group(function () {
+    Route::get('/help', [HelpController::class, 'index'])->name('help.index');
+    Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+    Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::get('/settings/organization', [OrganizationSettingsController::class, 'edit'])->name('settings.organization.edit');
+    Route::put('/settings/organization', [OrganizationSettingsController::class, 'update'])->name('settings.organization.update');
+    Route::prefix('settings/departments')->name('settings.departments.')->group(function () {
+        Route::get('/', [DepartmentSettingsController::class, 'index'])->name('index');
+        Route::get('/create', [DepartmentSettingsController::class, 'create'])->name('create');
+        Route::post('/', [DepartmentSettingsController::class, 'store'])->name('store');
+        Route::get('/{department}/edit', [DepartmentSettingsController::class, 'edit'])->name('edit');
+        Route::put('/{department}', [DepartmentSettingsController::class, 'update'])->name('update');
+    });
+    Route::prefix('settings/students')->name('settings.students.')->group(function () {
+        Route::get('/', [StudentSettingsController::class, 'index'])->name('index');
+        Route::get('/create', [StudentSettingsController::class, 'create'])->name('create');
+        Route::post('/', [StudentSettingsController::class, 'store'])->name('store');
+        Route::get('/{student}/edit', [StudentSettingsController::class, 'edit'])->name('edit');
+        Route::put('/{student}', [StudentSettingsController::class, 'update'])->name('update');
+    });
+    Route::prefix('settings/contacts')->name('settings.contacts.')->group(function () {
+        Route::get('/', [ContactSettingsController::class, 'index'])->name('index');
+        Route::get('/create', [ContactSettingsController::class, 'create'])->name('create');
+        Route::post('/', [ContactSettingsController::class, 'store'])->name('store');
+        Route::get('/{contact}/edit', [ContactSettingsController::class, 'edit'])->name('edit');
+        Route::put('/{contact}', [ContactSettingsController::class, 'update'])->name('update');
+        Route::patch('/{contact}/toggle-active', [ContactSettingsController::class, 'toggleActive'])->name('toggle-active');
+        Route::delete('/{contact}', [ContactSettingsController::class, 'destroy'])->name('destroy');
+    });
+    Route::prefix('settings/attendants')->name('settings.attendants.')->group(function () {
+        Route::get('/', [AttendantSettingsController::class, 'index'])->name('index');
+        Route::get('/create', [AttendantSettingsController::class, 'create'])->name('create');
+        Route::post('/', [AttendantSettingsController::class, 'store'])->name('store');
+        Route::get('/{user}/edit', [AttendantSettingsController::class, 'edit'])->name('edit');
+        Route::put('/{user}', [AttendantSettingsController::class, 'update'])->name('update');
+    });
+
+    Route::get('/conversations', [ConversationController::class, 'index'])->name('conversations.index');
+    Route::get('/conversations/refresh', [ConversationController::class, 'refresh'])->name('conversations.refresh');
+    Route::get('/conversations/attachments', [ConversationAttachmentController::class, 'index'])->name('conversations.attachments.index');
+    Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
+    Route::get('/conversations/{conversation}/messages/latest', [ConversationMessageController::class, 'latest'])->name('conversations.messages.latest');
+    Route::get('/conversations/{conversation}/attachments/{attachment}', [ConversationAttachmentController::class, 'show'])->name('conversations.attachments.show');
+    Route::post('/conversations/{conversation}/assign', [ConversationController::class, 'assign'])->name('conversations.assign');
+    Route::post('/conversations/{conversation}/transfer-department', [ConversationController::class, 'transferDepartment'])->name('conversations.transfer-department');
+    Route::post('/conversations/{conversation}/transfer-user', [ConversationController::class, 'transferUser'])->name('conversations.transfer-user');
+    Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close'])->name('conversations.close');
+    Route::post('/conversations/{conversation}/reopen', [ConversationController::class, 'reopen'])->name('conversations.reopen');
+    Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store'])->name('conversations.messages.store');
+    Route::post('/conversations/{conversation}/attachments', [ConversationMessageController::class, 'storeAttachment'])->name('conversations.attachments.store');
+    Route::post('/conversations/{conversation}/messages/{message}/retry', [ConversationMessageController::class, 'retry'])->name('conversations.messages.retry');
+    Route::put('/conversations/{conversation}/contact', [ConversationContactController::class, 'update'])->name('conversations.contact.update');
+
+    Route::prefix('settings/whatsapp-instances')->name('settings.whatsapp-instances.')->group(function () {
+        Route::get('/', [WhatsappInstanceController::class, 'index'])->name('index');
+        Route::get('/create', [WhatsappInstanceController::class, 'create'])->name('create');
+        Route::post('/', [WhatsappInstanceController::class, 'store'])->name('store');
+        Route::get('/{instance}/edit', [WhatsappInstanceController::class, 'edit'])->name('edit');
+        Route::put('/{instance}', [WhatsappInstanceController::class, 'update'])->name('update');
+        Route::post('/{instance}/test', [WhatsappInstanceController::class, 'test'])->name('test');
+    });
+});

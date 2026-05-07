@@ -1,0 +1,992 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\RetryWhatsappOutboundMessage;
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationAttachment;
+use App\Models\ConversationEvent;
+use App\Models\ConversationMessage;
+use App\Models\Department;
+use App\Models\Organization;
+use App\Models\WhatsappInstance;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class EvolutionGoWebhookTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config()->set('services.evolution_go.webhook_secret', 'test-webhook-secret');
+    }
+
+    public function test_it_receives_an_inbound_message_and_creates_support_records(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-001'],
+            ]),
+        ]);
+
+        $response = $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-001',
+            'phone' => '5511999999999',
+            'body' => 'Ola, preciso falar com a secretaria.',
+        ]), $this->headers());
+
+        $response->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertDatabaseHas('contacts', [
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511999999999',
+            'name' => 'Maria Silva',
+        ]);
+
+        $this->assertDatabaseHas('conversations', [
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'status' => 'waiting',
+            'last_message' => 'Ola, preciso falar com a secretaria.',
+            'unread_count' => 1,
+        ]);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'external_message_id' => 'MSG-001',
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'status' => 'received',
+            'body' => 'Ola, preciso falar com a secretaria.',
+        ]);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'organization_id' => $instance->organization_id,
+            'event_type' => 'message.received',
+        ]);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'external_message_id' => 'AUTO-001',
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'status' => 'sent',
+            'body' => 'Ola! Recebemos sua mensagem para Secretaria. Em breve um atendente ira te responder.',
+        ]);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'organization_id' => $instance->organization_id,
+            'event_type' => 'auto_reply.sent',
+        ]);
+    }
+
+    public function test_it_routes_new_message_by_keyword_and_renders_department_in_auto_reply(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $financeiro = Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro',
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'keyword_routing_enabled' => true,
+                'keyword_routing_rules' => 'boleto, mensalidade => Financeiro',
+                'auto_reply_message' => 'Seu atendimento foi encaminhado para {department}. Em breve retornaremos.',
+            ]),
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-ROUTE-001'],
+            ]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-ROUTE-001',
+            'body' => 'Preciso da segunda via do boleto.',
+        ]), $this->headers())->assertOk();
+
+        $conversation = Conversation::query()->firstOrFail();
+
+        $this->assertSame($financeiro->id, $conversation->current_department_id);
+        $this->assertTrue(ConversationEvent::query()->where('event_type', 'conversation.auto_routed_department')->exists());
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'external_message_id' => 'AUTO-ROUTE-001',
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'body' => 'Seu atendimento foi encaminhado para Financeiro. Em breve retornaremos.',
+        ]);
+    }
+
+    public function test_it_ignores_duplicate_external_message_ids(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-DUP'],
+            ]),
+        ]);
+
+        $payload = $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-DUP',
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $payload, $this->headers())->assertOk();
+        $this->postJson('/webhooks/evolution-go', $payload, $this->headers())
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'duplicate' => true,
+            ]);
+
+        $this->assertSame(1, ConversationMessage::query()->where('external_message_id', 'MSG-DUP')->count());
+        $this->assertSame(1, Conversation::query()->count());
+        $this->assertSame(1, ConversationMessage::query()->where('sender_type', 'system')->count());
+    }
+
+    public function test_it_downloads_and_registers_inbound_document_attachment_locally(): void
+    {
+        Storage::fake('local');
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://media.example.test/documento.pdf' => Http::response('pdf-content', 200, [
+                'Content-Type' => 'application/pdf',
+            ]),
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-DOC-001'],
+            ]),
+        ]);
+
+        $payload = [
+            'instance' => $instance->instance_key,
+            'data' => [
+                'key' => [
+                    'id' => 'MSG-DOC-001',
+                    'remoteJid' => '5511999999999@s.whatsapp.net',
+                    'fromMe' => false,
+                ],
+                'pushName' => 'Maria Silva',
+                'message' => [
+                    'documentMessage' => [
+                        'caption' => 'Segue o laudo.',
+                        'url' => 'https://media.example.test/documento.pdf',
+                        'mimetype' => 'application/pdf',
+                        'fileName' => 'Laudo Final.pdf',
+                        'fileLength' => strlen('pdf-content'),
+                    ],
+                ],
+            ],
+        ];
+
+        $this->postJson('/webhooks/evolution-go', $payload, $this->headers())
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $message = ConversationMessage::query()
+            ->where('external_message_id', 'MSG-DOC-001')
+            ->firstOrFail();
+
+        $attachment = ConversationAttachment::query()
+            ->where('conversation_message_id', $message->id)
+            ->firstOrFail();
+
+        $this->assertSame('document', $message->message_type);
+        $this->assertSame('Laudo Final.pdf', $attachment->display_name);
+        $this->assertSame('Laudo Final.pdf', $attachment->original_name);
+        $this->assertSame(strlen('pdf-content'), $attachment->file_size);
+        Storage::disk('local')->assertExists($attachment->storage_path);
+    }
+
+    public function test_it_normalizes_inbound_document_size_from_low_high_payload_structure(): void
+    {
+        Storage::fake('local');
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://media.example.test/documento-low-high.pdf' => Http::response('pdf-content', 200, [
+                'Content-Type' => 'application/pdf',
+            ]),
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-DOC-LOW-HIGH'],
+            ]),
+        ]);
+
+        $payload = [
+            'instance' => $instance->instance_key,
+            'data' => [
+                'key' => [
+                    'id' => 'MSG-DOC-LOW-HIGH',
+                    'remoteJid' => '5511999999999@s.whatsapp.net',
+                    'fromMe' => false,
+                ],
+                'pushName' => 'Maria Silva',
+                'message' => [
+                    'documentMessage' => [
+                        'caption' => 'Segue o contrato.',
+                        'url' => 'https://media.example.test/documento-low-high.pdf',
+                        'mimetype' => 'application/pdf',
+                        'fileName' => 'Contrato.pdf',
+                        'fileLength' => [
+                            'low' => strlen('pdf-content'),
+                            'high' => 0,
+                            'unsigned' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        $this->postJson('/webhooks/evolution-go', $payload, $this->headers())
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $message = ConversationMessage::query()
+            ->where('external_message_id', 'MSG-DOC-LOW-HIGH')
+            ->firstOrFail();
+
+        $attachment = ConversationAttachment::query()
+            ->where('conversation_message_id', $message->id)
+            ->firstOrFail();
+
+        $this->assertSame(strlen('pdf-content'), $attachment->file_size);
+    }
+
+    public function test_it_reopens_recent_closed_conversation_for_same_contact(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $financeiro = Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro',
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'MENU-REOPEN'],
+            ]),
+        ]);
+
+        $department = Department::query()->where('organization_id', $instance->organization_id)->first();
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511888888888',
+            'contact_type' => 'unknown',
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $financeiro->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subHours(2),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN',
+            'phone' => '5511888888888',
+        ]), $this->headers())->assertOk();
+
+        $conversation->refresh();
+        $firstInbound = ConversationMessage::query()
+            ->where('external_message_id', 'MSG-REOPEN')
+            ->firstOrFail();
+
+        $this->assertSame('waiting', $conversation->status);
+        $this->assertNull($conversation->closed_at);
+        $this->assertNull($conversation->assigned_user_id);
+        $this->assertSame($department->id, $conversation->current_department_id);
+        $this->assertSame($department->id, $firstInbound->department_id);
+        $this->assertSame(1, Conversation::query()->count());
+        $this->assertTrue(ConversationEvent::query()->where('event_type', 'conversation.reopened')->exists());
+        $this->assertTrue(ConversationEvent::query()->where('event_type', 'message.received')->exists());
+        $this->assertTrue(ConversationEvent::query()->where('event_type', 'department_selection.prompted')->exists());
+        $this->assertSame(true, $conversation->metadata['awaiting_department_selection'] ?? false);
+        $this->assertSame($financeiro->id, $conversation->metadata['previous_closed_department_id'] ?? null);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'external_message_id' => 'MENU-REOPEN',
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+        ]);
+    }
+
+    public function test_it_routes_reopened_conversation_after_customer_selects_department(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $financeiro = Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro',
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::sequence()
+                ->push(['key' => ['id' => 'MENU-001']])
+                ->push(['key' => ['id' => 'CONFIRM-001']]),
+        ]);
+
+        $department = Department::query()->where('organization_id', $instance->organization_id)->first();
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511777777777',
+            'contact_type' => 'unknown',
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subHours(1),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-MENU',
+            'phone' => '5511777777777',
+            'body' => 'Quero um novo atendimento.',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-CHOICE',
+            'phone' => '5511777777777',
+            'body' => '2',
+        ]), $this->headers())->assertOk();
+
+        $conversation->refresh();
+
+        $this->assertSame($financeiro->id, $conversation->current_department_id);
+        $this->assertSame('waiting', $conversation->status);
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertTrue(ConversationEvent::query()->where('event_type', 'conversation.department_selected')->exists());
+        $this->assertTrue(ConversationEvent::query()->where('event_type', 'department_selection.confirmed')->exists());
+    }
+
+    public function test_internal_departments_do_not_appear_in_reopen_selection_menu(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Direcao',
+            'slug' => 'direcao',
+            'is_active' => true,
+            'is_public_entry' => false,
+            'sort_order' => 99,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'MENU-INTERNO-001'],
+            ]),
+        ]);
+
+        $department = Department::query()->where('organization_id', $instance->organization_id)->first();
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511666660000',
+            'contact_type' => 'unknown',
+        ]);
+
+        Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subHour(),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-INTERNO',
+            'phone' => '5511666660000',
+            'body' => 'Quero falar novamente.',
+        ]), $this->headers())->assertOk();
+
+        $menuMessage = ConversationMessage::query()
+            ->where('sender_type', 'system')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertStringContainsString('Secretaria', $menuMessage->body);
+        $this->assertStringNotContainsString('Direcao', $menuMessage->body);
+    }
+
+    public function test_reopened_flow_does_not_send_generic_auto_reply_again_after_department_selection(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Coordenacao',
+            'slug' => 'coordenacao',
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::sequence()
+                ->push(['key' => ['id' => 'MENU-010']])
+                ->push(['key' => ['id' => 'CONFIRM-010']]),
+        ]);
+
+        $department = Department::query()->where('organization_id', $instance->organization_id)->first();
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511666666666',
+            'contact_type' => 'unknown',
+        ]);
+
+        Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subHours(1),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-MENU-2',
+            'phone' => '5511666666666',
+            'body' => 'oi',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-CHOICE-2',
+            'phone' => '5511666666666',
+            'body' => '2',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-AFTER-2',
+            'phone' => '5511666666666',
+            'body' => 'Preciso de ajuda agora.',
+        ]), $this->headers())->assertOk();
+
+        $this->assertSame(2, ConversationMessage::query()->where('sender_type', 'system')->count());
+        $this->assertSame(0, ConversationEvent::query()->where('event_type', 'auto_reply.sent')->count());
+        Http::assertSentCount(2);
+    }
+
+    public function test_reopened_flow_does_not_send_generic_auto_reply_when_department_menu_is_disabled(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'reopen_department_menu_enabled' => false,
+            ]),
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-DISABLED-001'],
+            ]),
+        ]);
+
+        $department = Department::query()->where('organization_id', $instance->organization_id)->first();
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511444444444',
+            'contact_type' => 'unknown',
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subHour(),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-DISABLED',
+            'phone' => '5511444444444',
+            'body' => 'Quero falar novamente.',
+        ]), $this->headers())->assertOk();
+
+        $conversation->refresh();
+
+        $this->assertSame('waiting', $conversation->status);
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertSame(0, ConversationMessage::query()->where('sender_type', 'system')->count());
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'department_selection.skipped_disabled',
+        ]);
+        Http::assertSentCount(0);
+    }
+
+    public function test_reopened_flow_does_not_send_generic_auto_reply_when_no_public_departments_exist(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        Department::query()
+            ->where('organization_id', $instance->organization_id)
+            ->update(['is_public_entry' => false]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-NOPUBLIC-001'],
+            ]),
+        ]);
+
+        $department = Department::query()->where('organization_id', $instance->organization_id)->first();
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511333333333',
+            'contact_type' => 'unknown',
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subHour(),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-NOPUBLIC',
+            'phone' => '5511333333333',
+            'body' => 'Novo contato.',
+        ]), $this->headers())->assertOk();
+
+        $conversation->refresh();
+
+        $this->assertSame('waiting', $conversation->status);
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertSame(0, ConversationMessage::query()->where('sender_type', 'system')->count());
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'department_selection.skipped_no_public_departments',
+        ]);
+        Http::assertSentCount(0);
+    }
+
+    public function test_auto_reply_respects_cooldown(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-COOLDOWN'],
+            ]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-COOLDOWN-1',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-COOLDOWN-2',
+            'body' => 'Outra mensagem.',
+        ]), $this->headers())->assertOk();
+
+        $this->assertSame(1, ConversationEvent::query()->where('event_type', 'auto_reply.sent')->count());
+        $this->assertSame(1, ConversationMessage::query()->where('sender_type', 'system')->count());
+        Http::assertSentCount(1);
+    }
+
+    public function test_keyword_routing_ignores_internal_only_departments(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Direcao',
+            'slug' => 'direcao',
+            'is_active' => true,
+            'is_public_entry' => false,
+            'sort_order' => 2,
+        ]);
+
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'keyword_routing_enabled' => true,
+                'keyword_routing_rules' => 'diretor, diretoria => Direcao',
+            ]),
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-INTERNAL-001'],
+            ]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-INTERNAL-001',
+            'body' => 'Quero falar com o diretor.',
+        ]), $this->headers())->assertOk();
+
+        $conversation = Conversation::query()->firstOrFail();
+        $secretaria = Department::query()
+            ->where('organization_id', $instance->organization_id)
+            ->where('slug', 'secretaria')
+            ->firstOrFail();
+
+        $this->assertSame($secretaria->id, $conversation->current_department_id);
+        $this->assertFalse(ConversationEvent::query()->where('event_type', 'conversation.auto_routed_department')->exists());
+    }
+
+    public function test_auto_reply_is_not_sent_for_from_me_or_group_messages(): void
+    {
+        $this->createWhatsappInstance();
+
+        Http::fake();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-FROM-ME',
+            'fromMe' => true,
+        ]), $this->headers())->assertOk()
+            ->assertJson([
+                'success' => true,
+                'ignored' => true,
+                'reason' => 'from_me',
+            ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-GROUP',
+            'remoteJid' => '120363123456789@g.us',
+        ]), $this->headers())->assertOk()
+            ->assertJson([
+                'success' => true,
+                'ignored' => true,
+                'reason' => 'group',
+            ]);
+
+        $this->assertSame(0, Conversation::query()->count());
+        $this->assertFalse(ConversationEvent::query()->where('event_type', 'auto_reply.sent')->exists());
+        $this->assertSame(0, ConversationMessage::query()->where('sender_type', 'system')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_auto_reply_failure_does_not_break_webhook(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'message' => 'Instance disconnected',
+            ], 503),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-AUTO-FAIL',
+        ]), $this->headers())->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'external_message_id' => 'MSG-AUTO-FAIL',
+            'direction' => 'inbound',
+            'status' => 'received',
+        ]);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'status' => 'failed',
+        ]);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'organization_id' => $instance->organization_id,
+            'event_type' => 'auto_reply.failed',
+        ]);
+    }
+
+    public function test_auto_reply_failure_still_respects_cooldown(): void
+    {
+        Queue::fake([RetryWhatsappOutboundMessage::class]);
+
+        $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'message' => 'Instance disconnected',
+            ], 503),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-AUTO-FAIL-1',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-AUTO-FAIL-2',
+            'body' => 'Ainda aguardando retorno.',
+        ]), $this->headers())->assertOk();
+
+        $this->assertSame(1, ConversationMessage::query()->where('sender_type', 'system')->count());
+        $this->assertSame(1, ConversationEvent::query()->where('event_type', 'auto_reply.failed')->count());
+        Http::assertSentCount(1);
+    }
+
+    public function test_it_accepts_messages_update_webhooks_without_creating_new_records(): void
+    {
+        $this->createWhatsappInstance();
+
+        Http::fake();
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'messages.update',
+            'instance' => 'school-main',
+            'data' => [
+                'key' => [
+                    'id' => 'MSG-UPDATE-001',
+                    'remoteJid' => '5511999999999@s.whatsapp.net',
+                    'fromMe' => false,
+                ],
+            ],
+        ], $this->headers())->assertOk()
+            ->assertJson([
+                'success' => true,
+                'updated' => false,
+            ]);
+
+        $this->assertSame(0, Conversation::query()->count());
+        $this->assertSame(0, ConversationMessage::query()->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_it_reconciles_outbound_message_status_from_messages_update_webhook(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $department = Department::query()->where('organization_id', $instance->organization_id)->firstOrFail();
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511999999999',
+            'contact_type' => 'unknown',
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+        ]);
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $instance->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $instance->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'contact_phone' => $contact->phone,
+            'message_type' => 'text',
+            'body' => 'Mensagem enviada com atraso de retorno.',
+            'status' => 'failed',
+            'payload' => [
+                'source' => 'auto_reply',
+                'send_error' => [
+                    'message' => 'Timeout local.',
+                ],
+            ],
+            'sent_at' => now()->subSeconds(15),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'messages.update',
+            'instance' => $instance->instance_key,
+            'data' => [
+                'key' => [
+                    'id' => 'EVO-ACK-001',
+                    'remoteJid' => '5511999999999@s.whatsapp.net',
+                    'fromMe' => true,
+                ],
+                'status' => 'DELIVERY_ACK',
+                'messageId' => 'provider-message-001',
+            ],
+        ], $this->headers())->assertOk()
+            ->assertJson([
+                'success' => true,
+                'updated' => true,
+                'message_id' => $message->id,
+            ]);
+
+        $message->refresh();
+
+        $this->assertSame('sent', $message->status);
+        $this->assertSame('EVO-ACK-001', $message->external_message_id);
+        $this->assertNotNull($message->delivered_at);
+        $this->assertSame('DELIVERY_ACK', $message->payload['send_update']['provider_status']);
+        $this->assertSame('provider-message-001', $message->payload['send_update']['provider_message_id']);
+    }
+
+    public function test_it_returns_not_found_for_unknown_instance(): void
+    {
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => 'missing-instance',
+        ]), $this->headers())->assertNotFound()
+            ->assertJson([
+                'success' => false,
+            ]);
+    }
+
+    public function test_it_rejects_requests_without_a_valid_webhook_secret(): void
+    {
+        $this->createWhatsappInstance();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload())
+            ->assertUnauthorized()
+            ->assertJson([
+                'success' => false,
+            ]);
+    }
+
+    public function test_it_accepts_webhook_authenticated_by_payload_api_key(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-APIKEY'],
+            ]),
+        ]);
+
+        $payload = $this->payload([
+            'messageId' => 'MSG-APIKEY-001',
+            'body' => 'Mensagem autenticada pela apikey.',
+        ]);
+        $payload['apikey'] = 'secret';
+
+        $this->postJson('/webhooks/evolution-go', $payload)
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+            ]);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'external_message_id' => 'MSG-APIKEY-001',
+            'direction' => 'inbound',
+            'status' => 'received',
+        ]);
+    }
+
+    public function test_it_returns_service_unavailable_when_webhook_secret_is_missing(): void
+    {
+        config()->set('services.evolution_go.webhook_secret', null);
+        $this->createWhatsappInstance();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload(), $this->headers())
+            ->assertStatus(503)
+            ->assertJson([
+                'success' => false,
+            ]);
+    }
+
+    private function createWhatsappInstance(): WhatsappInstance
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_default' => true,
+            'is_active' => true,
+            'is_public_entry' => true,
+            'sort_order' => 1,
+        ]);
+
+        return WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Escola Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'school-main',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+    }
+
+    private function payload(array $overrides = []): array
+    {
+        $phone = $overrides['phone'] ?? '5511999999999';
+
+        return [
+            'instance' => $overrides['instance'] ?? 'school-main',
+            'data' => [
+                'key' => [
+                    'id' => $overrides['messageId'] ?? 'MSG-001',
+                    'remoteJid' => $overrides['remoteJid'] ?? $phone . '@s.whatsapp.net',
+                    'fromMe' => $overrides['fromMe'] ?? false,
+                ],
+                'pushName' => 'Maria Silva',
+                'message' => [
+                    'conversation' => $overrides['body'] ?? 'Ola.',
+                ],
+            ],
+        ];
+    }
+
+    private function headers(): array
+    {
+        return [
+            'X-Webhook-Secret' => 'test-webhook-secret',
+        ];
+    }
+}

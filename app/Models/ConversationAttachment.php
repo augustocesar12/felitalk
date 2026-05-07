@@ -1,0 +1,63 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class ConversationAttachment extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'organization_id',
+        'conversation_id',
+        'conversation_message_id',
+        'department_id',
+        'whatsapp_instance_id',
+        'direction',
+        'media_type',
+        'mime_type',
+        'file_size',
+        'storage_disk',
+        'storage_path',
+        'stored_name',
+        'display_name',
+        'original_name',
+        'metadata',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'file_size' => 'integer',
+            'metadata' => 'array',
+        ];
+    }
+
+    public function organization(): BelongsTo
+    {
+        return $this->belongsTo(Organization::class);
+    }
+
+    public function conversation(): BelongsTo
+    {
+        return $this->belongsTo(Conversation::class);
+    }
+
+    public function message(): BelongsTo
+    {
+        return $this->belongsTo(ConversationMessage::class, 'conversation_message_id');
+    }
+
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
+    }
+
+    public function whatsappInstance(): BelongsTo
+    {
+        return $this->belongsTo(WhatsappInstance::class);
+    }
+}

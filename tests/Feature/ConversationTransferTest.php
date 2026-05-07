@@ -1,0 +1,333 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\Department;
+use App\Models\DepartmentBusinessHour;
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class ConversationTransferTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_admin_can_transfer_conversation_to_another_department_and_clear_assignee(): void
+    {
+        [$conversation, $secretaria, $coordenacao, $admin, $assignedUser] = $this->createTransferScenario();
+
+        $conversation->forceFill([
+            'assigned_user_id' => $assignedUser->id,
+            'assigned_at' => now(),
+            'status' => 'open',
+        ])->save();
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-department", [
+                'department_id' => $coordenacao->id,
+                'reason' => 'Encaminhado para analise pedagogica.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $conversation->refresh();
+
+        $this->assertSame($coordenacao->id, $conversation->current_department_id);
+        $this->assertNull($conversation->assigned_user_id);
+        $this->assertNull($conversation->assigned_at);
+        $this->assertSame('waiting', $conversation->status);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transferred_department',
+            'from_department_id' => $secretaria->id,
+            'to_department_id' => $coordenacao->id,
+            'from_user_id' => $assignedUser->id,
+            'to_user_id' => null,
+        ]);
+    }
+
+    public function test_admin_can_transfer_conversation_to_attendant_in_current_department(): void
+    {
+        [$conversation, $secretaria, , $admin, , $targetUser] = $this->createTransferScenario();
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-user", [
+                'assigned_user_id' => $targetUser->id,
+                'reason' => 'Transferido para continuidade do atendimento.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $conversation->refresh();
+
+        $this->assertSame($secretaria->id, $conversation->current_department_id);
+        $this->assertSame($targetUser->id, $conversation->assigned_user_id);
+        $this->assertNotNull($conversation->assigned_at);
+        $this->assertSame('open', $conversation->status);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transferred_user',
+            'from_department_id' => $secretaria->id,
+            'to_department_id' => $secretaria->id,
+            'to_user_id' => $targetUser->id,
+        ]);
+    }
+
+    public function test_transfer_user_rejects_attendant_outside_current_department(): void
+    {
+        [$conversation, , , $admin, , , $outsideUser] = $this->createTransferScenario();
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-user", [
+                'assigned_user_id' => $outsideUser->id,
+            ])
+            ->assertStatus(422);
+
+        $this->assertNull($conversation->refresh()->assigned_user_id);
+        $this->assertDatabaseMissing('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transferred_user',
+            'to_user_id' => $outsideUser->id,
+        ]);
+    }
+
+    public function test_attendant_can_transfer_unassigned_conversation_in_own_department(): void
+    {
+        [$conversation, , $coordenacao, , $assignedUser] = $this->createTransferScenario();
+
+        $this->actingAs($assignedUser)
+            ->post("/conversations/{$conversation->id}/transfer-department", [
+                'department_id' => $coordenacao->id,
+                'reason' => 'Encaminhado para coordenacao.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $conversation->refresh();
+
+        $this->assertSame($coordenacao->id, $conversation->current_department_id);
+        $this->assertNull($conversation->assigned_user_id);
+        $this->assertNull($conversation->assigned_at);
+        $this->assertSame('waiting', $conversation->status);
+    }
+
+    public function test_department_transfer_notifies_responsible_users_via_whatsapp_when_department_is_open(): void
+    {
+        [$conversation, $secretaria, $coordenacao, $admin, $assignedUser, $targetUser, $outsideUser, $responsibleUser] = $this->createTransferScenario();
+
+        foreach (range(0, 6) as $day) {
+            DepartmentBusinessHour::query()->create([
+                'organization_id' => $conversation->organization_id,
+                'department_id' => $coordenacao->id,
+                'day_of_week' => $day,
+                'opens_at' => '00:00',
+                'closes_at' => '23:59',
+                'is_closed' => false,
+            ]);
+        }
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'notify-department-001'],
+            ]),
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-department", [
+                'department_id' => $coordenacao->id,
+                'reason' => 'Encaminhado para analise pedagogica.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        Http::assertSentCount(1);
+
+        $recorded = Http::recorded();
+        $request = $recorded->first()[0];
+
+        $this->assertSame('https://evolution.example.test/message/sendText/school-main', $request->url());
+        $this->assertSame($responsibleUser->phone, $request['number']);
+        $this->assertStringContainsString('Encaminhado para analise pedagogica.', $request['text']);
+        $this->assertStringContainsString('Abrir atendimento:', $request['text']);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transfer_notification.sent',
+        ]);
+    }
+
+    public function test_user_transfer_notifies_selected_attendant_via_whatsapp(): void
+    {
+        [$conversation, $secretaria, $coordenacao, $admin, $assignedUser, $targetUser] = $this->createTransferScenario();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'notify-user-001'],
+            ]),
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-user", [
+                'assigned_user_id' => $targetUser->id,
+                'reason' => 'Transferido para continuidade do atendimento.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        Http::assertSentCount(1);
+
+        $recorded = Http::recorded();
+        $request = $recorded->first()[0];
+
+        $this->assertSame('https://evolution.example.test/message/sendText/school-main', $request->url());
+        $this->assertSame($targetUser->phone, $request['number']);
+        $this->assertStringContainsString('Transferido para', $request['text']);
+        $this->assertStringContainsString($targetUser->name, $request['text']);
+    }
+
+    public function test_viewer_can_view_but_cannot_operate_conversation(): void
+    {
+        [$conversation, $secretaria, $coordenacao] = $this->createTransferScenario();
+
+        $viewer = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_VIEWER,
+        ]);
+
+        $secretaria->users()->attach($viewer->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'viewer',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($viewer)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk();
+
+        $this->actingAs($viewer)
+            ->post("/conversations/{$conversation->id}/messages", [
+                'body' => 'Tentativa de resposta.',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($viewer)
+            ->post("/conversations/{$conversation->id}/transfer-department", [
+                'department_id' => $coordenacao->id,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($viewer)
+            ->post("/conversations/{$conversation->id}/assign")
+            ->assertForbidden();
+
+        $this->assertSame('waiting', $conversation->refresh()->status);
+        $this->assertNull($conversation->assigned_user_id);
+        $this->assertSame($secretaria->id, $conversation->current_department_id);
+    }
+
+    private function createTransferScenario(): array
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $secretaria = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_default' => true,
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+
+        $coordenacao = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Coordenacao',
+            'slug' => 'coordenacao',
+            'is_default' => false,
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Escola Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'school-main',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Maria Silva',
+            'phone' => '5511999999999',
+            'contact_type' => 'parent',
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+        $assignedUser = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'phone' => '5511999990001',
+        ]);
+        $targetUser = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'phone' => '5511999990002',
+        ]);
+        $outsideUser = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'phone' => '5511999990003',
+        ]);
+        $responsibleUser = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_RESPONSIBLE,
+            'name' => 'Responsavel Coordenacao',
+            'phone' => '5511999990004',
+        ]);
+
+        $secretaria->users()->attach($assignedUser->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+        $secretaria->users()->attach($targetUser->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+        $coordenacao->users()->attach($outsideUser->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+        $coordenacao->users()->attach($responsibleUser->id, [
+            'organization_id' => $organization->id,
+            'role' => 'responsible',
+            'is_active' => true,
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $secretaria->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+        ]);
+
+        return [$conversation, $secretaria, $coordenacao, $admin, $assignedUser, $targetUser, $outsideUser, $responsibleUser];
+    }
+}

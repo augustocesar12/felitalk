@@ -1,0 +1,460 @@
+<?php
+
+namespace App\Services\WhatsApp;
+
+use App\Models\ConversationAttachment;
+use App\Models\ConversationMessage;
+use App\Models\WhatsappInstance;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use InvalidArgumentException;
+use Throwable;
+
+class EvolutionGoService
+{
+    public function parseIncomingMessage(array $payload): array
+    {
+        $data = $payload['data'] ?? $payload;
+        $message = $data['message'] ?? [];
+        $key = $data['key'] ?? $message['key'] ?? [];
+
+        $remoteJid = $key['remoteJid']
+            ?? $data['remoteJid']
+            ?? $data['from']
+            ?? $data['sender']
+            ?? $payload['sender']
+            ?? null;
+
+        $phone = $this->normalizePhone((string) ($remoteJid ?? ''));
+
+        if ($phone === '') {
+            throw new InvalidArgumentException('Incoming message does not include a valid phone number.');
+        }
+
+        $text = $this->extractText($message, $data);
+        $messageType = $this->detectMessageType($message, $data);
+
+        return [
+            'event_name' => $this->extractEventName($payload, $data),
+            'instance_key' => $payload['instance']
+                ?? $payload['instanceKey']
+                ?? $payload['instance_key']
+                ?? $data['instance']
+                ?? $data['instanceKey']
+                ?? null,
+            'instance_name' => $payload['instanceName']
+                ?? $payload['instance_name']
+                ?? $payload['name']
+                ?? $data['instanceName']
+                ?? $data['instance_name']
+                ?? null,
+            'external_message_id' => $key['id']
+                ?? $data['messageId']
+                ?? $data['message_id']
+                ?? $payload['messageId']
+                ?? null,
+            'phone' => $phone,
+            'name' => $data['pushName']
+                ?? $data['senderName']
+                ?? $payload['pushName']
+                ?? null,
+            'body' => $text,
+            'message_type' => $messageType,
+            'media_url' => $data['mediaUrl']
+                ?? $data['media_url']
+                ?? $message['imageMessage']['url']
+                ?? $message['audioMessage']['url']
+                ?? $message['videoMessage']['url']
+                ?? $message['documentMessage']['url']
+                ?? null,
+            'media_mime_type' => $data['mimetype']
+                ?? $data['mimeType']
+                ?? $data['media_mime_type']
+                ?? $message['imageMessage']['mimetype']
+                ?? $message['audioMessage']['mimetype']
+                ?? $message['videoMessage']['mimetype']
+                ?? $message['documentMessage']['mimetype']
+                ?? null,
+            'from_me' => (bool) ($key['fromMe'] ?? $data['fromMe'] ?? $payload['fromMe'] ?? false),
+            'is_group' => str_contains((string) ($remoteJid ?? ''), '@g.us'),
+            'received_at' => now(),
+            'payload' => $payload,
+        ];
+    }
+
+    public function sendAttachment(
+        WhatsappInstance $instance,
+        string $phone,
+        ConversationAttachment $attachment,
+        ?string $caption = null
+    ): array {
+        $attachment->loadMissing('message');
+
+        $settings = $instance->settings ?? [];
+        $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
+        $normalizedPhone = $this->normalizePhone($phone);
+        $base64Content = $this->encodeAttachmentAsBase64($attachment);
+        $startedAt = microtime(true);
+
+        if ($attachment->media_type === 'audio') {
+            $path = $settings['send_audio_path'] ?? '/message/sendWhatsAppAudio/{instance}';
+            $endpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $path);
+            $payload = [
+                'number' => $normalizedPhone,
+                'audio' => $base64Content,
+            ];
+        } else {
+            $path = $settings['send_media_path'] ?? '/message/sendMedia/{instance}';
+            $endpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $path);
+            $payload = array_filter([
+                'number' => $normalizedPhone,
+                'mediatype' => $attachment->media_type,
+                'mimetype' => $attachment->mime_type,
+                'caption' => $caption,
+                'media' => $base64Content,
+                'fileName' => $attachment->display_name,
+            ], fn ($value) => $value !== null && $value !== '');
+        }
+
+        try {
+            $response = Http::withHeaders([
+                'apikey' => $instance->api_key,
+                'Content-Type' => 'application/json',
+            ])
+                ->acceptJson()
+                ->asJson()
+                ->connectTimeout(10)
+                ->timeout($timeoutSeconds)
+                ->post($endpoint, $payload);
+        } catch (Throwable $exception) {
+            Log::warning('Evolution Go media request failed.', [
+                'whatsapp_instance_id' => $instance->id,
+                'instance_key' => $instance->instance_key,
+                'endpoint' => $endpoint,
+                'timeout_seconds' => $timeoutSeconds,
+                'elapsed_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                'phone_suffix' => substr($normalizedPhone, -4),
+                'media_type' => $attachment->media_type,
+                'attachment_id' => $attachment->id,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw $exception;
+        }
+
+        $responseBody = $response->json() ?? $response->body();
+
+        return [
+            'ok' => $response->successful(),
+            'status' => $response->status(),
+            'body' => $responseBody,
+            'external_message_id' => $this->extractExternalMessageId($responseBody),
+            'endpoint' => $endpoint,
+            'elapsed_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            'timeout_seconds' => $timeoutSeconds,
+        ];
+    }
+
+    public function fetchInboundMediaBinary(WhatsappInstance $instance, ConversationMessage $message): ?string
+    {
+        $settings = $instance->settings ?? [];
+        $path = $settings['fetch_media_base64_path'] ?? '/chat/getBase64FromMediaMessage/{instance}';
+        $endpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $path);
+        $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
+
+        $payload = [
+            'message' => [
+                'key' => [
+                    'id' => $message->external_message_id,
+                ],
+            ],
+            'convertToMp4' => $message->message_type === 'video',
+        ];
+
+        try {
+            $response = Http::withHeaders([
+                'apikey' => $instance->api_key,
+                'Content-Type' => 'application/json',
+            ])
+                ->acceptJson()
+                ->asJson()
+                ->connectTimeout(10)
+                ->timeout($timeoutSeconds)
+                ->post($endpoint, $payload);
+        } catch (Throwable $exception) {
+            Log::warning('Evolution Go getBase64FromMediaMessage request failed.', [
+                'whatsapp_instance_id' => $instance->id,
+                'instance_key' => $instance->instance_key,
+                'endpoint' => $endpoint,
+                'timeout_seconds' => $timeoutSeconds,
+                'message_id' => $message->id,
+                'external_message_id' => $message->external_message_id,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        return $this->decodeMediaBodyToBinary($response->body());
+    }
+
+    public function shouldProcessIncomingMessage(array $messageData): bool
+    {
+        $eventName = strtolower((string) ($messageData['event_name'] ?? ''));
+
+        if ($eventName !== '' && $this->isIgnoredEvent($eventName)) {
+            return false;
+        }
+
+        if (blank($messageData['external_message_id'] ?? null)) {
+            return false;
+        }
+
+        return filled($messageData['body'] ?? null)
+            || filled($messageData['media_url'] ?? null)
+            || ($messageData['message_type'] ?? 'unknown') !== 'unknown';
+    }
+
+    public function normalizePhone(string $phone): string
+    {
+        $phone = preg_replace('/@.+$/', '', $phone) ?? '';
+
+        return preg_replace('/\D+/', '', $phone) ?? '';
+    }
+
+    public function sendText(WhatsappInstance $instance, string $phone, string $body): array
+    {
+        $settings = $instance->settings ?? [];
+        $path = $settings['send_text_path'] ?? '/message/sendText/{instance}';
+        $endpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $path);
+        $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
+
+        $payload = [
+            'number' => $this->normalizePhone($phone),
+            'text' => $body,
+        ];
+
+        $startedAt = microtime(true);
+
+        try {
+            $response = Http::withHeaders([
+                'apikey' => $instance->api_key,
+                'Content-Type' => 'application/json',
+            ])
+                ->acceptJson()
+                ->asJson()
+                ->connectTimeout(10)
+                ->timeout($timeoutSeconds)
+                ->post($endpoint, $payload);
+        } catch (Throwable $exception) {
+            Log::warning('Evolution Go sendText request failed.', [
+                'whatsapp_instance_id' => $instance->id,
+                'instance_key' => $instance->instance_key,
+                'endpoint' => $endpoint,
+                'timeout_seconds' => $timeoutSeconds,
+                'elapsed_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                'phone_suffix' => substr($payload['number'], -4),
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw $exception;
+        }
+
+        $responseBody = $response->json() ?? $response->body();
+        $elapsedMs = (int) round((microtime(true) - $startedAt) * 1000);
+
+        return [
+            'ok' => $response->successful(),
+            'status' => $response->status(),
+            'body' => $responseBody,
+            'external_message_id' => $this->extractExternalMessageId($responseBody),
+            'endpoint' => $endpoint,
+            'elapsed_ms' => $elapsedMs,
+            'timeout_seconds' => $timeoutSeconds,
+        ];
+    }
+
+    public function sanitizedErrorPayload(string $message, ?int $status = null, mixed $body = null): array
+    {
+        return array_filter([
+            'message' => $message,
+            'status' => $status,
+            'body' => $body,
+        ], fn ($value) => $value !== null && $value !== '');
+    }
+
+    private function extractText(array $message, array $data): ?string
+    {
+        return $message['conversation']
+            ?? $message['extendedTextMessage']['text']
+            ?? $message['imageMessage']['caption']
+            ?? $message['videoMessage']['caption']
+            ?? $message['documentMessage']['caption']
+            ?? $data['text']
+            ?? $data['body']
+            ?? $data['messageText']
+            ?? null;
+    }
+
+    private function detectMessageType(array $message, array $data): string
+    {
+        $explicitType = $data['messageType'] ?? $data['type'] ?? null;
+
+        if (is_string($explicitType) && $explicitType !== '') {
+            return match ($explicitType) {
+                'conversation', 'extendedTextMessage', 'textMessage' => 'text',
+                'imageMessage', 'image' => 'image',
+                'audioMessage', 'audio' => 'audio',
+                'videoMessage', 'video' => 'video',
+                'documentMessage', 'document' => 'document',
+                'stickerMessage', 'sticker' => 'sticker',
+                'locationMessage', 'location' => 'location',
+                'contactMessage', 'contactsArrayMessage', 'contact' => 'contact',
+                default => 'unknown',
+            };
+        }
+
+        return match (true) {
+            isset($message['conversation']) || isset($message['extendedTextMessage']) => 'text',
+            isset($message['imageMessage']) => 'image',
+            isset($message['audioMessage']) => 'audio',
+            isset($message['videoMessage']) => 'video',
+            isset($message['documentMessage']) => 'document',
+            isset($message['stickerMessage']) => 'sticker',
+            isset($message['locationMessage']) => 'location',
+            isset($message['contactMessage'], $message['contactsArrayMessage']) => 'contact',
+            default => 'unknown',
+        };
+    }
+
+    private function extractEventName(array $payload, array $data): ?string
+    {
+        $eventName = $payload['event']
+            ?? $payload['eventName']
+            ?? $payload['event_name']
+            ?? $data['event']
+            ?? $data['eventName']
+            ?? $data['event_name']
+            ?? null;
+
+        return is_string($eventName) && $eventName !== ''
+            ? $eventName
+            : null;
+    }
+
+    private function isIgnoredEvent(string $eventName): bool
+    {
+        foreach ([
+            'messages.update',
+            'message.update',
+            'chats.update',
+            'chat.update',
+            'contacts.update',
+            'contact.update',
+            'presence.update',
+            'connection.update',
+            'groups.update',
+            'group.update',
+            'call.update',
+            'calls.update',
+        ] as $ignoredPrefix) {
+            if (str_starts_with($eventName, $ignoredPrefix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function extractExternalMessageId(mixed $responseBody): ?string
+    {
+        if (! is_array($responseBody)) {
+            return null;
+        }
+
+        $candidates = [
+            $responseBody['key']['id'] ?? null,
+            $responseBody['message']['key']['id'] ?? null,
+            $responseBody['data']['key']['id'] ?? null,
+            $responseBody['data']['messageId'] ?? null,
+            $responseBody['messageId'] ?? null,
+            $responseBody['id'] ?? null,
+        ];
+
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && $candidate !== '') {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private function encodeAttachmentAsBase64(ConversationAttachment $attachment): string
+    {
+        $disk = Storage::disk($attachment->storage_disk);
+
+        if (! $disk->exists($attachment->storage_path)) {
+            throw new InvalidArgumentException('Attachment file not found on configured storage.');
+        }
+
+        $contents = $disk->get($attachment->storage_path);
+
+        return base64_encode($contents);
+    }
+
+    private function decodeMediaBodyToBinary(string $body): ?string
+    {
+        $trimmed = trim($body);
+
+        if ($trimmed === '') {
+            return null;
+        }
+
+        $decodedJson = json_decode($trimmed, true);
+
+        if (is_array($decodedJson)) {
+            $candidates = [
+                $decodedJson['base64'] ?? null,
+                $decodedJson['data'] ?? null,
+                $decodedJson['message'] ?? null,
+            ];
+
+            foreach ($candidates as $candidate) {
+                if (is_string($candidate) && $candidate !== '') {
+                    $binary = $this->decodeBase64String($candidate);
+
+                    if ($binary !== null) {
+                        return $binary;
+                    }
+                }
+            }
+        }
+
+        return $this->decodeBase64String($trimmed);
+    }
+
+    private function decodeBase64String(string $value): ?string
+    {
+        $normalized = trim($value, "\"' \n\r\t");
+
+        if (str_contains($normalized, ',')) {
+            $parts = explode(',', $normalized, 2);
+            $normalized = $parts[1] ?? $normalized;
+        }
+
+        $decoded = base64_decode($normalized, true);
+
+        return is_string($decoded) && $decoded !== ''
+            ? $decoded
+            : null;
+    }
+}

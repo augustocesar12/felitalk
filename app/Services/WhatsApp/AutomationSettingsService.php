@@ -1,0 +1,143 @@
+<?php
+
+namespace App\Services\WhatsApp;
+
+use App\Models\Conversation;
+use App\Models\WhatsappInstance;
+
+class AutomationSettingsService
+{
+    public const DEFAULT_AUTO_REPLY_ENABLED = true;
+    public const DEFAULT_AUTO_REPLY_MESSAGE = 'Ola! Recebemos sua mensagem para {department}. Em breve um atendente ira te responder.';
+    public const DEFAULT_AUTO_REPLY_COOLDOWN_MINUTES = 360;
+    public const DEFAULT_CLOSING_MESSAGE_ENABLED = true;
+    public const DEFAULT_CLOSING_MESSAGE = 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.';
+    public const DEFAULT_REOPEN_DEPARTMENT_MENU_ENABLED = true;
+    public const DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO = 'Ola! Para iniciar um novo atendimento, escolha o departamento desejado:';
+    public const DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE = 'Atendimento direcionado para {department}. Em breve um atendente ira te responder.';
+    public const DEFAULT_KEYWORD_ROUTING_ENABLED = false;
+    public const DEFAULT_KEYWORD_ROUTING_RULES = '';
+    public const DEFAULT_SEND_TIMEOUT_SECONDS = 20;
+    public const DEFAULT_CUSTOM_MESSAGE_VARIABLES = MessageVariableService::DEFAULT_CUSTOM_VARIABLES;
+    public const DEFAULT_TEMPLATE_PROFILE = 'generic';
+
+    public function __construct(
+        private readonly MessageVariableService $messageVariableService,
+    ) {
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function defaultSettings(): array
+    {
+        return [
+            'auto_reply_enabled' => self::DEFAULT_AUTO_REPLY_ENABLED,
+            'auto_reply_message' => self::DEFAULT_AUTO_REPLY_MESSAGE,
+            'auto_reply_cooldown_minutes' => self::DEFAULT_AUTO_REPLY_COOLDOWN_MINUTES,
+            'closing_message_enabled' => self::DEFAULT_CLOSING_MESSAGE_ENABLED,
+            'closing_message' => self::DEFAULT_CLOSING_MESSAGE,
+            'reopen_department_menu_enabled' => self::DEFAULT_REOPEN_DEPARTMENT_MENU_ENABLED,
+            'reopen_department_menu_intro' => self::DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO,
+            'reopen_department_confirmation_message' => self::DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE,
+            'keyword_routing_enabled' => self::DEFAULT_KEYWORD_ROUTING_ENABLED,
+            'keyword_routing_rules' => self::DEFAULT_KEYWORD_ROUTING_RULES,
+            'send_timeout_seconds' => self::DEFAULT_SEND_TIMEOUT_SECONDS,
+            'custom_message_variables' => self::DEFAULT_CUSTOM_MESSAGE_VARIABLES,
+            'message_template_profile' => self::DEFAULT_TEMPLATE_PROFILE,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function resolve(?WhatsappInstance $instance): array
+    {
+        $settings = array_merge(self::defaultSettings(), $instance?->settings ?? []);
+
+        $settings['auto_reply_enabled'] = filter_var($settings['auto_reply_enabled'], FILTER_VALIDATE_BOOL);
+        $settings['auto_reply_message'] = $this->normalizeMessage(
+            $settings['auto_reply_message'] ?? null,
+            self::DEFAULT_AUTO_REPLY_MESSAGE
+        );
+        $settings['auto_reply_cooldown_minutes'] = max(0, (int) ($settings['auto_reply_cooldown_minutes'] ?? self::DEFAULT_AUTO_REPLY_COOLDOWN_MINUTES));
+        $settings['closing_message_enabled'] = filter_var($settings['closing_message_enabled'], FILTER_VALIDATE_BOOL);
+        $settings['closing_message'] = $this->normalizeMessage(
+            $settings['closing_message'] ?? null,
+            self::DEFAULT_CLOSING_MESSAGE
+        );
+        $settings['reopen_department_menu_enabled'] = filter_var($settings['reopen_department_menu_enabled'], FILTER_VALIDATE_BOOL);
+        $settings['reopen_department_menu_intro'] = $this->normalizeMessage(
+            $settings['reopen_department_menu_intro'] ?? null,
+            self::DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO
+        );
+        $settings['reopen_department_confirmation_message'] = $this->normalizeMessage(
+            $settings['reopen_department_confirmation_message'] ?? null,
+            self::DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE
+        );
+        $settings['keyword_routing_enabled'] = filter_var($settings['keyword_routing_enabled'], FILTER_VALIDATE_BOOL);
+        $settings['keyword_routing_rules'] = trim((string) ($settings['keyword_routing_rules'] ?? ''));
+        $settings['send_timeout_seconds'] = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? self::DEFAULT_SEND_TIMEOUT_SECONDS)));
+        $settings['custom_message_variables'] = trim((string) ($settings['custom_message_variables'] ?? ''));
+        $settings['message_template_profile'] = $this->normalizeTemplateProfile((string) ($settings['message_template_profile'] ?? self::DEFAULT_TEMPLATE_PROFILE));
+
+        return $settings;
+    }
+
+    /**
+     * @return array<string, array<string, string>>
+     */
+    public static function templateProfiles(): array
+    {
+        return [
+            'generic' => [
+                'label' => 'Atendimento Geral',
+                'auto_reply_message' => 'Ola! Recebemos sua mensagem para {department}. Em breve um atendente ira te responder.',
+                'closing_message' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
+                'reopen_department_menu_intro' => 'Ola! Para iniciar um novo atendimento, escolha o departamento desejado:',
+                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve um atendente ira te responder.',
+            ],
+            'school' => [
+                'label' => 'Escola / Instituicao de Ensino',
+                'auto_reply_message' => 'Ola! Recebemos sua mensagem para {department}. Em breve um atendente da instituicao ira te responder.',
+                'closing_message' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
+                'reopen_department_menu_intro' => 'Ola! Para iniciar um novo atendimento, escolha o setor desejado:',
+                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve um atendente da instituicao ira te responder.',
+            ],
+            'clinic' => [
+                'label' => 'Clinica / Saude',
+                'auto_reply_message' => 'Ola! Recebemos sua mensagem para {department}. Em breve nossa equipe ira te responder.',
+                'closing_message' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
+                'reopen_department_menu_intro' => 'Ola! Para iniciar um novo atendimento, escolha a area desejada:',
+                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve nossa equipe ira te responder.',
+            ],
+        ];
+    }
+
+    public function renderTemplate(string $template, Conversation $conversation, array $extra = []): string
+    {
+        $conversation->loadMissing(['contact', 'currentDepartment', 'organization']);
+
+        return $this->messageVariableService->render($template, $conversation, null, array_merge([
+            'department' => $conversation->currentDepartment?->name ?? 'nosso time',
+            'contact_name' => $conversation->contact?->name ?? 'voce',
+            'organization_name' => $conversation->organization?->name ?? 'nossa organizacao',
+            'school_name' => $conversation->organization?->name ?? 'nossa organizacao',
+            'phone' => $conversation->contact?->phone ?? '',
+        ], $extra));
+    }
+
+    private function normalizeMessage(mixed $value, string $fallback): string
+    {
+        return filled($value)
+            ? trim((string) $value)
+            : $fallback;
+    }
+
+    private function normalizeTemplateProfile(string $value): string
+    {
+        return array_key_exists($value, self::templateProfiles())
+            ? $value
+            : self::DEFAULT_TEMPLATE_PROFILE;
+    }
+}

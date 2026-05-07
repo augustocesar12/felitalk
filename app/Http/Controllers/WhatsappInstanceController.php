@@ -1,0 +1,239 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Organization;
+use App\Models\WhatsappInstance;
+use App\Services\WhatsApp\AutomationSettingsService;
+use App\Services\WhatsApp\AutoReplyService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
+
+class WhatsappInstanceController extends Controller
+{
+    public function index(Request $request): View|RedirectResponse
+    {
+        abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+
+        $organization = $this->resolveOrganization($request);
+
+        if (! $organization) {
+            return redirect('/')->with('error', 'Crie uma organizacao antes de configurar o WhatsApp.');
+        }
+
+        $instances = WhatsappInstance::query()
+            ->where('organization_id', $organization->id)
+            ->latest()
+            ->paginate(20);
+
+        return view('settings.whatsapp-instances.index', compact('instances'));
+    }
+
+    public function create(Request $request): View|RedirectResponse
+    {
+        abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+
+        $organization = $this->resolveOrganization($request);
+
+        if (! $organization) {
+            return redirect('/')->with('error', 'Crie uma organizacao antes de configurar o WhatsApp.');
+        }
+
+        return view('settings.whatsapp-instances.form', [
+            'instance' => new WhatsappInstance([
+                'provider' => 'evolution_go',
+                'status' => 'pending',
+                'is_active' => true,
+                'settings' => AutomationSettingsService::defaultSettings(),
+            ]),
+            'isEdit' => false,
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+
+        $validated = $this->validateInstance($request, $organization);
+        $validated['settings'] = $this->buildSettings($request);
+        $validated = $this->withoutSettingFields($validated);
+
+        WhatsappInstance::query()->create($validated + [
+            'organization_id' => $organization->id,
+        ]);
+
+        return redirect()
+            ->route('settings.whatsapp-instances.index')
+            ->with('success', 'Instancia WhatsApp cadastrada com sucesso.');
+    }
+
+    public function edit(Request $request, WhatsappInstance $instance): View
+    {
+        $this->authorizeOrganization($request, $instance);
+
+        return view('settings.whatsapp-instances.form', [
+            'instance' => $instance,
+            'isEdit' => true,
+        ]);
+    }
+
+    public function update(Request $request, WhatsappInstance $instance): RedirectResponse
+    {
+        $this->authorizeOrganization($request, $instance);
+        $organization = $instance->organization;
+
+        $validated = $this->validateInstance($request, $organization, $instance);
+
+        if (blank($validated['api_key'] ?? null)) {
+            unset($validated['api_key']);
+        }
+
+        $validated['settings'] = $this->buildSettings($request, $instance);
+        $validated = $this->withoutSettingFields($validated);
+
+        $instance->update($validated);
+
+        return redirect()
+            ->route('settings.whatsapp-instances.index')
+            ->with('success', 'Instancia WhatsApp atualizada com sucesso.');
+    }
+
+    public function test(Request $request, WhatsappInstance $instance): RedirectResponse
+    {
+        $this->authorizeOrganization($request, $instance);
+
+        $missing = collect(['name', 'provider', 'instance_key', 'base_url', 'api_key'])
+            ->filter(fn (string $field) => blank($instance->{$field}))
+            ->values();
+
+        if ($missing->isNotEmpty()) {
+            return redirect()
+                ->route('settings.whatsapp-instances.index')
+                ->with('error', 'Preencha os campos obrigatorios antes de testar: ' . $missing->implode(', ') . '.');
+        }
+
+        $instance->forceFill([
+            'status' => 'pending',
+        ])->save();
+
+        return redirect()
+            ->route('settings.whatsapp-instances.index')
+            ->with('success', 'Configuracao validada localmente. O teste real com Evolution Go sera ligado na proxima etapa.');
+    }
+
+    private function validateInstance(Request $request, Organization $organization, ?WhatsappInstance $instance = null): array
+    {
+        return $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'provider' => ['required', 'string', 'max:50'],
+            'instance_key' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('whatsapp_instances', 'instance_key')
+                    ->where('organization_id', $organization->id)
+                    ->ignore($instance?->id),
+            ],
+            'base_url' => ['required', 'url', 'max:255'],
+            'api_key' => [$instance ? 'nullable' : 'required', 'string', 'max:4000'],
+            'phone_number' => ['nullable', 'string', 'max:50'],
+            'status' => ['required', Rule::in(['pending', 'connected', 'disconnected', 'error'])],
+            'is_active' => ['nullable', 'boolean'],
+            'auto_reply_enabled' => ['nullable', 'boolean'],
+            'auto_reply_message' => ['nullable', 'string', 'max:2000'],
+            'auto_reply_cooldown_minutes' => ['nullable', 'integer', 'min:0', 'max:10080'],
+            'closing_message_enabled' => ['nullable', 'boolean'],
+            'closing_message' => ['nullable', 'string', 'max:2000'],
+            'reopen_department_menu_enabled' => ['nullable', 'boolean'],
+            'reopen_department_menu_intro' => ['nullable', 'string', 'max:2000'],
+            'reopen_department_confirmation_message' => ['nullable', 'string', 'max:2000'],
+            'keyword_routing_enabled' => ['nullable', 'boolean'],
+            'keyword_routing_rules' => ['nullable', 'string', 'max:6000'],
+            'send_timeout_seconds' => ['nullable', 'integer', 'min:5', 'max:120'],
+            'custom_message_variables' => ['nullable', 'string', 'max:6000'],
+            'message_template_profile' => ['nullable', Rule::in(array_keys(AutomationSettingsService::templateProfiles()))],
+        ]) + [
+            'is_active' => false,
+        ];
+    }
+
+    private function buildSettings(Request $request, ?WhatsappInstance $instance = null): array
+    {
+        $settings = array_merge(AutomationSettingsService::defaultSettings(), $instance?->settings ?? []);
+
+        $settings['auto_reply_enabled'] = $request->boolean('auto_reply_enabled');
+        $settings['auto_reply_message'] = $request->filled('auto_reply_message')
+            ? $request->string('auto_reply_message')->toString()
+            : AutomationSettingsService::DEFAULT_AUTO_REPLY_MESSAGE;
+        $settings['auto_reply_cooldown_minutes'] = max(0, $request->integer('auto_reply_cooldown_minutes', AutomationSettingsService::DEFAULT_AUTO_REPLY_COOLDOWN_MINUTES));
+        $settings['closing_message_enabled'] = $request->boolean('closing_message_enabled');
+        $settings['closing_message'] = $request->filled('closing_message')
+            ? $request->string('closing_message')->toString()
+            : AutomationSettingsService::DEFAULT_CLOSING_MESSAGE;
+        $settings['reopen_department_menu_enabled'] = $request->boolean('reopen_department_menu_enabled');
+        $settings['reopen_department_menu_intro'] = $request->filled('reopen_department_menu_intro')
+            ? $request->string('reopen_department_menu_intro')->toString()
+            : AutomationSettingsService::DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO;
+        $settings['reopen_department_confirmation_message'] = $request->filled('reopen_department_confirmation_message')
+            ? $request->string('reopen_department_confirmation_message')->toString()
+            : AutomationSettingsService::DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE;
+        $settings['keyword_routing_enabled'] = $request->boolean('keyword_routing_enabled');
+        $settings['keyword_routing_rules'] = $request->filled('keyword_routing_rules')
+            ? $request->string('keyword_routing_rules')->toString()
+            : AutomationSettingsService::DEFAULT_KEYWORD_ROUTING_RULES;
+        $settings['send_timeout_seconds'] = min(120, max(5, $request->integer('send_timeout_seconds', AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
+        $settings['custom_message_variables'] = $request->filled('custom_message_variables')
+            ? $request->string('custom_message_variables')->toString()
+            : AutomationSettingsService::DEFAULT_CUSTOM_MESSAGE_VARIABLES;
+        $settings['message_template_profile'] = $request->string('message_template_profile', AutomationSettingsService::DEFAULT_TEMPLATE_PROFILE)->toString();
+
+        return $settings;
+    }
+
+    private function withoutSettingFields(array $validated): array
+    {
+        unset(
+            $validated['auto_reply_enabled'],
+            $validated['auto_reply_message'],
+            $validated['auto_reply_cooldown_minutes'],
+            $validated['closing_message_enabled'],
+            $validated['closing_message'],
+            $validated['reopen_department_menu_enabled'],
+            $validated['reopen_department_menu_intro'],
+            $validated['reopen_department_confirmation_message'],
+            $validated['keyword_routing_enabled'],
+            $validated['keyword_routing_rules'],
+            $validated['send_timeout_seconds'],
+            $validated['custom_message_variables'],
+            $validated['message_template_profile']
+        );
+
+        return $validated;
+    }
+
+    private function resolveOrganization(Request $request): ?Organization
+    {
+        if ($request->user()?->organization_id) {
+            return Organization::query()->find($request->user()->organization_id);
+        }
+
+        return Organization::query()->orderBy('id')->first();
+    }
+
+    private function authorizeOrganization(Request $request, WhatsappInstance $instance): void
+    {
+        $organization = $this->resolveOrganization($request);
+
+        abort_unless(
+            $request->user()?->canManageWhatsappInstances()
+                && $organization
+                && $instance->organization_id === $organization->id,
+            403
+        );
+    }
+}

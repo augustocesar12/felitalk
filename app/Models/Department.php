@@ -1,0 +1,87 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Department extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'organization_id',
+        'parent_department_id',
+        'name',
+        'slug',
+        'description',
+        'hierarchy_name',
+        'color',
+        'is_default',
+        'is_active',
+        'is_public_entry',
+        'sort_order',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'is_default' => 'boolean',
+            'is_active' => 'boolean',
+            'is_public_entry' => 'boolean',
+            'sort_order' => 'integer',
+        ];
+    }
+
+    public function organization(): BelongsTo
+    {
+        return $this->belongsTo(Organization::class);
+    }
+
+    public function parentDepartment(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_department_id');
+    }
+
+    public function childDepartments(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_department_id');
+    }
+
+    public function users(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class)
+            ->withPivot(['organization_id', 'role', 'job_title', 'hierarchy_level', 'can_view_descendant_histories', 'is_active'])
+            ->withTimestamps();
+    }
+
+    public function activeUsers(): BelongsToMany
+    {
+        return $this->users()->wherePivot('is_active', true);
+    }
+
+    public function businessHours(): HasMany
+    {
+        return $this->hasMany(DepartmentBusinessHour::class)
+            ->orderBy('day_of_week')
+            ->orderBy('interval_order');
+    }
+
+    public function conversations(): HasMany
+    {
+        return $this->hasMany(Conversation::class, 'current_department_id');
+    }
+
+    public function quickReplies(): HasMany
+    {
+        return $this->hasMany(QuickReply::class);
+    }
+
+    public function suggestedConversations(): HasMany
+    {
+        return $this->hasMany(Conversation::class, 'ai_suggested_department_id');
+    }
+}

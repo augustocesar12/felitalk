@@ -1,0 +1,840 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Conversation;
+use App\Models\Department;
+use App\Models\Organization;
+use App\Models\Student;
+use App\Models\Classroom;
+use App\Models\Tag;
+use App\Models\User;
+use App\Services\WhatsApp\BusinessHoursService;
+use App\Services\WhatsApp\ConversationAttachmentService;
+use App\Services\WhatsApp\ConversationPermissionService;
+use App\Services\WhatsApp\AutomationSettingsService;
+use App\Services\WhatsApp\DepartmentHierarchyService;
+use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\MessageVariableService;
+use App\Services\WhatsApp\MessageService;
+use App\Services\WhatsApp\OutboundMessageRetryService;
+use App\Services\WhatsApp\TransferNotificationService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
+use Throwable;
+
+class ConversationController extends Controller
+{
+    public function __construct(
+        private readonly BusinessHoursService $businessHoursService,
+        private readonly ConversationAttachmentService $attachmentService,
+        private readonly ConversationPermissionService $permissionService,
+        private readonly DepartmentHierarchyService $departmentHierarchyService,
+        private readonly MessageService $messageService,
+        private readonly EvolutionGoService $evolutionGoService,
+        private readonly AutomationSettingsService $settingsService,
+        private readonly MessageVariableService $messageVariableService,
+        private readonly OutboundMessageRetryService $outboundMessageRetryService,
+        private readonly TransferNotificationService $transferNotificationService,
+    ) {
+    }
+
+    public function index(Request $request): View|RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+
+        if (! $organization) {
+            return redirect('/')->with('error', 'Crie uma organizacao antes de acessar a central.');
+        }
+
+        $data = $this->buildIndexData($request, $organization);
+
+        return view('conversations.index', $data);
+    }
+
+    public function refresh(Request $request): JsonResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+
+        $data = $this->buildIndexData($request, $organization);
+
+        return response()->json([
+            'stats_html' => view('conversations.partials.stats-cards', $data)->render(),
+            'mine_html' => view('conversations.partials.my-conversations', $data)->render(),
+            'list_html' => view('conversations.partials.conversation-list', $data)->render(),
+            'refreshed_at' => now()->format('d/m/Y H:i:s'),
+        ]);
+    }
+
+    public function show(Request $request, Conversation $conversation): View
+    {
+        abort_unless($this->permissionService->canView($request->user(), $conversation), 403);
+
+        $visibleDepartmentIds = $this->departmentHierarchyService->visibleDepartmentIdsForUser(
+            $request->user(),
+            $conversation->organization_id
+        );
+
+        $conversation->load([
+            'contact',
+            'contact.students',
+            'contact.classrooms',
+            'contact.tags',
+            'currentDepartment.businessHours',
+            'currentDepartment.quickReplies',
+            'assignedUser',
+            'events.user',
+            'events.fromDepartment',
+            'events.toDepartment',
+            'events.fromUser',
+            'events.toUser',
+        ]);
+
+        $lastViewedInboundMessageId = $this->markInboundMessagesAsViewed($conversation);
+        $visibleMessages = $this->departmentHierarchyService->visibleMessagesForConversation($conversation, $request->user());
+        $conversation->setRelation(
+            'events',
+            $conversation->events
+                ->when(
+                    ! $request->user()?->isAdmin() && ! $request->user()?->isManager(),
+                    fn ($events) => $events->filter(
+                        fn ($event) => in_array($event->department_id, $visibleDepartmentIds, true)
+                    )->values()
+                )
+        );
+        $organization = $conversation->organization;
+        $conversationsQuery = Conversation::query()
+            ->with(['contact', 'currentDepartment', 'assignedUser'])
+            ->where('organization_id', $conversation->organization_id)
+            ->where('status', '!=', 'closed')
+            ->withMax('messages', 'id')
+            ->orderByDesc('messages_max_id')
+            ->orderByDesc('id')
+            ->limit(12);
+        $this->applyVisibility($conversationsQuery, $request);
+        $conversations = $conversationsQuery->get();
+
+        $departments = Department::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->get();
+        $users = User::query()
+            ->with('departments:id')
+            ->where('organization_id', $conversation->organization_id)
+            ->orderBy('name')
+            ->get();
+        $departmentTransferOptions = $this->buildDepartmentTransferOptions($departments, $conversation);
+        $currentDepartmentUsers = $this->buildCurrentDepartmentUsers($users, $conversation->current_department_id, $conversation->assigned_user_id);
+        $eventTimeline = $this->buildEventTimeline($conversation->events);
+
+        $isDepartmentOpen = $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment);
+        $departmentHoursLabel = $this->businessHoursService->departmentHoursLabel($conversation->currentDepartment);
+        $canAssign = $this->permissionService->canAssign($request->user(), $conversation);
+        $canReply = $this->permissionService->canReply($request->user(), $conversation);
+        $canEditContact = $this->permissionService->canEditContact($request->user(), $conversation);
+        $canTransfer = $this->permissionService->canTransfer($request->user(), $conversation);
+        $canClose = $this->permissionService->canClose($request->user(), $conversation);
+        $canReopen = $this->permissionService->canReopen($request->user(), $conversation);
+        $messageVariables = $this->messageVariableService->catalog($conversation, $request->user());
+        $attachmentAccept = $this->attachmentService->inputAcceptAttribute();
+        $attachmentRulesSummary = $this->attachmentService->rulesSummary();
+        $contactStudents = Student::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+        $contactClassrooms = Classroom::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+        $contactTags = Tag::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+        $contactTypeOptions = $this->contactTypeOptions();
+
+        return view('conversations.show', compact(
+            'conversation',
+            'conversations',
+            'departments',
+            'users',
+            'organization',
+            'isDepartmentOpen',
+            'departmentHoursLabel',
+            'canAssign',
+            'canReply',
+            'canEditContact',
+            'canTransfer',
+            'canClose',
+            'canReopen',
+            'lastViewedInboundMessageId',
+            'messageVariables',
+            'attachmentAccept',
+            'attachmentRulesSummary',
+            'visibleMessages',
+            'departmentTransferOptions',
+            'currentDepartmentUsers',
+            'eventTimeline',
+            'contactStudents',
+            'contactClassrooms',
+            'contactTags',
+            'contactTypeOptions'
+        ));
+    }
+
+    public function assign(Request $request, Conversation $conversation): RedirectResponse
+    {
+        abort_unless($this->permissionService->canAssign($request->user(), $conversation), 403);
+
+        $actor = $this->resolveActorUser($request, $conversation);
+
+        if (! $request->user()) {
+            $request->session()->put('simulated_attendant_id', $actor->id);
+        }
+
+        $conversation->forceFill([
+            'assigned_user_id' => $actor->id,
+            'assigned_at' => now(),
+            'status' => 'open',
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $actor->id,
+            'event_type' => 'conversation.assigned',
+            'description' => 'Atendimento assumido.',
+            'to_user_id' => $actor->id,
+        ]);
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with('success', 'Atendimento assumido com sucesso.');
+    }
+
+    public function transferDepartment(Request $request, Conversation $conversation): RedirectResponse
+    {
+        abort_unless($this->permissionService->canTransfer($request->user(), $conversation), 403);
+
+        $validated = $request->validate([
+            'department_id' => [
+                'required',
+                Rule::exists('departments', 'id')->where('organization_id', $conversation->organization_id),
+            ],
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $targetDepartment = Department::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->findOrFail($validated['department_id']);
+
+        $fromDepartmentId = $conversation->current_department_id;
+        $fromUserId = $conversation->assigned_user_id;
+
+        $conversation->forceFill([
+            'current_department_id' => $targetDepartment->id,
+            'assigned_user_id' => null,
+            'assigned_at' => null,
+            'status' => 'waiting',
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $targetDepartment->id,
+            'user_id' => $request->user()?->id,
+            'event_type' => 'conversation.transferred_department',
+            'description' => $validated['reason'] ?: 'Atendimento encaminhado para outro departamento.',
+            'from_department_id' => $fromDepartmentId,
+            'to_department_id' => $targetDepartment->id,
+            'from_user_id' => $fromUserId,
+            'to_user_id' => null,
+        ]);
+
+        $this->transferNotificationService->notifyDepartmentTransfer(
+            $conversation->fresh(['contact', 'whatsappInstance', 'organization']),
+            $targetDepartment,
+            $request->user(),
+            $validated['reason'] ?? null
+        );
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with('success', 'Atendimento encaminhado para ' . $targetDepartment->name . '.');
+    }
+
+    public function transferUser(Request $request, Conversation $conversation): RedirectResponse
+    {
+        abort_unless($this->permissionService->canTransfer($request->user(), $conversation), 403);
+
+        $validated = $request->validate([
+            'assigned_user_id' => [
+                'required',
+                Rule::exists('users', 'id')->where('organization_id', $conversation->organization_id),
+            ],
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $targetUser = User::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->findOrFail($validated['assigned_user_id']);
+
+        $this->ensureUserBelongsToDepartment($targetUser->id, $conversation->current_department_id, $conversation->organization_id);
+
+        $fromUserId = $conversation->assigned_user_id;
+
+        $conversation->forceFill([
+            'assigned_user_id' => $targetUser->id,
+            'assigned_at' => now(),
+            'status' => 'open',
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $request->user()?->id,
+            'event_type' => 'conversation.transferred_user',
+            'description' => $validated['reason'] ?: 'Atendimento transferido para outro atendente.',
+            'from_department_id' => $conversation->current_department_id,
+            'to_department_id' => $conversation->current_department_id,
+            'from_user_id' => $fromUserId,
+            'to_user_id' => $targetUser->id,
+        ]);
+
+        $this->transferNotificationService->notifyUserTransfer(
+            $conversation->fresh(['contact', 'whatsappInstance', 'organization', 'currentDepartment']),
+            $targetUser,
+            $request->user(),
+            $validated['reason'] ?? null
+        );
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with('success', 'Atendimento transferido para ' . $targetUser->name . '.');
+    }
+
+    public function close(Request $request, Conversation $conversation): RedirectResponse
+    {
+        abort_unless($this->permissionService->canClose($request->user(), $conversation), 403);
+
+        $conversation->loadMissing(['contact', 'whatsappInstance']);
+
+        $conversation->forceFill([
+            'status' => 'closed',
+            'closed_by' => $request->user()?->id,
+            'closed_at' => now(),
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $request->user()?->id,
+            'event_type' => 'conversation.closed',
+            'description' => 'Atendimento encerrado manualmente.',
+        ]);
+
+        $this->sendClosingMessage($conversation);
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with('success', 'Atendimento encerrado com sucesso.');
+    }
+
+    public function reopen(Request $request, Conversation $conversation): RedirectResponse
+    {
+        abort_unless($this->permissionService->canReopen($request->user(), $conversation), 403);
+
+        $conversation->forceFill([
+            'status' => $conversation->assigned_user_id ? 'open' : 'waiting',
+            'closed_by' => null,
+            'closed_at' => null,
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $request->user()?->id,
+            'event_type' => 'conversation.reopened',
+            'description' => 'Atendimento reaberto manualmente.',
+        ]);
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with('success', 'Atendimento reaberto com sucesso.');
+    }
+
+    private function resolveOrganization(Request $request): ?Organization
+    {
+        if ($request->user()?->organization_id) {
+            return Organization::query()->find($request->user()->organization_id);
+        }
+
+        return Organization::query()->orderBy('id')->first();
+    }
+
+    private function buildIndexData(Request $request, Organization $organization): array
+    {
+        $filter = $request->string('filter', 'all')->toString();
+        $search = trim($request->string('search')->toString());
+        $departmentId = $request->integer('department_id') ?: null;
+        $currentAttendant = $this->resolveCurrentAttendant($request, $organization);
+
+        $query = Conversation::query()
+            ->with(['contact', 'currentDepartment', 'assignedUser'])
+            ->where('organization_id', $organization->id)
+            ->withMax('messages', 'id')
+            ->orderByDesc('messages_max_id')
+            ->orderByDesc('id');
+
+        $this->applyVisibility($query, $request);
+
+        if ($filter === 'mine') {
+            $query->where('assigned_user_id', $currentAttendant?->id ?? 0);
+        } elseif (in_array($filter, ['waiting', 'open', 'closed'], true)) {
+            $query->where('status', $filter);
+        }
+
+        if ($departmentId) {
+            $query->where('current_department_id', $departmentId);
+        }
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('last_message', 'like', "%{$search}%")
+                    ->orWhereHas('contact', function ($contactQuery) use ($search) {
+                        $contactQuery->where('name', 'like', "%{$search}%")
+                            ->orWhere('phone', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        $conversations = $query->paginate(20)->withQueryString();
+        $myConversations = Conversation::query()
+            ->with(['contact', 'currentDepartment', 'assignedUser'])
+            ->where('organization_id', $organization->id)
+            ->when($currentAttendant, fn ($q) => $q->where('assigned_user_id', $currentAttendant->id))
+            ->when(! $currentAttendant, fn ($q) => $q->whereRaw('1 = 0'))
+            ->where('status', '!=', 'closed')
+            ->withMax('messages', 'id')
+            ->orderByDesc('messages_max_id')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get();
+        $departments = Department::query()
+            ->where('organization_id', $organization->id)
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
+        $stats = [
+            'waiting' => Conversation::query()->where('organization_id', $organization->id)->where('status', 'waiting')->count(),
+            'open' => Conversation::query()->where('organization_id', $organization->id)->where('status', 'open')->count(),
+            'closed' => Conversation::query()->where('organization_id', $organization->id)->where('status', 'closed')->count(),
+            'unread' => Conversation::query()->where('organization_id', $organization->id)->sum('unread_count'),
+            'mine' => $currentAttendant
+                ? Conversation::query()->where('organization_id', $organization->id)->where('assigned_user_id', $currentAttendant->id)->where('status', '!=', 'closed')->count()
+                : 0,
+        ];
+
+        return compact(
+            'conversations',
+            'myConversations',
+            'departments',
+            'filter',
+            'search',
+            'departmentId',
+            'stats',
+            'currentAttendant'
+        );
+    }
+
+    private function markInboundMessagesAsViewed(Conversation $conversation): ?int
+    {
+        $lastInboundMessage = $conversation->messages
+            ->where('direction', 'inbound')
+            ->sortByDesc('id')
+            ->first();
+
+        if (! $lastInboundMessage) {
+            return null;
+        }
+
+        $conversation->messages()
+            ->where('direction', 'inbound')
+            ->whereNull('read_at')
+            ->update(['read_at' => now()]);
+
+        $conversation->forceFill([
+            'unread_count' => 0,
+        ])->save();
+
+        return $lastInboundMessage->id;
+    }
+
+    private function resolveCurrentAttendant(Request $request, Organization $organization): ?User
+    {
+        if ($request->user()?->organization_id === $organization->id) {
+            return $request->user();
+        }
+
+        $simulatedAttendantId = $request->session()->get('simulated_attendant_id');
+
+        if (! $simulatedAttendantId) {
+            return null;
+        }
+
+        return User::query()
+            ->where('organization_id', $organization->id)
+            ->find($simulatedAttendantId);
+    }
+
+    private function applyVisibility($query, Request $request): void
+    {
+        $user = $request->user();
+
+        if (! $user) {
+            return;
+        }
+
+        $query->where('organization_id', $user->organization_id);
+
+        if (in_array($user->role, ['admin', 'manager'], true)) {
+            return;
+        }
+
+        $departmentIds = $this->departmentHierarchyService->visibleDepartmentIdsForUser($user, $user->organization_id);
+
+        $query->where(function ($q) use ($user, $departmentIds) {
+            $q->where('assigned_user_id', $user->id)
+                ->orWhereIn('current_department_id', $departmentIds);
+        });
+    }
+
+    private function ensureUserBelongsToDepartment(int $userId, int $departmentId, int $organizationId): void
+    {
+        $departmentExists = Department::query()
+            ->where('organization_id', $organizationId)
+            ->where('id', $departmentId)
+            ->exists();
+
+        abort_unless($departmentExists, 422, 'Departamento invalido para esta organizacao.');
+
+        $belongs = DB::table('department_user')
+            ->where('organization_id', $organizationId)
+            ->where('department_id', $departmentId)
+            ->where('user_id', $userId)
+            ->where('is_active', true)
+            ->exists();
+
+        abort_unless($belongs, 422, 'O atendente selecionado nao pertence ao departamento informado.');
+    }
+
+    private function resolveActorUser(Request $request, Conversation $conversation): User
+    {
+        if ($request->user()) {
+            return $request->user();
+        }
+
+        $userId = DB::table('department_user')
+            ->where('organization_id', $conversation->organization_id)
+            ->where('department_id', $conversation->current_department_id)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->value('user_id');
+
+        $user = $userId
+            ? User::query()->where('organization_id', $conversation->organization_id)->find($userId)
+            : User::query()->where('organization_id', $conversation->organization_id)->orderBy('id')->first();
+
+        abort_unless($user, 422, 'Crie um atendente para assumir este atendimento.');
+
+        return $user;
+    }
+
+    private function sendClosingMessage(Conversation $conversation): void
+    {
+        $settings = $this->settingsService->resolve($conversation->whatsappInstance);
+
+        if (! $settings['closing_message_enabled']) {
+            return;
+        }
+
+        $body = $this->settingsService->renderTemplate((string) $settings['closing_message'], $conversation);
+
+        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, [
+            'source' => 'conversation_closure',
+        ]);
+
+        if (! $this->shouldSendRealMessage($conversation)) {
+            $this->messageService->markAsSentSimulated($message);
+            $conversation->events()->create([
+                'organization_id' => $conversation->organization_id,
+                'department_id' => $message->department_id ?? $conversation->current_department_id,
+                'event_type' => 'conversation.closed_message.sent',
+                'description' => 'Mensagem de encerramento registrada em modo simulado.',
+                'metadata' => [
+                    'message_id' => $message->id,
+                    'simulated' => true,
+                ],
+            ]);
+
+            return;
+        }
+
+        try {
+            $response = $this->evolutionGoService->sendText(
+                $conversation->whatsappInstance,
+                (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                $body
+            );
+
+            if (! $response['ok']) {
+                $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
+                    'A Evolution Go retornou erro ao enviar a mensagem de encerramento.',
+                    $response['status'] ?? null,
+                    $response['body'] ?? null
+                );
+                $this->messageService->markAsFailed($message, $errorPayload);
+                $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'conversation.closed_message.auto_retry.scheduled');
+
+                $conversation->events()->create([
+                    'organization_id' => $conversation->organization_id,
+                    'department_id' => $message->department_id ?? $conversation->current_department_id,
+                    'event_type' => 'conversation.closed_message.failed',
+                    'description' => 'Falha ao enviar mensagem automatica de encerramento.',
+                    'metadata' => [
+                        'message_id' => $message->id,
+                    ],
+                ]);
+
+                return;
+            }
+
+            $this->messageService->markAsSent($message, $response);
+            $conversation->events()->create([
+                'organization_id' => $conversation->organization_id,
+                'department_id' => $message->department_id ?? $conversation->current_department_id,
+                'event_type' => 'conversation.closed_message.sent',
+                'description' => 'Mensagem automatica de encerramento enviada ao cliente.',
+                'metadata' => [
+                    'message_id' => $message->id,
+                ],
+            ]);
+        } catch (Throwable $exception) {
+            Log::warning('Conversation closing message failed.', [
+                'conversation_id' => $conversation->id,
+                'message_id' => $message->id,
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
+                'Falha inesperada ao enviar a mensagem de encerramento.',
+                null,
+                [
+                    'exception' => $exception::class,
+                    'error' => $exception->getMessage(),
+                ]
+            );
+            $this->messageService->markAsFailed($message, $errorPayload);
+            $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'conversation.closed_message.auto_retry.scheduled');
+
+            $conversation->events()->create([
+                'organization_id' => $conversation->organization_id,
+                'department_id' => $message->department_id ?? $conversation->current_department_id,
+                'event_type' => 'conversation.closed_message.failed',
+                'description' => 'Falha inesperada ao enviar mensagem automatica de encerramento.',
+                'metadata' => [
+                    'message_id' => $message->id,
+                ],
+            ]);
+        }
+    }
+
+    private function shouldSendRealMessage(Conversation $conversation): bool
+    {
+        $instance = $conversation->whatsappInstance;
+
+        if (! $instance) {
+            return false;
+        }
+
+        return $instance->is_active
+            && filled($instance->base_url)
+            && filled($instance->instance_key)
+            && filled($instance->api_key);
+    }
+
+    /**
+     * @param Collection<int, Department> $departments
+     * @return Collection<int, array{id:int,label:string,description:string,is_current:bool}>
+     */
+    private function buildDepartmentTransferOptions(Collection $departments, Conversation $conversation): Collection
+    {
+        $byParent = $departments
+            ->sortBy([
+                ['sort_order', 'asc'],
+                ['name', 'asc'],
+            ])
+            ->groupBy('parent_department_id');
+
+        $walk = function ($parentId, int $depth) use (&$walk, $byParent, $conversation): Collection {
+            return collect($byParent->get($parentId, []))
+                ->flatMap(function (Department $department) use (&$walk, $depth, $conversation) {
+                    $prefix = $depth > 0 ? str_repeat('— ', $depth) : '';
+                    $descriptionParts = array_filter([
+                        $department->hierarchy_name,
+                        $department->is_public_entry ? 'entrada direta' : 'interno',
+                    ]);
+
+                    return collect([[
+                        'id' => $department->id,
+                        'label' => $prefix . $department->name,
+                        'description' => implode(' · ', $descriptionParts),
+                        'is_current' => $department->id === $conversation->current_department_id,
+                    ]])->merge($walk($department->id, $depth + 1));
+                });
+        };
+
+        return $walk(null, 0);
+    }
+
+    /**
+     * @param Collection<int, User> $users
+     * @return Collection<int, array{id:int,label:string,meta:string,is_current:bool}>
+     */
+    private function buildCurrentDepartmentUsers(Collection $users, int $departmentId, ?int $assignedUserId): Collection
+    {
+        return $users
+            ->filter(fn (User $user) => $user->departments->contains('id', $departmentId))
+            ->map(function (User $user) use ($departmentId, $assignedUserId) {
+                $membership = $user->departments->firstWhere('id', $departmentId)?->pivot;
+                $role = (string) ($membership->role ?? $user->role);
+                $jobTitle = trim((string) ($membership->job_title ?? ''));
+                $level = $membership?->hierarchy_level;
+
+                $metaParts = array_filter([
+                    $jobTitle,
+                    $role !== '' ? 'perfil ' . User::roleLabel($role) : null,
+                    is_numeric($level) ? 'nivel ' . $level : null,
+                ]);
+
+                return [
+                    'id' => $user->id,
+                    'label' => $user->name,
+                    'meta' => implode(' · ', $metaParts),
+                    'is_current' => $user->id === $assignedUserId,
+                ];
+            })
+            ->sortBy([
+                fn (array $user) => $user['is_current'] ? 0 : 1,
+                fn (array $user) => $user['label'],
+            ])
+            ->values();
+    }
+
+    /**
+     * @param Collection<int, \App\Models\ConversationEvent> $events
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function buildEventTimeline(Collection $events): Collection
+    {
+        $titleMap = [
+            'conversation.created' => 'Atendimento iniciado',
+            'conversation.assigned' => 'Atendimento assumido',
+            'conversation.transferred_department' => 'Transferencia de departamento',
+            'conversation.transferred_user' => 'Transferencia de atendente',
+            'conversation.closed' => 'Atendimento encerrado',
+            'conversation.reopened' => 'Retorno para nova triagem',
+            'conversation.department_selected' => 'Departamento escolhido pelo cliente',
+            'conversation.auto_routed_department' => 'Encaminhamento automatico',
+            'message.received' => 'Mensagem recebida',
+            'message.sent' => 'Mensagem enviada',
+            'message.failed' => 'Falha no envio',
+            'auto_reply.sent' => 'Saudacao automatica enviada',
+            'auto_reply.failed' => 'Falha na saudacao automatica',
+            'department_selection.prompted' => 'Menu de departamentos enviado',
+            'department_selection.confirmed' => 'Departamento confirmado',
+            'department_selection.invalid' => 'Opcao invalida no menu',
+            'department_selection.skipped_disabled' => 'Reabertura sem menu',
+            'department_selection.skipped_no_public_departments' => 'Reabertura sem departamentos publicos',
+            'conversation.closed_message.sent' => 'Mensagem de encerramento enviada',
+            'conversation.closed_message.failed' => 'Falha na mensagem de encerramento',
+        ];
+
+        $toneMap = [
+            'conversation.transferred_department' => 'blue',
+            'conversation.transferred_user' => 'blue',
+            'conversation.reopened' => 'yellow',
+            'conversation.closed' => 'gray',
+            'message.failed' => 'red',
+            'auto_reply.failed' => 'red',
+            'conversation.closed_message.failed' => 'red',
+            'conversation.department_selected' => 'green',
+            'conversation.assigned' => 'green',
+            'message.received' => 'green',
+        ];
+
+        return $events
+            ->sortByDesc('created_at')
+            ->values()
+            ->map(function ($event) use ($titleMap, $toneMap) {
+                $departments = [];
+
+                if ($event->fromDepartment?->name || $event->toDepartment?->name) {
+                    $from = $event->fromDepartment?->name ?: 'Origem';
+                    $to = $event->toDepartment?->name ?: 'Destino';
+                    $departments[] = $from === $to ? $to : $from . ' -> ' . $to;
+                } elseif ($event->department?->name) {
+                    $departments[] = $event->department->name;
+                }
+
+                $users = [];
+                if ($event->fromUser?->name || $event->toUser?->name) {
+                    $fromUser = $event->fromUser?->name ?: 'Fila';
+                    $toUser = $event->toUser?->name ?: 'Fila';
+                    $users[] = $fromUser === $toUser ? $toUser : $fromUser . ' -> ' . $toUser;
+                } elseif ($event->user?->name) {
+                    $users[] = $event->user->name;
+                }
+
+                return [
+                    'title' => $titleMap[$event->event_type] ?? $event->event_type,
+                    'description' => $event->description,
+                    'event_type' => $event->event_type,
+                    'tone' => $toneMap[$event->event_type] ?? 'gray',
+                    'created_at' => $event->created_at,
+                    'department_context' => implode(' · ', array_filter($departments)),
+                    'user_context' => implode(' · ', array_filter($users)),
+                ];
+            });
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function contactTypeOptions(): array
+    {
+        return [
+            'unknown' => 'Nao definido',
+            'student' => 'Aluno',
+            'parent' => 'Responsavel',
+            'candidate' => 'Candidato',
+            'prospect' => 'Lead / interessado',
+            'supplier' => 'Fornecedor',
+            'employee' => 'Colaborador',
+            'community' => 'Comunidade',
+        ];
+    }
+}

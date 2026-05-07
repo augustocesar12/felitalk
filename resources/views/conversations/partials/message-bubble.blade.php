@@ -1,0 +1,72 @@
+<div class="message-row {{ $message->direction }}" data-message-id="{{ $message->id }}">
+    <div class="message-bubble">
+        @php
+            $attachment = $message->attachments->first();
+            $mimeType = strtolower((string) ($attachment?->mime_type ?? $message->media_mime_type ?? ''));
+            $messageType = strtolower((string) ($message->message_type ?? ''));
+            $mediaUrl = $attachment
+                ? route('conversations.attachments.show', [$message->conversation_id, $attachment])
+                : $message->media_url;
+            $downloadUrl = $attachment
+                ? route('conversations.attachments.show', [$message->conversation_id, $attachment]) . '?download=1'
+                : $message->media_url;
+            $isImage = $mediaUrl && ($messageType === 'image' || str_starts_with($mimeType, 'image/'));
+            $isAudio = $mediaUrl && ($messageType === 'audio' || str_starts_with($mimeType, 'audio/'));
+            $isVideo = $mediaUrl && ($messageType === 'video' || str_starts_with($mimeType, 'video/'));
+            $isDocument = $mediaUrl && ! $isImage && ! $isAudio && ! $isVideo;
+            $attachmentLabel = $attachment?->display_name;
+        @endphp
+        @if($message->department?->name)
+            <div style="font-size:11px;font-weight:700;color:#6b7280;margin-bottom:4px;">
+                {{ $message->department->name }}
+            </div>
+        @endif
+        <div style="white-space:pre-wrap;">{{ $message->body ?: ($attachmentLabel ? '[' . \App\Models\ConversationMessage::typeLabel($message->message_type) . '] ' . $attachmentLabel : '[' . \App\Models\ConversationMessage::typeLabel($message->message_type) . ']') }}</div>
+        @if($mediaUrl)
+            <div style="margin-top:10px;">
+                @if($isImage)
+                    <a href="{{ $mediaUrl }}" target="_blank" rel="noopener noreferrer" style="display:block;">
+                        <img src="{{ $mediaUrl }}" alt="Imagem enviada" style="max-width:100%;max-height:280px;border-radius:10px;border:1px solid rgba(0,0,0,.08);object-fit:cover;">
+                    </a>
+                @elseif($isAudio)
+                    <audio controls preload="none" style="width:100%;">
+                        <source src="{{ $mediaUrl }}" @if($mimeType) type="{{ $mimeType }}" @endif>
+                        Seu navegador nao suporta reproducao de audio.
+                    </audio>
+                @elseif($isVideo)
+                    <video controls preload="metadata" style="width:100%;max-height:280px;border-radius:10px;border:1px solid rgba(0,0,0,.08);background:#000;">
+                        <source src="{{ $mediaUrl }}" @if($mimeType) type="{{ $mimeType }}" @endif>
+                        Seu navegador nao suporta reproducao de video.
+                    </video>
+                @elseif($isDocument)
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <a href="{{ $mediaUrl }}" target="_blank" rel="noopener noreferrer" class="btn-outline-erpro" style="margin-top:2px;">
+                            <i class="bi bi-paperclip"></i> Abrir anexo {{ $attachmentLabel ? '- ' . $attachmentLabel : '' }}
+                        </a>
+                        <a href="{{ $downloadUrl }}" class="btn-outline-erpro" style="margin-top:2px;">
+                            <i class="bi bi-download"></i> Baixar
+                        </a>
+                    </div>
+                @endif
+            </div>
+        @endif
+        <div class="message-meta">
+            <span>{{ ($message->received_at ?? $message->sent_at ?? $message->created_at)?->format('d/m/Y H:i') }}</span>
+            @if($message->direction === 'outbound')
+                <span>{{ \App\Models\ConversationMessage::statusLabel($message->status) }}</span>
+            @endif
+        </div>
+        @if($message->direction === 'outbound' && $message->status === 'failed')
+            <form method="POST" action="{{ route('conversations.messages.retry', [$message->conversation_id, $message]) }}" class="message-retry-form" style="margin-top:8px;">
+                @csrf
+                <button type="submit" class="btn-outline-erpro" style="padding:5px 9px;font-size:12px;">
+                    <i class="bi bi-arrow-clockwise"></i> Reenviar
+                </button>
+            </form>
+            <details style="margin-top:8px;font-size:12px;">
+                <summary style="cursor:pointer;color:#991b1b;font-weight:600;">Ver erro raw do envio</summary>
+                <pre style="margin:8px 0 0;white-space:pre-wrap;word-break:break-word;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:10px;color:#7f1d1d;max-height:220px;overflow:auto;">{{ json_encode($message->payload['send_error'] ?? $message->payload ?? [], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}</pre>
+            </details>
+        @endif
+    </div>
+</div>

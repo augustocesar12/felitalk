@@ -1,0 +1,98 @@
+@extends('layouts.painel')
+@section('title', 'Contatos')
+
+@section('content')
+<div class="page-header">
+    <div>
+        <h1>Contatos</h1>
+        <p>Gerencie responsaveis, alunos, candidatos e outros contatos da operacao.</p>
+    </div>
+    <a href="{{ route('settings.contacts.create') }}" class="btn-primary-erpro">
+        <i class="bi bi-person-plus"></i> Novo contato
+    </a>
+</div>
+
+<div class="erpro-card table-responsive-erpro">
+    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10" style="min-width:1180px;">
+        <thead>
+            <tr>
+                <th style="min-width:220px;">Contato</th>
+                <th style="min-width:140px;">Tipo</th>
+                <th style="min-width:110px;">Status</th>
+                <th style="min-width:220px;">Alunos</th>
+                <th style="min-width:200px;">Turmas</th>
+                <th style="min-width:200px;">Tags</th>
+                <th class="no-sort" style="width:240px;">Acoes</th>
+            </tr>
+        </thead>
+        <tbody>
+            @forelse($contacts as $contact)
+                <tr>
+                    <td>
+                        <strong>{{ $contact->name ?: '-' }}</strong>
+                        <div style="font-size:12px;color:#6b7280;">{{ $contact->phone }}</div>
+                        @if($contact->email)
+                            <div style="font-size:12px;color:#6b7280;">{{ $contact->email }}</div>
+                        @endif
+                    </td>
+                    <td>{{ $contactTypeOptions[$contact->contact_type] ?? $contact->contact_type }}</td>
+                    <td>
+                        @if($contact->is_active)
+                            <span class="badge-erpro badge-green">Ativo</span>
+                        @else
+                            <span class="badge-erpro badge-gray">Inativo</span>
+                        @endif
+                    </td>
+                    <td>
+                        @forelse($contact->students as $student)
+                            <span class="badge-erpro badge-blue" style="margin:0 6px 6px 0;">{{ $student->name }}</span>
+                        @empty
+                            <span style="color:#9ca3af;">Sem alunos</span>
+                        @endforelse
+                    </td>
+                    <td>
+                        @forelse($contact->classrooms as $classroom)
+                            <span class="badge-erpro badge-gray" style="margin:0 6px 6px 0;">{{ $classroom->name }}</span>
+                        @empty
+                            <span style="color:#9ca3af;">Sem turmas</span>
+                        @endforelse
+                    </td>
+                    <td>
+                        @forelse($contact->tags as $tag)
+                            <span class="badge-erpro badge-yellow" style="margin:0 6px 6px 0;">{{ $tag->name }}</span>
+                        @empty
+                            <span style="color:#9ca3af;">Sem tags</span>
+                        @endforelse
+                    </td>
+                    <td>
+                        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                            <a href="{{ route('settings.contacts.edit', $contact) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
+                                <i class="bi bi-pencil"></i> Editar
+                            </a>
+                            <form method="POST" action="{{ route('settings.contacts.toggle-active', $contact) }}">
+                                @csrf
+                                @method('PATCH')
+                                <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
+                                    <i class="bi {{ $contact->is_active ? 'bi-pause-circle' : 'bi-play-circle' }}"></i>
+                                    {{ $contact->is_active ? 'Inativar' : 'Reativar' }}
+                                </button>
+                            </form>
+                            <form method="POST" action="{{ route('settings.contacts.destroy', $contact) }}" onsubmit="return confirm('Deseja excluir este contato?');">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;color:#b91c1c;border-color:#fecaca;">
+                                    <i class="bi bi-trash"></i> Excluir
+                                </button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+            @empty
+                <tr>
+                    <td colspan="7" style="text-align:center;color:#9ca3af;">Nenhum contato cadastrado.</td>
+                </tr>
+            @endforelse
+        </tbody>
+    </table>
+</div>
+@endsection
