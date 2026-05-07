@@ -1,0 +1,185 @@
+<?php
+
+namespace App\Models;
+
+// use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+
+class User extends Authenticatable
+{
+    /** @use HasFactory<UserFactory> */
+    use HasFactory, Notifiable;
+
+    public const ROLE_ADMIN = 'admin';
+    public const ROLE_MANAGER = 'manager';
+    public const ROLE_ATTENDANT = 'attendant';
+    public const ROLE_RESPONSIBLE = 'responsible';
+    public const ROLE_VIEWER = 'viewer';
+
+    protected $fillable = [
+        'organization_id',
+        'name',
+        'email',
+        'phone',
+        'password',
+        'role',
+        'is_active',
+    ];
+
+    protected $hidden = [
+        'password',
+        'remember_token',
+    ];
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'email_verified_at' => 'datetime',
+            'password' => 'hashed',
+            'is_active' => 'boolean',
+        ];
+    }
+
+    public function organization(): BelongsTo
+    {
+        return $this->belongsTo(Organization::class);
+    }
+
+    public function departments(): BelongsToMany
+    {
+        return $this->belongsToMany(Department::class)
+            ->withPivot(['organization_id', 'role', 'job_title', 'hierarchy_level', 'can_view_descendant_histories', 'is_active'])
+            ->withTimestamps();
+    }
+
+    public function activeDepartments(): BelongsToMany
+    {
+        return $this->departments()->wherePivot('is_active', true);
+    }
+
+    public function businessHours(): HasMany
+    {
+        return $this->hasMany(UserBusinessHour::class)
+            ->orderBy('day_of_week')
+            ->orderBy('interval_order');
+    }
+
+    public function assignedConversations(): HasMany
+    {
+        return $this->hasMany(Conversation::class, 'assigned_user_id');
+    }
+
+    public function closedConversations(): HasMany
+    {
+        return $this->hasMany(Conversation::class, 'closed_by');
+    }
+
+    public function sentConversationMessages(): HasMany
+    {
+        return $this->hasMany(ConversationMessage::class, 'sender_user_id');
+    }
+
+    public function conversationEvents(): HasMany
+    {
+        return $this->hasMany(ConversationEvent::class);
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->role === self::ROLE_ADMIN;
+    }
+
+    public function isManager(): bool
+    {
+        return $this->role === self::ROLE_MANAGER;
+    }
+
+    public function isAttendant(): bool
+    {
+        return $this->role === self::ROLE_ATTENDANT;
+    }
+
+    public function isResponsible(): bool
+    {
+        return $this->role === self::ROLE_RESPONSIBLE;
+    }
+
+    public function isViewer(): bool
+    {
+        return $this->role === self::ROLE_VIEWER;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function roleOptions(): array
+    {
+        return [
+            self::ROLE_ADMIN => 'Administrador',
+            self::ROLE_MANAGER => 'Gestor',
+            self::ROLE_RESPONSIBLE => 'Responsavel',
+            self::ROLE_ATTENDANT => 'Atendente',
+            self::ROLE_VIEWER => 'Visualizador',
+        ];
+    }
+
+    public static function roleLabel(?string $role): string
+    {
+        return self::roleOptions()[$role ?? ''] ?? ucfirst((string) $role);
+    }
+
+    public function systemRoleLabel(): string
+    {
+        return self::roleLabel($this->role);
+    }
+
+    public function canManageCompanySettings(): bool
+    {
+        return $this->isAdmin() || $this->isManager();
+    }
+
+    public function canManageWhatsappInstances(): bool
+    {
+        return $this->isAdmin() || $this->isManager();
+    }
+
+    public function canAccessAttachmentPortal(): bool
+    {
+        if ($this->isAdmin() || $this->isManager()) {
+            return true;
+        }
+
+        return $this->departments()
+            ->wherePivot('is_active', true)
+            ->wherePivotIn('role', ['responsible', 'manager'])
+            ->exists();
+    }
+
+    public function belongsToDepartment(int $departmentId): bool
+    {
+        return $this->departments()
+            ->where('departments.id', $departmentId)
+            ->wherePivot('is_active', true)
+            ->exists();
+    }
+
+    public function isResponsibleForDepartment(int $departmentId): bool
+    {
+        return $this->departments()
+            ->where('departments.id', $departmentId)
+            ->wherePivot('is_active', true)
+            ->wherePivotIn('role', ['responsible', 'manager'])
+            ->exists();
+    }
+}

@@ -1,0 +1,117 @@
+@extends('layouts.painel')
+@section('title', 'Ajuda')
+
+@section('content')
+<div class="page-header">
+    <div>
+        <h1>Central de Ajuda</h1>
+        <p>Manual completo de configuracao, uso operacional e boas praticas da central de atendimento.</p>
+    </div>
+    <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
+        <i class="bi bi-arrow-left"></i> Voltar para atendimento
+    </a>
+</div>
+
+<div class="chat-shell" style="grid-template-columns:minmax(220px,260px) minmax(0,1fr);">
+    <aside class="erpro-card">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#374151;margin-bottom:12px;">
+            <i class="bi bi-journal-text"></i> Sumario
+        </div>
+        <div class="conversation-mini-list">
+            <a href="#visao-geral" class="conversation-mini-item active">Visao geral</a>
+            <a href="#primeiros-passos" class="conversation-mini-item">Primeiros passos</a>
+            <a href="#departamentos" class="conversation-mini-item">Departamentos e hierarquia</a>
+            <a href="#atendentes" class="conversation-mini-item">Atendentes e perfis</a>
+            <a href="#contatos" class="conversation-mini-item">Contatos, alunos e tags</a>
+            <a href="#automacoes" class="conversation-mini-item">Automacoes do WhatsApp</a>
+            <a href="#transferencias" class="conversation-mini-item">Transferencias e notificacoes</a>
+            <a href="#anexos" class="conversation-mini-item">Anexos</a>
+            <a href="#operacao" class="conversation-mini-item">Operacao diaria</a>
+            <a href="#boas-praticas" class="conversation-mini-item">Boas praticas</a>
+        </div>
+    </aside>
+
+    <section class="erpro-card">
+        <section id="visao-geral" style="margin-bottom:24px;">
+            <h2 style="font-size:20px;font-weight:700;margin-bottom:8px;">Visao geral</h2>
+            <p style="color:#475569;line-height:1.7;">A central organiza o atendimento recebido no WhatsApp por departamentos, atendentes, horarios, contatos e historico segmentado por hierarquia. O objetivo e permitir que cada equipe veja apenas o que precisa, com rastreabilidade de transferencias, anexos e automacoes.</p>
+        </section>
+
+        <section id="primeiros-passos" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Primeiros passos</h2>
+            <ol style="padding-left:18px;line-height:1.8;color:#475569;">
+                <li>Cadastre a empresa em <strong>Configuracoes &gt; Empresa</strong>.</li>
+                <li>Cadastre a instancia do WhatsApp em <strong>Configuracoes &gt; Instancias WhatsApp</strong>.</li>
+                <li>Monte a estrutura em <strong>Cadastros &gt; Departamentos</strong>.</li>
+                <li>Cadastre os usuarios em <strong>Cadastros &gt; Atendentes</strong>.</li>
+                <li>Defina horarios de departamentos e atendentes.</li>
+                <li>Revise automacoes e mensagens padrao da instancia.</li>
+            </ol>
+        </section>
+
+        <section id="departamentos" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Departamentos e hierarquia</h2>
+            <p style="color:#475569;line-height:1.7;">Cada departamento representa um setor real da operacao. O campo <strong>Departamento pai</strong> define quem responde para quem. O campo <strong>Hierarquia / area</strong> funciona como grupo organizacional.</p>
+            <div class="alert-erpro alert-warning-erpro" style="margin-top:10px;">
+                <i class="bi bi-diagram-3"></i>
+                Departamentos marcados como <strong>Aparece no menu do cliente = Nao</strong> nao entram na triagem inicial e so recebem atendimentos por encaminhamento interno.
+            </div>
+        </section>
+
+        <section id="atendentes" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Atendentes, perfis e horarios</h2>
+            <p style="color:#475569;line-height:1.7;">O perfil do sistema controla o alcance global do usuario. O vinculo com departamentos define onde ele atua, seu papel naquele setor, o cargo e o nivel hierarquico. Os horarios do atendente aceitam multiplos intervalos por dia.</p>
+            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
+                <li><strong>Administrador</strong>: acesso total.</li>
+                <li><strong>Gestor</strong>: visao gerencial ampla.</li>
+                <li><strong>Responsavel</strong>: lideranca de setor.</li>
+                <li><strong>Atendente</strong>: operacao diaria.</li>
+                <li><strong>Visualizador</strong>: acesso sem resposta.</li>
+            </ul>
+        </section>
+
+        <section id="contatos" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Contatos, alunos, turmas e tags</h2>
+            <p style="color:#475569;line-height:1.7;">Os contatos podem representar alunos, responsaveis, candidatos, interessados, fornecedores e outros perfis. Eles podem ser vinculados a alunos, turmas e tags para enriquecer o atendimento e melhorar a triagem.</p>
+            <p style="color:#475569;line-height:1.7;">Na tela do atendimento, o contato pode ser editado diretamente, inclusive com relacao a alunos e turmas vinculadas.</p>
+        </section>
+
+        <section id="automacoes" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Automacoes do WhatsApp</h2>
+            <p style="color:#475569;line-height:1.7;">Cada instancia pode ter mensagem inicial, mensagem de encerramento, menu de departamentos na reabertura, roteamento por palavra-chave e variaveis dinamicas. As mensagens podem usar dados como nome do contato, nome da organizacao e departamento.</p>
+        </section>
+
+        <section id="transferencias" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Transferencias e notificacoes</h2>
+            <p style="color:#475569;line-height:1.7;">Ao encaminhar para um departamento, a conversa volta para a fila do setor e a notificacao por WhatsApp vai para responsaveis ou gestores ativos dentro do horario. Ao transferir para um atendente especifico, somente esse usuario recebe o aviso.</p>
+        </section>
+
+        <section id="anexos" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Anexos</h2>
+            <p style="color:#475569;line-height:1.7;">Imagens, documentos, audios e videos ficam armazenados no servidor e podem ser vistos no historico da conversa e no portal de anexos. A visibilidade segue a mesma regra de hierarquia dos atendimentos.</p>
+        </section>
+
+        <section id="operacao" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Operacao diaria</h2>
+            <ol style="padding-left:18px;line-height:1.8;color:#475569;">
+                <li>Abra a central e filtre por aguardando, minhas conversas ou departamento.</li>
+                <li>Assuma o atendimento quando ele estiver na sua fila.</li>
+                <li>Responda, anexe arquivos e atualize o cadastro do contato se necessario.</li>
+                <li>Transfira quando o tema exigir outro setor ou especialista.</li>
+                <li>Encerre ao concluir e acompanhe nova triagem quando o cliente voltar.</li>
+            </ol>
+        </section>
+
+        <section id="boas-praticas">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Boas praticas</h2>
+            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
+                <li>Mantenha os horarios atualizados para evitar notificacoes fora do expediente.</li>
+                <li>Use tags e vinculos com alunos para dar contexto ao atendimento.</li>
+                <li>Evite dar perfil de administrador para quem nao precisa.</li>
+                <li>Use departamentos internos para setores que nao devem aparecer ao cliente.</li>
+                <li>Revise periodicamente mensagens automaticas, variaveis e anexos armazenados.</li>
+            </ul>
+        </section>
+    </section>
+</div>
+@endsection

@@ -1,0 +1,253 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Department;
+use App\Models\DepartmentBusinessHour;
+use App\Models\Organization;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
+
+class DepartmentSettingsController extends Controller
+{
+    public function index(Request $request): View|RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+
+        return view('settings.departments.index', [
+            'departments' => Department::query()
+                ->with('parentDepartment')
+                ->where('organization_id', $organization->id)
+                ->orderBy('sort_order')
+                ->orderBy('name')
+                ->get(),
+        ]);
+    }
+
+    public function create(Request $request): View|RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+
+        return view('settings.departments.form', [
+            'department' => new Department([
+                'is_active' => true,
+                'is_public_entry' => true,
+            ]),
+            'parents' => $this->parentOptions($organization->id),
+            'weekDays' => $this->weekDays(),
+            'businessHours' => $this->defaultBusinessHours(),
+            'isEdit' => false,
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        $validated = $this->validateDepartment($request, $organization);
+
+        $department = Department::query()->create($validated + [
+            'organization_id' => $organization->id,
+        ]);
+
+        $this->syncBusinessHours($department, $request, $organization->id);
+
+        return redirect()->route('settings.departments.index')->with('success', 'Departamento cadastrado com sucesso.');
+    }
+
+    public function edit(Request $request, Department $department): View|RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        abort_unless($department->organization_id === $organization->id, 403);
+
+        return view('settings.departments.form', [
+            'department' => $department->load('businessHours'),
+            'parents' => $this->parentOptions($organization->id, $department->id),
+            'weekDays' => $this->weekDays(),
+            'businessHours' => $this->existingBusinessHours($department),
+            'isEdit' => true,
+        ]);
+    }
+
+    public function update(Request $request, Department $department): RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        abort_unless($department->organization_id === $organization->id, 403);
+
+        $department->update($this->validateDepartment($request, $organization, $department));
+        $this->syncBusinessHours($department, $request, $organization->id);
+
+        return redirect()->route('settings.departments.index')->with('success', 'Departamento atualizado com sucesso.');
+    }
+
+    private function resolveAuthorizedOrganization(Request $request): Organization
+    {
+        $user = $request->user();
+        abort_unless($user && ($user->isAdmin() || $user->isManager()), 403);
+
+        return Organization::query()->findOrFail($user->organization_id);
+    }
+
+    private function validateDepartment(Request $request, Organization $organization, ?Department $department = null): array
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'slug' => [
+                'nullable',
+                'string',
+                'max:255',
+                Rule::unique('departments', 'slug')
+                    ->where('organization_id', $organization->id)
+                    ->ignore($department?->id),
+            ],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'hierarchy_name' => ['nullable', 'string', 'max:255'],
+            'parent_department_id' => [
+                'nullable',
+                Rule::exists('departments', 'id')->where('organization_id', $organization->id),
+            ],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:9999'],
+            'is_active' => ['nullable', 'boolean'],
+            'is_public_entry' => ['nullable', 'boolean'],
+            'business_hours' => ['nullable', 'array'],
+            'business_hours.*.is_closed' => ['nullable', 'boolean'],
+            'business_hours.*.intervals' => ['nullable', 'array'],
+            'business_hours.*.intervals.*.opens_at' => ['nullable', 'date_format:H:i'],
+            'business_hours.*.intervals.*.closes_at' => ['nullable', 'date_format:H:i'],
+        ]);
+
+        $validated['slug'] = filled($validated['slug'] ?? null)
+            ? Str::slug((string) $validated['slug'])
+            : Str::slug((string) $validated['name']);
+        $validated['sort_order'] = (int) ($validated['sort_order'] ?? 0);
+        $validated['is_active'] = $request->boolean('is_active');
+        $validated['is_public_entry'] = $request->boolean('is_public_entry', true);
+
+        return $validated;
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, Department>
+     */
+    private function parentOptions(int $organizationId, ?int $excludingDepartmentId = null)
+    {
+        return Department::query()
+            ->where('organization_id', $organizationId)
+            ->when($excludingDepartmentId, fn ($query) => $query->where('id', '!=', $excludingDepartmentId))
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function weekDays(): array
+    {
+        return [
+            1 => 'Segunda-feira',
+            2 => 'Terca-feira',
+            3 => 'Quarta-feira',
+            4 => 'Quinta-feira',
+            5 => 'Sexta-feira',
+            6 => 'Sabado',
+            0 => 'Domingo',
+        ];
+    }
+
+    /**
+     * @return array<int, array{is_closed:bool,intervals:array<int, array{opens_at:?string,closes_at:?string}>}>
+     */
+    private function defaultBusinessHours(): array
+    {
+        return collect($this->weekDays())->mapWithKeys(function ($label, $day) {
+            $isWeekend = in_array($day, [0, 6], true);
+
+            return [$day => [
+                'is_closed' => $isWeekend,
+                'intervals' => $isWeekend ? [] : [[
+                    'opens_at' => '08:00',
+                    'closes_at' => '18:00',
+                ]],
+            ]];
+        })->all();
+    }
+
+    /**
+     * @return array<int, array{is_closed:bool,intervals:array<int, array{opens_at:?string,closes_at:?string}>}>
+     */
+    private function existingBusinessHours(Department $department): array
+    {
+        $defaults = $this->defaultBusinessHours();
+
+        foreach ($department->businessHours->groupBy('day_of_week') as $day => $hoursByDay) {
+            $isClosed = $hoursByDay->every(fn ($hours) => (bool) $hours->is_closed);
+            $intervals = $hoursByDay
+                ->reject(fn ($hours) => $hours->is_closed || ! $hours->opens_at || ! $hours->closes_at)
+                ->sortBy('interval_order')
+                ->map(fn ($hours) => [
+                    'opens_at' => $hours->opens_at?->format('H:i'),
+                    'closes_at' => $hours->closes_at?->format('H:i'),
+                ])
+                ->values()
+                ->all();
+
+            $defaults[(int) $day] = [
+                'is_closed' => $isClosed && empty($intervals),
+                'intervals' => $intervals,
+            ];
+        }
+
+        return $defaults;
+    }
+
+    private function syncBusinessHours(Department $department, Request $request, int $organizationId): void
+    {
+        $payload = $request->input('business_hours', []);
+
+        foreach (array_keys($this->weekDays()) as $dayOfWeek) {
+            $row = $payload[$dayOfWeek] ?? [];
+            $isClosed = filter_var($row['is_closed'] ?? false, FILTER_VALIDATE_BOOL);
+            $intervals = collect($row['intervals'] ?? [])
+                ->map(fn ($interval) => [
+                    'opens_at' => ($interval['opens_at'] ?? null) ?: null,
+                    'closes_at' => ($interval['closes_at'] ?? null) ?: null,
+                ])
+                ->filter(fn ($interval) => $interval['opens_at'] && $interval['closes_at'])
+                ->values();
+
+            DepartmentBusinessHour::query()
+                ->where('department_id', $department->id)
+                ->where('day_of_week', $dayOfWeek)
+                ->delete();
+
+            if ($isClosed || $intervals->isEmpty()) {
+                DepartmentBusinessHour::query()->create([
+                    'organization_id' => $organizationId,
+                    'department_id' => $department->id,
+                    'day_of_week' => $dayOfWeek,
+                    'interval_order' => 1,
+                    'opens_at' => null,
+                    'closes_at' => null,
+                    'is_closed' => true,
+                ]);
+
+                continue;
+            }
+
+            foreach ($intervals as $index => $interval) {
+                DepartmentBusinessHour::query()->create([
+                    'organization_id' => $organizationId,
+                    'department_id' => $department->id,
+                    'day_of_week' => $dayOfWeek,
+                    'interval_order' => $index + 1,
+                    'opens_at' => $interval['opens_at'],
+                    'closes_at' => $interval['closes_at'],
+                    'is_closed' => false,
+                ]);
+            }
+        }
+    }
+}

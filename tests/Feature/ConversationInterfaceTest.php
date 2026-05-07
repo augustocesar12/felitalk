@@ -1,0 +1,1426 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationAttachment;
+use App\Models\ConversationMessage;
+use App\Models\Classroom;
+use App\Models\Department;
+use App\Models\DepartmentBusinessHour;
+use App\Models\Organization;
+use App\Models\Student;
+use App\Models\Tag;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use App\Jobs\RetryWhatsappOutboundMessage;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class ConversationInterfaceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_conversation_index_renders(): void
+    {
+        $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => Organization::query()->first()->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/conversations')
+            ->assertOk()
+            ->assertSee('Central de Atendimento')
+            ->assertSee('Meus atendimentos')
+            ->assertSee('Maria Silva');
+    }
+
+    public function test_sidebar_hides_restricted_menu_items_for_attendant_profile(): void
+    {
+        $conversation = $this->createConversation();
+        $attendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+        $conversation->currentDepartment->users()->attach($attendant->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($attendant)
+            ->get('/conversations')
+            ->assertOk()
+            ->assertDontSee('Anexos')
+            ->assertDontSee('Departamentos')
+            ->assertDontSee('Alunos')
+            ->assertDontSee('Contatos')
+            ->assertDontSee('Atendentes')
+            ->assertDontSee('Empresa')
+            ->assertDontSee('Instancias WhatsApp');
+    }
+
+    public function test_sidebar_shows_attachment_menu_for_department_responsible_only(): void
+    {
+        $conversation = $this->createConversation();
+        $responsible = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+        $conversation->currentDepartment->users()->attach($responsible->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'responsible',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($responsible)
+            ->get('/conversations')
+            ->assertOk()
+            ->assertSee('Anexos')
+            ->assertDontSee('Alunos')
+            ->assertDontSee('Contatos')
+            ->assertDontSee('Empresa')
+            ->assertDontSee('Instancias WhatsApp');
+    }
+
+    public function test_conversation_index_refresh_returns_updated_blocks(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->getJson('/conversations/refresh')
+            ->assertOk()
+            ->assertJsonStructure([
+                'stats_html',
+                'mine_html',
+                'list_html',
+                'refreshed_at',
+            ])
+            ->assertSee('Aguardando')
+            ->assertSee('Maria Silva');
+    }
+
+    public function test_conversation_show_renders_messages_and_contact_sidebar(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'Preciso de atendimento.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('Preciso de atendimento.')
+            ->assertSee('Contato')
+            ->assertSee('Operacional');
+    }
+
+    public function test_attendant_can_update_contact_and_link_students_classrooms_and_tags(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $existingStudent = Student::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Aluno Existente',
+            'is_active' => true,
+        ]);
+        $existingClassroom = Classroom::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => '1A DS',
+            'is_active' => true,
+        ]);
+        $existingTag = Tag::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro',
+            'color' => 'slate',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->put("/conversations/{$conversation->id}/contact", [
+                'name' => 'Samara Felicio',
+                'phone' => '(55) 17 99783-1152',
+                'email' => 'samara@example.test',
+                'document' => '123.456.789-00',
+                'contact_type' => 'parent',
+                'relationship' => 'Mae',
+                'notes' => 'Contato principal da familia.',
+                'student_ids' => [$existingStudent->id],
+                'new_students' => "Aluno Novo\nAluno Extra",
+                'classroom_ids' => [$existingClassroom->id],
+                'new_classrooms' => '2B ADM, 3C INFO',
+                'tag_ids' => [$existingTag->id],
+                'new_tags' => 'prioritario, rematricula',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $contact = $conversation->contact()->with(['students', 'classrooms', 'tags'])->firstOrFail();
+
+        $this->assertSame('Samara Felicio', $contact->name);
+        $this->assertSame('5517997831152', $contact->phone);
+        $this->assertSame('samara@example.test', $contact->email);
+        $this->assertSame('123.456.789-00', $contact->document);
+        $this->assertSame('parent', $contact->contact_type);
+        $this->assertSame('Mae', $contact->relationship);
+        $this->assertSame('Contato principal da familia.', $contact->notes);
+        $this->assertSame('Aluno Existente', $contact->student_name);
+        $this->assertCount(3, $contact->students);
+        $this->assertCount(3, $contact->classrooms);
+        $this->assertCount(3, $contact->tags);
+
+        $this->assertDatabaseHas('students', [
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Aluno Novo',
+        ]);
+        $this->assertDatabaseHas('classrooms', [
+            'organization_id' => $conversation->organization_id,
+            'name' => '2B ADM',
+        ]);
+        $this->assertDatabaseHas('tags', [
+            'organization_id' => $conversation->organization_id,
+            'name' => 'prioritario',
+        ]);
+    }
+
+    public function test_contact_can_be_marked_as_candidate_without_student_links(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->put("/conversations/{$conversation->id}/contact", [
+                'name' => 'Juliana Rocha',
+                'phone' => '5511998887777',
+                'email' => 'juliana@example.test',
+                'document' => '',
+                'contact_type' => 'candidate',
+                'relationship' => '',
+                'notes' => 'Contato de candidatura sem aluno vinculado.',
+                'student_ids' => [],
+                'new_students' => '',
+                'classroom_ids' => [],
+                'new_classrooms' => '',
+                'tag_ids' => [],
+                'new_tags' => '',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $contact = $conversation->contact()->with(['students', 'classrooms', 'tags'])->firstOrFail();
+
+        $this->assertSame('candidate', $contact->contact_type);
+        $this->assertSame('Juliana Rocha', $contact->name);
+        $this->assertTrue($contact->students->isEmpty());
+        $this->assertTrue($contact->classrooms->isEmpty());
+        $this->assertTrue($contact->tags->isEmpty());
+    }
+
+    public function test_conversation_contact_modal_renders_student_prefill_attributes(): void
+    {
+        $conversation = $this->createConversation();
+        $student = Student::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Leonardo Campos',
+            'phone' => '5511988877665',
+            'email' => 'leonardo@example.test',
+            'document' => '12345678900',
+            'contact_type' => 'student',
+            'relationship' => 'student',
+            'notes' => 'Aluno com dados para pre-preenchimento.',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('data-prefill-name="' . $student->name . '"', false)
+            ->assertSee('data-prefill-phone="' . $student->phone . '"', false)
+            ->assertSee('data-prefill-email="' . $student->email . '"', false)
+            ->assertSee('data-prefill-type="' . $student->contact_type . '"', false);
+    }
+
+    public function test_conversation_show_renders_transfer_hierarchy_and_timeline_context(): void
+    {
+        $conversation = $this->createConversation();
+        $finance = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro',
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+        $coordination = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Coordenacao',
+            'slug' => 'coordenacao',
+            'parent_department_id' => $conversation->current_department_id,
+            'is_active' => true,
+            'sort_order' => 3,
+        ]);
+
+        $currentAttendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Atendente Atual',
+        ]);
+        $specialist = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Especialista Coordenacao',
+        ]);
+        $manager = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Admin Geral',
+        ]);
+
+        $conversation->currentDepartment->users()->attach($currentAttendant->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'attendant',
+            'job_title' => 'Atendimento inicial',
+            'hierarchy_level' => 100,
+            'is_active' => true,
+        ]);
+        $conversation->currentDepartment->users()->attach($manager->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'manager',
+            'job_title' => 'Gestor',
+            'hierarchy_level' => 10,
+            'is_active' => true,
+        ]);
+        $coordination->users()->attach($specialist->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'responsible',
+            'job_title' => 'Coordenador',
+            'hierarchy_level' => 20,
+            'is_active' => true,
+        ]);
+
+        $conversation->forceFill([
+            'assigned_user_id' => $currentAttendant->id,
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $manager->id,
+            'event_type' => 'conversation.reopened',
+            'description' => 'Conversa reaberta automaticamente por nova mensagem recebida em ate 24 horas.',
+            'from_department_id' => $finance->id,
+            'to_department_id' => $conversation->current_department_id,
+            'metadata' => [
+                'source' => 'webhook',
+            ],
+        ]);
+
+        $this->actingAs($manager)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('Transferir atendimento')
+            ->assertSee('— Coordenacao')
+            ->assertSee('Atendente Atual')
+            ->assertSee('Retorno para nova triagem')
+            ->assertSee('Financeiro -> Secretaria')
+            ->assertSee('Visibilidade do historico');
+    }
+
+    public function test_conversation_show_marks_inbound_messages_as_viewed_and_renders_marker(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'Mensagem para visualizar.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $conversation->forceFill(['unread_count' => 3])->save();
+
+        $response = $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('Ultima mensagem do cliente visualizada')
+            ->assertSee('data-viewed-after-message-id="' . $message->id . '"', false);
+
+        $this->assertStringContainsString(
+            'Ultima mensagem do cliente visualizada',
+            $response->getContent()
+        );
+        $this->assertLessThan(
+            strpos($response->getContent(), 'Mensagem para visualizar.'),
+            strpos($response->getContent(), 'Ultima mensagem do cliente visualizada')
+        );
+        $this->assertNotNull($message->refresh()->read_at);
+        $this->assertSame(0, $conversation->refresh()->unread_count);
+    }
+
+    public function test_latest_messages_endpoint_returns_new_rendered_messages(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $oldMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'Mensagem ja carregada.',
+            'status' => 'received',
+            'received_at' => now()->subMinute(),
+        ]);
+
+        $newMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'Mensagem nova via webhook.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson("/conversations/{$conversation->id}/messages/latest?after_id={$oldMessage->id}")
+            ->assertOk()
+            ->assertJsonPath('last_message_id', $newMessage->id)
+            ->assertJsonCount(1, 'messages')
+            ->assertSee('Mensagem nova via webhook.')
+            ->assertDontSee('Mensagem ja carregada.');
+    }
+
+    public function test_attendant_can_send_outbound_message_from_panel(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'evo-message-123',
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/messages", [
+            'body' => 'Ola, vamos ajudar por aqui.',
+        ])->assertRedirect("/conversations/{$conversation->id}");
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'body' => '*Augusto* - Ola, vamos ajudar por aqui.',
+            'status' => 'sent',
+            'external_message_id' => 'evo-message-123',
+        ]);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'message.sent',
+        ]);
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://evolution.example.test/message/sendText/school-main'
+                && $request->hasHeader('apikey', 'secret')
+                && $request['number'] === '5511999999999'
+                && $request['text'] === '*Augusto* - Ola, vamos ajudar por aqui.';
+        });
+    }
+
+    public function test_attendant_can_send_outbound_message_with_ajax_response(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'evo-message-ajax',
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => "Linha 1\nLinha 2",
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message.status', 'sent')
+            ->assertSee('*Augusto* - Linha 1')
+            ->assertSee('Linha 2');
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => "*Augusto* - Linha 1\nLinha 2",
+            'status' => 'sent',
+        ]);
+    }
+
+    public function test_attendant_can_send_document_attachment_from_panel(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendMedia/school-main' => Http::response([
+                'key' => [
+                    'id' => 'evo-media-123',
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/attachments", [
+                'body' => 'Segue o documento solicitado.',
+                'attachment' => UploadedFile::fake()->create('Boletim Escolar 2026.pdf', 512, 'application/pdf'),
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $message = ConversationMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('message_type', 'document')
+            ->firstOrFail();
+
+        $attachment = ConversationAttachment::query()
+            ->where('conversation_message_id', $message->id)
+            ->firstOrFail();
+
+        $this->assertSame('sent', $message->status);
+        $this->assertSame('*Augusto* - Segue o documento solicitado.', $message->body);
+        $this->assertSame('Boletim Escolar 2026.pdf', $attachment->display_name);
+        $this->assertSame('Boletim Escolar 2026.pdf', $attachment->original_name);
+        $this->assertStringContainsString('.pdf', $attachment->stored_name);
+
+        Storage::disk('local')->assertExists($attachment->storage_path);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->url() === 'https://evolution.example.test/message/sendMedia/school-main');
+    }
+
+    public function test_attachment_download_respects_department_history_visibility(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation();
+        $coordination = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Coordenacao',
+            'slug' => 'coordenacao',
+            'parent_department_id' => $conversation->current_department_id,
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+
+        $secretaryUser = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+        $conversation->currentDepartment->users()->attach($secretaryUser->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'attendant',
+            'is_active' => true,
+            'can_view_descendant_histories' => false,
+        ]);
+
+        $adminUser = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        Storage::disk('local')->put('whatsapp-attachments/teste/documento-interno.pdf', 'conteudo sigiloso');
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $coordination->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'document',
+            'body' => 'Documento interno.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $coordination->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => strlen('conteudo sigiloso'),
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/documento-interno.pdf',
+            'stored_name' => 'documento-interno-a1b2c3d4.pdf',
+            'display_name' => 'Documento Interno.pdf',
+            'original_name' => 'Documento Interno.pdf',
+        ]);
+
+        $this->actingAs($secretaryUser)
+            ->get(route('conversations.attachments.show', [$conversation, $attachment]))
+            ->assertForbidden();
+
+        $this->actingAs($adminUser)
+            ->get(route('conversations.attachments.show', [$conversation, $attachment]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+    }
+
+    public function test_attachment_index_lists_only_attachments_visible_to_user_hierarchy(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation();
+        $coordination = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Coordenacao',
+            'slug' => 'coordenacao',
+            'parent_department_id' => $conversation->current_department_id,
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+
+        $responsible = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Lider Secretaria',
+        ]);
+        $conversation->currentDepartment->users()->attach($responsible->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'responsible',
+            'hierarchy_level' => 30,
+            'can_view_descendant_histories' => true,
+            'is_active' => true,
+        ]);
+
+        $otherAttendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Atendente Coordenacao',
+        ]);
+
+        Storage::disk('local')->put('whatsapp-attachments/teste/secretaria.pdf', 'secretaria');
+        Storage::disk('local')->put('whatsapp-attachments/teste/coordenacao.pdf', 'coordenacao');
+
+        $secretaryMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $responsible->id,
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'document',
+            'body' => 'Arquivo da secretaria',
+            'status' => 'sent',
+            'sent_at' => now(),
+        ]);
+
+        $coordinationMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $coordination->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $otherAttendant->id,
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'document',
+            'body' => 'Arquivo da coordenacao',
+            'status' => 'sent',
+            'sent_at' => now(),
+        ]);
+
+        ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $secretaryMessage->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => strlen('secretaria'),
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/secretaria.pdf',
+            'stored_name' => 'secretaria-a1.pdf',
+            'display_name' => 'Secretaria.pdf',
+            'original_name' => 'Secretaria.pdf',
+        ]);
+
+        ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $coordinationMessage->id,
+            'department_id' => $coordination->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => strlen('coordenacao'),
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/coordenacao.pdf',
+            'stored_name' => 'coordenacao-b2.pdf',
+            'display_name' => 'Coordenacao.pdf',
+            'original_name' => 'Coordenacao.pdf',
+        ]);
+
+        $this->actingAs($responsible)
+            ->get('/conversations/attachments')
+            ->assertOk()
+            ->assertSee('Secretaria.pdf')
+            ->assertSee('Coordenacao.pdf')
+            ->assertSee('Lider Secretaria')
+            ->assertSee('Atendente Coordenacao');
+
+        $this->actingAs($responsible)
+            ->get('/conversations/attachments?sender_user_id=' . $otherAttendant->id)
+            ->assertOk()
+            ->assertSee('Coordenacao.pdf')
+            ->assertDontSee('Secretaria.pdf');
+    }
+
+    public function test_attachment_portal_is_forbidden_for_non_responsible_attendant(): void
+    {
+        $conversation = $this->createConversation();
+        $attendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+        $conversation->currentDepartment->users()->attach($attendant->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($attendant)
+            ->get('/conversations/attachments')
+            ->assertForbidden();
+    }
+
+    public function test_attachment_can_be_opened_from_portal_even_when_conversation_current_department_changed(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation();
+        $coordination = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Coordenacao',
+            'slug' => 'coordenacao',
+            'parent_department_id' => $conversation->current_department_id,
+            'is_active' => true,
+            'sort_order' => 2,
+        ]);
+        $finance = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro',
+            'is_active' => true,
+            'sort_order' => 3,
+        ]);
+
+        $responsible = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+        $conversation->currentDepartment->users()->attach($responsible->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'responsible',
+            'hierarchy_level' => 30,
+            'can_view_descendant_histories' => true,
+            'is_active' => true,
+        ]);
+
+        Storage::disk('local')->put('whatsapp-attachments/teste/historico-coordenacao.pdf', 'historico');
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $coordination->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'document',
+            'body' => 'Historico de coordenacao.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $coordination->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => strlen('historico'),
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/historico-coordenacao.pdf',
+            'stored_name' => 'historico-coordenacao-a1.pdf',
+            'display_name' => 'Historico Coordenacao.pdf',
+            'original_name' => 'Historico Coordenacao.pdf',
+        ]);
+
+        $conversation->forceFill([
+            'current_department_id' => $finance->id,
+        ])->save();
+
+        $this->actingAs($responsible)
+            ->get(route('conversations.attachments.show', [$conversation, $attachment]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+    }
+
+    public function test_attachment_show_recovers_encrypted_pdf_and_updates_size_before_streaming(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'document',
+            'body' => 'Documento criptografado.',
+            'status' => 'received',
+            'external_message_id' => 'MSG-RECOVER-001',
+            'media_url' => 'https://mmg.whatsapp.net/arquivo.enc',
+            'media_mime_type' => 'application/pdf',
+            'payload' => [
+                'data' => [
+                    'message' => [
+                        'documentMessage' => [
+                            'fileName' => 'Contrato.pdf',
+                            'mimetype' => 'application/pdf',
+                        ],
+                    ],
+                ],
+            ],
+            'received_at' => now(),
+        ]);
+
+        $pdfBinary = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF";
+
+        Storage::disk('local')->put(
+            'whatsapp-attachments/teste/contrato-enc.pdf',
+            'arquivo-criptografado'
+        );
+
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => 1,
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/contrato-enc.pdf',
+            'stored_name' => 'contrato-enc-a1.pdf',
+            'display_name' => 'Contrato.pdf',
+            'original_name' => 'Contrato.pdf',
+            'metadata' => [
+                'provider_url' => 'https://mmg.whatsapp.net/arquivo.enc',
+            ],
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/chat/getBase64FromMediaMessage/school-main' => Http::response([
+                'base64' => base64_encode($pdfBinary),
+            ]),
+        ]);
+
+        $response = $this->actingAs($user)
+            ->get(route('conversations.attachments.show', [$conversation, $attachment]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Length', (string) strlen($pdfBinary));
+
+        $this->assertSame($pdfBinary, $response->streamedContent());
+        $this->assertSame($pdfBinary, Storage::disk('local')->get($attachment->storage_path));
+        $this->assertSame(strlen($pdfBinary), $attachment->refresh()->file_size);
+        $this->assertSame('evolution_base64', $attachment->metadata['recovered_via'] ?? null);
+    }
+
+    public function test_attendant_message_renders_dynamic_and_custom_variables_before_sending(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->organization->forceFill([
+            'document' => '12.345.678/0001-99',
+            'settings' => [
+                'website' => 'https://empresa.example.test',
+            ],
+        ])->save();
+        $conversation->whatsappInstance->forceFill([
+            'settings' => [
+                'custom_message_variables' => "pix = pix@escola.com.br\nsite = https://escola.example.test",
+            ],
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto Cesar',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'evo-message-variables',
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => 'Ola {{nome}}, meu nome e {{atendente}}. Pix: {{pix}}. Site: {{site}}. CNPJ: {{cnpj}}.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message.status', 'sent');
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => '*Augusto Cesar* - Ola Maria Silva, meu nome e Augusto Cesar. Pix: pix@escola.com.br. Site: https://empresa.example.test. CNPJ: 12.345.678/0001-99.',
+            'status' => 'sent',
+        ]);
+
+        Http::assertSent(function ($request) {
+            return $request['text'] === '*Augusto Cesar* - Ola Maria Silva, meu nome e Augusto Cesar. Pix: pix@escola.com.br. Site: https://empresa.example.test. CNPJ: 12.345.678/0001-99.';
+        });
+    }
+
+    public function test_attendant_message_accepts_canonical_variable_tokens(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->organization->forceFill([
+            'name' => 'Empresa Canonica',
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto Cesar',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'evo-message-canonical',
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => 'Organizacao: {{organization_name}}',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message.status', 'sent');
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => '*Augusto Cesar* - Organizacao: Empresa Canonica',
+            'status' => 'sent',
+        ]);
+    }
+
+    public function test_conversation_show_exposes_message_variable_catalog(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->whatsappInstance->forceFill([
+            'settings' => [
+                'custom_message_variables' => 'pix = pix@escola.com.br',
+            ],
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('Digite <code>/</code> para inserir variaveis.', false)
+            ->assertSee('"alias":"nome"', false)
+            ->assertSee('"alias":"pix"', false)
+            ->assertSee('{{contact_name}}', false)
+            ->assertSee('{{pix}}', false);
+    }
+
+    public function test_local_mode_keeps_simulated_message_when_instance_is_inactive(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->whatsappInstance->forceFill(['is_active' => false])->save();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        Http::fake();
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/messages", [
+                'body' => 'Mensagem local sem envio real.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'body' => '*' . $user->name . '* - Mensagem local sem envio real.',
+            'status' => 'sent_simulated',
+        ]);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_evolution_failure_marks_message_as_failed(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'message' => 'Instance disconnected',
+            ], 503),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/messages", [
+                'body' => 'Tentativa com falha.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}")
+            ->assertSessionHas('error');
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'body' => '*' . $user->name . '* - Tentativa com falha.',
+            'status' => 'failed',
+        ]);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'message.failed',
+        ]);
+    }
+
+    public function test_transient_gateway_timeout_schedules_automatic_retry_job(): void
+    {
+        Queue::fake();
+
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response(
+                'Gateway Timeout',
+                504
+            ),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/messages", [
+                'body' => 'Mensagem com falha transitoria.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $message = ConversationMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertSame('failed', $message->status);
+        $this->assertSame(1, $message->payload['auto_retry']['attempts'] ?? 0);
+        $this->assertTrue((bool) ($message->payload['auto_retry']['scheduled'] ?? false));
+
+        Queue::assertPushed(RetryWhatsappOutboundMessage::class, function (RetryWhatsappOutboundMessage $job) use ($message) {
+            return $job->messageId === $message->id;
+        });
+    }
+
+    public function test_failed_outbound_message_can_be_retried(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $user->id,
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => '*Admin Geral* - Mensagem para reenviar.',
+            'status' => 'failed',
+            'payload' => [
+                'source' => 'panel',
+                'send_error' => ['message' => 'Falha anterior.'],
+            ],
+            'sent_at' => now()->subMinute(),
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'retry-message-123',
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages/{$message->id}/retry")
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message.status', 'sent')
+            ->assertSee('Mensagem para reenviar.');
+
+        $message->refresh();
+
+        $this->assertSame('sent', $message->status);
+        $this->assertSame('retry-message-123', $message->external_message_id);
+        $this->assertSame(1, $message->payload['retry_count']);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'message.retry',
+        ]);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'message.sent',
+        ]);
+    }
+
+    public function test_conversation_can_be_closed_and_reopened_in_local_mode(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->whatsappInstance->forceFill(['is_active' => false])->save();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/close")
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $conversation->refresh();
+
+        $this->assertSame('closed', $conversation->status);
+        $this->assertNotNull($conversation->closed_at);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/reopen")
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $conversation->refresh();
+
+        $this->assertSame('waiting', $conversation->status);
+        $this->assertNull($conversation->closed_at);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.closed',
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'body' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
+            'status' => 'sent_simulated',
+        ]);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.closed_message.sent',
+        ]);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.reopened',
+        ]);
+    }
+
+    public function test_closing_conversation_sends_real_closing_message_when_instance_is_active(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'closing-message-123',
+                ],
+            ], 201),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/close")
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'body' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
+            'status' => 'sent',
+            'external_message_id' => 'closing-message-123',
+        ]);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.closed_message.sent',
+        ]);
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://evolution.example.test/message/sendText/school-main'
+                && $request->hasHeader('apikey', 'secret')
+                && $request['number'] === '5511999999999'
+                && $request['text'] === 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.';
+        });
+    }
+
+    public function test_authenticated_attendant_sees_assigned_conversation_in_mine_filter(): void
+    {
+        $conversation = $this->createConversation();
+        $attendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+        $conversation->currentDepartment->users()->attach($attendant->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($attendant)
+            ->post("/conversations/{$conversation->id}/assign")
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $this->assertSame($attendant->id, $conversation->refresh()->assigned_user_id);
+
+        $this->actingAs($attendant)
+            ->get('/conversations?filter=mine')
+            ->assertOk()
+            ->assertSee('Maria Silva')
+            ->assertSee('Atendente: ' . $attendant->name);
+    }
+
+    public function test_contact_can_be_updated_from_conversation_screen_even_when_conversation_is_closed(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->forceFill([
+            'status' => 'closed',
+            'closed_at' => now(),
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('Editar contato');
+
+        $this->actingAs($user)
+            ->put("/conversations/{$conversation->id}/contact", [
+                'name' => 'Maria Silva Atualizada',
+                'phone' => '5511999999999',
+                'email' => 'maria@example.test',
+                'document' => '12345678900',
+                'contact_type' => 'parent',
+                'relationship' => 'mae',
+                'notes' => 'Contato atualizado pela tela do atendimento.',
+                'student_ids' => [],
+                'new_students' => '',
+                'classroom_ids' => [],
+                'new_classrooms' => '',
+                'tag_ids' => [],
+                'new_tags' => '',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $this->assertDatabaseHas('contacts', [
+            'id' => $conversation->contact_id,
+            'name' => 'Maria Silva Atualizada',
+            'email' => 'maria@example.test',
+            'contact_type' => 'parent',
+            'relationship' => 'mae',
+        ]);
+    }
+
+    private function createConversation(): Conversation
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_default' => true,
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+
+        foreach (range(0, 6) as $day) {
+            DepartmentBusinessHour::query()->create([
+                'organization_id' => $organization->id,
+                'department_id' => $department->id,
+                'day_of_week' => $day,
+                'opens_at' => in_array($day, [0, 6], true) ? null : '08:00',
+                'closes_at' => in_array($day, [0, 6], true) ? null : '18:00',
+                'is_closed' => in_array($day, [0, 6], true),
+            ]);
+        }
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Escola Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'school-main',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Maria Silva',
+            'phone' => '5511999999999',
+            'contact_type' => 'parent',
+        ]);
+
+        return Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => 'Oi',
+            'last_message_at' => now(),
+            'unread_count' => 1,
+        ]);
+    }
+}

@@ -1,0 +1,141 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Conversation extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'organization_id',
+        'whatsapp_instance_id',
+        'contact_id',
+        'current_department_id',
+        'assigned_user_id',
+        'status',
+        'priority',
+        'subject',
+        'origin',
+        'last_message',
+        'last_message_at',
+        'unread_count',
+        'assigned_at',
+        'closed_by',
+        'closed_at',
+        'first_response_at',
+        'ai_summary',
+        'ai_suggested_department_id',
+        'ai_intent',
+        'ai_sentiment',
+        'requires_human',
+        'bot_enabled',
+        'metadata',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'last_message_at' => 'datetime',
+            'assigned_at' => 'datetime',
+            'closed_at' => 'datetime',
+            'first_response_at' => 'datetime',
+            'requires_human' => 'boolean',
+            'bot_enabled' => 'boolean',
+            'metadata' => 'array',
+            'unread_count' => 'integer',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function statusOptions(): array
+    {
+        return [
+            'waiting' => 'Aguardando',
+            'open' => 'Em atendimento',
+            'closed' => 'Encerrado',
+            'pending_contact' => 'Aguardando contato',
+            'pending_agent' => 'Aguardando atendente',
+            'transferred' => 'Transferido',
+        ];
+    }
+
+    public static function statusLabel(?string $status): string
+    {
+        return self::statusOptions()[$status ?? ''] ?? ucfirst((string) $status);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function priorityOptions(): array
+    {
+        return [
+            'low' => 'Baixa',
+            'normal' => 'Normal',
+            'high' => 'Alta',
+            'urgent' => 'Urgente',
+        ];
+    }
+
+    public static function priorityLabel(?string $priority): string
+    {
+        return self::priorityOptions()[$priority ?? ''] ?? ucfirst((string) $priority);
+    }
+
+    public function organization(): BelongsTo
+    {
+        return $this->belongsTo(Organization::class);
+    }
+
+    public function whatsappInstance(): BelongsTo
+    {
+        return $this->belongsTo(WhatsappInstance::class);
+    }
+
+    public function contact(): BelongsTo
+    {
+        return $this->belongsTo(Contact::class);
+    }
+
+    public function currentDepartment(): BelongsTo
+    {
+        return $this->belongsTo(Department::class, 'current_department_id');
+    }
+
+    public function aiSuggestedDepartment(): BelongsTo
+    {
+        return $this->belongsTo(Department::class, 'ai_suggested_department_id');
+    }
+
+    public function assignedUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_user_id');
+    }
+
+    public function closedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'closed_by');
+    }
+
+    public function messages(): HasMany
+    {
+        return $this->hasMany(ConversationMessage::class)->orderBy('id');
+    }
+
+    public function events(): HasMany
+    {
+        return $this->hasMany(ConversationEvent::class);
+    }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(ConversationAttachment::class);
+    }
+}

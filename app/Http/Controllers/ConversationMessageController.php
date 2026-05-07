@@ -1,0 +1,409 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Conversation;
+use App\Models\ConversationAttachment;
+use App\Models\ConversationMessage;
+use App\Services\WhatsApp\ConversationAttachmentService;
+use App\Services\WhatsApp\ConversationPermissionService;
+use App\Services\WhatsApp\DepartmentHierarchyService;
+use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\MessageVariableService;
+use App\Services\WhatsApp\MessageService;
+use App\Services\WhatsApp\OutboundMessageRetryService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+class ConversationMessageController extends Controller
+{
+    public function __construct(
+        private readonly ConversationPermissionService $permissionService,
+        private readonly DepartmentHierarchyService $departmentHierarchyService,
+        private readonly MessageService $messageService,
+        private readonly EvolutionGoService $evolutionGoService,
+        private readonly ConversationAttachmentService $attachmentService,
+        private readonly MessageVariableService $messageVariableService,
+        private readonly OutboundMessageRetryService $outboundMessageRetryService,
+    ) {
+    }
+
+    public function latest(Request $request, Conversation $conversation): JsonResponse
+    {
+        abort_unless($this->permissionService->canView($request->user(), $conversation), 403);
+
+        $lastMessageId = max(0, $request->integer('after_id'));
+
+        $messages = $this->departmentHierarchyService->visibleMessagesAfterId($conversation, $request->user(), $lastMessageId);
+
+        if ($messages->where('direction', 'inbound')->isNotEmpty()) {
+            ConversationMessage::query()
+                ->whereIn('id', $messages->where('direction', 'inbound')->pluck('id'))
+                ->whereNull('read_at')
+                ->update(['read_at' => now()]);
+
+            $conversation->forceFill([
+                'unread_count' => 0,
+            ])->save();
+        }
+
+        $conversation->refresh();
+
+        return response()->json([
+            'messages' => $messages->map(fn (ConversationMessage $message) => [
+                'id' => $message->id,
+                'html' => view('conversations.partials.message-bubble', compact('message'))->render(),
+            ])->values(),
+            'last_message_id' => $messages->last()?->id ?? $lastMessageId,
+            'conversation' => [
+                'status' => $conversation->status,
+                'unread_count' => $conversation->unread_count,
+                'last_message_at' => $conversation->last_message_at?->format('d/m/Y H:i'),
+            ],
+        ]);
+    }
+
+    public function store(Request $request, Conversation $conversation): JsonResponse|RedirectResponse
+    {
+        abort_unless($this->permissionService->canReply($request->user(), $conversation), 403);
+
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:4000'],
+        ]);
+
+        $conversation->loadMissing(['contact', 'whatsappInstance']);
+        $outboundBody = $this->formatOutboundBodyWithAttendantName(
+            $request,
+            $this->messageVariableService->render($validated['body'], $conversation, $request->user())
+        );
+        $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody);
+
+        return $this->attemptSendMessage($request, $conversation, $message, false);
+    }
+
+    public function storeAttachment(Request $request, Conversation $conversation): JsonResponse|RedirectResponse
+    {
+        abort_unless($this->permissionService->canReply($request->user(), $conversation), 403);
+
+        $validated = $request->validate([
+            'body' => ['nullable', 'string', 'max:4000'],
+            'attachment' => ['required', 'file', 'max:30720'],
+        ]);
+
+        $conversation->loadMissing(['contact', 'whatsappInstance']);
+        $caption = filled($validated['body'] ?? null)
+            ? $this->formatOutboundBodyWithAttendantName(
+                $request,
+                $this->messageVariableService->render((string) $validated['body'], $conversation, $request->user())
+            )
+            : null;
+
+        [$message, $storedAttachment] = DB::transaction(function () use ($conversation, $request, $caption, $validated) {
+            $message = $this->messageService->createOutboundMediaMessage(
+                $conversation,
+                $request->user(),
+                $caption,
+                'document',
+                'application/octet-stream'
+            );
+
+            $fileAttributes = $this->attachmentService->storeUploadedAttachment(
+                $conversation,
+                $message,
+                $validated['attachment']
+            );
+
+            $message->forceFill([
+                'message_type' => $fileAttributes['media_type'],
+                'media_mime_type' => $fileAttributes['mime_type'],
+                'body' => $caption,
+            ])->save();
+
+            $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
+
+            return [$message, $attachment];
+        });
+
+        $message->load('attachments');
+
+        return $this->attemptSendMessage($request, $conversation, $message, false, $storedAttachment);
+    }
+
+    public function retry(Request $request, Conversation $conversation, ConversationMessage $message): JsonResponse|RedirectResponse
+    {
+        abort_unless($this->permissionService->canReply($request->user(), $conversation), 403);
+        abort_unless(
+            $message->conversation_id === $conversation->id
+            && $message->organization_id === $conversation->organization_id
+            && $message->direction === 'outbound'
+            && $message->status === 'failed',
+            404
+        );
+
+        $conversation->loadMissing(['contact', 'whatsappInstance']);
+        $this->messageService->markAsPendingRetry($message);
+        $this->registerEvent($conversation, $request, 'message.retry', 'Reenvio de mensagem solicitado pelo atendente.', $message);
+
+        return $this->attemptSendMessage($request, $conversation, $message, true);
+    }
+
+    private function attemptSendMessage(
+        Request $request,
+        Conversation $conversation,
+        ConversationMessage $message,
+        bool $isRetry,
+        ?ConversationAttachment $attachment = null
+    ): JsonResponse|RedirectResponse {
+        if ($this->shouldSendRealMessage($conversation)) {
+            try {
+                $response = $this->sendThroughProvider($conversation, $message, $attachment);
+
+                if (! $response['ok']) {
+                    $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
+                        $message->message_type === 'text'
+                            ? 'A Evolution Go retornou erro ao enviar a mensagem.'
+                            : 'A Evolution Go retornou erro ao enviar o anexo.',
+                        $response['status'] ?? null,
+                        $response['body'] ?? null
+                    );
+                    $this->messageService->markAsFailed($message, $errorPayload);
+                    $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload);
+                    $this->registerEvent($conversation, $request, 'message.failed', 'Falha no envio da mensagem pela Evolution Go.', $message);
+
+                    return $this->messageResponse(
+                        $request,
+                        $conversation,
+                        $message,
+                        false,
+                        $this->providerFailureFeedback($message, $isRetry)
+                    );
+                }
+
+                $this->messageService->markAsSent($message, $response);
+                $this->registerEvent($conversation, $request, 'message.sent', 'Mensagem enviada pela Evolution Go.', $message);
+                $this->updateConversationAfterOutboundMessage($conversation, $message);
+
+                return $this->messageResponse(
+                        $request,
+                        $conversation,
+                        $message,
+                        true,
+                        $this->providerSuccessFeedback($message, $isRetry)
+                );
+            } catch (Throwable $exception) {
+                Log::warning('Evolution Go outbound send failed.', [
+                    'conversation_id' => $conversation->id,
+                    'message_id' => $message->id,
+                    'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                    'message_type' => $message->message_type,
+                    'exception' => $exception::class,
+                    'error' => $exception->getMessage(),
+                ]);
+
+                $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
+                    $message->message_type === 'text'
+                        ? 'Falha inesperada ao chamar a Evolution Go.'
+                        : 'Falha inesperada ao enviar o anexo pela Evolution Go.'
+                );
+                $this->messageService->markAsFailed($message, $errorPayload);
+                $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload);
+                $this->registerEvent($conversation, $request, 'message.failed', 'Falha inesperada no envio pela Evolution Go.', $message);
+
+                return $this->messageResponse(
+                        $request,
+                        $conversation,
+                        $message,
+                        false,
+                        $this->unexpectedFailureFeedback($message, $isRetry)
+                );
+            }
+        }
+
+        if (! $this->canFallbackToSimulatedSend()) {
+            $this->messageService->markAsFailed($message, $this->evolutionGoService->sanitizedErrorPayload(
+                'Nao ha instancia ativa associada a esta conversa.'
+            ));
+            $this->registerEvent($conversation, $request, 'message.failed', 'Mensagem nao enviada: conversa sem instancia WhatsApp ativa.', $message);
+
+            return $this->messageResponse(
+                $request,
+                $conversation,
+                $message,
+                false,
+                $message->message_type === 'text'
+                    ? ($isRetry
+                        ? 'Esta conversa nao possui uma instancia WhatsApp ativa para reenvio.'
+                        : 'Esta conversa nao possui uma instancia WhatsApp ativa para envio.')
+                    : ($isRetry
+                        ? 'Esta conversa nao possui uma instancia WhatsApp ativa para reenviar o anexo.'
+                        : 'Esta conversa nao possui uma instancia WhatsApp ativa para enviar o anexo.')
+            );
+        }
+
+        $this->messageService->markAsSentSimulated($message);
+        $this->registerEvent($conversation, $request, 'message.sent', 'Mensagem simulada salva pelo painel.', $message);
+        $this->updateConversationAfterOutboundMessage($conversation, $message);
+
+        return $this->messageResponse(
+            $request,
+            $conversation,
+            $message,
+            true,
+            $isRetry ? 'Mensagem reenviada em modo simulado.' : 'Mensagem simulada salva com sucesso.'
+        );
+    }
+
+    private function registerEvent(Conversation $conversation, Request $request, string $type, string $description, ConversationMessage $message): void
+    {
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $message->department_id ?? $conversation->current_department_id,
+            'user_id' => $request->user()?->id,
+            'event_type' => $type,
+            'description' => $description,
+            'metadata' => [
+                'message_id' => $message->id,
+            ],
+        ]);
+    }
+
+    private function shouldSendRealMessage(Conversation $conversation): bool
+    {
+        $instance = $conversation->whatsappInstance;
+
+        if (! $instance) {
+            return false;
+        }
+
+        return $instance->is_active
+            && filled($instance->base_url)
+            && filled($instance->instance_key)
+            && filled($instance->api_key);
+    }
+
+    private function canFallbackToSimulatedSend(): bool
+    {
+        return app()->environment('local') || app()->runningUnitTests();
+    }
+
+    private function updateConversationAfterOutboundMessage(Conversation $conversation, $message): void
+    {
+        $message->refresh();
+        $attachmentLabel = $message->attachments()->first()?->display_name;
+        $lastMessage = $message->body;
+
+        if (blank($lastMessage) && $attachmentLabel) {
+            $lastMessage = sprintf('[%s] %s', $message->message_type, $attachmentLabel);
+        }
+
+        $conversation->forceFill([
+            'last_message' => $lastMessage,
+            'last_message_at' => now(),
+            'status' => $conversation->status === 'waiting' ? 'open' : $conversation->status,
+        ])->save();
+    }
+
+    private function formatOutboundBodyWithAttendantName(Request $request, string $body): string
+    {
+        $attendantName = trim((string) ($request->user()?->name ?? 'Atendente'));
+
+        return sprintf('*%s* - %s', $attendantName, trim($body));
+    }
+
+    private function messageResponse(
+        Request $request,
+        Conversation $conversation,
+        ConversationMessage $message,
+        bool $success,
+        string $feedback
+    ): JsonResponse|RedirectResponse {
+        $message->refresh()->load(['senderUser', 'attachments']);
+        $conversation->refresh();
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => $success,
+                'feedback' => $feedback,
+                'message' => [
+                    'id' => $message->id,
+                    'status' => $message->status,
+                    'html' => view('conversations.partials.message-bubble', compact('message'))->render(),
+                ],
+                'conversation' => [
+                    'status' => $conversation->status,
+                    'last_message_at' => $conversation->last_message_at?->format('d/m/Y H:i'),
+                ],
+            ], $success ? 200 : 422);
+        }
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with($success ? 'success' : 'error', $feedback);
+    }
+
+    private function sendThroughProvider(
+        Conversation $conversation,
+        ConversationMessage $message,
+        ?ConversationAttachment $attachment = null
+    ): array {
+        if ($message->message_type === 'text') {
+            return $this->evolutionGoService->sendText(
+                $conversation->whatsappInstance,
+                (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                (string) $message->body
+            );
+        }
+
+        $attachment ??= $this->attachmentService->resolveAttachmentOrFail($message);
+
+        return $this->evolutionGoService->sendAttachment(
+            $conversation->whatsappInstance,
+            (string) ($conversation->contact?->phone ?? $message->contact_phone),
+            $attachment,
+            $message->body
+        );
+    }
+
+    private function unexpectedFailureFeedback(ConversationMessage $message, bool $isRetry): string
+    {
+        if ($message->message_type === 'text') {
+            return $isRetry
+                ? 'Nao foi possivel reenviar a mensagem pelo WhatsApp agora. Tente novamente em alguns instantes.'
+                : 'Nao foi possivel enviar a mensagem pelo WhatsApp agora. Tente novamente em alguns instantes.';
+        }
+
+        return $isRetry
+            ? 'Nao foi possivel reenviar o anexo pelo WhatsApp agora. Tente novamente em alguns instantes.'
+            : 'Nao foi possivel enviar o anexo pelo WhatsApp agora. Tente novamente em alguns instantes.';
+    }
+
+    private function providerFailureFeedback(ConversationMessage $message, bool $isRetry): string
+    {
+        if ($message->message_type === 'text') {
+            return $isRetry
+                ? 'Nao foi possivel reenviar a mensagem pelo WhatsApp. Confira a instancia e tente novamente.'
+                : 'Nao foi possivel enviar a mensagem pelo WhatsApp. Confira a instancia e tente novamente.';
+        }
+
+        return $isRetry
+            ? 'Nao foi possivel reenviar o anexo pelo WhatsApp. Confira a instancia e tente novamente.'
+            : 'Nao foi possivel enviar o anexo pelo WhatsApp. Confira a instancia e tente novamente.';
+    }
+
+    private function providerSuccessFeedback(ConversationMessage $message, bool $isRetry): string
+    {
+        if ($message->message_type === 'text') {
+            return $isRetry
+                ? 'Mensagem reenviada pelo WhatsApp com sucesso.'
+                : 'Mensagem enviada pelo WhatsApp com sucesso.';
+        }
+
+        return $isRetry
+            ? 'Anexo reenviado pelo WhatsApp com sucesso.'
+            : 'Anexo enviado pelo WhatsApp com sucesso.';
+    }
+}

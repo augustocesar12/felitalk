@@ -1,0 +1,119 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class ConversationMessage extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'organization_id',
+        'conversation_id',
+        'department_id',
+        'whatsapp_instance_id',
+        'external_message_id',
+        'direction',
+        'sender_type',
+        'sender_user_id',
+        'contact_phone',
+        'message_type',
+        'body',
+        'media_url',
+        'media_mime_type',
+        'status',
+        'payload',
+        'sent_at',
+        'received_at',
+        'delivered_at',
+        'read_at',
+        'ai_processed',
+        'ai_intent',
+        'ai_sentiment',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'payload' => 'array',
+            'sent_at' => 'datetime',
+            'received_at' => 'datetime',
+            'delivered_at' => 'datetime',
+            'read_at' => 'datetime',
+            'ai_processed' => 'boolean',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function statusOptions(): array
+    {
+        return [
+            'pending' => 'Pendente',
+            'sent' => 'Enviada',
+            'read' => 'Lida',
+            'failed' => 'Falhou',
+            'sent_simulated' => 'Enviada em simulacao',
+        ];
+    }
+
+    public static function statusLabel(?string $status): string
+    {
+        return self::statusOptions()[$status ?? ''] ?? ucfirst((string) $status);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function typeOptions(): array
+    {
+        return [
+            'text' => 'Texto',
+            'image' => 'Imagem',
+            'audio' => 'Audio',
+            'video' => 'Video',
+            'document' => 'Documento',
+            'unknown' => 'Nao definido',
+        ];
+    }
+
+    public static function typeLabel(?string $type): string
+    {
+        return self::typeOptions()[$type ?? ''] ?? ucfirst((string) $type);
+    }
+
+    public function organization(): BelongsTo
+    {
+        return $this->belongsTo(Organization::class);
+    }
+
+    public function conversation(): BelongsTo
+    {
+        return $this->belongsTo(Conversation::class);
+    }
+
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
+    }
+
+    public function whatsappInstance(): BelongsTo
+    {
+        return $this->belongsTo(WhatsappInstance::class);
+    }
+
+    public function senderUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'sender_user_id');
+    }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(ConversationAttachment::class, 'conversation_message_id');
+    }
+}
