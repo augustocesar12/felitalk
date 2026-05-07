@@ -8,7 +8,7 @@ on:
 jobs:
   ftp-deploy:
     runs-on: ubuntu-latest
-    environment: prod
+    environment: Prod
 
     steps:
       - name: Checkout
