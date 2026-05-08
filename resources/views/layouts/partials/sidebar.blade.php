@@ -4,6 +4,7 @@
     $canManageCompany = $user?->canManageCompanySettings() ?? false;
     $canManageInstances = $user?->canManageWhatsappInstances() ?? false;
     $canAccessAttachments = $user?->canAccessAttachmentPortal() ?? false;
+    $canAccessTickets = $user?->canAccessTicketModule() ?? false;
     $accountActive = request()->routeIs('profile.*', 'help.index');
 
     $attendanceActive = request()->routeIs(
@@ -15,9 +16,10 @@
         'conversations.transfer-*',
         'conversations.close',
         'conversations.reopen',
-        'conversations.attachments.*'
+        'conversations.attachments.*',
+        'tickets.index'
     );
-    $catalogsActive = request()->is('settings/departments*') || request()->is('settings/attendants*') || request()->is('settings/students*') || request()->is('settings/contacts*');
+    $catalogsActive = request()->is('settings/departments*') || request()->is('settings/attendants*') || request()->is('settings/students*') || request()->is('settings/contacts*') || request()->is('settings/staff-members*');
     $settingsActive = request()->is('settings/organization*') || request()->is('settings/whatsapp-instances*');
 @endphp
 
@@ -42,6 +44,11 @@
                         <i class="bi bi-paperclip"></i><span>Anexos</span>
                     </a>
                 @endif
+                @if($canAccessTickets)
+                    <a href="{{ route('tickets.index') }}" class="sidebar-link {{ request()->routeIs('tickets.index') ? 'active' : '' }}">
+                        <i class="bi bi-ticket-perforated"></i><span>Chamados</span>
+                    </a>
+                @endif
             </div>
         </details>
 
@@ -60,6 +67,9 @@
                     </a>
                     <a href="{{ route('settings.contacts.index') }}" class="sidebar-link {{ request()->is('settings/contacts*') ? 'active' : '' }}">
                         <i class="bi bi-person-lines-fill"></i><span>Contatos</span>
+                    </a>
+                    <a href="{{ route('settings.staff-members.index') }}" class="sidebar-link {{ request()->is('settings/staff-members*') ? 'active' : '' }}">
+                        <i class="bi bi-person-badge"></i><span>Pessoas internas</span>
                     </a>
                     <a href="{{ route('settings.attendants.index') }}" class="sidebar-link {{ request()->is('settings/attendants*') ? 'active' : '' }}">
                         <i class="bi bi-people"></i><span>Atendentes</span>

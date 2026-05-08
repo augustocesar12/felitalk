@@ -13,7 +13,7 @@
 </div>
 
 <div class="erpro-card table-responsive-erpro">
-    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10" style="min-width:1180px;">
+    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
         <thead>
             <tr>
                 <th style="min-width:220px;">Contato</th>
@@ -69,7 +69,13 @@
                             <a href="{{ route('settings.contacts.edit', $contact) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
                                 <i class="bi bi-pencil"></i> Editar
                             </a>
-                            <form method="POST" action="{{ route('settings.contacts.toggle-active', $contact) }}">
+                            <form method="POST"
+                                  action="{{ route('settings.contacts.toggle-active', $contact) }}"
+                                  data-swal-confirm="true"
+                                  data-swal-icon="question"
+                                  data-swal-title="{{ $contact->is_active ? 'Inativar contato?' : 'Reativar contato?' }}"
+                                  data-swal-text="{{ $contact->is_active ? 'O contato deixara de aparecer como ativo na operacao.' : 'O contato voltara a ficar disponivel na operacao.' }}"
+                                  data-swal-confirm-button="{{ $contact->is_active ? 'Sim, inativar' : 'Sim, reativar' }}">
                                 @csrf
                                 @method('PATCH')
                                 <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
@@ -77,7 +83,14 @@
                                     {{ $contact->is_active ? 'Inativar' : 'Reativar' }}
                                 </button>
                             </form>
-                            <form method="POST" action="{{ route('settings.contacts.destroy', $contact) }}" onsubmit="return confirm('Deseja excluir este contato?');">
+                            <form method="POST"
+                                  action="{{ route('settings.contacts.destroy', $contact) }}"
+                                  data-swal-confirm="true"
+                                  data-swal-icon="warning"
+                                  data-swal-title="Excluir contato?"
+                                  data-swal-text="Essa acao remove o cadastro permanentemente quando nao houver historico vinculado."
+                                  data-swal-confirm-button="Sim, excluir"
+                                  data-swal-confirm-color="#dc2626">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;color:#b91c1c;border-color:#fecaca;">

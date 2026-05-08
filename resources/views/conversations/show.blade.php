@@ -4,15 +4,26 @@
 @section('content')
 <div class="page-header">
     <div>
-        <h1>{{ $conversation->contact?->name ?: $conversation->contact?->phone }}</h1>
-        <p>{{ $conversation->contact?->phone }} · {{ $conversation->currentDepartment?->name }}</p>
+        <h1>{{ $displayName }}</h1>
+        <p>
+            {{ $displaySubtitle }}
+            @if($internalReferenceCode)
+                - Codigo {{ $internalReferenceCode }}
+            @endif
+        </p>
     </div>
     <div class="conversation-actions">
         <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
             <i class="bi bi-arrow-left"></i> Voltar
         </a>
         @if($canAssign)
-            <form method="POST" action="{{ route('conversations.assign', $conversation) }}">
+            <form method="POST"
+                  action="{{ route('conversations.assign', $conversation) }}"
+                  data-swal-confirm="true"
+                  data-swal-icon="question"
+                  data-swal-title="Assumir atendimento?"
+                  data-swal-text="Voce passara a ser o atendente responsavel por esta conversa."
+                  data-swal-confirm-button="Sim, assumir">
                 @csrf
                 <button type="submit" class="btn-primary-erpro">
                     <i class="bi bi-person-check"></i> Assumir atendimento
@@ -26,23 +37,38 @@
             <i class="bi bi-person-arrows"></i> Transferir atendente
         </button>
         @if($conversation->status === 'closed')
-            <form method="POST" action="{{ route('conversations.reopen', $conversation) }}">
+            <form method="POST"
+                  action="{{ route('conversations.reopen', $conversation) }}"
+                  data-swal-confirm="true"
+                  data-swal-icon="question"
+                  data-swal-title="Reabrir atendimento?"
+                  data-swal-text="A conversa voltara para a fila ativa e podera receber novas mensagens."
+                  data-swal-confirm-button="Sim, reabrir">
                 @csrf
                 <button type="submit" class="btn-outline-erpro" @disabled(! $canReopen)>
                     <i class="bi bi-arrow-counterclockwise"></i> Reabrir
                 </button>
             </form>
         @else
-            <form method="POST" action="{{ route('conversations.close', $conversation) }}">
+            <form method="POST"
+                  action="{{ route('conversations.close', $conversation) }}"
+                  data-swal-confirm="true"
+                  data-swal-icon="warning"
+                  data-swal-title="Encerrar atendimento?"
+                  data-swal-text="O atendimento sera encerrado e o cliente precisara enviar nova mensagem para reabrir o fluxo."
+                  data-swal-confirm-button="Sim, encerrar"
+                  data-swal-confirm-color="#dc2626">
                 @csrf
                 <button type="submit" class="btn-outline-erpro" @disabled(! $canClose)>
                     <i class="bi bi-check2-circle"></i> Encerrar
                 </button>
             </form>
         @endif
-        <a href="#contactDetailsCard" class="btn-outline-erpro">
-            <i class="bi bi-eye"></i> Ver cliente
-        </a>
+        @unless($isInternalPortal)
+            <a href="#contactDetailsCard" class="btn-outline-erpro">
+                <i class="bi bi-eye"></i> Ver cliente
+            </a>
+        @endunless
         @if($canEditContact)
             <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#contactEditModal">
                 <i class="bi bi-pencil-square"></i> Editar contato
@@ -61,7 +87,7 @@
             @forelse($conversations as $item)
                 <a href="{{ route('conversations.show', $item) }}" class="conversation-mini-item {{ $item->id === $conversation->id ? 'active' : '' }}">
                     <div style="display:flex;justify-content:space-between;gap:8px;">
-                        <strong style="font-size:13px;">{{ $item->contact?->name ?: $item->contact?->phone }}</strong>
+                        <strong style="font-size:13px;">{{ $item->origin === 'internal_portal' ? ($item->internalReferenceCode() . ' Â· ' . ($item->subject ?: 'Solicitacao interna')) : ($item->contact?->name ?: $item->contact?->phone) }}</strong>
                         @if($item->unread_count)
                             <span class="badge-erpro badge-red">{{ $item->unread_count }}</span>
                         @endif
@@ -79,8 +105,13 @@
     <section class="erpro-card">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px;">
             <div>
-                <div style="font-size:18px;font-weight:700;color:#111827;">{{ $conversation->contact?->name ?: 'Contato sem nome' }}</div>
-                <div style="font-size:13px;color:#6b7280;">{{ $conversation->contact?->phone }}</div>
+                <div style="font-size:18px;font-weight:700;color:#111827;">{{ $displayName }}</div>
+                <div style="font-size:13px;color:#6b7280;">
+                    {{ $displaySubtitle }}
+                    @if($internalReferenceCode)
+                        Â· {{ $internalReferenceCode }}
+                    @endif
+                </div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                 <span class="badge-erpro badge-blue">{{ $conversation->currentDepartment?->name }}</span>

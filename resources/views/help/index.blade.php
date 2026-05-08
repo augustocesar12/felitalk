@@ -24,7 +24,9 @@
             <a href="#atendentes" class="conversation-mini-item">Atendentes e perfis</a>
             <a href="#contatos" class="conversation-mini-item">Contatos, alunos e tags</a>
             <a href="#automacoes" class="conversation-mini-item">Automacoes do WhatsApp</a>
+            <a href="#interno" class="conversation-mini-item">Solicitacoes internas e chamados</a>
             <a href="#transferencias" class="conversation-mini-item">Transferencias e notificacoes</a>
+            <a href="#acessos" class="conversation-mini-item">E-mail, notificacoes e senha</a>
             <a href="#anexos" class="conversation-mini-item">Anexos</a>
             <a href="#operacao" class="conversation-mini-item">Operacao diaria</a>
             <a href="#boas-praticas" class="conversation-mini-item">Boas praticas</a>
@@ -81,9 +83,36 @@
             <p style="color:#475569;line-height:1.7;">Cada instancia pode ter mensagem inicial, mensagem de encerramento, menu de departamentos na reabertura, roteamento por palavra-chave e variaveis dinamicas. As mensagens podem usar dados como nome do contato, nome da organizacao e departamento.</p>
         </section>
 
+        <section id="interno" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Solicitacoes internas e chamados</h2>
+            <p style="color:#475569;line-height:1.7;">A plataforma agora possui dois fluxos internos pelo portal. A <strong>Solicitacao interna</strong> serve para comunicacoes operacionais entre setores, como RH, Secretaria e Coordenacao. O <strong>Chamado / ticket</strong> serve para filas especializadas, como TI, Suporte, Infraestrutura ou Help Desk.</p>
+            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
+                <li>Os usuarios podem abrir uma nova demanda em <strong>Nova solicitacao interna</strong>.</li>
+                <li>Ao escolher <strong>Solicitacao interna</strong>, o sistema mostra apenas departamentos habilitados para atendimento interno direto.</li>
+                <li>Ao escolher <strong>Chamado / ticket</strong>, o sistema mostra apenas departamentos marcados como modulo de chamados.</li>
+                <li>O menu <strong>Chamados</strong> fica visivel apenas para administradores, gestores e usuarios vinculados a departamentos habilitados para tickets.</li>
+                <li>O solicitante acompanha a conversa pela mesma central, sem precisar usar o WhatsApp pessoal.</li>
+            </ul>
+            <div class="alert-erpro alert-warning-erpro" style="margin-top:10px;">
+                <i class="bi bi-ticket-perforated"></i>
+                Para um setor aparecer no modulo de chamados, marque <strong>Departamento do modulo de chamados = Sim</strong> no cadastro do departamento.
+            </div>
+        </section>
+
         <section id="transferencias" style="margin-bottom:24px;">
             <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Transferencias e notificacoes</h2>
             <p style="color:#475569;line-height:1.7;">Ao encaminhar para um departamento, a conversa volta para a fila do setor e a notificacao por WhatsApp vai para responsaveis ou gestores ativos dentro do horario. Ao transferir para um atendente especifico, somente esse usuario recebe o aviso.</p>
+        </section>
+
+        <section id="acessos" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">E-mail, notificacoes e redefinicao de senha</h2>
+            <p style="color:#475569;line-height:1.7;">As notificacoes internas do portal ficam no sino do topo da tela, sem criar um modulo proprio na barra lateral. Cada usuario pode abrir a central de notificacoes por esse atalho e marcar avisos como lidos.</p>
+            <p style="color:#475569;line-height:1.7;">Na configuracao da instancia WhatsApp, existe a secao <strong>E-mail (Brevo)</strong>. Nela voce pode habilitar o envio de e-mails, escolher entre <strong>SMTP</strong> ou <strong>API</strong>, informar remetente, credenciais, <strong>URL da API</strong> e fazer um teste de envio.</p>
+            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
+                <li>Quando um atendente novo e cadastrado, ele recebe um e-mail com o acesso e um link para definir sua senha.</li>
+                <li>Na tela de login, o usuario pode usar <strong>Esqueci minha senha</strong> para receber um novo link de redefinicao.</li>
+                <li>Se nao houver uma instancia ativa com e-mail configurado, o sistema usa o mailer padrao da aplicacao como contingencia.</li>
+            </ul>
         </section>
 
         <section id="anexos" style="margin-bottom:24px;">

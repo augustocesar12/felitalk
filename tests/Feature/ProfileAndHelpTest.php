@@ -29,7 +29,8 @@ class ProfileAndHelpTest extends TestCase
             ->get('/help')
             ->assertOk()
             ->assertSee('Central de Ajuda')
-            ->assertSee('Departamentos e hierarquia');
+            ->assertSee('Departamentos e hierarquia')
+            ->assertSee('Solicitacoes internas e chamados');
 
         $this->actingAs($user)
             ->get('/profile')

@@ -39,4 +39,11 @@ return [
         'webhook_secret' => env('EVOLUTION_WEBHOOK_SECRET'),
     ],
 
+    'brevo' => [
+        'smtp_host' => env('BREVO_SMTP_HOST', 'smtp-relay.brevo.com'),
+        'smtp_port' => env('BREVO_SMTP_PORT', 587),
+        'smtp_scheme' => env('BREVO_SMTP_SCHEME', 'smtp'),
+        'api_url' => env('BREVO_API_URL', 'https://api.brevo.com/v3/smtp/email'),
+    ],
+
 ];

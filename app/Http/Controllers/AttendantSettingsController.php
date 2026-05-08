@@ -6,14 +6,21 @@ use App\Models\Department;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\UserBusinessHour;
+use App\Services\Mail\InstanceMailService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class AttendantSettingsController extends Controller
 {
+    public function __construct(
+        private readonly InstanceMailService $instanceMailService,
+    ) {
+    }
+
     public function index(Request $request): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
@@ -57,7 +64,22 @@ class AttendantSettingsController extends Controller
         $this->syncMemberships($user, $request, $organization->id);
         $this->syncBusinessHours($user, $request, $organization->id);
 
-        return redirect()->route('settings.attendants.index')->with('success', 'Atendente cadastrado com sucesso.');
+        $statusMessage = 'Atendente cadastrado com sucesso.';
+        $token = Password::broker()->createToken($user);
+        $setupUrl = route('password.reset.form', [
+            'token' => $token,
+            'email' => $user->email,
+        ]);
+
+        try {
+            $this->instanceMailService->sendWelcomeForUser($user, $setupUrl);
+            $statusMessage .= ' Os dados de acesso foram enviados por e-mail.';
+        } catch (\Throwable $exception) {
+            report($exception);
+            $statusMessage .= ' O cadastro foi concluido, mas o e-mail de acesso nao pode ser enviado.';
+        }
+
+        return redirect()->route('settings.attendants.index')->with('success', $statusMessage);
     }
 
     public function edit(Request $request, User $user): View|RedirectResponse

@@ -4,12 +4,17 @@ use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationAttachmentController;
 use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationMessageController;
+use App\Http\Controllers\InternalRequestController;
+use App\Http\Controllers\TicketController;
 use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\StudentSettingsController;
+use App\Http\Controllers\StaffMemberSettingsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\EvolutionGoWebhookController;
 use App\Http\Controllers\OrganizationSettingsController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\AttendantSettingsController;
 use App\Http\Controllers\WhatsappInstanceController;
@@ -24,12 +29,19 @@ Route::get('/', function () {
 
 Route::get('/login', [AuthController::class, 'showLogin'])->middleware('guest')->name('login');
 Route::post('/login', [AuthController::class, 'login'])->middleware('guest')->name('login.store');
+Route::get('/forgot-password', [PasswordResetController::class, 'showForgotForm'])->middleware('guest')->name('password.request');
+Route::post('/forgot-password', [PasswordResetController::class, 'sendResetLink'])->middleware('guest')->name('password.email');
+Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->middleware('guest')->name('password.reset.form');
+Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middleware('guest')->name('password.update');
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 
 Route::post('/webhooks/evolution-go', [EvolutionGoWebhookController::class, 'handle'])
     ->name('webhooks.evolution-go');
 
 Route::middleware('auth')->group(function () {
+    Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
+    Route::get('/notifications/{notification}/open', [NotificationController::class, 'open'])->name('notifications.open');
     Route::get('/help', [HelpController::class, 'index'])->name('help.index');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
@@ -48,6 +60,13 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [StudentSettingsController::class, 'store'])->name('store');
         Route::get('/{student}/edit', [StudentSettingsController::class, 'edit'])->name('edit');
         Route::put('/{student}', [StudentSettingsController::class, 'update'])->name('update');
+    });
+    Route::prefix('settings/staff-members')->name('settings.staff-members.')->group(function () {
+        Route::get('/', [StaffMemberSettingsController::class, 'index'])->name('index');
+        Route::get('/create', [StaffMemberSettingsController::class, 'create'])->name('create');
+        Route::post('/', [StaffMemberSettingsController::class, 'store'])->name('store');
+        Route::get('/{staffMember}/edit', [StaffMemberSettingsController::class, 'edit'])->name('edit');
+        Route::put('/{staffMember}', [StaffMemberSettingsController::class, 'update'])->name('update');
     });
     Route::prefix('settings/contacts')->name('settings.contacts.')->group(function () {
         Route::get('/', [ContactSettingsController::class, 'index'])->name('index');
@@ -68,6 +87,9 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/conversations', [ConversationController::class, 'index'])->name('conversations.index');
     Route::get('/conversations/refresh', [ConversationController::class, 'refresh'])->name('conversations.refresh');
+    Route::get('/internal-requests/create', [InternalRequestController::class, 'create'])->name('internal-requests.create');
+    Route::post('/internal-requests', [InternalRequestController::class, 'store'])->name('internal-requests.store');
+    Route::get('/tickets', [TicketController::class, 'index'])->name('tickets.index');
     Route::get('/conversations/attachments', [ConversationAttachmentController::class, 'index'])->name('conversations.attachments.index');
     Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
     Route::get('/conversations/{conversation}/messages/latest', [ConversationMessageController::class, 'latest'])->name('conversations.messages.latest');
@@ -89,5 +111,6 @@ Route::middleware('auth')->group(function () {
         Route::get('/{instance}/edit', [WhatsappInstanceController::class, 'edit'])->name('edit');
         Route::put('/{instance}', [WhatsappInstanceController::class, 'update'])->name('update');
         Route::post('/{instance}/test', [WhatsappInstanceController::class, 'test'])->name('test');
+        Route::post('/{instance}/test-email', [WhatsappInstanceController::class, 'testEmail'])->name('test-email');
     });
 });

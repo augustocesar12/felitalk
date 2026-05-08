@@ -25,6 +25,10 @@
                 $instance->settings ?? []
             );
             $templateProfiles = \App\Services\WhatsApp\AutomationSettingsService::templateProfiles();
+            $defaultBrevoHost = config('services.brevo.smtp_host');
+            $defaultBrevoPort = config('services.brevo.smtp_port');
+            $defaultBrevoScheme = config('services.brevo.smtp_scheme');
+            $defaultBrevoApiUrl = config('services.brevo.api_url');
         @endphp
 
         <div class="row g-3">
@@ -98,6 +102,11 @@
                             Variaveis
                         </button>
                     </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="email-tab" data-bs-toggle="tab" data-bs-target="#email-pane" type="button" role="tab" aria-controls="email-pane" aria-selected="false">
+                            E-mail
+                        </button>
+                    </li>
                 </ul>
 
                 <div class="tab-content" id="instanceConfigTabsContent" style="padding-top:18px;">
@@ -153,6 +162,44 @@
                             <div class="col-12">
                                 <label class="form-label-erpro">Texto de encerramento</label>
                                 <textarea id="closingMessageField" name="closing_message" rows="2" class="form-control-erpro" maxlength="2000">{{ old('closing_message', $automationSettings['closing_message']) }}</textarea>
+                            </div>
+
+                            <div class="col-12">
+                                <hr style="margin:8px 0 2px;">
+                            </div>
+
+                            <div class="col-12">
+                                <h3 style="font-size:16px;margin:4px 0 0;">Atendimento interno</h3>
+                                <div style="font-size:12px;color:#6b7280;">
+                                    Use esse modulo para identificar professores e colaboradores antes de levar o atendimento para setores internos como RH, TI ou coordenacoes.
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Modulo de atendimento interno</label>
+                                <select name="internal_service_enabled" class="form-control-erpro">
+                                    <option value="1" @selected((string) old('internal_service_enabled', (int) ($automationSettings['internal_service_enabled'] ?? false)) === '1')>Ativado</option>
+                                    <option value="0" @selected((string) old('internal_service_enabled', (int) ($automationSettings['internal_service_enabled'] ?? false)) === '0')>Desativado</option>
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label-erpro">Mensagem de triagem interno x externo</label>
+                                <textarea name="internal_service_audience_prompt" rows="3" class="form-control-erpro" maxlength="2000">{{ old('internal_service_audience_prompt', $automationSettings['internal_service_audience_prompt'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT) }}</textarea>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Mensagem para solicitar matricula</label>
+                                <textarea name="internal_service_registration_prompt" rows="3" class="form-control-erpro" maxlength="2000">{{ old('internal_service_registration_prompt', $automationSettings['internal_service_registration_prompt'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT) }}</textarea>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Mensagem de matricula invalida</label>
+                                <textarea name="internal_service_invalid_registration_message" rows="3" class="form-control-erpro" maxlength="2000">{{ old('internal_service_invalid_registration_message', $automationSettings['internal_service_invalid_registration_message'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE) }}</textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label-erpro">Introducao do menu interno</label>
+                                <textarea name="internal_service_menu_intro" rows="2" class="form-control-erpro" maxlength="2000">{{ old('internal_service_menu_intro', $automationSettings['internal_service_menu_intro'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_MENU_INTRO) }}</textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label-erpro">Mensagem de confirmacao do setor interno</label>
+                                <textarea name="internal_service_confirmation_message" rows="2" class="form-control-erpro" maxlength="2000">{{ old('internal_service_confirmation_message', $automationSettings['internal_service_confirmation_message'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE) }}</textarea>
                             </div>
 
                             <div class="col-12">
@@ -228,6 +275,89 @@
                             </div>
                         </div>
                     </div>
+
+                    <div class="tab-pane fade" id="email-pane" role="tabpanel" aria-labelledby="email-tab" tabindex="0">
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <h3 style="font-size:16px;margin:4px 0 0;">E-mail (Brevo)</h3>
+                                <div style="font-size:12px;color:#6b7280;">
+                                    Configure o envio transacional para notificacoes internas, criacao de acessos e redefinicao de senha.
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Envio de e-mail</label>
+                                <select name="mail_notifications_enabled" class="form-control-erpro">
+                                    <option value="1" @selected((string) old('mail_notifications_enabled', (int) $instance->mail_notifications_enabled) === '1')>Ativado</option>
+                                    <option value="0" @selected((string) old('mail_notifications_enabled', (int) $instance->mail_notifications_enabled) === '0')>Desativado</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Metodo de envio</label>
+                                <select name="mail_transport" id="mailTransportField" class="form-control-erpro" data-no-select2="true">
+                                    <option value="smtp" @selected(old('mail_transport', $instance->mail_transport ?: 'smtp') === 'smtp')>SMTP do Brevo</option>
+                                    <option value="api" @selected(old('mail_transport', $instance->mail_transport ?: 'smtp') === 'api')>API do Brevo</option>
+                                </select>
+                            </div>
+                            <div class="col-12 js-mail-smtp-group">
+                                <div style="padding:12px 14px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;font-size:12px;color:#475569;">
+                                    Use esta opcao quando quiser enviar pelo relay SMTP do Brevo.
+                                </div>
+                            </div>
+                            <div class="col-md-6 js-mail-smtp-group">
+                                <label class="form-label-erpro">Host SMTP</label>
+                                <input type="text" name="mail_host" class="form-control-erpro" value="{{ old('mail_host', $instance->mail_host ?: $defaultBrevoHost) }}" placeholder="smtp-relay.brevo.com">
+                            </div>
+                            <div class="col-md-4 js-mail-smtp-group">
+                                <label class="form-label-erpro">Porta</label>
+                                <input type="number" name="mail_port" min="1" max="65535" class="form-control-erpro" value="{{ old('mail_port', $instance->mail_port ?: $defaultBrevoPort) }}">
+                            </div>
+                            <div class="col-md-4 js-mail-smtp-group">
+                                <label class="form-label-erpro">Protocolo</label>
+                                <select name="mail_scheme" class="form-control-erpro">
+                                    @foreach(['smtp' => 'TLS/STARTTLS', 'smtps' => 'SSL / SMTPS'] as $value => $label)
+                                        <option value="{{ $value }}" @selected(old('mail_scheme', $instance->mail_scheme ?: $defaultBrevoScheme) === $value)>{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-4 js-mail-smtp-group">
+                                <label class="form-label-erpro">Usuario SMTP</label>
+                                <input type="text" name="mail_username" class="form-control-erpro" value="{{ old('mail_username', $instance->mail_username) }}" placeholder="seu-login-smtp">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Remetente</label>
+                                <input type="text" name="mail_from_name" class="form-control-erpro" value="{{ old('mail_from_name', $instance->mail_from_name ?: ($instance->organization->name ?? 'Portal')) }}" placeholder="Nome do remetente">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">E-mail remetente</label>
+                                <input type="email" name="mail_from_address" class="form-control-erpro" value="{{ old('mail_from_address', $instance->mail_from_address) }}" placeholder="no-reply@suaempresa.com">
+                            </div>
+                            <div class="col-12 js-mail-smtp-group">
+                                <label class="form-label-erpro">Senha SMTP</label>
+                                <input type="password" name="mail_password" class="form-control-erpro" value="" autocomplete="new-password">
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                    {{ $isEdit ? 'Deixe em branco para manter a senha SMTP atual.' : 'A senha sera salva criptografada.' }}
+                                </div>
+                            </div>
+                            <div class="col-12 js-mail-api-block" style="display:none;">
+                                <div style="padding:12px 14px;border:1px dashed #bfdbfe;border-radius:12px;background:#eff6ff;font-size:12px;color:#1d4ed8;margin-bottom:12px;">
+                                    Use esta opcao quando quiser enviar diretamente pelo endpoint HTTP do Brevo.
+                                </div>
+                                <label class="form-label-erpro">URL da API</label>
+                                <input type="url" name="mail_api_url" class="form-control-erpro" value="{{ old('mail_api_url', $instance->mail_api_url ?: $defaultBrevoApiUrl) }}" placeholder="https://api.brevo.com/v3/smtp/email">
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                    Endpoint HTTP usado para o envio transacional por API.
+                                </div>
+                            </div>
+                            <div class="col-12 js-mail-api-block" style="display:none;">
+                                <label class="form-label-erpro">API key do Brevo</label>
+                                <input type="password" name="mail_api_key" class="form-control-erpro" value="" autocomplete="new-password">
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                    {{ $isEdit ? 'Deixe em branco para manter a API key atual.' : 'A chave sera salva criptografada e usada no endpoint transacional do Brevo.' }}
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -240,6 +370,27 @@
         </div>
     </form>
 </div>
+
+@if($isEdit)
+    <div class="erpro-card" style="margin-top:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
+            <div>
+                <h3 style="font-size:16px;margin:0 0 4px;">Teste de envio por e-mail</h3>
+                <div style="font-size:12px;color:#6b7280;">Use esse teste depois de salvar as credenciais do Brevo.</div>
+            </div>
+            <form method="POST" action="{{ route('settings.whatsapp-instances.test-email', $instance) }}" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;min-width:min(100%, 560px);">
+                @csrf
+                <div style="flex:1 1 320px;">
+                    <label class="form-label-erpro">E-mail para teste</label>
+                    <input type="email" name="test_email_recipient" class="form-control-erpro" value="{{ old('test_email_recipient', auth()->user()?->email) }}" required>
+                </div>
+                <button type="submit" class="btn-outline-erpro">
+                    <i class="bi bi-envelope-check"></i> Enviar teste
+                </button>
+            </form>
+        </div>
+    </div>
+@endif
 @endsection
 
 @push('scripts')
@@ -254,6 +405,7 @@
         reopen_department_menu_intro: document.getElementById('reopenDepartmentMenuIntroField'),
         reopen_department_confirmation_message: document.getElementById('reopenDepartmentConfirmationField'),
     };
+    const mailTransportField = document.getElementById('mailTransportField');
 
     function applyTemplateProfile(profileKey) {
         const profile = templateProfiles?.[profileKey];
@@ -270,5 +422,38 @@
             applyTemplateProfile(messageTemplateProfile.value);
         });
     }
+
+    function syncMailTransportFields() {
+        if (!mailTransportField) return;
+
+        const isApi = mailTransportField.value === 'api';
+
+        document.querySelectorAll('.js-mail-smtp-group').forEach((block) => {
+            block.style.display = isApi ? 'none' : '';
+
+            block.querySelectorAll('input, select, textarea').forEach((field) => {
+                field.disabled = isApi;
+            });
+        });
+
+        document.querySelectorAll('.js-mail-api-block').forEach((block) => {
+            block.style.display = isApi ? '' : 'none';
+            block.querySelectorAll('input, select, textarea').forEach((field) => {
+                field.disabled = !isApi;
+            });
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        if (!mailTransportField) return;
+
+        mailTransportField.addEventListener('change', syncMailTransportFields);
+
+        if (window.jQuery) {
+            jQuery(mailTransportField).on('change', syncMailTransportFields);
+        }
+
+        syncMailTransportFields();
+    });
 </script>
 @endpush

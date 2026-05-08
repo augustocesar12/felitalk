@@ -166,6 +166,18 @@ class User extends Authenticatable
             ->exists();
     }
 
+    public function canAccessTicketModule(): bool
+    {
+        if ($this->isAdmin() || $this->isManager()) {
+            return true;
+        }
+
+        return $this->departments()
+            ->wherePivot('is_active', true)
+            ->where('departments.is_ticket_department', true)
+            ->exists();
+    }
+
     public function belongsToDepartment(int $departmentId): bool
     {
         return $this->departments()

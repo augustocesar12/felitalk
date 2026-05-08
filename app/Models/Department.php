@@ -23,6 +23,8 @@ class Department extends Model
         'is_default',
         'is_active',
         'is_public_entry',
+        'is_internal_entry',
+        'is_ticket_department',
         'sort_order',
     ];
 
@@ -32,6 +34,8 @@ class Department extends Model
             'is_default' => 'boolean',
             'is_active' => 'boolean',
             'is_public_entry' => 'boolean',
+            'is_internal_entry' => 'boolean',
+            'is_ticket_department' => 'boolean',
             'sort_order' => 'integer',
         ];
     }

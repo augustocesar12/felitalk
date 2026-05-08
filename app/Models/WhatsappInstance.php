@@ -22,7 +22,18 @@ class WhatsappInstance extends Model
         'status',
         'settings',
         'is_active',
+        'mail_notifications_enabled',
+        'mail_from_name',
+        'mail_from_address',
+        'mail_host',
+        'mail_port',
+        'mail_scheme',
+        'mail_username',
+        'mail_password',
         'last_connected_at',
+        'mail_transport',
+        'mail_api_key',
+        'mail_api_url',
     ];
 
     protected function casts(): array
@@ -31,6 +42,12 @@ class WhatsappInstance extends Model
             'api_key' => 'encrypted',
             'settings' => 'array',
             'is_active' => 'boolean',
+            'mail_notifications_enabled' => 'boolean',
+            'mail_transport' => 'string',
+            'mail_username' => 'encrypted',
+            'mail_password' => 'encrypted',
+            'mail_api_key' => 'encrypted',
+            'mail_api_url' => 'string',
             'last_connected_at' => 'datetime',
         ];
     }

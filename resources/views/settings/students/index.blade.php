@@ -13,7 +13,7 @@
 </div>
 
 <div class="erpro-card table-responsive-erpro">
-    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10" style="min-width:940px;">
+    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
         <thead>
             <tr>
                 <th style="min-width:260px;">Nome</th>

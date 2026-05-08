@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
+use App\Services\Mail\InstanceMailService;
 use App\Services\WhatsApp\AutomationSettingsService;
 use App\Services\WhatsApp\AutoReplyService;
 use Illuminate\Http\RedirectResponse;
@@ -13,6 +14,11 @@ use Illuminate\View\View;
 
 class WhatsappInstanceController extends Controller
 {
+    public function __construct(
+        private readonly InstanceMailService $instanceMailService,
+    ) {
+    }
+
     public function index(Request $request): View|RedirectResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
@@ -93,6 +99,18 @@ class WhatsappInstanceController extends Controller
             unset($validated['api_key']);
         }
 
+        if (blank($validated['mail_password'] ?? null)) {
+            unset($validated['mail_password']);
+        }
+
+        if (blank($validated['mail_api_key'] ?? null)) {
+            unset($validated['mail_api_key']);
+        }
+
+        if (blank($validated['mail_api_url'] ?? null)) {
+            unset($validated['mail_api_url']);
+        }
+
         $validated['settings'] = $this->buildSettings($request, $instance);
         $validated = $this->withoutSettingFields($validated);
 
@@ -126,6 +144,23 @@ class WhatsappInstanceController extends Controller
             ->with('success', 'Configuracao validada localmente. O teste real com Evolution Go sera ligado na proxima etapa.');
     }
 
+    public function testEmail(Request $request, WhatsappInstance $instance): RedirectResponse
+    {
+        $this->authorizeOrganization($request, $instance);
+
+        $validated = $request->validate([
+            'test_email_recipient' => ['required', 'email'],
+        ]);
+
+        if (! $this->instanceMailService->isConfigured($instance)) {
+            return back()->with('error', 'Configure e salve os dados do Brevo antes de testar o envio.');
+        }
+
+        $this->instanceMailService->sendTestEmail($instance, $validated['test_email_recipient']);
+
+        return back()->with('success', 'E-mail de teste enviado com sucesso para ' . $validated['test_email_recipient'] . '.');
+    }
+
     private function validateInstance(Request $request, Organization $organization, ?WhatsappInstance $instance = null): array
     {
         return $request->validate([
@@ -154,11 +189,30 @@ class WhatsappInstanceController extends Controller
             'reopen_department_confirmation_message' => ['nullable', 'string', 'max:2000'],
             'keyword_routing_enabled' => ['nullable', 'boolean'],
             'keyword_routing_rules' => ['nullable', 'string', 'max:6000'],
+            'internal_service_enabled' => ['nullable', 'boolean'],
+            'internal_service_audience_prompt' => ['nullable', 'string', 'max:2000'],
+            'internal_service_registration_prompt' => ['nullable', 'string', 'max:2000'],
+            'internal_service_invalid_registration_message' => ['nullable', 'string', 'max:2000'],
+            'internal_service_menu_intro' => ['nullable', 'string', 'max:2000'],
+            'internal_service_confirmation_message' => ['nullable', 'string', 'max:2000'],
             'send_timeout_seconds' => ['nullable', 'integer', 'min:5', 'max:120'],
             'custom_message_variables' => ['nullable', 'string', 'max:6000'],
             'message_template_profile' => ['nullable', Rule::in(array_keys(AutomationSettingsService::templateProfiles()))],
+            'mail_notifications_enabled' => ['nullable', 'boolean'],
+            'mail_transport' => ['nullable', Rule::in(['smtp', 'api'])],
+            'mail_from_name' => ['nullable', 'string', 'max:255'],
+            'mail_from_address' => ['nullable', 'email', 'max:255'],
+            'mail_host' => ['nullable', 'string', 'max:255'],
+            'mail_port' => ['nullable', 'integer', 'min:1', 'max:65535'],
+            'mail_scheme' => ['nullable', Rule::in(['smtp', 'smtps'])],
+            'mail_username' => ['nullable', 'string', 'max:255'],
+            'mail_password' => ['nullable', 'string', 'max:4000'],
+            'mail_api_key' => ['nullable', 'string', 'max:4000'],
+            'mail_api_url' => ['nullable', 'url', 'max:255'],
         ]) + [
             'is_active' => false,
+            'mail_notifications_enabled' => false,
+            'mail_transport' => 'smtp',
         ];
     }
 
@@ -186,6 +240,22 @@ class WhatsappInstanceController extends Controller
         $settings['keyword_routing_rules'] = $request->filled('keyword_routing_rules')
             ? $request->string('keyword_routing_rules')->toString()
             : AutomationSettingsService::DEFAULT_KEYWORD_ROUTING_RULES;
+        $settings['internal_service_enabled'] = $request->boolean('internal_service_enabled');
+        $settings['internal_service_audience_prompt'] = $request->filled('internal_service_audience_prompt')
+            ? $request->string('internal_service_audience_prompt')->toString()
+            : AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT;
+        $settings['internal_service_registration_prompt'] = $request->filled('internal_service_registration_prompt')
+            ? $request->string('internal_service_registration_prompt')->toString()
+            : AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT;
+        $settings['internal_service_invalid_registration_message'] = $request->filled('internal_service_invalid_registration_message')
+            ? $request->string('internal_service_invalid_registration_message')->toString()
+            : AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE;
+        $settings['internal_service_menu_intro'] = $request->filled('internal_service_menu_intro')
+            ? $request->string('internal_service_menu_intro')->toString()
+            : AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_MENU_INTRO;
+        $settings['internal_service_confirmation_message'] = $request->filled('internal_service_confirmation_message')
+            ? $request->string('internal_service_confirmation_message')->toString()
+            : AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE;
         $settings['send_timeout_seconds'] = min(120, max(5, $request->integer('send_timeout_seconds', AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
         $settings['custom_message_variables'] = $request->filled('custom_message_variables')
             ? $request->string('custom_message_variables')->toString()
@@ -208,6 +278,12 @@ class WhatsappInstanceController extends Controller
             $validated['reopen_department_confirmation_message'],
             $validated['keyword_routing_enabled'],
             $validated['keyword_routing_rules'],
+            $validated['internal_service_enabled'],
+            $validated['internal_service_audience_prompt'],
+            $validated['internal_service_registration_prompt'],
+            $validated['internal_service_invalid_registration_message'],
+            $validated['internal_service_menu_intro'],
+            $validated['internal_service_confirmation_message'],
             $validated['send_timeout_seconds'],
             $validated['custom_message_variables'],
             $validated['message_template_profile']

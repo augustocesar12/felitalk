@@ -106,6 +106,9 @@ class AutoReplyService
             && ! ($messageData['from_me'] ?? false)
             && ! ($messageData['is_group'] ?? false)
             && ! (bool) ($conversation->metadata['awaiting_department_selection'] ?? false)
+            && ! (bool) ($conversation->metadata['awaiting_internal_audience_choice'] ?? false)
+            && ! (bool) ($conversation->metadata['awaiting_internal_registration'] ?? false)
+            && ! (bool) ($conversation->metadata['awaiting_internal_department_selection'] ?? false)
             && $conversation->whatsappInstance
             && $conversation->whatsappInstance->is_active
             && filled($conversation->whatsappInstance->base_url)

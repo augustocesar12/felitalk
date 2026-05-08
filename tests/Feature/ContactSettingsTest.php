@@ -40,7 +40,8 @@ class ContactSettingsTest extends TestCase
             ->get('/settings/contacts')
             ->assertOk()
             ->assertSee('Contatos')
-            ->assertSee('Novo contato');
+            ->assertSee('Novo contato')
+            ->assertSee('data-swal-confirm', false);
 
         $this->actingAs($manager)
             ->post('/settings/contacts', [

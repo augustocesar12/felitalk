@@ -22,6 +22,10 @@ class ConversationPermissionService
             return false;
         }
 
+        if ($conversation->origin === 'internal_portal' && $conversation->requester_user_id === $user->id) {
+            return true;
+        }
+
         return $this->departmentHierarchyService->conversationVisibleToUser($user, $conversation);
     }
 
@@ -41,6 +45,10 @@ class ConversationPermissionService
 
         if ($user->isViewer()) {
             return false;
+        }
+
+        if ($conversation->origin === 'internal_portal' && $conversation->requester_user_id === $user->id) {
+            return true;
         }
 
         if (in_array($user->role, [User::ROLE_ADMIN, User::ROLE_MANAGER], true)) {
@@ -162,6 +170,7 @@ class ConversationPermissionService
         }
 
         return in_array($user->role, [User::ROLE_ADMIN, User::ROLE_MANAGER], true)
+            || ($conversation->origin === 'internal_portal' && $conversation->requester_user_id === $user->id)
             || $user->departments()
                 ->where('departments.id', $conversation->current_department_id)
                 ->wherePivot('is_active', true)
