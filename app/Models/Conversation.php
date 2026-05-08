@@ -15,6 +15,7 @@ class Conversation extends Model
         'organization_id',
         'whatsapp_instance_id',
         'contact_id',
+        'requester_user_id',
         'current_department_id',
         'assigned_user_id',
         'status',
@@ -89,6 +90,23 @@ class Conversation extends Model
         return self::priorityOptions()[$priority ?? ''] ?? ucfirst((string) $priority);
     }
 
+    public function isInternalPortal(): bool
+    {
+        return $this->origin === 'internal_portal';
+    }
+
+    public function internalRequestType(): string
+    {
+        return (string) ($this->metadata['internal_request_type'] ?? 'request');
+    }
+
+    public function internalReferenceCode(): string
+    {
+        $prefix = $this->internalRequestType() === 'ticket' ? 'CHM' : 'SOL';
+
+        return sprintf('%s-%06d', $prefix, (int) $this->id);
+    }
+
     public function organization(): BelongsTo
     {
         return $this->belongsTo(Organization::class);
@@ -102,6 +120,11 @@ class Conversation extends Model
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class);
+    }
+
+    public function requesterUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'requester_user_id');
     }
 
     public function currentDepartment(): BelongsTo

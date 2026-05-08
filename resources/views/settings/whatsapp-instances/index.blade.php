@@ -22,7 +22,7 @@
             </a>
         </div>
     @else
-        <table class="table erpro-table js-erpro-datatable" style="width:100%;min-width:920px;">
+        <table class="table erpro-table js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
             <thead>
                 <tr>
                     <th>Nome</th>

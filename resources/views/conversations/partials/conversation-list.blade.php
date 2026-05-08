@@ -5,7 +5,7 @@
             <p style="font-size:14px;">Nenhum atendimento encontrado.</p>
         </div>
     @else
-        <table class="table erpro-table js-erpro-datatable" style="width:100%;min-width:980px;">
+        <table class="table erpro-table js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
             <thead>
                 <tr>
                     <th>Contato</th>
@@ -29,20 +29,31 @@
                                     <span style="width:9px;height:9px;display:inline-block;flex:0 0 auto;"></span>
                                 @endif
                                 <div>
-                                    <div style="font-weight:700;color:#111827;">{{ $conversation->contact?->name ?: $conversation->contact?->phone }}</div>
+                                    <div style="font-weight:700;color:#111827;">
+                                        {{ $conversation->origin === 'internal_portal' ? ($conversation->internalReferenceCode() . ' Â· ' . ($conversation->subject ?: 'Solicitacao interna')) : ($conversation->contact?->name ?: $conversation->contact?->phone) }}
+                                    </div>
                                     <div style="font-size:12px;color:#6b7280;">
-                                        {{ $conversation->contact?->phone }}
-                                        @if($conversation->contact?->contact_type)
-                                            · {{ \App\Models\Contact::typeLabel($conversation->contact->contact_type) }}
+                                        @if($conversation->origin === 'internal_portal')
+                                            Solicitante: {{ $conversation->requesterUser?->name ?? ($conversation->metadata['requester_name'] ?? 'Nao identificado') }} · Canal interno
+                                        @else
+                                            {{ $conversation->contact?->phone }}
+                                            @if($conversation->contact?->contact_type)
+                                                · {{ \App\Models\Contact::typeLabel($conversation->contact->contact_type) }}
+                                            @endif
                                         @endif
                                     </div>
                                 </div>
                             </div>
                         </td>
-                        <td><span class="badge-erpro badge-blue">{{ $conversation->currentDepartment?->name ?? '-' }}</span></td>
+                        <td>
+                            <span class="badge-erpro badge-blue">{{ $conversation->currentDepartment?->name ?? '-' }}</span>
+                            @if($conversation->origin === 'internal_portal')
+                                <div style="font-size:11px;color:#6b7280;margin-top:4px;">Interno portal</div>
+                            @endif
+                        </td>
                         <td>{{ $conversation->assignedUser?->name ?? 'Fila do departamento' }}</td>
                         <td>
-                            <div style="max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ $conversation->last_message ?: '-' }}</div>
+                            <div style="max-width:320px;">{{ $conversation->last_message ?: '-' }}</div>
                             <div style="font-size:11.5px;color:#9ca3af;">{{ $conversation->last_message_at?->format('d/m/Y H:i') ?? '-' }}</div>
                         </td>
                         <td><span class="badge-erpro {{ $conversation->status === 'closed' ? 'badge-gray' : ($conversation->status === 'waiting' ? 'badge-yellow' : 'badge-green') }}">{{ \App\Models\Conversation::statusLabel($conversation->status) }}</span></td>

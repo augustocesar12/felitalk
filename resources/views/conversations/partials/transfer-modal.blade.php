@@ -27,7 +27,13 @@
 
                     <div class="tab-content">
                         <div class="tab-pane fade show active" id="departmentTransferTab" role="tabpanel">
-                            <form method="POST" action="{{ route('conversations.transfer-department', $conversation) }}">
+                            <form method="POST"
+                                  action="{{ route('conversations.transfer-department', $conversation) }}"
+                                  data-swal-confirm="true"
+                                  data-swal-icon="question"
+                                  data-swal-title="Encaminhar para outro departamento?"
+                                  data-swal-text="O atendimento saira da fila atual e sera enviado para o departamento selecionado."
+                                  data-swal-confirm-button="Sim, encaminhar">
                                 @csrf
                                 <div class="row g-3">
                                     <div class="col-12">
@@ -71,7 +77,13 @@
                         </div>
 
                         <div class="tab-pane fade" id="userTransferTab" role="tabpanel">
-                            <form method="POST" action="{{ route('conversations.transfer-user', $conversation) }}">
+                            <form method="POST"
+                                  action="{{ route('conversations.transfer-user', $conversation) }}"
+                                  data-swal-confirm="true"
+                                  data-swal-icon="question"
+                                  data-swal-title="Transferir para outro atendente?"
+                                  data-swal-text="O atendimento sera atribuido ao atendente selecionado dentro do departamento atual."
+                                  data-swal-confirm-button="Sim, transferir">
                                 @csrf
                                 <div class="row g-3">
                                     <div class="col-12">

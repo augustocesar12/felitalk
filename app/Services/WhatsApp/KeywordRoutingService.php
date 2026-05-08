@@ -23,6 +23,14 @@ class KeywordRoutingService
             return false;
         }
 
+        if (
+            (bool) ($conversation->metadata['awaiting_internal_audience_choice'] ?? false)
+            || (bool) ($conversation->metadata['awaiting_internal_registration'] ?? false)
+            || (bool) ($conversation->metadata['awaiting_internal_department_selection'] ?? false)
+        ) {
+            return false;
+        }
+
         $settings = $this->settingsService->resolve($conversation->whatsappInstance);
 
         if (! $settings['keyword_routing_enabled']) {

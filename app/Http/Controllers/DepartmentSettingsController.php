@@ -35,6 +35,8 @@ class DepartmentSettingsController extends Controller
             'department' => new Department([
                 'is_active' => true,
                 'is_public_entry' => true,
+                'is_internal_entry' => false,
+                'is_ticket_department' => false,
             ]),
             'parents' => $this->parentOptions($organization->id),
             'weekDays' => $this->weekDays(),
@@ -111,6 +113,8 @@ class DepartmentSettingsController extends Controller
             'sort_order' => ['nullable', 'integer', 'min:0', 'max:9999'],
             'is_active' => ['nullable', 'boolean'],
             'is_public_entry' => ['nullable', 'boolean'],
+            'is_internal_entry' => ['nullable', 'boolean'],
+            'is_ticket_department' => ['nullable', 'boolean'],
             'business_hours' => ['nullable', 'array'],
             'business_hours.*.is_closed' => ['nullable', 'boolean'],
             'business_hours.*.intervals' => ['nullable', 'array'],
@@ -124,6 +128,8 @@ class DepartmentSettingsController extends Controller
         $validated['sort_order'] = (int) ($validated['sort_order'] ?? 0);
         $validated['is_active'] = $request->boolean('is_active');
         $validated['is_public_entry'] = $request->boolean('is_public_entry', true);
+        $validated['is_internal_entry'] = $request->boolean('is_internal_entry');
+        $validated['is_ticket_department'] = $request->boolean('is_ticket_department');
 
         return $validated;
     }

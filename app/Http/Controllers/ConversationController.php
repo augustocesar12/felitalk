@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\Organization;
 use App\Models\Student;
 use App\Models\Classroom;
+use App\Models\Contact;
 use App\Models\Tag;
 use App\Models\User;
 use App\Services\WhatsApp\BusinessHoursService;
@@ -19,6 +20,7 @@ use App\Services\WhatsApp\MessageVariableService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\OutboundMessageRetryService;
 use App\Services\WhatsApp\TransferNotificationService;
+use App\Services\Notifications\PortalNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -42,6 +44,7 @@ class ConversationController extends Controller
         private readonly MessageVariableService $messageVariableService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
         private readonly TransferNotificationService $transferNotificationService,
+        private readonly PortalNotificationService $portalNotificationService,
     ) {
     }
 
@@ -87,6 +90,7 @@ class ConversationController extends Controller
             'contact.students',
             'contact.classrooms',
             'contact.tags',
+            'requesterUser',
             'currentDepartment.businessHours',
             'currentDepartment.quickReplies',
             'assignedUser',
@@ -110,8 +114,19 @@ class ConversationController extends Controller
                 )
         );
         $organization = $conversation->organization;
+        $isInternalPortal = $conversation->origin === 'internal_portal';
+
+        if ($isInternalPortal && ! $conversation->contact) {
+            $conversation->setRelation('contact', new Contact([
+                'name' => $conversation->subject ?: 'Solicitacao interna',
+                'phone' => $conversation->requesterUser?->name ?? ($conversation->metadata['requester_name'] ?? 'Solicitante interno'),
+                'contact_type' => 'employee',
+                'notes' => 'Solicitacao interna aberta pelo portal.',
+            ]));
+        }
+
         $conversationsQuery = Conversation::query()
-            ->with(['contact', 'currentDepartment', 'assignedUser'])
+            ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
             ->where('organization_id', $conversation->organization_id)
             ->where('status', '!=', 'closed')
             ->withMax('messages', 'id')
@@ -139,7 +154,9 @@ class ConversationController extends Controller
         $departmentHoursLabel = $this->businessHoursService->departmentHoursLabel($conversation->currentDepartment);
         $canAssign = $this->permissionService->canAssign($request->user(), $conversation);
         $canReply = $this->permissionService->canReply($request->user(), $conversation);
-        $canEditContact = $this->permissionService->canEditContact($request->user(), $conversation);
+        $canEditContact = $isInternalPortal
+            ? false
+            : $this->permissionService->canEditContact($request->user(), $conversation);
         $canTransfer = $this->permissionService->canTransfer($request->user(), $conversation);
         $canClose = $this->permissionService->canClose($request->user(), $conversation);
         $canReopen = $this->permissionService->canReopen($request->user(), $conversation);
@@ -162,6 +179,15 @@ class ConversationController extends Controller
             ->orderBy('name')
             ->get();
         $contactTypeOptions = $this->contactTypeOptions();
+        $displayName = $conversation->origin === 'internal_portal'
+            ? ($conversation->subject ?: 'Solicitacao interna')
+            : ($conversation->contact?->name ?: 'Contato sem nome');
+        $displaySubtitle = $conversation->origin === 'internal_portal'
+            ? 'Solicitante: ' . ($conversation->requesterUser?->name ?? ($conversation->metadata['requester_name'] ?? 'Nao identificado')) . ' · ' . $conversation->currentDepartment?->name
+            : (($conversation->contact?->phone ?: '-') . ' · ' . $conversation->currentDepartment?->name);
+        $internalReferenceCode = $conversation->isInternalPortal()
+            ? $conversation->internalReferenceCode()
+            : null;
 
         return view('conversations.show', compact(
             'conversation',
@@ -188,7 +214,11 @@ class ConversationController extends Controller
             'contactStudents',
             'contactClassrooms',
             'contactTags',
-            'contactTypeOptions'
+            'contactTypeOptions',
+            'displayName',
+            'displaySubtitle',
+            'isInternalPortal',
+            'internalReferenceCode'
         ));
     }
 
@@ -267,6 +297,19 @@ class ConversationController extends Controller
             $validated['reason'] ?? null
         );
 
+        $this->portalNotificationService->notifyUsers(
+            $targetDepartment->users()->wherePivot('is_active', true)->where('users.is_active', true)->get(),
+            'Atendimento encaminhado para seu departamento',
+            ($conversation->contact?->name ?: $conversation->subject ?: 'Atendimento') . ' foi direcionado para ' . $targetDepartment->name . '.',
+            route('conversations.show', $conversation),
+            'transferencia',
+            'blue',
+            [
+                'conversation_id' => $conversation->id,
+                'department_id' => $targetDepartment->id,
+            ]
+        );
+
         return redirect()
             ->route('conversations.show', $conversation)
             ->with('success', 'Atendimento encaminhado para ' . $targetDepartment->name . '.');
@@ -315,6 +358,19 @@ class ConversationController extends Controller
             $targetUser,
             $request->user(),
             $validated['reason'] ?? null
+        );
+
+        $this->portalNotificationService->notifyUsers(
+            [$targetUser],
+            'Atendimento transferido para voce',
+            ($conversation->contact?->name ?: $conversation->subject ?: 'Atendimento') . ' foi atribuido diretamente a voce.',
+            route('conversations.show', $conversation),
+            'transferencia',
+            'green',
+            [
+                'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id,
+            ]
         );
 
         return redirect()
@@ -389,7 +445,7 @@ class ConversationController extends Controller
         $currentAttendant = $this->resolveCurrentAttendant($request, $organization);
 
         $query = Conversation::query()
-            ->with(['contact', 'currentDepartment', 'assignedUser'])
+            ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
             ->where('organization_id', $organization->id)
             ->withMax('messages', 'id')
             ->orderByDesc('messages_max_id')
@@ -419,9 +475,12 @@ class ConversationController extends Controller
 
         $conversations = $query->paginate(20)->withQueryString();
         $myConversations = Conversation::query()
-            ->with(['contact', 'currentDepartment', 'assignedUser'])
+            ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
             ->where('organization_id', $organization->id)
-            ->when($currentAttendant, fn ($q) => $q->where('assigned_user_id', $currentAttendant->id))
+            ->when($currentAttendant, fn ($q) => $q->where(function ($subQuery) use ($currentAttendant) {
+                $subQuery->where('assigned_user_id', $currentAttendant->id)
+                    ->orWhere('requester_user_id', $currentAttendant->id);
+            }))
             ->when(! $currentAttendant, fn ($q) => $q->whereRaw('1 = 0'))
             ->where('status', '!=', 'closed')
             ->withMax('messages', 'id')
@@ -442,7 +501,10 @@ class ConversationController extends Controller
             'closed' => Conversation::query()->where('organization_id', $organization->id)->where('status', 'closed')->count(),
             'unread' => Conversation::query()->where('organization_id', $organization->id)->sum('unread_count'),
             'mine' => $currentAttendant
-                ? Conversation::query()->where('organization_id', $organization->id)->where('assigned_user_id', $currentAttendant->id)->where('status', '!=', 'closed')->count()
+                ? Conversation::query()->where('organization_id', $organization->id)->where(function ($subQuery) use ($currentAttendant) {
+                    $subQuery->where('assigned_user_id', $currentAttendant->id)
+                        ->orWhere('requester_user_id', $currentAttendant->id);
+                })->where('status', '!=', 'closed')->count()
                 : 0,
         ];
 
@@ -516,6 +578,7 @@ class ConversationController extends Controller
 
         $query->where(function ($q) use ($user, $departmentIds) {
             $q->where('assigned_user_id', $user->id)
+                ->orWhere('requester_user_id', $user->id)
                 ->orWhereIn('current_department_id', $departmentIds);
         });
     }
@@ -758,6 +821,7 @@ class ConversationController extends Controller
             'conversation.closed' => 'Atendimento encerrado',
             'conversation.reopened' => 'Retorno para nova triagem',
             'conversation.department_selected' => 'Departamento escolhido pelo cliente',
+            'conversation.internal_created' => 'Solicitacao interna criada',
             'conversation.auto_routed_department' => 'Encaminhamento automatico',
             'message.received' => 'Mensagem recebida',
             'message.sent' => 'Mensagem enviada',

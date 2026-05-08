@@ -62,6 +62,26 @@
                     Use <strong>Nao</strong> para setores internos, como Direcao ou coordenacoes secundarias, que nao devem ser escolhidos diretamente pelo cliente.
                 </div>
             </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Recebe atendimento interno direto</label>
+                <select name="is_internal_entry" class="form-control-erpro">
+                    <option value="1" @selected((string) old('is_internal_entry', (int) ($department->is_internal_entry ?? false)) === '1')>Sim, pode aparecer no menu interno</option>
+                    <option value="0" @selected((string) old('is_internal_entry', (int) ($department->is_internal_entry ?? false)) === '0')>Nao, so recebe por encaminhamento interno/manual</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Use <strong>Sim</strong> para setores como RH, TI ou coordenacoes internas que devem aparecer na triagem de colaboradores e professores.
+                </div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Departamento do modulo de chamados</label>
+                <select name="is_ticket_department" class="form-control-erpro">
+                    <option value="1" @selected((string) old('is_ticket_department', (int) ($department->is_ticket_department ?? false)) === '1')>Sim, este setor recebe chamados/tickets</option>
+                    <option value="0" @selected((string) old('is_ticket_department', (int) ($department->is_ticket_department ?? false)) === '0')>Nao, este setor nao participa do modulo de tickets</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Ative para setores como TI, Suporte, Help Desk e Infraestrutura.
+                </div>
+            </div>
             <div class="col-12">
                 <label class="form-label-erpro">Descricao</label>
                 <textarea name="description" rows="3" class="form-control-erpro">{{ old('description', $department->description) }}</textarea>

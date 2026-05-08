@@ -53,7 +53,7 @@
                 <label class="form-label-erpro">Senha {{ $isEdit ? '(opcional)' : '' }}</label>
                 <input type="password" name="password" class="form-control-erpro" autocomplete="new-password" {{ $isEdit ? '' : 'required' }}>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                    {{ $isEdit ? 'Preencha apenas se quiser trocar a senha atual.' : 'Minimo de 6 caracteres.' }}
+                    {{ $isEdit ? 'Preencha apenas se quiser trocar a senha atual.' : 'Minimo de 6 caracteres. O usuario tambem recebera um link de definicao de senha por e-mail.' }}
                 </div>
             </div>
             <div class="col-md-4">

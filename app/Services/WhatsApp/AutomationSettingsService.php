@@ -17,6 +17,12 @@ class AutomationSettingsService
     public const DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE = 'Atendimento direcionado para {department}. Em breve um atendente ira te responder.';
     public const DEFAULT_KEYWORD_ROUTING_ENABLED = false;
     public const DEFAULT_KEYWORD_ROUTING_RULES = '';
+    public const DEFAULT_INTERNAL_SERVICE_ENABLED = false;
+    public const DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT = "Antes de continuar, preciso identificar seu atendimento:\n1. Atendimento interno\n2. Atendimento externo";
+    public const DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT = 'Perfeito. Informe sua matricula ou codigo interno para continuar.';
+    public const DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE = 'Nao localizei esse cadastro interno. Confira a matricula e envie novamente, ou responda 0 para seguir como atendimento externo.';
+    public const DEFAULT_INTERNAL_SERVICE_MENU_INTRO = 'Atendimento interno identificado. Escolha o departamento desejado:';
+    public const DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE = 'Atendimento interno direcionado para {department}. Em breve o setor responsavel fara o retorno.';
     public const DEFAULT_SEND_TIMEOUT_SECONDS = 20;
     public const DEFAULT_CUSTOM_MESSAGE_VARIABLES = MessageVariableService::DEFAULT_CUSTOM_VARIABLES;
     public const DEFAULT_TEMPLATE_PROFILE = 'generic';
@@ -42,6 +48,12 @@ class AutomationSettingsService
             'reopen_department_confirmation_message' => self::DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE,
             'keyword_routing_enabled' => self::DEFAULT_KEYWORD_ROUTING_ENABLED,
             'keyword_routing_rules' => self::DEFAULT_KEYWORD_ROUTING_RULES,
+            'internal_service_enabled' => self::DEFAULT_INTERNAL_SERVICE_ENABLED,
+            'internal_service_audience_prompt' => self::DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT,
+            'internal_service_registration_prompt' => self::DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT,
+            'internal_service_invalid_registration_message' => self::DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE,
+            'internal_service_menu_intro' => self::DEFAULT_INTERNAL_SERVICE_MENU_INTRO,
+            'internal_service_confirmation_message' => self::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE,
             'send_timeout_seconds' => self::DEFAULT_SEND_TIMEOUT_SECONDS,
             'custom_message_variables' => self::DEFAULT_CUSTOM_MESSAGE_VARIABLES,
             'message_template_profile' => self::DEFAULT_TEMPLATE_PROFILE,
@@ -77,6 +89,27 @@ class AutomationSettingsService
         );
         $settings['keyword_routing_enabled'] = filter_var($settings['keyword_routing_enabled'], FILTER_VALIDATE_BOOL);
         $settings['keyword_routing_rules'] = trim((string) ($settings['keyword_routing_rules'] ?? ''));
+        $settings['internal_service_enabled'] = filter_var($settings['internal_service_enabled'], FILTER_VALIDATE_BOOL);
+        $settings['internal_service_audience_prompt'] = $this->normalizeMessage(
+            $settings['internal_service_audience_prompt'] ?? null,
+            self::DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT
+        );
+        $settings['internal_service_registration_prompt'] = $this->normalizeMessage(
+            $settings['internal_service_registration_prompt'] ?? null,
+            self::DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT
+        );
+        $settings['internal_service_invalid_registration_message'] = $this->normalizeMessage(
+            $settings['internal_service_invalid_registration_message'] ?? null,
+            self::DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE
+        );
+        $settings['internal_service_menu_intro'] = $this->normalizeMessage(
+            $settings['internal_service_menu_intro'] ?? null,
+            self::DEFAULT_INTERNAL_SERVICE_MENU_INTRO
+        );
+        $settings['internal_service_confirmation_message'] = $this->normalizeMessage(
+            $settings['internal_service_confirmation_message'] ?? null,
+            self::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE
+        );
         $settings['send_timeout_seconds'] = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? self::DEFAULT_SEND_TIMEOUT_SECONDS)));
         $settings['custom_message_variables'] = trim((string) ($settings['custom_message_variables'] ?? ''));
         $settings['message_template_profile'] = $this->normalizeTemplateProfile((string) ($settings['message_template_profile'] ?? self::DEFAULT_TEMPLATE_PROFILE));

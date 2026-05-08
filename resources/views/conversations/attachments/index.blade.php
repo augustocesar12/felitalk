@@ -103,14 +103,14 @@
 </div>
 
 <div class="erpro-card table-responsive-erpro attachments-table-card">
-    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="15" data-searching="false" style="min-width:860px;">
+    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="15" data-searching="false">
         <thead>
             <tr>
-                <th style="min-width:300px;">Arquivo</th>
-                <th style="min-width:220px;">Cliente</th>
-                <th style="min-width:240px;">Contexto</th>
-                <th style="min-width:190px;">Movimento</th>
-                <th class="no-sort" style="min-width:120px;">Acoes</th>
+                <th>Arquivo</th>
+                <th>Cliente</th>
+                <th>Contexto</th>
+                <th>Movimento</th>
+                <th class="no-sort">Acoes</th>
             </tr>
         </thead>
         <tbody>

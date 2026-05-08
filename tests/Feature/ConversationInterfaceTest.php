@@ -42,6 +42,256 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Maria Silva');
     }
 
+    public function test_conversation_show_renders_sweetalert_confirmations_for_sensitive_actions(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('data-swal-confirm', false)
+            ->assertSee('Assumir atendimento')
+            ->assertSee('Encerrar');
+    }
+
+    public function test_user_can_create_internal_request_from_portal(): void
+    {
+        $conversation = $this->createConversation();
+        $internalDepartment = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'RH',
+            'slug' => 'rh',
+            'is_active' => true,
+            'is_internal_entry' => true,
+            'sort_order' => 2,
+        ]);
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Carlos RH',
+        ]);
+
+        $this->actingAs($user)
+            ->post('/internal-requests', [
+                'request_type' => 'request',
+                'department_id' => $internalDepartment->id,
+                'subject' => 'Declaracao funcional',
+                'priority' => 'normal',
+                'body' => 'Preciso de uma declaracao para apresentar no banco.',
+            ])
+            ->assertRedirect();
+
+        $internalConversation = Conversation::query()
+            ->where('origin', 'internal_portal')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertSame($user->id, $internalConversation->requester_user_id);
+        $this->assertSame($internalDepartment->id, $internalConversation->current_department_id);
+        $this->assertNull($internalConversation->whatsapp_instance_id);
+        $this->assertSame('request', $internalConversation->metadata['internal_request_type'] ?? null);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $internalConversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'requester',
+            'body' => 'Preciso de uma declaracao para apresentar no banco.',
+            'whatsapp_instance_id' => null,
+        ]);
+    }
+
+    public function test_requester_can_view_and_reply_to_own_internal_request(): void
+    {
+        $conversation = $this->createConversation();
+        $internalDepartment = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_internal_entry' => true,
+            'sort_order' => 2,
+        ]);
+
+        $requester = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Solicitante Interno',
+        ]);
+        $responsible = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Responsavel TI',
+        ]);
+        $internalDepartment->users()->attach($responsible->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'responsible',
+            'is_active' => true,
+        ]);
+
+        $internalConversation = Conversation::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'whatsapp_instance_id' => null,
+            'contact_id' => null,
+            'requester_user_id' => $requester->id,
+            'current_department_id' => $internalDepartment->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'subject' => 'Erro no sistema',
+            'origin' => 'internal_portal',
+            'last_message' => 'Nao consigo acessar o sistema.',
+            'last_message_at' => now(),
+            'unread_count' => 1,
+            'metadata' => [
+                'requester_name' => $requester->name,
+            ],
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $internalConversation->id,
+            'department_id' => $internalDepartment->id,
+            'whatsapp_instance_id' => null,
+            'direction' => 'inbound',
+            'sender_type' => 'requester',
+            'sender_user_id' => $requester->id,
+            'message_type' => 'text',
+            'body' => 'Nao consigo acessar o sistema.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->actingAs($requester)
+            ->get("/conversations/{$internalConversation->id}")
+            ->assertOk()
+            ->assertSee('Erro no sistema');
+
+        $this->actingAs($requester)
+            ->postJson("/conversations/{$internalConversation->id}/messages", [
+                'body' => 'Consegue verificar para mim?',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $internalConversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'requester',
+            'body' => 'Consegue verificar para mim?',
+        ]);
+
+        $this->actingAs($responsible)
+            ->postJson("/conversations/{$internalConversation->id}/messages", [
+                'body' => 'Estamos verificando o acesso.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $internalConversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'body' => '*' . $responsible->name . '* - Estamos verificando o acesso.',
+            'status' => 'sent_simulated',
+        ]);
+    }
+
+    public function test_internal_portal_tickets_do_not_mix_messages_between_conversations(): void
+    {
+        $conversation = $this->createConversation();
+        $internalDepartment = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'TI Interno',
+            'slug' => 'ti-interno',
+            'is_active' => true,
+            'is_internal_entry' => true,
+            'is_ticket_department' => true,
+            'sort_order' => 2,
+        ]);
+
+        $requester = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Solicitante Interno',
+        ]);
+
+        $firstConversation = Conversation::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'whatsapp_instance_id' => null,
+            'contact_id' => null,
+            'requester_user_id' => $requester->id,
+            'current_department_id' => $internalDepartment->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'subject' => 'Primeiro ticket',
+            'origin' => 'internal_portal',
+            'last_message' => 'Primeira mensagem',
+            'last_message_at' => now(),
+            'unread_count' => 1,
+            'metadata' => [
+                'internal_request_type' => 'ticket',
+                'requester_name' => $requester->name,
+            ],
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $firstConversation->id,
+            'department_id' => $internalDepartment->id,
+            'whatsapp_instance_id' => null,
+            'direction' => 'inbound',
+            'sender_type' => 'requester',
+            'sender_user_id' => $requester->id,
+            'message_type' => 'text',
+            'body' => 'Mensagem exclusiva do primeiro ticket',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $secondConversation = Conversation::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'whatsapp_instance_id' => null,
+            'contact_id' => null,
+            'requester_user_id' => $requester->id,
+            'current_department_id' => $internalDepartment->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'subject' => 'Segundo ticket',
+            'origin' => 'internal_portal',
+            'last_message' => 'Segunda mensagem',
+            'last_message_at' => now(),
+            'unread_count' => 1,
+            'metadata' => [
+                'internal_request_type' => 'ticket',
+                'requester_name' => $requester->name,
+            ],
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $secondConversation->id,
+            'department_id' => $internalDepartment->id,
+            'whatsapp_instance_id' => null,
+            'direction' => 'inbound',
+            'sender_type' => 'requester',
+            'sender_user_id' => $requester->id,
+            'message_type' => 'text',
+            'body' => 'Mensagem exclusiva do segundo ticket',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->actingAs($requester)
+            ->get("/conversations/{$secondConversation->id}")
+            ->assertOk()
+            ->assertSee('CHM-')
+            ->assertSee('Mensagem exclusiva do segundo ticket')
+            ->assertDontSee('Mensagem exclusiva do primeiro ticket');
+    }
+
     public function test_sidebar_hides_restricted_menu_items_for_attendant_profile(): void
     {
         $conversation = $this->createConversation();

@@ -76,6 +76,20 @@ class ConversationMessageController extends Controller
         ]);
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
+        if ($conversation->origin === 'internal_portal' && $request->user()) {
+            $message = $this->createInternalPortalMessage($conversation, $request, $validated['body']);
+
+            return $this->messageResponse(
+                $request,
+                $conversation,
+                $message,
+                true,
+                $conversation->requester_user_id === $request->user()->id
+                    ? 'Solicitacao atualizada com sucesso.'
+                    : 'Resposta interna enviada com sucesso.'
+            );
+        }
+
         $outboundBody = $this->formatOutboundBodyWithAttendantName(
             $request,
             $this->messageVariableService->render($validated['body'], $conversation, $request->user())
@@ -305,6 +319,58 @@ class ConversationMessageController extends Controller
             'last_message_at' => now(),
             'status' => $conversation->status === 'waiting' ? 'open' : $conversation->status,
         ])->save();
+    }
+
+    private function createInternalPortalMessage(Conversation $conversation, Request $request, string $body): ConversationMessage
+    {
+        $isRequester = $conversation->requester_user_id === $request->user()?->id;
+        $messageBody = $isRequester
+            ? trim($body)
+            : $this->formatOutboundBodyWithAttendantName(
+                $request,
+                $this->messageVariableService->render($body, $conversation, $request->user())
+            );
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => null,
+            'direction' => $isRequester ? 'inbound' : 'outbound',
+            'sender_type' => $isRequester ? 'requester' : 'attendant',
+            'sender_user_id' => $request->user()?->id,
+            'message_type' => 'text',
+            'body' => $messageBody,
+            'status' => $isRequester ? 'received' : 'sent_simulated',
+            'payload' => [
+                'source' => 'internal_portal',
+            ],
+            'received_at' => $isRequester ? now() : null,
+            'sent_at' => $isRequester ? null : now(),
+        ]);
+
+        $conversation->forceFill([
+            'last_message' => $messageBody,
+            'last_message_at' => now(),
+            'status' => $conversation->status === 'waiting' ? 'open' : $conversation->status,
+            'unread_count' => $isRequester ? ($conversation->unread_count + 1) : $conversation->unread_count,
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $request->user()?->id,
+            'event_type' => $isRequester ? 'message.received' : 'message.sent',
+            'description' => $isRequester
+                ? 'Nova mensagem interna do solicitante.'
+                : 'Resposta interna enviada pelo portal.',
+            'metadata' => [
+                'message_id' => $message->id,
+                'source' => 'internal_portal',
+            ],
+        ]);
+
+        return $message->refresh()->load(['senderUser', 'attachments']);
     }
 
     private function formatOutboundBodyWithAttendantName(Request $request, string $body): string

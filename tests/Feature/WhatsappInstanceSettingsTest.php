@@ -146,6 +146,44 @@ class WhatsappInstanceSettingsTest extends TestCase
         $this->assertSame('school', $instance->settings['message_template_profile']);
     }
 
+    public function test_it_stores_internal_service_settings_in_instance_configuration(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->post('/settings/whatsapp-instances', [
+                'name' => 'WhatsApp Interno',
+                'provider' => 'evolution_go',
+                'instance_key' => 'interno',
+                'base_url' => 'https://evolution.example.test',
+                'api_key' => 'plain-secret',
+                'phone_number' => '5511999999999',
+                'status' => 'pending',
+                'is_active' => '1',
+                'internal_service_enabled' => '1',
+                'internal_service_audience_prompt' => 'Voce e interno ou externo?',
+                'internal_service_registration_prompt' => 'Informe sua matricula.',
+                'internal_service_invalid_registration_message' => 'Matricula invalida.',
+                'internal_service_menu_intro' => 'Escolha o setor interno:',
+                'internal_service_confirmation_message' => 'Interno enviado para {department}.',
+            ])->assertRedirect('/settings/whatsapp-instances');
+
+        $instance = WhatsappInstance::query()->firstOrFail();
+
+        $this->assertTrue($instance->settings['internal_service_enabled']);
+        $this->assertSame('Voce e interno ou externo?', $instance->settings['internal_service_audience_prompt']);
+        $this->assertSame('Informe sua matricula.', $instance->settings['internal_service_registration_prompt']);
+        $this->assertSame('Escolha o setor interno:', $instance->settings['internal_service_menu_intro']);
+    }
+
     public function test_manager_can_access_whatsapp_instance_settings(): void
     {
         $organization = Organization::query()->create([

@@ -53,6 +53,10 @@
             </button>
         </form>
 
+        <div style="margin-top:14px;">
+            <a href="{{ route('password.request') }}" style="font-size:13px;color:#2563eb;text-decoration:none;">Esqueci minha senha</a>
+        </div>
+
         <div style="font-size:12px;color:#9ca3af;margin-top:18px;line-height:1.6;">
             Senha dos usuarios de teste: <strong>password</strong>
         </div>

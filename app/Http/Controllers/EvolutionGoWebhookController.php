@@ -13,6 +13,7 @@ use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
+use App\Services\WhatsApp\InternalServiceFlowService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,7 @@ class EvolutionGoWebhookController extends Controller
         private readonly MessageService $messageService,
         private readonly ConversationAttachmentService $attachmentService,
         private readonly DepartmentSelectionService $departmentSelectionService,
+        private readonly InternalServiceFlowService $internalServiceFlowService,
         private readonly KeywordRoutingService $keywordRoutingService,
         private readonly AutoReplyService $autoReplyService,
     ) {
@@ -107,6 +109,17 @@ class EvolutionGoWebhookController extends Controller
             });
 
             if ($this->departmentSelectionService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
+            if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
                 return response()->json([

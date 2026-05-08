@@ -7,9 +7,18 @@
         <h1>Central de Atendimento</h1>
         <p>Atendimentos recebidos pelo WhatsApp, organizados por departamento.</p>
     </div>
-    <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
-        <i class="bi bi-arrow-clockwise"></i> Atualizar
-    </a>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        @auth
+            @if(! auth()->user()->isViewer())
+                <a href="{{ route('internal-requests.create') }}" class="btn-primary-erpro">
+                    <i class="bi bi-building-add"></i> Nova solicitacao interna
+                </a>
+            @endif
+        @endauth
+        <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
+            <i class="bi bi-arrow-clockwise"></i> Atualizar
+        </a>
+    </div>
 </div>
 
 <div id="conversationStats">
