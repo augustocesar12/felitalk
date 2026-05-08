@@ -105,6 +105,7 @@ class DepartmentSettingsController extends Controller
                     ->ignore($department?->id),
             ],
             'description' => ['nullable', 'string', 'max:1000'],
+            'notification_email' => ['nullable', 'email', 'max:255'],
             'hierarchy_name' => ['nullable', 'string', 'max:255'],
             'parent_department_id' => [
                 'nullable',

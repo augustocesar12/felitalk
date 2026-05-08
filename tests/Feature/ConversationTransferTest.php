@@ -10,6 +10,7 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -185,6 +186,40 @@ class ConversationTransferTest extends TestCase
         $this->assertSame($targetUser->phone, $request['number']);
         $this->assertStringContainsString('Transferido para', $request['text']);
         $this->assertStringContainsString($targetUser->name, $request['text']);
+    }
+
+    public function test_internal_portal_department_transfer_sends_email_to_destination_department(): void
+    {
+        Mail::fake();
+
+        [$conversation, $secretaria, $coordenacao, $admin] = $this->createTransferScenario();
+
+        $coordenacao->update([
+            'notification_email' => 'coordenacao@example.test',
+        ]);
+
+        $conversation->update([
+            'origin' => 'internal_portal',
+            'subject' => 'Solicitacao interna',
+            'requester_user_id' => $admin->id,
+            'metadata' => [
+                'internal_request_type' => 'request',
+                'requester_name' => $admin->name,
+            ],
+            'last_message' => 'Preciso de apoio da coordenacao.',
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-department", [
+                'department_id' => $coordenacao->id,
+                'reason' => 'Encaminhado para o setor correto.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        Mail::assertSent(\App\Mail\DepartmentInternalConversationMail::class, function (\App\Mail\DepartmentInternalConversationMail $mail) {
+            return $mail->hasTo('coordenacao@example.test')
+                && str_contains($mail->headline, 'encaminhada para');
+        });
     }
 
     public function test_viewer_can_view_but_cannot_operate_conversation(): void

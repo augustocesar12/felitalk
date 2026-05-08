@@ -39,6 +39,8 @@ class ConversationInterfaceTest extends TestCase
             ->assertOk()
             ->assertSee('Central de Atendimento')
             ->assertSee('Meus atendimentos')
+            ->assertSee('Interno portal')
+            ->assertSee('Sem responsavel')
             ->assertSee('Maria Silva');
     }
 

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Mail\AttendantWelcomeMail;
+use App\Mail\DepartmentInternalConversationMail;
 use App\Mail\PasswordResetMail;
 use App\Models\Department;
 use App\Models\Organization;
@@ -233,6 +234,46 @@ class NotificationAndAccessTest extends TestCase
             ->assertOk()
             ->assertSee('Notificacoes')
             ->assertSee('Nova solicitacao interna');
+    }
+
+    public function test_internal_request_sends_email_to_department_notification_address(): void
+    {
+        Mail::fake();
+
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $requester = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'RH',
+            'slug' => 'rh',
+            'is_active' => true,
+            'is_internal_entry' => true,
+            'notification_email' => 'rh@example.test',
+        ]);
+
+        $this->actingAs($requester)
+            ->post('/internal-requests', [
+                'request_type' => 'request',
+                'department_id' => $department->id,
+                'subject' => 'Declaracao funcional',
+                'priority' => 'normal',
+                'body' => 'Preciso de uma declaracao para o banco.',
+            ])
+            ->assertRedirect();
+
+        Mail::assertSent(DepartmentInternalConversationMail::class, function (DepartmentInternalConversationMail $mail) {
+            return $mail->hasTo('rh@example.test')
+                && str_contains($mail->headline, 'Nova solicitacao interna');
+        });
     }
 
     public function test_notifications_page_uses_sweetalert_confirmation_for_mark_all_read(): void

@@ -5,6 +5,7 @@ namespace App\Services\Mail;
 use App\Mail\AttendantWelcomeMail;
 use App\Mail\BrevoTestMail;
 use App\Mail\PasswordResetMail;
+use App\Models\Department;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Contracts\Mail\Mailable;
@@ -43,6 +44,25 @@ class InstanceMailService
     public function sendPasswordResetForUser(User $user, string $resetUrl): bool
     {
         return $this->sendForOrganizationUser($user, new PasswordResetMail($user, $resetUrl));
+    }
+
+    public function sendForDepartment(Department $department, Mailable $mailable): bool
+    {
+        if (blank($department->notification_email)) {
+            return false;
+        }
+
+        $instance = $this->preferredInstanceForOrganization($department->organization_id);
+
+        if ($instance) {
+            $this->sendUsingInstance($instance, $department->notification_email, $mailable);
+
+            return true;
+        }
+
+        Mail::to($department->notification_email)->send($mailable);
+
+        return true;
     }
 
     public function preferredInstanceForOrganization(int $organizationId): ?WhatsappInstance
