@@ -36,6 +36,7 @@ class DepartmentHierarchySettingsTest extends TestCase
             ->post('/settings/departments', [
                 'name' => 'Coordenacao',
                 'slug' => 'coordenacao',
+                'notification_email' => 'coordenacao@example.test',
                 'hierarchy_name' => 'Academico',
                 'parent_department_id' => $parent->id,
                 'sort_order' => 2,
@@ -47,6 +48,7 @@ class DepartmentHierarchySettingsTest extends TestCase
             'organization_id' => $organization->id,
             'name' => 'Coordenacao',
             'slug' => 'coordenacao',
+            'notification_email' => 'coordenacao@example.test',
             'hierarchy_name' => 'Academico',
             'parent_department_id' => $parent->id,
             'is_public_entry' => true,

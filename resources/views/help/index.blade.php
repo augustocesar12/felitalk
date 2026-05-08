@@ -92,6 +92,7 @@
                 <li>Ao escolher <strong>Chamado / ticket</strong>, o sistema mostra apenas departamentos marcados como modulo de chamados.</li>
                 <li>O menu <strong>Chamados</strong> fica visivel apenas para administradores, gestores e usuarios vinculados a departamentos habilitados para tickets.</li>
                 <li>O solicitante acompanha a conversa pela mesma central, sem precisar usar o WhatsApp pessoal.</li>
+                <li>Se o departamento tiver um <strong>e-mail do departamento</strong> cadastrado, as solicitacoes internas e chamados tambem podem ser encaminhados por e-mail para esse setor.</li>
             </ul>
             <div class="alert-erpro alert-warning-erpro" style="margin-top:10px;">
                 <i class="bi bi-ticket-perforated"></i>
@@ -123,7 +124,7 @@
         <section id="operacao" style="margin-bottom:24px;">
             <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Operacao diaria</h2>
             <ol style="padding-left:18px;line-height:1.8;color:#475569;">
-                <li>Abra a central e filtre por aguardando, minhas conversas ou departamento.</li>
+                <li>Abra a central e filtre por aguardando, minhas conversas, interno portal, tickets, sem responsavel, fora do horario ou departamento.</li>
                 <li>Assuma o atendimento quando ele estiver na sua fila.</li>
                 <li>Responda, anexe arquivos e atualize o cadastro do contato se necessario.</li>
                 <li>Transfira quando o tema exigir outro setor ou especialista.</li>

@@ -43,6 +43,11 @@
                 <option value="waiting" @selected($filter === 'waiting')>Aguardando</option>
                 <option value="open" @selected($filter === 'open')>Abertas</option>
                 <option value="closed" @selected($filter === 'closed')>Encerradas</option>
+                <option value="internal" @selected($filter === 'internal')>Interno portal</option>
+                <option value="external" @selected($filter === 'external')>Externo</option>
+                <option value="tickets" @selected($filter === 'tickets')>Chamados / tickets</option>
+                <option value="unassigned" @selected($filter === 'unassigned')>Sem responsavel</option>
+                <option value="outside_hours" @selected($filter === 'outside_hours')>Fora do horario</option>
             </select>
         </div>
         <div class="col-md-3">

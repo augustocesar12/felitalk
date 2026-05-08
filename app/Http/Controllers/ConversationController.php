@@ -21,7 +21,9 @@ use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\OutboundMessageRetryService;
 use App\Services\WhatsApp\TransferNotificationService;
 use App\Services\Notifications\PortalNotificationService;
+use App\Services\Notifications\DepartmentMailNotificationService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -45,6 +47,7 @@ class ConversationController extends Controller
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
         private readonly TransferNotificationService $transferNotificationService,
         private readonly PortalNotificationService $portalNotificationService,
+        private readonly DepartmentMailNotificationService $departmentMailNotificationService,
     ) {
     }
 
@@ -310,6 +313,13 @@ class ConversationController extends Controller
             ]
         );
 
+        $this->departmentMailNotificationService->notifyTransferredInternalConversation(
+            $conversation->fresh(['requesterUser']),
+            $targetDepartment,
+            $request->user(),
+            $validated['reason'] ?? null
+        );
+
         return redirect()
             ->route('conversations.show', $conversation)
             ->with('success', 'Atendimento encaminhado para ' . $targetDepartment->name . '.');
@@ -445,19 +455,13 @@ class ConversationController extends Controller
         $currentAttendant = $this->resolveCurrentAttendant($request, $organization);
 
         $query = Conversation::query()
-            ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
+            ->with(['contact', 'currentDepartment.businessHours', 'assignedUser', 'requesterUser'])
             ->where('organization_id', $organization->id)
             ->withMax('messages', 'id')
             ->orderByDesc('messages_max_id')
             ->orderByDesc('id');
 
         $this->applyVisibility($query, $request);
-
-        if ($filter === 'mine') {
-            $query->where('assigned_user_id', $currentAttendant?->id ?? 0);
-        } elseif (in_array($filter, ['waiting', 'open', 'closed'], true)) {
-            $query->where('status', $filter);
-        }
 
         if ($departmentId) {
             $query->where('current_department_id', $departmentId);
@@ -473,7 +477,43 @@ class ConversationController extends Controller
             });
         }
 
-        $conversations = $query->paginate(20)->withQueryString();
+        if ($filter === 'mine') {
+            $query->where('assigned_user_id', $currentAttendant?->id ?? 0);
+        } elseif (in_array($filter, ['waiting', 'open', 'closed'], true)) {
+            $query->where('status', $filter);
+        } elseif ($filter === 'internal') {
+            $query->where('origin', 'internal_portal');
+        } elseif ($filter === 'external') {
+            $query->where('origin', '!=', 'internal_portal');
+        } elseif ($filter === 'tickets') {
+            $query->where('origin', 'internal_portal')
+                ->where('metadata->internal_request_type', 'ticket');
+        } elseif ($filter === 'unassigned') {
+            $query->whereNull('assigned_user_id')
+                ->where('status', '!=', 'closed');
+        }
+
+        if ($filter === 'outside_hours') {
+            $collection = $query->get()
+                ->filter(fn (Conversation $conversation) => $conversation->currentDepartment
+                    && ! $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment))
+                ->values();
+
+            $page = LengthAwarePaginator::resolveCurrentPage();
+            $perPage = 20;
+            $conversations = new LengthAwarePaginator(
+                $collection->forPage($page, $perPage)->values(),
+                $collection->count(),
+                $perPage,
+                $page,
+                [
+                    'path' => $request->url(),
+                    'query' => $request->query(),
+                ]
+            );
+        } else {
+            $conversations = $query->paginate(20)->withQueryString();
+        }
         $myConversations = Conversation::query()
             ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
             ->where('organization_id', $organization->id)
@@ -495,18 +535,34 @@ class ConversationController extends Controller
             ->orderBy('name')
             ->get();
 
+        $statsBaseQuery = Conversation::query()
+            ->with(['currentDepartment.businessHours'])
+            ->where('organization_id', $organization->id);
+        $this->applyVisibility($statsBaseQuery, $request);
+        $statsCollection = $statsBaseQuery->get();
+
         $stats = [
-            'waiting' => Conversation::query()->where('organization_id', $organization->id)->where('status', 'waiting')->count(),
-            'open' => Conversation::query()->where('organization_id', $organization->id)->where('status', 'open')->count(),
-            'closed' => Conversation::query()->where('organization_id', $organization->id)->where('status', 'closed')->count(),
-            'unread' => Conversation::query()->where('organization_id', $organization->id)->sum('unread_count'),
+            'waiting' => $statsCollection->where('status', 'waiting')->count(),
+            'open' => $statsCollection->where('status', 'open')->count(),
+            'closed' => $statsCollection->where('status', 'closed')->count(),
+            'unread' => $statsCollection->sum('unread_count'),
             'mine' => $currentAttendant
-                ? Conversation::query()->where('organization_id', $organization->id)->where(function ($subQuery) use ($currentAttendant) {
-                    $subQuery->where('assigned_user_id', $currentAttendant->id)
-                        ->orWhere('requester_user_id', $currentAttendant->id);
-                })->where('status', '!=', 'closed')->count()
+                ? $statsCollection->filter(fn (Conversation $conversation) => $conversation->status !== 'closed'
+                    && ($conversation->assigned_user_id === $currentAttendant->id || $conversation->requester_user_id === $currentAttendant->id))
+                    ->count()
                 : 0,
+            'internal' => $statsCollection->where('origin', 'internal_portal')->count(),
+            'tickets' => $statsCollection->filter(fn (Conversation $conversation) => $conversation->isInternalPortal() && $conversation->internalRequestType() === 'ticket')->count(),
+            'unassigned' => $statsCollection->filter(fn (Conversation $conversation) => $conversation->status !== 'closed' && ! $conversation->assigned_user_id)->count(),
+            'outside_hours' => $statsCollection->filter(fn (Conversation $conversation) => $conversation->currentDepartment
+                && ! $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment))->count(),
         ];
+
+        $outsideHoursConversationIds = collect($conversations->items())
+            ->filter(fn (Conversation $conversation) => $conversation->currentDepartment
+                && ! $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment))
+            ->pluck('id')
+            ->all();
 
         return compact(
             'conversations',
@@ -516,7 +572,8 @@ class ConversationController extends Controller
             'search',
             'departmentId',
             'stats',
-            'currentAttendant'
+            'currentAttendant',
+            'outsideHoursConversationIds'
         );
     }
 

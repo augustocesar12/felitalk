@@ -1,3 +1,4 @@
+@php($outsideHoursConversationIds = $outsideHoursConversationIds ?? [])
 <div class="erpro-card table-responsive-erpro">
     @if($conversations->isEmpty())
         <div style="text-align:center;padding:48px 0;color:#9ca3af;">
@@ -50,13 +51,30 @@
                             @if($conversation->origin === 'internal_portal')
                                 <div style="font-size:11px;color:#6b7280;margin-top:4px;">Interno portal</div>
                             @endif
+                            @if(in_array($conversation->id, $outsideHoursConversationIds, true))
+                                <div style="font-size:11px;color:#c2410c;margin-top:4px;">Fora do horario</div>
+                            @endif
                         </td>
-                        <td>{{ $conversation->assignedUser?->name ?? 'Fila do departamento' }}</td>
+                        <td>
+                            {{ $conversation->assignedUser?->name ?? 'Fila do departamento' }}
+                            @if(! $conversation->assignedUser && $conversation->status !== 'closed')
+                                <div style="font-size:11px;color:#dc2626;margin-top:4px;">Sem responsavel</div>
+                            @endif
+                        </td>
                         <td>
                             <div style="max-width:320px;">{{ $conversation->last_message ?: '-' }}</div>
                             <div style="font-size:11.5px;color:#9ca3af;">{{ $conversation->last_message_at?->format('d/m/Y H:i') ?? '-' }}</div>
                         </td>
-                        <td><span class="badge-erpro {{ $conversation->status === 'closed' ? 'badge-gray' : ($conversation->status === 'waiting' ? 'badge-yellow' : 'badge-green') }}">{{ \App\Models\Conversation::statusLabel($conversation->status) }}</span></td>
+                        <td>
+                            <span class="badge-erpro {{ $conversation->status === 'closed' ? 'badge-gray' : ($conversation->status === 'waiting' ? 'badge-yellow' : 'badge-green') }}">{{ \App\Models\Conversation::statusLabel($conversation->status) }}</span>
+                            @if($conversation->isInternalPortal())
+                                <div style="margin-top:6px;">
+                                    <span class="badge-erpro {{ $conversation->internalRequestType() === 'ticket' ? 'badge-yellow' : 'badge-blue' }}">
+                                        {{ $conversation->internalRequestType() === 'ticket' ? 'Ticket' : 'Solicitacao interna' }}
+                                    </span>
+                                </div>
+                            @endif
+                        </td>
                         <td><span class="badge-erpro {{ in_array($conversation->priority, ['high', 'urgent'], true) ? 'badge-red' : 'badge-gray' }}">{{ \App\Models\Conversation::priorityLabel($conversation->priority) }}</span></td>
                         <td>
                             @if($conversation->unread_count)

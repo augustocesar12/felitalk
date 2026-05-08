@@ -33,6 +33,13 @@
                 <input type="text" name="hierarchy_name" class="form-control-erpro" value="{{ old('hierarchy_name', $department->hierarchy_name) }}" placeholder="Ex.: Operacoes, Academico, Diretoria">
             </div>
             <div class="col-md-6">
+                <label class="form-label-erpro">E-mail do departamento</label>
+                <input type="email" name="notification_email" class="form-control-erpro" value="{{ old('notification_email', $department->notification_email) }}" placeholder="Ex.: e232adm@cps.sp.gov.br">
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Usado para notificar solicitacoes internas e chamados encaminhados a este departamento.
+                </div>
+            </div>
+            <div class="col-md-6">
                 <label class="form-label-erpro">Departamento pai</label>
                 <select name="parent_department_id" class="form-control-erpro">
                     <option value="">Sem departamento pai</option>

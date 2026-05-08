@@ -18,6 +18,7 @@ class Department extends Model
         'name',
         'slug',
         'description',
+        'notification_email',
         'hierarchy_name',
         'color',
         'is_default',

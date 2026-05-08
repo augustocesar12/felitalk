@@ -7,6 +7,7 @@ use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Services\Notifications\PortalNotificationService;
+use App\Services\Notifications\DepartmentMailNotificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,6 +18,7 @@ class InternalRequestController extends Controller
 {
     public function __construct(
         private readonly PortalNotificationService $portalNotificationService,
+        private readonly DepartmentMailNotificationService $departmentMailNotificationService,
     ) {
     }
 
@@ -147,6 +149,12 @@ class InternalRequestController extends Controller
                 'conversation_id' => $conversation->id,
                 'department_id' => $destinationDepartment->id,
             ]
+        );
+
+        $this->departmentMailNotificationService->notifyNewInternalConversation(
+            $conversation->fresh(['requesterUser']),
+            $destinationDepartment,
+            $request->user()
         );
 
         return redirect()
