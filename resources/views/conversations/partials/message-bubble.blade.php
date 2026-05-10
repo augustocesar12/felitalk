@@ -1,4 +1,4 @@
-<div class="message-row {{ $message->direction }}" data-message-id="{{ $message->id }}">
+<div class="message-row {{ $message->direction }}" data-message-id="{{ $message->id }}" data-message-status="{{ $message->status }}">
     <div class="message-bubble">
         @php
             $attachment = $message->attachments->first();
@@ -53,7 +53,7 @@
         <div class="message-meta">
             <span>{{ ($message->received_at ?? $message->sent_at ?? $message->created_at)?->format('d/m/Y H:i') }}</span>
             @if($message->direction === 'outbound')
-                <span>{{ \App\Models\ConversationMessage::statusLabel($message->status) }}</span>
+                <span>{{ $message->displayStatusLabel() }}</span>
             @endif
         </div>
         @if($message->direction === 'outbound' && $message->status === 'failed')

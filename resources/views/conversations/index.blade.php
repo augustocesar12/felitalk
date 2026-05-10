@@ -82,28 +82,6 @@
 
     currentParams.forEach((value, key) => refreshUrl.searchParams.set(key, value));
 
-    function initializeErproDatatables(scope = document) {
-        if (!window.jQuery || !jQuery.fn.DataTable) return;
-
-        jQuery(scope).find('.js-erpro-datatable').each(function () {
-            if (!jQuery.fn.DataTable.isDataTable(this)) {
-                jQuery(this).DataTable({
-                    paging: false,
-                    info: false,
-                    searching: false,
-                    responsive: true,
-                    language: window.DataTablePtBR || {},
-                    order: [],
-                    columnDefs: [
-                        { orderable: false, targets: 'no-sort' }
-                    ]
-                });
-            }
-        });
-
-        initializeErproSelect2(scope);
-    }
-
     async function refreshConversationIndex() {
         if (document.hidden) return;
 
@@ -123,7 +101,7 @@
             if (mineBlock && data.mine_html) mineBlock.innerHTML = data.mine_html;
             if (listBlock && data.list_html) {
                 listBlock.innerHTML = data.list_html;
-                initializeErproDatatables(listBlock);
+                window.initializeErproDatatables?.(listBlock);
             }
         } catch (error) {
             console.debug('Nao foi possivel atualizar a lista de atendimentos agora.', error);

@@ -156,7 +156,9 @@ class WhatsappInstanceController extends Controller
             return back()->with('error', 'Configure e salve os dados do Brevo antes de testar o envio.');
         }
 
-        $this->instanceMailService->sendTestEmail($instance, $validated['test_email_recipient']);
+        if (! $this->instanceMailService->safelySendTestEmail($instance, $validated['test_email_recipient'])) {
+            return back()->with('error', 'Nao foi possivel confirmar o envio do e-mail. Verifique a URL da API, api_key e remetente do Brevo.');
+        }
 
         return back()->with('success', 'E-mail de teste enviado com sucesso para ' . $validated['test_email_recipient'] . '.');
     }

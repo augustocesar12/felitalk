@@ -67,6 +67,15 @@ class ConversationMessage extends Model
         return self::statusOptions()[$status ?? ''] ?? ucfirst((string) $status);
     }
 
+    public function displayStatusLabel(): string
+    {
+        if (($this->payload['source'] ?? null) === 'internal_portal' && $this->status === 'sent_simulated') {
+            return 'Enviada internamente';
+        }
+
+        return self::statusLabel($this->status);
+    }
+
     /**
      * @return array<string, string>
      */

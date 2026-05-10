@@ -6,6 +6,7 @@ use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\TicketController;
+use App\Http\Controllers\AdminServerMetricsController;
 use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\StudentSettingsController;
@@ -14,11 +15,13 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\EvolutionGoWebhookController;
 use App\Http\Controllers\OrganizationSettingsController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\MessageTemplateController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\AttendantSettingsController;
 use App\Http\Controllers\WhatsappInstanceController;
 use App\Http\Controllers\HelpController;
+use App\Http\Controllers\ReportController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -43,6 +46,11 @@ Route::middleware('auth')->group(function () {
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
     Route::get('/notifications/{notification}/open', [NotificationController::class, 'open'])->name('notifications.open');
     Route::get('/help', [HelpController::class, 'index'])->name('help.index');
+    Route::get('/help/reports-roadmap', [HelpController::class, 'reportsRoadmap'])->name('help.reports-roadmap');
+    Route::get('/help/producao-diagnostico', [HelpController::class, 'productionReadiness'])->name('help.production-readiness');
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/admin/server-metrics', [AdminServerMetricsController::class, 'index'])->name('admin.server-metrics.index');
+    Route::get('/admin/server-metrics/snapshot', [AdminServerMetricsController::class, 'snapshotJson'])->name('admin.server-metrics.snapshot');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::get('/settings/organization', [OrganizationSettingsController::class, 'edit'])->name('settings.organization.edit');
@@ -83,6 +91,13 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [AttendantSettingsController::class, 'store'])->name('store');
         Route::get('/{user}/edit', [AttendantSettingsController::class, 'edit'])->name('edit');
         Route::put('/{user}', [AttendantSettingsController::class, 'update'])->name('update');
+    });
+    Route::prefix('settings/message-templates')->name('settings.message-templates.')->group(function () {
+        Route::get('/', [MessageTemplateController::class, 'index'])->name('index');
+        Route::get('/create', [MessageTemplateController::class, 'create'])->name('create');
+        Route::post('/', [MessageTemplateController::class, 'store'])->name('store');
+        Route::get('/{template}/edit', [MessageTemplateController::class, 'edit'])->name('edit');
+        Route::put('/{template}', [MessageTemplateController::class, 'update'])->name('update');
     });
 
     Route::get('/conversations', [ConversationController::class, 'index'])->name('conversations.index');

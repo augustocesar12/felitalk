@@ -8,10 +8,12 @@ use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Throwable;
 
 class PasswordResetController extends Controller
 {
@@ -36,14 +38,37 @@ class PasswordResetController extends Controller
             ->where('is_active', true)
             ->first();
 
-        if ($user) {
+        if (! $user) {
+            Log::info('Password reset requested for unknown or inactive user.', [
+                'email_domain' => $this->domainFromEmail((string) $validated['email']),
+            ]);
+
+            return back()->with('success', 'Se o e-mail existir e estiver ativo, enviaremos as instrucoes de redefinicao.');
+        }
+
+        try {
             $token = Password::broker()->createToken($user);
             $resetUrl = route('password.reset.form', [
                 'token' => $token,
                 'email' => $user->email,
             ]);
 
-            $this->instanceMailService->sendPasswordResetForUser($user, $resetUrl);
+            $sent = $this->instanceMailService->sendPasswordResetForUser($user, $resetUrl);
+
+            Log::info('Password reset email processed.', [
+                'user_id' => $user->id,
+                'organization_id' => $user->organization_id,
+                'email_domain' => $this->domainFromEmail($user->email),
+                'sent' => $sent,
+            ]);
+        } catch (Throwable $exception) {
+            Log::error('Password reset email failed.', [
+                'user_id' => $user->id,
+                'organization_id' => $user->organization_id,
+                'email_domain' => $this->domainFromEmail($user->email),
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
         }
 
         return back()->with('success', 'Se o e-mail existir e estiver ativo, enviaremos as instrucoes de redefinicao.');
@@ -84,5 +109,10 @@ class PasswordResetController extends Controller
         }
 
         return redirect()->route('login')->with('success', 'Senha redefinida com sucesso. Voce ja pode entrar.');
+    }
+
+    private function domainFromEmail(string $email): ?string
+    {
+        return str_contains($email, '@') ? Str::of($email)->after('@')->lower()->toString() : null;
     }
 }

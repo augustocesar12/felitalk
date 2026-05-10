@@ -99,6 +99,40 @@
             </div>
 
             <div class="col-12">
+                <h3 style="font-size:16px;margin:4px 0 0;">SLA e escalonamento</h3>
+                <div style="font-size:12px;color:#6b7280;">
+                    Defina prazos para primeira resposta do departamento e do atendente responsavel. Esses dados alimentam os relatórios e a futura rotina de escalonamento automatizado.
+                </div>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label-erpro">Primeira resposta do departamento</label>
+                <input type="number" name="sla_department_first_response_minutes" class="form-control-erpro" value="{{ old('sla_department_first_response_minutes', $department->sla_department_first_response_minutes) }}" min="1" max="10080" placeholder="Ex.: 120">
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Em minutos.</div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label-erpro">Avisar responsavel apos</label>
+                <input type="number" name="sla_notify_responsible_after_minutes" class="form-control-erpro" value="{{ old('sla_notify_responsible_after_minutes', $department->sla_notify_responsible_after_minutes) }}" min="1" max="10080" placeholder="Ex.: 90">
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Em minutos.</div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label-erpro">Avisar atendente apos</label>
+                <input type="number" name="sla_notify_attendant_after_minutes" class="form-control-erpro" value="{{ old('sla_notify_attendant_after_minutes', $department->sla_notify_attendant_after_minutes) }}" min="1" max="10080" placeholder="Ex.: 60">
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Em minutos.</div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label-erpro">SLA do atendente</label>
+                <div class="form-control-erpro" style="display:flex;align-items:center;min-height:42px;background:#f8fafc;color:#475569;">
+                    Usa o mesmo prazo da primeira resposta do departamento.
+                </div>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Regra unificada para evitar divergencia.</div>
+            </div>
+
+            <div class="col-12">
+                <hr style="margin:8px 0 2px;">
+            </div>
+
+            <div class="col-12">
                 <h3 style="font-size:16px;margin:4px 0 0;">Horario do departamento</h3>
                 <div style="font-size:12px;color:#6b7280;">
                     Defina quando esse departamento recebe atendimento e quando notificacoes por transferencia podem ser disparadas para os responsaveis dele.

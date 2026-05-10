@@ -4,7 +4,9 @@ namespace App\Services\WhatsApp;
 
 use App\Models\Conversation;
 use App\Models\Department;
+use App\Models\MessageTemplate;
 use App\Models\User;
+use App\Services\Templates\MessageTemplateService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -14,6 +16,7 @@ class TransferNotificationService
     public function __construct(
         private readonly EvolutionGoService $evolutionGoService,
         private readonly BusinessHoursService $businessHoursService,
+        private readonly MessageTemplateService $messageTemplateService,
     ) {
     }
 
@@ -53,9 +56,9 @@ class TransferNotificationService
             return;
         }
 
-        $message = $this->buildTransferMessage($conversation, $actor, $reason, $targetDepartment->name, null);
+        $rendered = $this->buildTransferMessage($conversation, $actor, $reason, $targetDepartment->name, null);
 
-        $this->sendNotifications($conversation, $recipients, $message, $targetDepartment->id, 'department');
+        $this->sendNotifications($conversation, $recipients, $rendered, $targetDepartment->id, 'department');
     }
 
     public function notifyUserTransfer(Conversation $conversation, User $targetUser, ?User $actor, ?string $reason = null): void
@@ -89,9 +92,9 @@ class TransferNotificationService
             return;
         }
 
-        $message = $this->buildTransferMessage($conversation, $actor, $reason, $conversation->currentDepartment?->name, $targetUser->name);
+        $rendered = $this->buildTransferMessage($conversation, $actor, $reason, $conversation->currentDepartment?->name, $targetUser->name);
 
-        $this->sendNotifications($conversation, collect([$targetUser]), $message, $conversation->current_department_id, 'user');
+        $this->sendNotifications($conversation, collect([$targetUser]), $rendered, $conversation->current_department_id, 'user');
     }
 
     private function canSendNotifications(Conversation $conversation): bool
@@ -108,14 +111,14 @@ class TransferNotificationService
     /**
      * @param Collection<int, User> $recipients
      */
-    private function sendNotifications(Conversation $conversation, Collection $recipients, string $message, int $departmentId, string $scope): void
+    private function sendNotifications(Conversation $conversation, Collection $recipients, array $rendered, int $departmentId, string $scope): void
     {
         foreach ($recipients as $recipient) {
             try {
                 $response = $this->evolutionGoService->sendText(
                     $conversation->whatsappInstance,
                     (string) $recipient->phone,
-                    $message
+                    (string) $rendered['body']
                 );
 
                 if (! ($response['ok'] ?? false)) {
@@ -135,6 +138,18 @@ class TransferNotificationService
                     'phone' => $recipient->phone,
                     'external_message_id' => $response['external_message_id'] ?? null,
                 ]);
+                $this->messageTemplateService->recordUsage(
+                    template: $rendered['template'],
+                    organizationId: $conversation->organization_id,
+                    channel: MessageTemplate::CHANNEL_WHATSAPP,
+                    purpose: $rendered['system_key'],
+                    recipient: (string) $recipient->phone,
+                    conversation: $conversation,
+                    user: $recipient,
+                    metadata: [
+                        'scope' => $scope,
+                    ],
+                );
             } catch (Throwable $exception) {
                 Log::warning('Transfer WhatsApp notification failed.', [
                     'conversation_id' => $conversation->id,
@@ -161,7 +176,7 @@ class TransferNotificationService
         ?string $reason,
         ?string $departmentName,
         ?string $targetUserName
-    ): string {
+    ): array {
         $contactName = $conversation->contact?->name ?: 'Contato sem nome';
         $phone = $conversation->contact?->phone ?: '-';
         $lastInboundMessage = $conversation->messages()
@@ -189,7 +204,33 @@ class TransferNotificationService
             'Abrir atendimento: ' . $portalLink,
         ]);
 
-        return implode("\n", $lines);
+        $fallbackBody = implode("\n", $lines);
+        $systemKey = $targetUserName ? 'whatsapp.transfer_user' : 'whatsapp.transfer_department';
+
+        $rendered = $this->messageTemplateService->renderSystem(
+            organizationId: $conversation->organization_id,
+            systemKey: $systemKey,
+            channel: MessageTemplate::CHANNEL_WHATSAPP,
+            conversation: $conversation,
+            user: $actor,
+            context: [
+                'department_name' => $departmentName ?: '',
+                'target_user_name' => $targetUserName ?: '',
+                'actor_name' => $actor?->name ?: 'Sistema',
+                'reason' => filled($reason) ? trim((string) $reason) : '-',
+                'last_inbound_message' => $lastInboundMessage,
+                'portal_url' => $portalLink,
+                'contact_name' => $contactName,
+                'contact_phone' => $phone,
+                'ai_summary' => trim((string) ($conversation->ai_summary ?: '')),
+            ],
+        );
+
+        if (blank($rendered['body'] ?? null)) {
+            $rendered['body'] = $fallbackBody;
+        }
+
+        return $rendered;
     }
 
     private function registerEvent(Conversation $conversation, int $departmentId, string $eventType, string $description, array $metadata = []): void

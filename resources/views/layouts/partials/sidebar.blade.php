@@ -5,7 +5,9 @@
     $canManageInstances = $user?->canManageWhatsappInstances() ?? false;
     $canAccessAttachments = $user?->canAccessAttachmentPortal() ?? false;
     $canAccessTickets = $user?->canAccessTicketModule() ?? false;
-    $accountActive = request()->routeIs('profile.*', 'help.index');
+    $canAccessReports = $user?->isAdmin() || $user?->isManager();
+    $canAccessServerMetrics = $user?->isAdmin() ?? false;
+    $accountActive = request()->routeIs('profile.*', 'help.index', 'help.reports-roadmap', 'help.production-readiness');
 
     $attendanceActive = request()->routeIs(
         'conversations.index',
@@ -17,10 +19,11 @@
         'conversations.close',
         'conversations.reopen',
         'conversations.attachments.*',
-        'tickets.index'
+        'tickets.index',
+        'reports.index'
     );
     $catalogsActive = request()->is('settings/departments*') || request()->is('settings/attendants*') || request()->is('settings/students*') || request()->is('settings/contacts*') || request()->is('settings/staff-members*');
-    $settingsActive = request()->is('settings/organization*') || request()->is('settings/whatsapp-instances*');
+    $settingsActive = request()->is('settings/organization*') || request()->is('settings/whatsapp-instances*') || request()->is('settings/message-templates*') || request()->routeIs('admin.server-metrics.*');
 @endphp
 
 <aside id="sidebar">
@@ -47,6 +50,11 @@
                 @if($canAccessTickets)
                     <a href="{{ route('tickets.index') }}" class="sidebar-link {{ request()->routeIs('tickets.index') ? 'active' : '' }}">
                         <i class="bi bi-ticket-perforated"></i><span>Chamados</span>
+                    </a>
+                @endif
+                @if($canAccessReports)
+                    <a href="{{ route('reports.index') }}" class="sidebar-link {{ request()->routeIs('reports.index') ? 'active' : '' }}">
+                        <i class="bi bi-bar-chart"></i><span>Relatorios e SLA</span>
                     </a>
                 @endif
             </div>
@@ -93,6 +101,14 @@
                     @if($canManageInstances)
                         <a href="{{ route('settings.whatsapp-instances.index') }}" class="sidebar-link {{ request()->is('settings/whatsapp-instances*') ? 'active' : '' }}">
                             <i class="bi bi-phone"></i><span>Instancias WhatsApp</span>
+                        </a>
+                        <a href="{{ route('settings.message-templates.index') }}" class="sidebar-link {{ request()->is('settings/message-templates*') ? 'active' : '' }}">
+                            <i class="bi bi-chat-square-text"></i><span>Templates</span>
+                        </a>
+                    @endif
+                    @if($canAccessServerMetrics)
+                        <a href="{{ route('admin.server-metrics.index') }}" class="sidebar-link {{ request()->routeIs('admin.server-metrics.*') ? 'active' : '' }}">
+                            <i class="bi bi-speedometer2"></i><span>Metrica do servidor</span>
                         </a>
                     @endif
                 </div>

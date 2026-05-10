@@ -26,8 +26,10 @@
             <a href="#automacoes" class="conversation-mini-item">Automacoes do WhatsApp</a>
             <a href="#interno" class="conversation-mini-item">Solicitacoes internas e chamados</a>
             <a href="#transferencias" class="conversation-mini-item">Transferencias e notificacoes</a>
+            <a href="#relatorios-sla" class="conversation-mini-item">Relatorios e SLA</a>
             <a href="#acessos" class="conversation-mini-item">E-mail, notificacoes e senha</a>
             <a href="#anexos" class="conversation-mini-item">Anexos</a>
+            <a href="#producao" class="conversation-mini-item">Producao e metricas</a>
             <a href="#operacao" class="conversation-mini-item">Operacao diaria</a>
             <a href="#boas-praticas" class="conversation-mini-item">Boas praticas</a>
         </div>
@@ -105,6 +107,19 @@
             <p style="color:#475569;line-height:1.7;">Ao encaminhar para um departamento, a conversa volta para a fila do setor e a notificacao por WhatsApp vai para responsaveis ou gestores ativos dentro do horario. Ao transferir para um atendente especifico, somente esse usuario recebe o aviso.</p>
         </section>
 
+        <section id="relatorios-sla" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Relatorios e SLA</h2>
+            <p style="color:#475569;line-height:1.7;">O modulo de <strong>Relatorios e SLA</strong> consolida os principais atrasos operacionais da central. Os prazos sao configurados por departamento e podem cobrir:</p>
+            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
+                <li>primeira resposta do departamento;</li>
+                <li>primeira resposta do atendente responsavel;</li>
+                <li>momento para avisar o responsavel do departamento;</li>
+                <li>momento para avisar o atendente atribuido.</li>
+            </ul>
+            <p style="color:#475569;line-height:1.7;">No relatorio, voce consegue identificar conversas no prazo, em risco e atrasadas, alem de um resumo por departamento.</p>
+            <p style="color:#475569;line-height:1.7;">O projeto tambem possui um roadmap detalhado de analytics em <a href="{{ route('help.reports-roadmap') }}">Roadmap de Relatorios</a>, com backlog por fase, objetivos, filtros, metricas e visual sugerido.</p>
+        </section>
+
         <section id="acessos" style="margin-bottom:24px;">
             <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">E-mail, notificacoes e redefinicao de senha</h2>
             <p style="color:#475569;line-height:1.7;">As notificacoes internas do portal ficam no sino do topo da tela, sem criar um modulo proprio na barra lateral. Cada usuario pode abrir a central de notificacoes por esse atalho e marcar avisos como lidos.</p>
@@ -119,6 +134,11 @@
         <section id="anexos" style="margin-bottom:24px;">
             <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Anexos</h2>
             <p style="color:#475569;line-height:1.7;">Imagens, documentos, audios e videos ficam armazenados no servidor e podem ser vistos no historico da conversa e no portal de anexos. A visibilidade segue a mesma regra de hierarquia dos atendimentos.</p>
+        </section>
+
+        <section id="producao" style="margin-bottom:24px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Producao, seed e metricas tecnicas</h2>
+            <p style="color:#475569;line-height:1.7;">Administradores possuem uma tela tecnica em <strong>Configuracoes &gt; Metrica do servidor</strong>, com acompanhamento em tempo real de banco, memoria PHP, disco e ambiente. O diagnostico de publicacao tambem esta disponivel em <a href="{{ route('help.production-readiness') }}">Diagnostico de Producao</a>.</p>
         </section>
 
         <section id="operacao" style="margin-bottom:24px;">

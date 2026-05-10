@@ -247,58 +247,114 @@
             });
         }
 
+        function cleanupOrphanedModalBackdrops() {
+            const openModals = document.querySelectorAll('.modal.show').length;
+
+            if (openModals > 0) {
+                return;
+            }
+
+            document.querySelectorAll('.modal-backdrop').forEach((backdrop) => backdrop.remove());
+            document.body.classList.remove('modal-open');
+            document.body.style.removeProperty('padding-right');
+            document.body.style.removeProperty('overflow');
+        }
+
+        function observeBackdropLeaks() {
+            if (!window.MutationObserver || document.body.dataset.backdropObserverBound === '1') {
+                return;
+            }
+
+            document.body.dataset.backdropObserverBound = '1';
+
+            const observer = new MutationObserver(function (mutations) {
+                const shouldCheck = mutations.some((mutation) =>
+                    Array.from(mutation.addedNodes).some((node) =>
+                        node.nodeType === 1
+                        && (
+                            node.classList?.contains('modal-backdrop')
+                            || node.classList?.contains('offcanvas-backdrop')
+                        )
+                    )
+                );
+
+                if (!shouldCheck) {
+                    return;
+                }
+
+                setTimeout(cleanupOrphanedModalBackdrops, 30);
+            });
+
+            observer.observe(document.body, {
+                childList: true,
+                subtree: false,
+            });
+        }
+
+        function initializeErproDatatables(scope = document) {
+            if (!window.jQuery || !jQuery.fn.DataTable) {
+                initializeErproSelect2(scope);
+                return;
+            }
+
+            jQuery(scope).find('.js-erpro-datatable').each(function () {
+                if (! jQuery.fn.DataTable.isDataTable(this)) {
+                    this.style.width = '100%';
+                    this.style.minWidth = '0';
+
+                    const mode = this.dataset.datatableMode || 'simple';
+                    const pageLength = Number(this.dataset.pageLength || 10);
+                    const searching = this.dataset.searching === undefined
+                        ? mode === 'full'
+                        : this.dataset.searching === 'true';
+                    const lengthChange = this.dataset.lengthChange === undefined
+                        ? mode === 'full'
+                        : this.dataset.lengthChange === 'true';
+                    const paging = this.dataset.paging === undefined
+                        ? mode === 'full'
+                        : this.dataset.paging === 'true';
+                    const info = this.dataset.info === undefined
+                        ? mode === 'full'
+                        : this.dataset.info === 'true';
+
+                    jQuery(this).DataTable({
+                        paging: paging,
+                        info: info,
+                        searching: searching,
+                        pageLength: pageLength,
+                        lengthChange: lengthChange,
+                        autoWidth: false,
+                        scrollX: false,
+                        responsive: {
+                            details: {
+                                type: 'inline'
+                            }
+                        },
+                        language: window.DataTablePtBR || {},
+                        order: [],
+                        columnDefs: [
+                            { orderable: false, targets: 'no-sort' }
+                        ]
+                    });
+                }
+            });
+
+            initializeErproSelect2(scope);
+        }
+
+        window.initializeErproDatatables = initializeErproDatatables;
+
         document.addEventListener('DOMContentLoaded', function () {
             applySidebarPreference();
             window.addEventListener('resize', applySidebarPreference);
 
+            initializeErproDatatables(document);
+
             if (window.jQuery && jQuery.fn.DataTable) {
-                jQuery('.js-erpro-datatable').each(function () {
-                    if (! jQuery.fn.DataTable.isDataTable(this)) {
-                        this.style.width = '100%';
-                        this.style.minWidth = '0';
-
-                        const mode = this.dataset.datatableMode || 'simple';
-                        const pageLength = Number(this.dataset.pageLength || 10);
-                        const searching = this.dataset.searching === undefined
-                            ? mode === 'full'
-                            : this.dataset.searching === 'true';
-                        const lengthChange = this.dataset.lengthChange === undefined
-                            ? mode === 'full'
-                            : this.dataset.lengthChange === 'true';
-                        const paging = this.dataset.paging === undefined
-                            ? mode === 'full'
-                            : this.dataset.paging === 'true';
-                        const info = this.dataset.info === undefined
-                            ? mode === 'full'
-                            : this.dataset.info === 'true';
-
-                        jQuery(this).DataTable({
-                            paging: paging,
-                            info: info,
-                            searching: searching,
-                            pageLength: pageLength,
-                            lengthChange: lengthChange,
-                            autoWidth: false,
-                            responsive: {
-                                details: {
-                                    type: 'inline'
-                                }
-                            },
-                            language: window.DataTablePtBR || {},
-                            order: [],
-                            columnDefs: [
-                                { orderable: false, targets: 'no-sort' }
-                            ]
-                        });
-                    }
-                });
-
                 window.addEventListener('resize', function () {
                     jQuery.fn.dataTable.tables({ visible: true, api: true }).columns.adjust().responsive.recalc();
                 });
             }
-
-            initializeErproSelect2(document);
             bindSweetAlertConfirmations(document);
             showErproFlashNotifications();
 
@@ -307,7 +363,20 @@
                     initializeErproSelect2(modalElement);
                     bindSweetAlertConfirmations(modalElement);
                 });
+
+                modalElement.addEventListener('hidden.bs.modal', function () {
+                    setTimeout(cleanupOrphanedModalBackdrops, 50);
+                });
             });
+
+            document.addEventListener('click', function (event) {
+                if (event.target && event.target.matches('[data-bs-dismiss="modal"]')) {
+                    setTimeout(cleanupOrphanedModalBackdrops, 50);
+                }
+            });
+
+            observeBackdropLeaks();
+            cleanupOrphanedModalBackdrops();
         });
     </script>
     @stack('scripts')

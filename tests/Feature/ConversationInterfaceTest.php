@@ -9,6 +9,7 @@ use App\Models\ConversationMessage;
 use App\Models\Classroom;
 use App\Models\Department;
 use App\Models\DepartmentBusinessHour;
+use App\Models\MessageTemplate;
 use App\Models\Organization;
 use App\Models\Student;
 use App\Models\Tag;
@@ -1297,6 +1298,68 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('"alias":"pix"', false)
             ->assertSee('{{contact_name}}', false)
             ->assertSee('{{pix}}', false);
+    }
+
+    public function test_attendant_can_use_manual_whatsapp_template_from_chat(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        $template = MessageTemplate::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'created_by' => $user->id,
+            'name' => 'Solicitar documentos',
+            'channel' => MessageTemplate::CHANNEL_WHATSAPP,
+            'category' => 'Secretaria',
+            'body' => "Ola {{contact_first_name}}, tudo bem?\n\n*Envie os documentos solicitados*.",
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('Solicitar documentos')
+            ->assertSee('manualMessageTemplates', false);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'evo-template-123',
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => "Ola Maria, tudo bem?\n\n*Envie os documentos solicitados*.",
+                'message_template_id' => $template->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('message.status', 'sent');
+
+        $message = ConversationMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertDatabaseHas('message_template_usages', [
+            'message_template_id' => $template->id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'user_id' => $user->id,
+            'channel' => MessageTemplate::CHANNEL_WHATSAPP,
+            'purpose' => 'manual_chat',
+        ]);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'message.template_used',
+        ]);
     }
 
     public function test_local_mode_keeps_simulated_message_when_instance_is_inactive(): void
