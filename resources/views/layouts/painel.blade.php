@@ -297,10 +297,58 @@
                 return;
             }
 
+            function normalizeTableHeader(value) {
+                return String(value || '')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .toLowerCase()
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            }
+
+            function prepareResponsiveColumns(table) {
+                if (table.dataset.mobileColumnsPrepared === '1') return;
+                table.dataset.mobileColumnsPrepared = '1';
+                const compactMobile = table.dataset.mobileMode === 'compact';
+
+                const essentialPatterns = [
+                    /^id$/,
+                    /codigo/,
+                    /protocolo/,
+                    /requisicao/,
+                    /solicitacao/,
+                    /chamado/,
+                    /ticket/,
+                    /atendimento/,
+                    /arquivo/,
+                    /^nome$/,
+                    /cliente/,
+                    /contato/,
+                    /departamento/,
+                    /status/,
+                    /situacao/,
+                    /acoes/,
+                ];
+
+                const headers = Array.from(table.querySelectorAll('thead th'));
+                headers.forEach((header, index) => {
+                    const label = normalizeTableHeader(header.textContent);
+                    const isFirst = index === 0;
+                    const isLast = index === headers.length - 1;
+                    const isEssential = compactMobile
+                        ? (isFirst || isLast)
+                        : (isFirst || isLast || essentialPatterns.some((pattern) => pattern.test(label)));
+
+                    header.classList.add(isEssential ? 'all' : 'none');
+                });
+            }
+
             jQuery(scope).find('.js-erpro-datatable').each(function () {
                 if (! jQuery.fn.DataTable.isDataTable(this)) {
                     this.style.width = '100%';
                     this.style.minWidth = '0';
+                    this.classList.add('nowrap');
+                    prepareResponsiveColumns(this);
 
                     const mode = this.dataset.datatableMode || 'simple';
                     const pageLength = Number(this.dataset.pageLength || 10);
@@ -327,7 +375,8 @@
                         scrollX: false,
                         responsive: {
                             details: {
-                                type: 'inline'
+                                type: 'inline',
+                                target: 0
                             }
                         },
                         language: window.DataTablePtBR || {},

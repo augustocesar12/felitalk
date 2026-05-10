@@ -13,7 +13,7 @@
 </div>
 
 <div class="erpro-card table-responsive-erpro">
-    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
+    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-mobile-mode="compact" data-page-length="10">
         <thead>
             <tr>
                 <th style="min-width:220px;">Chamado</th>
