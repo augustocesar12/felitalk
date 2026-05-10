@@ -26,6 +26,10 @@ class Department extends Model
         'is_public_entry',
         'is_internal_entry',
         'is_ticket_department',
+        'sla_department_first_response_minutes',
+        'sla_attendant_first_response_minutes',
+        'sla_notify_responsible_after_minutes',
+        'sla_notify_attendant_after_minutes',
         'sort_order',
     ];
 
@@ -37,6 +41,10 @@ class Department extends Model
             'is_public_entry' => 'boolean',
             'is_internal_entry' => 'boolean',
             'is_ticket_department' => 'boolean',
+            'sla_department_first_response_minutes' => 'integer',
+            'sla_attendant_first_response_minutes' => 'integer',
+            'sla_notify_responsible_after_minutes' => 'integer',
+            'sla_notify_attendant_after_minutes' => 'integer',
             'sort_order' => 'integer',
         ];
     }

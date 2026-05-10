@@ -163,8 +163,14 @@
             <div style="position:relative;">
             <textarea id="replyBody" name="body" rows="3" class="form-control-erpro" placeholder="Digite sua resposta..." @disabled(! $canReply)>{{ old('body') }}</textarea>
                 <div id="messageVariableMenu" style="display:none;position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:20;background:#fff;border:1px solid #dbe3f0;border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.16);padding:8px;max-height:220px;overflow:auto;"></div>
+                <div id="manualTemplateMenu" style="display:none;position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:21;background:#fff;border:1px solid #dbe3f0;border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.16);padding:8px;max-height:280px;overflow:auto;"></div>
             </div>
+            <input type="hidden" id="replyTemplateId" name="message_template_id" value="">
             <input type="file" id="replyAttachment" name="attachment" accept="{{ $attachmentAccept }}" style="display:none;" @disabled(! $canReply)>
+            <div id="replyTemplateInfo" style="display:none;margin-top:10px;padding:10px 12px;border:1px dashed #bfdbfe;border-radius:12px;background:#eff6ff;color:#1d4ed8;font-size:12px;">
+                Template aplicado: <strong id="replyTemplateName"></strong>
+                <button type="button" id="clearReplyTemplate" style="border:0;background:transparent;color:#1d4ed8;font-weight:700;margin-left:8px;">remover vinculo</button>
+            </div>
             <div id="replyAttachmentInfo" style="display:none;margin-top:10px;padding:10px 12px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;">
                 <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;">
                     <div style="min-width:0;">
@@ -188,6 +194,9 @@
                     @endif
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <button id="replyTemplateButton" type="button" class="btn-outline-erpro" @disabled(! $canReply || $manualMessageTemplates->isEmpty())>
+                        <i class="bi bi-chat-square-text"></i> Templates
+                    </button>
                     <button id="replyAttachButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
                         <i class="bi bi-paperclip"></i> Anexar
                     </button>
@@ -228,7 +237,14 @@
     const chatFeedback = document.getElementById('chatFeedback');
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
     const messageVariableMenu = document.getElementById('messageVariableMenu');
+    const manualTemplateMenu = document.getElementById('manualTemplateMenu');
     const messageVariables = @json($messageVariables);
+    const manualMessageTemplates = @json($manualMessageTemplates);
+    const replyTemplateButton = document.getElementById('replyTemplateButton');
+    const replyTemplateId = document.getElementById('replyTemplateId');
+    const replyTemplateInfo = document.getElementById('replyTemplateInfo');
+    const replyTemplateName = document.getElementById('replyTemplateName');
+    const clearReplyTemplate = document.getElementById('clearReplyTemplate');
     const attachmentStoreUrl = @json(route('conversations.attachments.store', $conversation));
     let activeVariableIndex = 0;
     let filteredVariables = [];
@@ -270,7 +286,17 @@
         if (!thread || document.hidden) return;
 
         try {
-            const response = await fetch(`${latestMessagesUrl}?after_id=${lastMessageId}`, {
+            const watchIds = Array.from(thread.querySelectorAll('[data-message-status="pending"], [data-message-status="failed"]'))
+                .map((element) => element.dataset.messageId)
+                .filter(Boolean)
+                .slice(0, 50);
+            const url = new URL(latestMessagesUrl, window.location.origin);
+            url.searchParams.set('after_id', lastMessageId);
+            if (watchIds.length) {
+                url.searchParams.set('watch_ids', watchIds.join(','));
+            }
+
+            const response = await fetch(url.toString(), {
                 headers: {
                     'Accept': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
@@ -284,6 +310,15 @@
             if (data.messages?.length) {
                 data.messages.forEach(appendMessage);
                 lastMessageId = Math.max(lastMessageId, Number(data.last_message_id || 0));
+            }
+
+            if (data.watched_messages?.length) {
+                data.watched_messages.forEach((message) => {
+                    const current = thread.querySelector(`[data-message-id="${message.id}"]`);
+                    if (current && current.dataset.messageStatus !== message.status) {
+                        replaceMessage(message);
+                    }
+                });
             }
 
             if (statusBadge && data.conversation?.status) {
@@ -330,6 +365,62 @@
             messageVariableMenu.style.display = 'none';
             messageVariableMenu.innerHTML = '';
         }
+    }
+
+    function closeTemplateMenu() {
+        if (manualTemplateMenu) {
+            manualTemplateMenu.style.display = 'none';
+            manualTemplateMenu.innerHTML = '';
+        }
+    }
+
+    function renderTemplateMenu() {
+        if (!manualTemplateMenu || !manualMessageTemplates.length) return;
+
+        const groups = manualMessageTemplates.reduce((acc, item) => {
+            const category = item.category || 'Geral';
+            acc[category] = acc[category] || [];
+            acc[category].push(item);
+            return acc;
+        }, {});
+
+        manualTemplateMenu.innerHTML = Object.entries(groups).map(([category, items]) => `
+            <div style="padding:6px 4px 4px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:#64748b;">${escapeHtml(category)}</div>
+            ${items.map((item) => `
+                <button
+                    type="button"
+                    data-template-id="${item.id}"
+                    style="width:100%;text-align:left;border:0;background:transparent;padding:10px 12px;border-radius:10px;margin-bottom:4px;"
+                >
+                    <strong style="display:block;font-size:13px;color:#111827;">${escapeHtml(item.name)}</strong>
+                    <span style="display:block;font-size:12px;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.body)}</span>
+                </button>
+            `).join('')}
+        `).join('');
+
+        manualTemplateMenu.style.display = 'block';
+    }
+
+    function applyManualTemplate(templateId) {
+        const selected = manualMessageTemplates.find((item) => Number(item.id) === Number(templateId));
+        if (!selected || !replyBody) return;
+
+        replyBody.value = selected.body;
+        replyBody.focus();
+        replyBody.setSelectionRange(replyBody.value.length, replyBody.value.length);
+
+        if (replyTemplateId) replyTemplateId.value = selected.id;
+        if (replyTemplateName) replyTemplateName.textContent = selected.name;
+        if (replyTemplateInfo) replyTemplateInfo.style.display = 'block';
+
+        closeTemplateMenu();
+        closeVariableMenu();
+    }
+
+    function clearManualTemplateLink() {
+        if (replyTemplateId) replyTemplateId.value = '';
+        if (replyTemplateName) replyTemplateName.textContent = '';
+        if (replyTemplateInfo) replyTemplateInfo.style.display = 'none';
     }
 
     function renderVariableMenu() {
@@ -447,6 +538,21 @@
 
             if (!body && !hasAttachment) return;
 
+            const originalBody = replyBody.value;
+            const originalTemplateId = replyTemplateId?.value || '';
+            const originalTemplateName = replyTemplateName?.textContent || '';
+            const originalAttachmentFiles = replyAttachment?.files;
+            const originalAttachmentFile = originalAttachmentFiles?.[0] || null;
+
+            replyBody.value = '';
+            clearManualTemplateLink();
+            if (replyAttachment) {
+                replyAttachment.value = '';
+            }
+            toggleReplyAttachmentInfo();
+            closeVariableMenu();
+            closeTemplateMenu();
+            showChatFeedback('success', hasAttachment ? 'Anexo encaminhado para envio. A conversa sera atualizada automaticamente.' : 'Mensagem encaminhada para envio. A conversa sera atualizada automaticamente.');
             replySubmitButton?.setAttribute('disabled', 'disabled');
             replyAttachButton?.setAttribute('disabled', 'disabled');
 
@@ -455,8 +561,11 @@
 
                 if (hasAttachment) {
                     const formData = new FormData();
-                    formData.append('body', replyBody.value);
-                    formData.append('attachment', replyAttachment.files[0]);
+                    formData.append('body', originalBody);
+                    formData.append('attachment', originalAttachmentFile);
+                    if (originalTemplateId) {
+                        formData.append('message_template_id', originalTemplateId);
+                    }
 
                     response = await fetch(attachmentStoreUrl, {
                         method: 'POST',
@@ -476,7 +585,10 @@
                             'X-CSRF-TOKEN': csrfToken,
                             'X-Requested-With': 'XMLHttpRequest',
                         },
-                        body: JSON.stringify({ body }),
+                        body: JSON.stringify({
+                            body,
+                            message_template_id: originalTemplateId || null,
+                        }),
                     });
                 }
 
@@ -491,16 +603,21 @@
                 }
 
                 if (response.ok && data.success) {
-                    replyBody.value = '';
-                    if (replyAttachment) {
-                        replyAttachment.value = '';
-                    }
-                    toggleReplyAttachmentInfo();
                     showChatFeedback('success', data.feedback || 'Mensagem enviada.');
                 } else {
+                    if (!data.message) {
+                        replyBody.value = originalBody;
+                        if (replyTemplateId) replyTemplateId.value = originalTemplateId;
+                        if (replyTemplateName) replyTemplateName.textContent = originalTemplateName;
+                        if (replyTemplateInfo) replyTemplateInfo.style.display = originalTemplateId ? 'block' : 'none';
+                    }
                     showChatFeedback('error', data.feedback || 'Nao foi possivel enviar a mensagem.');
                 }
             } catch (error) {
+                replyBody.value = originalBody;
+                if (replyTemplateId) replyTemplateId.value = originalTemplateId;
+                if (replyTemplateName) replyTemplateName.textContent = originalTemplateName;
+                if (replyTemplateInfo) replyTemplateInfo.style.display = originalTemplateId ? 'block' : 'none';
                 showChatFeedback('error', 'Nao foi possivel enviar a mensagem agora.');
             } finally {
                 replySubmitButton?.removeAttribute('disabled');
@@ -547,6 +664,30 @@
             applyVariable(Number(button.dataset.variableIndex || 0));
         });
     }
+
+    replyTemplateButton?.addEventListener('click', function () {
+        if (!manualTemplateMenu) return;
+
+        if (manualTemplateMenu.style.display === 'block') {
+            closeTemplateMenu();
+            return;
+        }
+
+        closeVariableMenu();
+        renderTemplateMenu();
+    });
+
+    manualTemplateMenu?.addEventListener('mousedown', function (event) {
+        event.preventDefault();
+        const button = event.target.closest('[data-template-id]');
+        if (!button) return;
+
+        applyManualTemplate(button.dataset.templateId);
+    });
+
+    clearReplyTemplate?.addEventListener('click', function () {
+        clearManualTemplateLink();
+    });
 
     if (thread) {
         thread.addEventListener('submit', async function (event) {

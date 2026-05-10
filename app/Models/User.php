@@ -154,6 +154,11 @@ class User extends Authenticatable
         return $this->isAdmin() || $this->isManager();
     }
 
+    public function canManageMessageTemplates(): bool
+    {
+        return $this->isAdmin() || $this->isManager();
+    }
+
     public function canAccessAttachmentPortal(): bool
     {
         if ($this->isAdmin() || $this->isManager()) {

@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Mail\AttendantWelcomeMail;
 use App\Mail\DepartmentInternalConversationMail;
 use App\Mail\PasswordResetMail;
+use App\Mail\RenderedTemplateMail;
 use App\Models\Department;
+use App\Models\MessageTemplate;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
@@ -154,9 +156,9 @@ class NotificationAndAccessTest extends TestCase
             ])
             ->assertRedirect('/settings/attendants');
 
-        Mail::assertSent(AttendantWelcomeMail::class, function (AttendantWelcomeMail $mail) {
+        Mail::assertSent(RenderedTemplateMail::class, function (RenderedTemplateMail $mail) {
             return $mail->hasTo('novo.atendente@example.test')
-                && str_contains($mail->setupUrl, '/reset-password/');
+                && str_contains($mail->templateHtml, '/reset-password/');
         });
     }
 
@@ -181,10 +183,122 @@ class NotificationAndAccessTest extends TestCase
             'email' => 'usuario@example.test',
         ])->assertSessionHas('success');
 
-        Mail::assertSent(PasswordResetMail::class, function (PasswordResetMail $mail) {
+        Mail::assertSent(RenderedTemplateMail::class, function (RenderedTemplateMail $mail) {
             return $mail->hasTo('usuario@example.test')
-                && str_contains($mail->resetUrl, '/reset-password/');
+                && str_contains($mail->templateHtml, '/reset-password/');
         });
+    }
+
+    public function test_password_reset_uses_configured_brevo_api_even_when_whatsapp_instance_is_inactive(): void
+    {
+        Http::fake([
+            'https://api.brevo.com/*' => Http::response(['messageId' => 'reset123'], 201),
+        ]);
+
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'email' => 'usuario@example.test',
+            'is_active' => true,
+        ]);
+
+        WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Instancia de Email',
+            'provider' => 'evolution_go',
+            'instance_key' => 'email',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'plain-secret',
+            'status' => 'disconnected',
+            'is_active' => false,
+            'mail_notifications_enabled' => true,
+            'mail_transport' => 'api',
+            'mail_from_name' => 'Portal Escolar',
+            'mail_from_address' => 'no-reply@example.test',
+            'mail_api_key' => 'brevo-api-key',
+            'mail_api_url' => 'https://api.brevo.com/v3/smtp/email',
+        ]);
+
+        $this->post('/forgot-password', [
+            'email' => 'usuario@example.test',
+        ])->assertSessionHas('success');
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://api.brevo.com/v3/smtp/email'
+                && $request->hasHeader('api-key', 'brevo-api-key')
+                && $request['to'][0]['email'] === 'usuario@example.test'
+                && str_contains($request['htmlContent'], '/reset-password/');
+        });
+    }
+
+    public function test_password_reset_uses_custom_message_template_when_available(): void
+    {
+        Http::fake([
+            'https://api.brevo.com/*' => Http::response(['messageId' => 'reset123'], 201),
+        ]);
+
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Maria Usuario',
+            'email' => 'maria@example.test',
+            'is_active' => true,
+        ]);
+
+        WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Instancia de Email',
+            'provider' => 'evolution_go',
+            'instance_key' => 'email-template',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'plain-secret',
+            'status' => 'connected',
+            'is_active' => true,
+            'mail_notifications_enabled' => true,
+            'mail_transport' => 'api',
+            'mail_from_name' => 'Portal Escolar',
+            'mail_from_address' => 'no-reply@example.test',
+            'mail_api_key' => 'brevo-api-key',
+            'mail_api_url' => 'https://api.brevo.com/v3/smtp/email',
+        ]);
+
+        MessageTemplate::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Reset customizado',
+            'system_key' => 'email.password_reset',
+            'channel' => MessageTemplate::CHANNEL_EMAIL,
+            'category' => 'Acesso',
+            'subject' => 'Senha de {{user_name}}',
+            'body' => '<p>Reset exclusivo para {{user_name}}: {{reset_url}}</p>',
+            'is_active' => true,
+        ]);
+
+        $this->post('/forgot-password', [
+            'email' => 'maria@example.test',
+        ])->assertSessionHas('success');
+
+        Http::assertSent(function ($request) {
+            return $request['subject'] === 'Senha de Maria Usuario'
+                && str_contains($request['htmlContent'], 'Reset exclusivo para Maria Usuario')
+                && str_contains($request['htmlContent'], '/reset-password/');
+        });
+
+        $this->assertDatabaseHas('message_template_usages', [
+            'channel' => MessageTemplate::CHANNEL_EMAIL,
+            'purpose' => 'email.password_reset',
+        ]);
     }
 
     public function test_notification_dropdown_shows_recent_items_after_internal_request(): void
@@ -270,9 +384,9 @@ class NotificationAndAccessTest extends TestCase
             ])
             ->assertRedirect();
 
-        Mail::assertSent(DepartmentInternalConversationMail::class, function (DepartmentInternalConversationMail $mail) {
+        Mail::assertSent(RenderedTemplateMail::class, function (RenderedTemplateMail $mail) {
             return $mail->hasTo('rh@example.test')
-                && str_contains($mail->headline, 'Nova solicitacao interna');
+                && str_contains($mail->templateHtml, 'Nova solicitacao interna');
         });
     }
 

@@ -5,16 +5,27 @@ namespace App\Services\Mail;
 use App\Mail\AttendantWelcomeMail;
 use App\Mail\BrevoTestMail;
 use App\Mail\PasswordResetMail;
+use App\Mail\RenderedTemplateMail;
 use App\Models\Department;
+use App\Models\MessageTemplate;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Templates\MessageTemplateService;
 use Illuminate\Contracts\Mail\Mailable;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class InstanceMailService
 {
+    public function __construct(
+        private readonly MessageTemplateService $messageTemplateService,
+    ) {
+    }
+
     public function isConfigured(?WhatsappInstance $instance): bool
     {
         if (! $instance || ! $instance->mail_notifications_enabled || blank($instance->mail_from_address) || blank($instance->mail_from_name)) {
@@ -49,6 +60,11 @@ class InstanceMailService
     public function sendForDepartment(Department $department, Mailable $mailable): bool
     {
         if (blank($department->notification_email)) {
+            Log::info('Department mail skipped because notification email is empty.', [
+                'department_id' => $department->id,
+                'organization_id' => $department->organization_id,
+            ]);
+
             return false;
         }
 
@@ -56,11 +72,26 @@ class InstanceMailService
 
         if ($instance) {
             $this->sendUsingInstance($instance, $department->notification_email, $mailable);
+            $this->logSent('department', $department->notification_email, $instance);
 
             return true;
         }
 
-        Mail::to($department->notification_email)->send($mailable);
+        $rendered = $this->messageTemplateService->renderForMailable($department->organization_id, $mailable, $department->notification_email);
+        Mail::to($department->notification_email)->send(new RenderedTemplateMail(
+            $rendered['subject'],
+            $rendered['body'],
+            $department->organization?->name,
+        ));
+        $this->messageTemplateService->recordUsage(
+            template: $rendered['template'],
+            organizationId: $department->organization_id,
+            channel: MessageTemplate::CHANNEL_EMAIL,
+            purpose: $rendered['system_key'],
+            recipient: $department->notification_email,
+            conversation: $rendered['template'] ? ($mailable->conversation ?? null) : null,
+        );
+        $this->logSent('department', $department->notification_email, null);
 
         return true;
     }
@@ -69,7 +100,6 @@ class InstanceMailService
     {
         return WhatsappInstance::query()
             ->where('organization_id', $organizationId)
-            ->where('is_active', true)
             ->where('mail_notifications_enabled', true)
             ->orderByDesc('id')
             ->get()
@@ -82,19 +112,37 @@ class InstanceMailService
 
         if ($instance) {
             $this->sendUsingInstance($instance, $user->email, $mailable);
+            $this->logSent('user', $user->email, $instance);
 
             return true;
         }
 
-        Mail::to($user->email)->send($mailable);
+        $rendered = $this->messageTemplateService->renderForMailable($user->organization_id, $mailable, $user->email);
+        Mail::to($user->email)->send(new RenderedTemplateMail(
+            $rendered['subject'],
+            $rendered['body'],
+            $user->organization?->name,
+        ));
+        $this->messageTemplateService->recordUsage(
+            template: $rendered['template'],
+            organizationId: $user->organization_id,
+            channel: MessageTemplate::CHANNEL_EMAIL,
+            purpose: $rendered['system_key'],
+            recipient: $user->email,
+            user: $user,
+        );
+        $this->logSent('user', $user->email, null);
 
         return true;
     }
 
     private function sendUsingInstance(WhatsappInstance $instance, string $to, Mailable $mailable): void
     {
+        $rendered = $this->messageTemplateService->renderForMailable($instance->organization_id, $mailable, $to);
+
         if (($instance->mail_transport ?? 'smtp') === 'api') {
-            $this->sendUsingBrevoApi($instance, $to, $mailable);
+            $this->sendUsingBrevoApi($instance, $to, $rendered['subject'], $this->wrapEmailHtml($instance, $rendered));
+            $this->recordRenderedUsage($instance, $to, $rendered, $mailable);
 
             return;
         }
@@ -113,14 +161,16 @@ class InstanceMailService
             ],
         ]);
 
-        $mailer->to($to)->send($mailable);
+        $mailer->to($to)->send(new RenderedTemplateMail(
+            $rendered['subject'],
+            $rendered['body'],
+            $instance->organization?->name,
+        ));
+        $this->recordRenderedUsage($instance, $to, $rendered, $mailable);
     }
 
-    private function sendUsingBrevoApi(WhatsappInstance $instance, string $to, Mailable $mailable): void
+    private function sendUsingBrevoApi(WhatsappInstance $instance, string $to, string $subject, string $html): void
     {
-        $html = $mailable->render();
-        $subject = $mailable->subject ?: 'Mensagem do portal';
-
         $response = Http::timeout(20)
             ->withHeaders([
                 'accept' => 'application/json',
@@ -143,5 +193,67 @@ class InstanceMailService
         if ($response->failed()) {
             throw new RuntimeException('Falha ao enviar e-mail pela API do Brevo: ' . $response->body());
         }
+    }
+
+    private function wrapEmailHtml(WhatsappInstance $instance, array $rendered): string
+    {
+        return view('emails.rendered-template', [
+            'templateSubject' => $rendered['subject'],
+            'templateHtml' => $rendered['body'],
+            'brandName' => $instance->organization?->name,
+        ])->render();
+    }
+
+    private function recordRenderedUsage(WhatsappInstance $instance, string $to, array $rendered, Mailable $mailable): void
+    {
+        $this->messageTemplateService->recordUsage(
+            template: $rendered['template'],
+            organizationId: $instance->organization_id,
+            channel: MessageTemplate::CHANNEL_EMAIL,
+            purpose: $rendered['system_key'],
+            recipient: $to,
+            conversation: $mailable->conversation ?? null,
+            user: $mailable->user ?? null,
+            metadata: [
+                'whatsapp_instance_id' => $instance->id,
+            ],
+        );
+    }
+
+    public function safelySendTestEmail(WhatsappInstance $instance, string $to): bool
+    {
+        try {
+            $this->sendTestEmail($instance, $to);
+            $this->logSent('test', $to, $instance);
+
+            return true;
+        } catch (Throwable $exception) {
+            Log::error('Test email failed.', [
+                'whatsapp_instance_id' => $instance->id,
+                'organization_id' => $instance->organization_id,
+                'transport' => $instance->mail_transport ?? 'smtp',
+                'recipient_domain' => $this->domainFromEmail($to),
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return false;
+        }
+    }
+
+    private function logSent(string $scope, string $to, ?WhatsappInstance $instance): void
+    {
+        Log::info('Email sent by portal mail service.', [
+            'scope' => $scope,
+            'recipient_domain' => $this->domainFromEmail($to),
+            'whatsapp_instance_id' => $instance?->id,
+            'organization_id' => $instance?->organization_id,
+            'transport' => $instance?->mail_transport ?? config('mail.default'),
+        ]);
+    }
+
+    private function domainFromEmail(string $email): ?string
+    {
+        return str_contains($email, '@') ? Str::of($email)->after('@')->lower()->toString() : null;
     }
 }

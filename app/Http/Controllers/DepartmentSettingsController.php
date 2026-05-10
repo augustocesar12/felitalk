@@ -116,6 +116,9 @@ class DepartmentSettingsController extends Controller
             'is_public_entry' => ['nullable', 'boolean'],
             'is_internal_entry' => ['nullable', 'boolean'],
             'is_ticket_department' => ['nullable', 'boolean'],
+            'sla_department_first_response_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
+            'sla_notify_responsible_after_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
+            'sla_notify_attendant_after_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
             'business_hours' => ['nullable', 'array'],
             'business_hours.*.is_closed' => ['nullable', 'boolean'],
             'business_hours.*.intervals' => ['nullable', 'array'],
@@ -131,6 +134,16 @@ class DepartmentSettingsController extends Controller
         $validated['is_public_entry'] = $request->boolean('is_public_entry', true);
         $validated['is_internal_entry'] = $request->boolean('is_internal_entry');
         $validated['is_ticket_department'] = $request->boolean('is_ticket_department');
+        $validated['sla_department_first_response_minutes'] = filled($validated['sla_department_first_response_minutes'] ?? null)
+            ? (int) $validated['sla_department_first_response_minutes']
+            : null;
+        $validated['sla_attendant_first_response_minutes'] = $validated['sla_department_first_response_minutes'];
+        $validated['sla_notify_responsible_after_minutes'] = filled($validated['sla_notify_responsible_after_minutes'] ?? null)
+            ? (int) $validated['sla_notify_responsible_after_minutes']
+            : null;
+        $validated['sla_notify_attendant_after_minutes'] = filled($validated['sla_notify_attendant_after_minutes'] ?? null)
+            ? (int) $validated['sla_notify_attendant_after_minutes']
+            : null;
 
         return $validated;
     }

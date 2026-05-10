@@ -9,6 +9,7 @@ use App\Models\DepartmentBusinessHour;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Mail\RenderedTemplateMail;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -216,9 +217,9 @@ class ConversationTransferTest extends TestCase
             ])
             ->assertRedirect("/conversations/{$conversation->id}");
 
-        Mail::assertSent(\App\Mail\DepartmentInternalConversationMail::class, function (\App\Mail\DepartmentInternalConversationMail $mail) {
+        Mail::assertSent(RenderedTemplateMail::class, function (RenderedTemplateMail $mail) {
             return $mail->hasTo('coordenacao@example.test')
-                && str_contains($mail->headline, 'encaminhada para');
+                && str_contains((string) $mail->templateSubject, 'encaminhada para');
         });
     }
 

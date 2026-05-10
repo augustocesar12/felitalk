@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Conversation;
 use App\Models\Department;
+use App\Models\MessageTemplate;
 use App\Models\Organization;
 use App\Models\Student;
 use App\Models\Classroom;
@@ -22,6 +23,7 @@ use App\Services\WhatsApp\OutboundMessageRetryService;
 use App\Services\WhatsApp\TransferNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Notifications\DepartmentMailNotificationService;
+use App\Services\Templates\MessageTemplateService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Http\RedirectResponse;
@@ -48,6 +50,7 @@ class ConversationController extends Controller
         private readonly TransferNotificationService $transferNotificationService,
         private readonly PortalNotificationService $portalNotificationService,
         private readonly DepartmentMailNotificationService $departmentMailNotificationService,
+        private readonly MessageTemplateService $messageTemplateService,
     ) {
     }
 
@@ -164,6 +167,21 @@ class ConversationController extends Controller
         $canClose = $this->permissionService->canClose($request->user(), $conversation);
         $canReopen = $this->permissionService->canReopen($request->user(), $conversation);
         $messageVariables = $this->messageVariableService->catalog($conversation, $request->user());
+        $manualMessageTemplates = MessageTemplate::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('channel', MessageTemplate::CHANNEL_WHATSAPP)
+            ->whereNull('system_key')
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get()
+            ->map(fn (MessageTemplate $template) => [
+                'id' => $template->id,
+                'name' => $template->name,
+                'category' => $template->category ?: 'Geral',
+                'body' => $this->messageTemplateService->renderText($template->body, $conversation, $request->user()),
+            ])
+            ->values();
         $attachmentAccept = $this->attachmentService->inputAcceptAttribute();
         $attachmentRulesSummary = $this->attachmentService->rulesSummary();
         $contactStudents = Student::query()
@@ -208,6 +226,7 @@ class ConversationController extends Controller
             'canReopen',
             'lastViewedInboundMessageId',
             'messageVariables',
+            'manualMessageTemplates',
             'attachmentAccept',
             'attachmentRulesSummary',
             'visibleMessages',

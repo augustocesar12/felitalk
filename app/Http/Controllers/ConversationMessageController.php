@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
+use App\Models\MessageTemplate;
+use App\Services\Templates\MessageTemplateService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
@@ -29,6 +31,7 @@ class ConversationMessageController extends Controller
         private readonly ConversationAttachmentService $attachmentService,
         private readonly MessageVariableService $messageVariableService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
+        private readonly MessageTemplateService $messageTemplateService,
     ) {
     }
 
@@ -37,8 +40,15 @@ class ConversationMessageController extends Controller
         abort_unless($this->permissionService->canView($request->user(), $conversation), 403);
 
         $lastMessageId = max(0, $request->integer('after_id'));
+        $watchIds = collect(explode(',', $request->string('watch_ids')->toString()))
+            ->map(fn (string $id) => (int) trim($id))
+            ->filter()
+            ->take(50)
+            ->values()
+            ->all();
 
         $messages = $this->departmentHierarchyService->visibleMessagesAfterId($conversation, $request->user(), $lastMessageId);
+        $watchedMessages = $this->departmentHierarchyService->visibleMessagesByIds($conversation, $request->user(), $watchIds);
 
         if ($messages->where('direction', 'inbound')->isNotEmpty()) {
             ConversationMessage::query()
@@ -58,6 +68,11 @@ class ConversationMessageController extends Controller
                 'id' => $message->id,
                 'html' => view('conversations.partials.message-bubble', compact('message'))->render(),
             ])->values(),
+            'watched_messages' => $watchedMessages->map(fn (ConversationMessage $message) => [
+                'id' => $message->id,
+                'status' => $message->status,
+                'html' => view('conversations.partials.message-bubble', compact('message'))->render(),
+            ])->values(),
             'last_message_id' => $messages->last()?->id ?? $lastMessageId,
             'conversation' => [
                 'status' => $conversation->status,
@@ -73,11 +88,13 @@ class ConversationMessageController extends Controller
 
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:4000'],
+            'message_template_id' => ['nullable', 'integer'],
         ]);
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
         if ($conversation->origin === 'internal_portal' && $request->user()) {
             $message = $this->createInternalPortalMessage($conversation, $request, $validated['body']);
+            $this->recordManualTemplateUsage($conversation, $message, $request, $validated['message_template_id'] ?? null);
 
             return $this->messageResponse(
                 $request,
@@ -95,6 +112,7 @@ class ConversationMessageController extends Controller
             $this->messageVariableService->render($validated['body'], $conversation, $request->user())
         );
         $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody);
+        $this->recordManualTemplateUsage($conversation, $message, $request, $validated['message_template_id'] ?? null);
 
         return $this->attemptSendMessage($request, $conversation, $message, false);
     }
@@ -106,6 +124,7 @@ class ConversationMessageController extends Controller
         $validated = $request->validate([
             'body' => ['nullable', 'string', 'max:4000'],
             'attachment' => ['required', 'file', 'max:30720'],
+            'message_template_id' => ['nullable', 'integer'],
         ]);
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
@@ -143,6 +162,7 @@ class ConversationMessageController extends Controller
         });
 
         $message->load('attachments');
+        $this->recordManualTemplateUsage($conversation, $message, $request, $validated['message_template_id'] ?? null);
 
         return $this->attemptSendMessage($request, $conversation, $message, false, $storedAttachment);
     }
@@ -285,6 +305,47 @@ class ConversationMessageController extends Controller
         ]);
     }
 
+    private function recordManualTemplateUsage(Conversation $conversation, ConversationMessage $message, Request $request, mixed $templateId): void
+    {
+        if (! $templateId) {
+            return;
+        }
+
+        $template = MessageTemplate::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('channel', MessageTemplate::CHANNEL_WHATSAPP)
+            ->whereNull('system_key')
+            ->where('is_active', true)
+            ->find($templateId);
+
+        if (! $template) {
+            return;
+        }
+
+        $this->messageTemplateService->recordUsage(
+            template: $template,
+            organizationId: $conversation->organization_id,
+            channel: MessageTemplate::CHANNEL_WHATSAPP,
+            purpose: 'manual_chat',
+            recipient: $conversation->contact?->phone,
+            conversation: $conversation,
+            conversationMessage: $message,
+            user: $request->user(),
+        );
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $message->department_id ?? $conversation->current_department_id,
+            'user_id' => $request->user()?->id,
+            'event_type' => 'message.template_used',
+            'description' => 'Template de mensagem usado no chat: ' . $template->name . '.',
+            'metadata' => [
+                'message_id' => $message->id,
+                'message_template_id' => $template->id,
+            ],
+        ]);
+    }
+
     private function shouldSendRealMessage(Conversation $conversation): bool
     {
         $instance = $conversation->whatsappInstance;
@@ -318,6 +379,7 @@ class ConversationMessageController extends Controller
             'last_message' => $lastMessage,
             'last_message_at' => now(),
             'status' => $conversation->status === 'waiting' ? 'open' : $conversation->status,
+            'first_response_at' => $conversation->first_response_at ?: now(),
         ])->save();
     }
 
@@ -354,6 +416,7 @@ class ConversationMessageController extends Controller
             'last_message_at' => now(),
             'status' => $conversation->status === 'waiting' ? 'open' : $conversation->status,
             'unread_count' => $isRequester ? ($conversation->unread_count + 1) : $conversation->unread_count,
+            'first_response_at' => (! $isRequester && ! $conversation->first_response_at) ? now() : $conversation->first_response_at,
         ])->save();
 
         $conversation->events()->create([

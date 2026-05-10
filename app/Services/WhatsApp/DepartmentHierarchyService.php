@@ -118,37 +118,13 @@ class DepartmentHierarchyService
      */
     public function visibleMessagesForConversation(Conversation $conversation, ?User $user): Collection
     {
-        $canViewInternalOwnConversation = $conversation->isInternalPortal()
-            && $user
-            && $conversation->requester_user_id === $user->id;
-        $visibleDepartmentIds = $this->visibleDepartmentIdsForUser($user, $conversation->organization_id);
+        $query = $this->visibleMessagesQuery($conversation, $user);
 
-        $query = ConversationMessage::query()
-            ->with(['senderUser', 'department', 'attachments'])
-            ->where('organization_id', $conversation->organization_id)
-            ->when(
-                $conversation->isInternalPortal(),
-                fn (Builder $query) => $query->where('conversation_id', $conversation->id),
-                fn (Builder $query) => $query->whereHas('conversation', function (Builder $conversationQuery) use ($conversation) {
-                    $conversationQuery->where('contact_id', $conversation->contact_id);
-                })
-            )
-            ->when(
-                $canViewInternalOwnConversation,
-                fn (Builder $query) => $query,
-                fn (Builder $query) => $query->when(
-                    $visibleDepartmentIds !== [],
-                    fn (Builder $departmentQuery) => $departmentQuery->whereIn('department_id', $visibleDepartmentIds),
-                    fn (Builder $departmentQuery) => $departmentQuery->whereRaw('1 = 0')
-                )
-            )
-            ->orderBy('id');
-
-        if (! $conversation->isInternalPortal() && ! $conversation->contact_id) {
+        if (! $query) {
             return collect();
         }
 
-        return $query->get();
+        return $query->orderBy('id')->get();
     }
 
     /**
@@ -156,15 +132,56 @@ class DepartmentHierarchyService
      */
     public function visibleMessagesAfterId(Conversation $conversation, ?User $user, int $afterId): Collection
     {
+        $query = $this->visibleMessagesQuery($conversation, $user);
+
+        if (! $query) {
+            return collect();
+        }
+
+        return $query
+            ->where('id', '>', $afterId)
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * @param array<int> $messageIds
+     * @return Collection<int, ConversationMessage>
+     */
+    public function visibleMessagesByIds(Conversation $conversation, ?User $user, array $messageIds): Collection
+    {
+        $messageIds = array_values(array_unique(array_filter(array_map('intval', $messageIds))));
+
+        if ($messageIds === []) {
+            return collect();
+        }
+
+        $query = $this->visibleMessagesQuery($conversation, $user);
+
+        if (! $query) {
+            return collect();
+        }
+
+        return $query
+            ->whereIn('id', $messageIds)
+            ->orderBy('id')
+            ->get();
+    }
+
+    private function visibleMessagesQuery(Conversation $conversation, ?User $user): ?Builder
+    {
         $canViewInternalOwnConversation = $conversation->isInternalPortal()
             && $user
             && $conversation->requester_user_id === $user->id;
         $visibleDepartmentIds = $this->visibleDepartmentIdsForUser($user, $conversation->organization_id);
 
-        $query = ConversationMessage::query()
+        if (! $conversation->isInternalPortal() && ! $conversation->contact_id) {
+            return null;
+        }
+
+        return ConversationMessage::query()
             ->with(['senderUser', 'department', 'attachments'])
             ->where('organization_id', $conversation->organization_id)
-            ->where('id', '>', $afterId)
             ->when(
                 $conversation->isInternalPortal(),
                 fn (Builder $query) => $query->where('conversation_id', $conversation->id),
@@ -180,13 +197,6 @@ class DepartmentHierarchyService
                     fn (Builder $departmentQuery) => $departmentQuery->whereIn('department_id', $visibleDepartmentIds),
                     fn (Builder $departmentQuery) => $departmentQuery->whereRaw('1 = 0')
                 )
-            )
-            ->orderBy('id');
-
-        if (! $conversation->isInternalPortal() && ! $conversation->contact_id) {
-            return collect();
-        }
-
-        return $query->get();
+            );
     }
 }
