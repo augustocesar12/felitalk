@@ -6,7 +6,7 @@
             <p style="font-size:14px;">Nenhum atendimento encontrado.</p>
         </div>
     @else
-        <table class="table erpro-table js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
+        <table class="table erpro-table js-erpro-datatable" data-datatable-mode="full" data-mobile-mode="compact" data-page-length="10">
             <thead>
                 <tr>
                     <th>Contato</th>
