@@ -339,7 +339,7 @@
                         ? (isFirst || isLast)
                         : (isFirst || isLast || essentialPatterns.some((pattern) => pattern.test(label)));
 
-                    header.classList.add(isEssential ? 'all' : 'none');
+                    header.classList.add(isEssential ? 'all' : 'desktop');
                 });
             }
 
