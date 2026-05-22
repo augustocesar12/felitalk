@@ -70,17 +70,28 @@ Ele cria:
 
 - uma organizacao
 - um unico usuario administrador
+- departamentos iniciais para entrada publica e solicitacoes internas
+- horarios basicos de atendimento para esses departamentos
 - templates padrao de e-mail e WhatsApp
-- uma resposta rapida inicial para chat
+- um template manual de acolhimento
+- uma resposta rapida inicial no departamento padrao
 
 Variaveis opcionais para customizar:
 
 ```env
 STARTER_ORGANIZATION_NAME="Minha Empresa"
+STARTER_ORGANIZATION_LEGAL_NAME="Minha Empresa LTDA"
+STARTER_ORGANIZATION_DOCUMENT="12.345.678/0001-99"
+STARTER_ORGANIZATION_EMAIL="contato@empresa.com.br"
+STARTER_ORGANIZATION_PHONE="5511999999999"
+STARTER_ORGANIZATION_WEBSITE="https://empresa.com.br"
 STARTER_ADMIN_NAME="Administrador"
 STARTER_ADMIN_EMAIL="admin@empresa.com.br"
 STARTER_ADMIN_PASSWORD="troque-esta-senha"
 STARTER_ADMIN_PHONE="5511999999999"
+STARTER_DEFAULT_DEPARTMENT_NAME="Secretaria"
+STARTER_SECONDARY_DEPARTMENT_NAME="Financeiro"
+STARTER_INTERNAL_DEPARTMENT_NAME="Solicitacoes internas"
 ```
 
 Para carregar dados de demonstracao antigos:
@@ -107,6 +118,7 @@ SEED_DEMO_DATA=true
 
 ## Checklist antes de publicar
 
+- `APP_KEY` preenchida com chave valida gerada por `php artisan key:generate`
 - `APP_ENV=production`
 - `APP_DEBUG=false`
 - `APP_URL` com o dominio final
