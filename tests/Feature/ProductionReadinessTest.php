@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\MessageTemplate;
 use App\Models\Organization;
+use App\Models\QuickReply;
 use App\Models\User;
 use Database\Seeders\ProductionStarterSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -45,7 +46,7 @@ class ProductionReadinessTest extends TestCase
             ->assertSee('Historico dos ultimos minutos');
     }
 
-    public function test_production_starter_seeder_creates_only_admin_and_templates(): void
+    public function test_production_starter_seeder_creates_admin_departments_templates_and_quick_reply(): void
     {
         $this->seed(ProductionStarterSeeder::class);
 
@@ -56,10 +57,33 @@ class ProductionReadinessTest extends TestCase
             'is_active' => true,
         ]);
 
+        $organization = Organization::query()->firstOrFail();
+
+        $this->assertDatabaseHas('departments', [
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'is_default' => true,
+            'is_public_entry' => true,
+        ]);
+        $this->assertDatabaseHas('departments', [
+            'organization_id' => $organization->id,
+            'name' => 'Solicitacoes internas',
+            'is_internal_entry' => true,
+            'is_ticket_department' => true,
+        ]);
+        $this->assertSame(21, \App\Models\DepartmentBusinessHour::query()->count());
+
         $this->assertGreaterThanOrEqual(6, MessageTemplate::query()->count());
         $this->assertDatabaseHas('message_templates', [
             'system_key' => 'email.password_reset',
             'channel' => MessageTemplate::CHANNEL_EMAIL,
+            'is_active' => true,
+        ]);
+
+        $this->assertSame(1, QuickReply::query()->count());
+        $this->assertDatabaseHas('quick_replies', [
+            'organization_id' => $organization->id,
+            'title' => 'Acolhimento inicial',
             'is_active' => true,
         ]);
     }

@@ -23,11 +23,21 @@ npm run build
 
 ## Seeders
 
-Carga base de organizacao, departamentos e usuarios:
+Carga inicial de implantacao:
 
 ```bash
 php artisan db:seed
 ```
+
+Ela cria:
+
+- uma organizacao ativa
+- um usuario administrador inicial
+- departamentos base para entrada publica e solicitacoes internas
+- horarios padrao de atendimento
+- templates de sistema
+- um template manual de acolhimento
+- uma resposta rapida inicial no departamento padrao
 
 Carga demo com instancia, contatos e conversas:
 
@@ -52,6 +62,24 @@ Senha padrao:
 
 ```txt
 password
+```
+
+Variaveis opcionais para customizar a seed de implantacao:
+
+```env
+STARTER_ORGANIZATION_NAME="Minha Empresa"
+STARTER_ORGANIZATION_LEGAL_NAME="Minha Empresa LTDA"
+STARTER_ORGANIZATION_DOCUMENT="12.345.678/0001-99"
+STARTER_ORGANIZATION_EMAIL="contato@empresa.com.br"
+STARTER_ORGANIZATION_PHONE="5511999999999"
+STARTER_ORGANIZATION_WEBSITE="https://empresa.com.br"
+STARTER_ADMIN_NAME="Administrador"
+STARTER_ADMIN_EMAIL="admin@empresa.com.br"
+STARTER_ADMIN_PASSWORD="troque-esta-senha"
+STARTER_ADMIN_PHONE="5511999999999"
+STARTER_DEFAULT_DEPARTMENT_NAME="Secretaria"
+STARTER_SECONDARY_DEPARTMENT_NAME="Financeiro"
+STARTER_INTERNAL_DEPARTMENT_NAME="Solicitacoes internas"
 ```
 
 ## Webhook Evolution Go
