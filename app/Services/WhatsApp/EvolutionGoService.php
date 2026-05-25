@@ -143,6 +143,15 @@ class EvolutionGoService
                 ?? $data['senderName']
                 ?? $payload['pushName']
                 ?? null,
+            'photo_url' => $data['profilePicUrl']
+                ?? $data['profilePictureUrl']
+                ?? $data['profile_picture_url']
+                ?? $data['profile_picture']
+                ?? $data['senderProfilePicUrl']
+                ?? $payload['profilePicUrl']
+                ?? $payload['profilePictureUrl']
+                ?? $payload['profile_picture_url']
+                ?? null,
             'body' => $text,
             'message_type' => $messageType,
             'media_url' => $data['mediaUrl']
