@@ -107,7 +107,7 @@ class ConversationTransferTest extends TestCase
                 'department_id' => $coordenacao->id,
                 'reason' => 'Encaminhado para coordenacao.',
             ])
-            ->assertRedirect("/conversations/{$conversation->id}");
+            ->assertRedirect('/conversations');
 
         $conversation->refresh();
 

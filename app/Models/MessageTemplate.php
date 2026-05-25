@@ -13,6 +13,7 @@ class MessageTemplate extends Model
 
     protected $fillable = [
         'organization_id',
+        'department_id',
         'created_by',
         'name',
         'system_key',
@@ -41,6 +42,11 @@ class MessageTemplate extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
     }
 
     public function usages(): HasMany

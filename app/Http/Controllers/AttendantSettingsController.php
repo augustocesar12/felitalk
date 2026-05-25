@@ -120,10 +120,38 @@ class AttendantSettingsController extends Controller
         return redirect()->route('settings.attendants.index')->with('success', 'Atendente atualizado com sucesso.');
     }
 
+    public function resendWelcome(Request $request, User $user): RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        abort_unless($user->organization_id === $organization->id, 403);
+
+        $token = Password::broker()->createToken($user);
+        $setupUrl = route('password.reset.form', [
+            'token' => $token,
+            'email' => $user->email,
+        ]);
+
+        try {
+            $sent = $this->instanceMailService->sendWelcomeForUser($user, $setupUrl);
+
+            return redirect()
+                ->route('settings.attendants.edit', $user)
+                ->with('success', $sent
+                    ? 'E-mail de boas-vindas e redefinicao de senha reenviado com sucesso.'
+                    : 'O reenvio foi processado, mas o mailer atual nao entrega mensagens reais.');
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return redirect()
+                ->route('settings.attendants.edit', $user)
+                ->with('error', 'Nao foi possivel reenviar o e-mail de acesso agora.');
+        }
+    }
+
     private function resolveAuthorizedOrganization(Request $request): Organization
     {
         $user = $request->user();
-        abort_unless($user && ($user->isAdmin() || $user->isManager()), 403);
+        abort_unless($user && $user->canManageAttendants(), 403);
 
         return Organization::query()->findOrFail($user->organization_id);
     }

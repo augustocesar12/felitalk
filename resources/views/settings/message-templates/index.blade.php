@@ -5,7 +5,13 @@
 <div class="page-header">
     <div>
         <h1>Templates de mensagens</h1>
-        <p>Cadastre modelos reutilizaveis para WhatsApp e e-mail. Templates com chave de sistema substituem textos automaticos do portal.</p>
+        <p>
+            @if($limitedDepartmentManagerAccess)
+                Cadastre modelos manuais do seu departamento para agilizar respostas no WhatsApp.
+            @else
+                Cadastre modelos reutilizaveis para WhatsApp e e-mail. Templates com chave de sistema substituem textos automaticos do portal.
+            @endif
+        </p>
     </div>
     <a href="{{ route('settings.message-templates.create') }}" class="btn-primary-erpro">
         <i class="bi bi-plus-lg"></i> Novo template
@@ -17,6 +23,7 @@
         <thead>
             <tr>
                 <th>Template</th>
+                <th>Escopo</th>
                 <th>Canal</th>
                 <th>Chave de sistema</th>
                 <th>Categoria</th>
@@ -34,6 +41,7 @@
                             <div style="font-size:12px;color:#6b7280;">{{ $template->subject }}</div>
                         @endif
                     </td>
+                    <td>{{ $template->department?->name ?: 'Organizacao inteira' }}</td>
                     <td>{{ \App\Models\MessageTemplate::channelLabel($template->channel) }}</td>
                     <td>{{ $template->system_key ?: 'Uso manual/futuro' }}</td>
                     <td>{{ $template->category ?: '-' }}</td>
@@ -54,21 +62,23 @@
     </table>
 </div>
 
-<div class="erpro-card">
-    <h2 style="font-size:16px;font-weight:800;margin-bottom:8px;">Templates de sistema disponiveis</h2>
-    <p style="font-size:13px;color:#64748b;margin-bottom:14px;">Use essas chaves para vincular automaticamente um template aos envios do portal.</p>
+@unless($limitedDepartmentManagerAccess)
+    <div class="erpro-card">
+        <h2 style="font-size:16px;font-weight:800;margin-bottom:8px;">Templates de sistema disponiveis</h2>
+        <p style="font-size:13px;color:#64748b;margin-bottom:14px;">Use essas chaves para vincular automaticamente um template aos envios do portal.</p>
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
-        @foreach($systemTemplates as $key => $template)
-            <div style="border:1px solid #e5e7eb;border-radius:12px;padding:14px;background:#f8fafc;">
-                <strong style="display:block;">{{ $template['name'] }}</strong>
-                <div style="font-size:12px;color:#64748b;margin-top:4px;">{{ \App\Models\MessageTemplate::channelLabel($template['channel']) }} - {{ $template['category'] ?? 'Sistema' }}</div>
-                <code style="display:block;margin-top:8px;font-size:12px;">{{ $key }}</code>
-                <a href="{{ route('settings.message-templates.create', ['system_key' => $key]) }}" class="btn-outline-erpro" style="margin-top:12px;padding:6px 10px;font-size:12px;">
-                    Criar a partir deste
-                </a>
-            </div>
-        @endforeach
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+            @foreach($systemTemplates as $key => $template)
+                <div style="border:1px solid #e5e7eb;border-radius:12px;padding:14px;background:#f8fafc;">
+                    <strong style="display:block;">{{ $template['name'] }}</strong>
+                    <div style="font-size:12px;color:#64748b;margin-top:4px;">{{ \App\Models\MessageTemplate::channelLabel($template['channel']) }} - {{ $template['category'] ?? 'Sistema' }}</div>
+                    <code style="display:block;margin-top:8px;font-size:12px;">{{ $key }}</code>
+                    <a href="{{ route('settings.message-templates.create', ['system_key' => $key]) }}" class="btn-outline-erpro" style="margin-top:12px;padding:6px 10px;font-size:12px;">
+                        Criar a partir deste
+                    </a>
+                </div>
+            @endforeach
+        </div>
     </div>
-</div>
+@endunless
 @endsection

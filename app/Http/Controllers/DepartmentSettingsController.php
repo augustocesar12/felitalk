@@ -16,20 +16,31 @@ class DepartmentSettingsController extends Controller
     public function index(Request $request): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
+        $user = $request->user();
+        $limitedDepartmentManagerAccess = (bool) ($user?->hasRestrictedDepartmentManagerScope());
+        $manageableDepartmentIds = $limitedDepartmentManagerAccess
+            ? $user->managedDepartmentIdsAsManager($organization->id)
+            : [];
 
         return view('settings.departments.index', [
             'departments' => Department::query()
                 ->with('parentDepartment')
                 ->where('organization_id', $organization->id)
+                ->when(
+                    $manageableDepartmentIds !== [],
+                    fn ($query) => $query->whereIn('id', $manageableDepartmentIds)
+                )
                 ->orderBy('sort_order')
                 ->orderBy('name')
                 ->get(),
+            'limitedDepartmentManagerAccess' => $limitedDepartmentManagerAccess,
         ]);
     }
 
     public function create(Request $request): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
+        abort_unless($request->user()?->hasGlobalManagementAccess(), 403);
 
         return view('settings.departments.form', [
             'department' => new Department([
@@ -43,12 +54,14 @@ class DepartmentSettingsController extends Controller
             'weekDays' => $this->weekDays(),
             'businessHours' => $this->defaultBusinessHours(),
             'isEdit' => false,
+            'limitedDepartmentManagerAccess' => false,
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
+        abort_unless($request->user()?->hasGlobalManagementAccess(), 403);
         $validated = $this->validateDepartment($request, $organization);
 
         $department = Department::query()->create($validated + [
@@ -63,7 +76,12 @@ class DepartmentSettingsController extends Controller
     public function edit(Request $request, Department $department): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
-        abort_unless($department->organization_id === $organization->id, 403);
+        $limitedDepartmentManagerAccess = $this->isLimitedDepartmentManager($request, $department, $organization->id);
+        abort_unless(
+            $department->organization_id === $organization->id
+            && ($request->user()?->hasGlobalManagementAccess() || $limitedDepartmentManagerAccess),
+            403
+        );
 
         return view('settings.departments.form', [
             'department' => $department->load('businessHours'),
@@ -71,16 +89,30 @@ class DepartmentSettingsController extends Controller
             'weekDays' => $this->weekDays(),
             'businessHours' => $this->existingBusinessHours($department),
             'isEdit' => true,
+            'limitedDepartmentManagerAccess' => $limitedDepartmentManagerAccess,
         ]);
     }
 
     public function update(Request $request, Department $department): RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
-        abort_unless($department->organization_id === $organization->id, 403);
+        $limitedDepartmentManagerAccess = $this->isLimitedDepartmentManager($request, $department, $organization->id);
+        abort_unless(
+            $department->organization_id === $organization->id
+            && ($request->user()?->hasGlobalManagementAccess() || $limitedDepartmentManagerAccess),
+            403
+        );
 
-        $department->update($this->validateDepartment($request, $organization, $department));
-        $this->syncBusinessHours($department, $request, $organization->id);
+        $validated = $this->validateDepartment($request, $organization, $department);
+
+        if ($limitedDepartmentManagerAccess) {
+            $department->update([
+                'custom_message_variables' => $validated['custom_message_variables'] ?? null,
+            ]);
+        } else {
+            $department->update($validated);
+            $this->syncBusinessHours($department, $request, $organization->id);
+        }
 
         return redirect()->route('settings.departments.index')->with('success', 'Departamento atualizado com sucesso.');
     }
@@ -88,7 +120,7 @@ class DepartmentSettingsController extends Controller
     private function resolveAuthorizedOrganization(Request $request): Organization
     {
         $user = $request->user();
-        abort_unless($user && ($user->isAdmin() || $user->isManager()), 403);
+        abort_unless($user && $user->canManageDepartmentVariables(), 403);
 
         return Organization::query()->findOrFail($user->organization_id);
     }
@@ -118,6 +150,7 @@ class DepartmentSettingsController extends Controller
             'is_internal_entry' => ['nullable', 'boolean'],
             'is_ticket_department' => ['nullable', 'boolean'],
             'show_attendant_name_on_messages' => ['nullable', 'boolean'],
+            'custom_message_variables' => ['nullable', 'string', 'max:6000'],
             'sla_department_first_response_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
             'sla_notify_responsible_after_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
             'sla_notify_attendant_after_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
@@ -137,6 +170,9 @@ class DepartmentSettingsController extends Controller
         $validated['is_internal_entry'] = $request->boolean('is_internal_entry');
         $validated['is_ticket_department'] = $request->boolean('is_ticket_department');
         $validated['show_attendant_name_on_messages'] = $request->boolean('show_attendant_name_on_messages', true);
+        $validated['custom_message_variables'] = filled($validated['custom_message_variables'] ?? null)
+            ? trim((string) $validated['custom_message_variables'])
+            : null;
         $validated['sla_department_first_response_minutes'] = filled($validated['sla_department_first_response_minutes'] ?? null)
             ? (int) $validated['sla_department_first_response_minutes']
             : null;
@@ -149,6 +185,17 @@ class DepartmentSettingsController extends Controller
             : null;
 
         return $validated;
+    }
+
+    private function isLimitedDepartmentManager(Request $request, Department $department, int $organizationId): bool
+    {
+        $user = $request->user();
+
+        if (! $user || ! $user->hasRestrictedDepartmentManagerScope()) {
+            return false;
+        }
+
+        return in_array($department->id, $user->managedDepartmentIdsAsManager($organizationId), true);
     }
 
     /**

@@ -9,12 +9,15 @@ use App\Models\Organization;
 use App\Models\Student;
 use App\Models\Classroom;
 use App\Models\Contact;
+use App\Models\ConversationMessage;
 use App\Models\Tag;
 use App\Models\User;
+use App\Models\WhatsappInstance;
 use App\Services\WhatsApp\BusinessHoursService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\AutomationSettingsService;
+use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageVariableService;
@@ -43,6 +46,7 @@ class ConversationController extends Controller
         private readonly ConversationAttachmentService $attachmentService,
         private readonly ConversationPermissionService $permissionService,
         private readonly DepartmentHierarchyService $departmentHierarchyService,
+        private readonly ConversationService $conversationService,
         private readonly MessageService $messageService,
         private readonly EvolutionGoService $evolutionGoService,
         private readonly AutomationSettingsService $settingsService,
@@ -84,6 +88,56 @@ class ConversationController extends Controller
         ]);
     }
 
+    public function start(Request $request): RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+        abort_unless($request->user() && ! $request->user()->isViewer(), 403);
+
+        $validated = $request->validate([
+            'whatsapp_instance_id' => ['required', Rule::exists('whatsapp_instances', 'id')->where('organization_id', $organization->id)],
+            'department_id' => ['required', Rule::exists('departments', 'id')->where('organization_id', $organization->id)],
+            'contact_id' => ['nullable', Rule::exists('contacts', 'id')->where('organization_id', $organization->id)],
+            'contact_name' => ['nullable', 'string', 'max:255'],
+            'contact_phone' => ['nullable', 'string', 'max:50'],
+            'body' => ['required', 'string', 'max:4000'],
+        ]);
+
+        $phone = preg_replace('/\D+/', '', (string) ($validated['contact_phone'] ?? '')) ?: null;
+        abort_unless(($validated['contact_id'] ?? null) || $phone, 422, 'Selecione um contato existente ou informe um numero de telefone.');
+        abort_unless(($validated['contact_id'] ?? null) || filled($validated['contact_name'] ?? null), 422, 'Informe o nome do contato para iniciar uma nova conversa.');
+
+        $visibleDepartmentIds = $this->departmentHierarchyService->visibleDepartmentIdsForUser(
+            $request->user(),
+            $organization->id
+        );
+        abort_unless(in_array((int) $validated['department_id'], $visibleDepartmentIds, true), 403);
+
+        $instance = WhatsappInstance::query()
+            ->where('organization_id', $organization->id)
+            ->where('is_active', true)
+            ->findOrFail((int) $validated['whatsapp_instance_id']);
+        $department = Department::query()
+            ->where('organization_id', $organization->id)
+            ->where('is_active', true)
+            ->findOrFail((int) $validated['department_id']);
+        $contact = $this->resolveOutboundContact($organization->id, $validated, $phone);
+
+        $conversation = $this->conversationService->findOrCreateForOutgoingMessage(
+            $contact,
+            $instance,
+            $department,
+            $request->user(),
+            $visibleDepartmentIds
+        );
+
+        $renderedBody = $this->messageVariableService->render((string) $validated['body'], $conversation, $request->user());
+        $outboundBody = $this->formatOutboundBodyWithAttendantName($request, $conversation, $renderedBody);
+        $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody);
+
+        return $this->sendStartedConversationMessage($request, $conversation, $message);
+    }
+
     public function show(Request $request, Conversation $conversation): View
     {
         abort_unless($this->permissionService->canView($request->user(), $conversation), 403);
@@ -115,7 +169,7 @@ class ConversationController extends Controller
             'events',
             $conversation->events
                 ->when(
-                    ! $request->user()?->isAdmin() && ! $request->user()?->isManager(),
+                    ! $request->user()?->hasGlobalManagementAccess(),
                     fn ($events) => $events->filter(
                         fn ($event) => in_array($event->department_id, $visibleDepartmentIds, true)
                     )->values()
@@ -172,8 +226,11 @@ class ConversationController extends Controller
         $manualMessageTemplates = MessageTemplate::query()
             ->where('organization_id', $conversation->organization_id)
             ->where('channel', MessageTemplate::CHANNEL_WHATSAPP)
-            ->whereNull('system_key')
             ->where('is_active', true)
+            ->where(function ($query) use ($conversation) {
+                $query->whereNull('department_id')
+                    ->orWhere('department_id', $conversation->current_department_id);
+            })
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get()
@@ -341,8 +398,15 @@ class ConversationController extends Controller
             $validated['reason'] ?? null
         );
 
+        $conversation = $conversation->fresh();
+
         return redirect()
-            ->route('conversations.show', $conversation)
+            ->route(
+                $this->permissionService->canView($request->user(), $conversation)
+                    ? 'conversations.show'
+                    : 'conversations.index',
+                $this->permissionService->canView($request->user(), $conversation) ? $conversation : []
+            )
             ->with('success', 'Atendimento encaminhado para ' . $targetDepartment->name . '.');
     }
 
@@ -565,6 +629,24 @@ class ConversationController extends Controller
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get();
+        $startConversationDepartmentIds = $request->user()
+            ? $this->departmentHierarchyService->visibleDepartmentIdsForUser($request->user(), $organization->id)
+            : $departments->pluck('id')->all();
+        $startConversationDepartments = $departments
+            ->whereIn('id', $startConversationDepartmentIds)
+            ->values();
+        $activeWhatsappInstances = WhatsappInstance::query()
+            ->where('organization_id', $organization->id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+        $startConversationContacts = Contact::query()
+            ->where('organization_id', $organization->id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->limit(500)
+            ->get();
+        $canStartConversation = $request->user() && ! $request->user()->isViewer() && $activeWhatsappInstances->isNotEmpty() && $startConversationDepartments->isNotEmpty();
 
         $statsBaseQuery = Conversation::query()
             ->with(['currentDepartment.businessHours'])
@@ -599,6 +681,10 @@ class ConversationController extends Controller
             'conversations',
             'myConversations',
             'departments',
+            'activeWhatsappInstances',
+            'startConversationDepartments',
+            'startConversationContacts',
+            'canStartConversation',
             'filter',
             'search',
             'departmentId',
@@ -648,6 +734,36 @@ class ConversationController extends Controller
             ->find($simulatedAttendantId);
     }
 
+    /**
+     * @param array{contact_id?:mixed,contact_name?:mixed} $validated
+     */
+    private function resolveOutboundContact(int $organizationId, array $validated, ?string $normalizedPhone): Contact
+    {
+        if (filled($validated['contact_id'] ?? null)) {
+            return Contact::query()
+                ->where('organization_id', $organizationId)
+                ->findOrFail((int) $validated['contact_id']);
+        }
+
+        $contact = Contact::query()->firstOrNew([
+            'organization_id' => $organizationId,
+            'phone' => $normalizedPhone,
+        ]);
+
+        if (! $contact->exists || blank($contact->name)) {
+            $contact->name = trim((string) ($validated['contact_name'] ?? $normalizedPhone));
+        }
+
+        if (! $contact->exists) {
+            $contact->contact_type = 'unknown';
+            $contact->is_active = true;
+        }
+
+        $contact->save();
+
+        return $contact->fresh();
+    }
+
     private function applyVisibility($query, Request $request): void
     {
         $user = $request->user();
@@ -658,7 +774,7 @@ class ConversationController extends Controller
 
         $query->where('organization_id', $user->organization_id);
 
-        if (in_array($user->role, ['admin', 'manager'], true)) {
+        if ($user->hasGlobalManagementAccess()) {
             return;
         }
 
@@ -669,6 +785,96 @@ class ConversationController extends Controller
                 ->orWhere('requester_user_id', $user->id)
                 ->orWhereIn('current_department_id', $departmentIds);
         });
+    }
+
+    private function sendStartedConversationMessage(
+        Request $request,
+        Conversation $conversation,
+        ConversationMessage $message
+    ): RedirectResponse {
+        if ($this->shouldSendRealMessage($conversation)) {
+            try {
+                $response = $this->evolutionGoService->sendText(
+                    $conversation->whatsappInstance,
+                    (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                    (string) $message->body
+                );
+
+                if (! $response['ok']) {
+                    $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
+                        'A Evolution Go retornou erro ao iniciar a conversa.',
+                        $response['status'] ?? null,
+                        $response['body'] ?? null
+                    );
+                    $this->messageService->markAsFailed($message, $errorPayload);
+
+                    $conversation->events()->create([
+                        'organization_id' => $conversation->organization_id,
+                        'department_id' => $conversation->current_department_id,
+                        'user_id' => $request->user()?->id,
+                        'event_type' => 'message.failed',
+                        'description' => 'Falha ao iniciar a conversa pelo painel.',
+                        'metadata' => [
+                            'message_id' => $message->id,
+                            'source' => 'panel_outbound_start',
+                        ],
+                    ]);
+
+                    return redirect()
+                        ->route('conversations.show', $conversation)
+                        ->with('error', 'A conversa foi criada, mas a primeira mensagem nao foi enviada pelo WhatsApp. Confira a instancia e tente novamente.');
+                }
+
+                $this->messageService->markAsSent($message, $response);
+            } catch (Throwable $exception) {
+                Log::warning('Outbound conversation start failed.', [
+                    'conversation_id' => $conversation->id,
+                    'message_id' => $message->id,
+                    'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                    'exception' => $exception::class,
+                    'error' => $exception->getMessage(),
+                ]);
+
+                $this->messageService->markAsFailed($message, $this->evolutionGoService->sanitizedErrorPayload(
+                    'Falha inesperada ao iniciar a conversa pelo WhatsApp.'
+                ));
+
+                $conversation->events()->create([
+                    'organization_id' => $conversation->organization_id,
+                    'department_id' => $conversation->current_department_id,
+                    'user_id' => $request->user()?->id,
+                    'event_type' => 'message.failed',
+                    'description' => 'Falha inesperada ao iniciar a conversa pelo painel.',
+                    'metadata' => [
+                        'message_id' => $message->id,
+                        'source' => 'panel_outbound_start',
+                    ],
+                ]);
+
+                return redirect()
+                    ->route('conversations.show', $conversation)
+                    ->with('error', 'A conversa foi criada, mas a primeira mensagem nao pode ser enviada agora.');
+            }
+        } else {
+            $this->messageService->markAsSentSimulated($message);
+        }
+
+        $this->updateConversationAfterOutboundMessage($conversation, $message);
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $request->user()?->id,
+            'event_type' => 'message.sent',
+            'description' => 'Primeira mensagem enviada na conversa iniciada pelo painel.',
+            'metadata' => [
+                'message_id' => $message->id,
+                'source' => 'panel_outbound_start',
+            ],
+        ]);
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with('success', 'Conversa iniciada com sucesso.');
     }
 
     private function ensureUserBelongsToDepartment(int $userId, int $departmentId, int $organizationId): void
@@ -723,6 +929,37 @@ class ConversationController extends Controller
 
             return $conversation;
         });
+    }
+
+    private function updateConversationAfterOutboundMessage(Conversation $conversation, ConversationMessage $message): void
+    {
+        $conversation->forceFill([
+            'last_message' => $message->body,
+            'last_message_at' => now(),
+            'status' => $conversation->status === 'waiting' ? 'open' : $conversation->status,
+            'first_response_at' => $conversation->first_response_at ?: now(),
+        ])->save();
+    }
+
+    private function formatOutboundBodyWithAttendantName(Request $request, Conversation $conversation, string $body): string
+    {
+        $conversation->loadMissing('currentDepartment');
+        $user = $request->user();
+        $attendantName = trim((string) ($user?->name ?? 'Atendente'));
+        $departmentName = trim((string) ($conversation->currentDepartment?->name ?? ''));
+        $shouldShowAttendantName = $user?->show_attendant_name_on_messages;
+
+        if ($shouldShowAttendantName === null) {
+            $shouldShowAttendantName = (bool) ($conversation->currentDepartment?->show_attendant_name_on_messages ?? true);
+        }
+
+        $label = $shouldShowAttendantName
+            ? ($departmentName !== '' ? $attendantName . ' - ' . $departmentName : $attendantName)
+            : $departmentName;
+
+        return $label === ''
+            ? trim($body)
+            : sprintf('*%s* - %s', $label, trim($body));
     }
 
     private function sendClosingMessage(Conversation $conversation): void

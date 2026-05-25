@@ -75,7 +75,7 @@ class StaffMemberSettingsController extends Controller
     private function resolveAuthorizedOrganization(Request $request): Organization
     {
         $user = $request->user();
-        abort_unless($user && ($user->isAdmin() || $user->isManager()), 403);
+        abort_unless($user && $user->canManageStaffMembers(), 403);
 
         return Organization::query()->findOrFail($user->organization_id);
     }

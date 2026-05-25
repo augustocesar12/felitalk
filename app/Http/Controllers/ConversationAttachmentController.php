@@ -50,6 +50,8 @@ class ConversationAttachmentController extends Controller
             'department_id' => (string) $request->query('department_id', ''),
             'sender_user_id' => (string) $request->query('sender_user_id', ''),
             'search' => trim((string) $request->query('search', '')),
+            'contact_name' => trim((string) $request->query('contact_name', '')),
+            'contact_phone' => trim((string) $request->query('contact_phone', '')),
             'date_from' => (string) $request->query('date_from', ''),
             'date_to' => (string) $request->query('date_to', ''),
         ];
@@ -95,11 +97,10 @@ class ConversationAttachmentController extends Controller
 
     public function show(Request $request, Conversation $conversation, ConversationAttachment $attachment): Response
     {
-        abort_unless($request->user()?->canAccessAttachmentPortal(), 403);
+        abort_unless($request->user(), 403);
         abort_unless($attachment->conversation_id === $conversation->id, 404);
         abort_unless(
-            ! $request->user()
-            || $request->user()->organization_id === $attachment->organization_id,
+            $request->user()->organization_id === $attachment->organization_id,
             403
         );
         abort_unless(
@@ -132,7 +133,7 @@ class ConversationAttachmentController extends Controller
     }
 
     /**
-     * @param array{media_type:string,department_id:string,sender_user_id:string,search:string,date_from:string,date_to:string} $filters
+     * @param array{media_type:string,department_id:string,sender_user_id:string,search:string,contact_name:string,contact_phone:string,date_from:string,date_to:string} $filters
      */
     private function applyFilters(Builder $query, array $filters): void
     {
@@ -148,6 +149,14 @@ class ConversationAttachmentController extends Controller
             ->when(
                 $filters['sender_user_id'] !== '',
                 fn (Builder $builder) => $builder->whereHas('message', fn (Builder $messageQuery) => $messageQuery->where('sender_user_id', (int) $filters['sender_user_id']))
+            )
+            ->when(
+                ($filters['contact_name'] ?? '') !== '',
+                fn (Builder $builder) => $builder->whereHas('conversation.contact', fn (Builder $contactQuery) => $contactQuery->where('name', 'like', '%' . $filters['contact_name'] . '%'))
+            )
+            ->when(
+                ($filters['contact_phone'] ?? '') !== '',
+                fn (Builder $builder) => $builder->whereHas('conversation.contact', fn (Builder $contactQuery) => $contactQuery->where('phone', 'like', '%' . $filters['contact_phone'] . '%'))
             )
             ->when(
                 $filters['date_from'] !== '',

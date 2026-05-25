@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Str;
 
 class User extends Authenticatable
 {
@@ -148,22 +149,134 @@ class User extends Authenticatable
 
     public function canManageCompanySettings(): bool
     {
-        return $this->isAdmin() || $this->isManager();
+        return $this->hasGlobalManagementAccess();
     }
 
     public function canManageWhatsappInstances(): bool
     {
-        return $this->isAdmin() || $this->isManager();
+        return $this->hasGlobalManagementAccess();
     }
 
     public function canManageMessageTemplates(): bool
     {
-        return $this->isAdmin() || $this->isManager();
+        return $this->hasGlobalManagementAccess() || $this->managesAnyDepartmentAsManager();
+    }
+
+    public function canManageDepartmentVariables(): bool
+    {
+        return $this->hasGlobalManagementAccess() || $this->managesAnyDepartmentAsManager();
+    }
+
+    public function canManageStudents(): bool
+    {
+        return $this->hasGlobalManagementAccess() || $this->managesAnyDepartmentAsManager();
+    }
+
+    public function canManageContacts(): bool
+    {
+        return $this->hasGlobalManagementAccess() || $this->managesAnyDepartmentAsManager();
+    }
+
+    public function canManageAttendants(): bool
+    {
+        return $this->hasGlobalManagementAccess();
+    }
+
+    public function canManageStaffMembers(): bool
+    {
+        return $this->hasGlobalManagementAccess() || $this->managesHumanResourcesDepartment(asManagerOnly: true);
+    }
+
+    public function canAccessReports(): bool
+    {
+        return $this->hasGlobalManagementAccess();
+    }
+
+    public function hasGlobalManagementAccess(): bool
+    {
+        return $this->isAdmin() || ($this->isManager() && ! $this->hasRestrictedDepartmentManagerScope());
+    }
+
+    public function hasRestrictedDepartmentManagerScope(): bool
+    {
+        return ! $this->isAdmin() && $this->managesAnyDepartmentAsManager();
+    }
+
+    public function managesAnyDepartment(): bool
+    {
+        return $this->departments()
+            ->wherePivot('is_active', true)
+            ->wherePivotIn('role', ['responsible', 'manager'])
+            ->exists();
+    }
+
+    public function managesAnyDepartmentAsManager(): bool
+    {
+        return $this->departments()
+            ->wherePivot('is_active', true)
+            ->wherePivot('role', 'manager')
+            ->exists();
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function managedDepartmentIds(?int $organizationId = null): array
+    {
+        return $this->departments()
+            ->wherePivot('is_active', true)
+            ->wherePivotIn('role', ['responsible', 'manager'])
+            ->when($organizationId, fn ($query) => $query->where('departments.organization_id', $organizationId))
+            ->pluck('departments.id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function managedDepartmentIdsAsManager(?int $organizationId = null): array
+    {
+        return $this->departments()
+            ->wherePivot('is_active', true)
+            ->wherePivot('role', 'manager')
+            ->when($organizationId, fn ($query) => $query->where('departments.organization_id', $organizationId))
+            ->pluck('departments.id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    public function managesHumanResourcesDepartment(?int $organizationId = null, bool $asManagerOnly = false): bool
+    {
+        $query = $this->departments()->wherePivot('is_active', true);
+
+        if ($asManagerOnly) {
+            $query->wherePivot('role', 'manager');
+        } else {
+            $query->wherePivotIn('role', ['responsible', 'manager']);
+        }
+
+        return $query
+            ->when($organizationId, fn ($departmentQuery) => $departmentQuery->where('departments.organization_id', $organizationId))
+            ->get(['departments.name', 'departments.slug', 'departments.hierarchy_name'])
+            ->contains(function (Department $department) {
+                $haystack = Str::of(
+                    implode(' ', array_filter([
+                        $department->name,
+                        $department->slug,
+                        $department->hierarchy_name,
+                    ]))
+                )->ascii()->lower()->toString();
+
+                return str_contains($haystack, 'rh')
+                    || str_contains($haystack, 'recursos humanos')
+                    || str_contains($haystack, 'human resources');
+            });
     }
 
     public function canAccessAttachmentPortal(): bool
     {
-        if ($this->isAdmin() || $this->isManager()) {
+        if ($this->hasGlobalManagementAccess()) {
             return true;
         }
 
@@ -175,7 +288,7 @@ class User extends Authenticatable
 
     public function canAccessTicketModule(): bool
     {
-        if ($this->isAdmin() || $this->isManager()) {
+        if ($this->hasGlobalManagementAccess()) {
             return true;
         }
 

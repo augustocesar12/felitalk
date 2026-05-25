@@ -45,6 +45,13 @@
                 <input type="text" name="document" class="form-control-erpro" value="{{ old('document', $contact->document) }}">
             </div>
             <div class="col-md-6">
+                <label class="form-label-erpro">URL da foto</label>
+                <input type="url" name="photo_url" class="form-control-erpro" value="{{ old('photo_url', $contact->photoUrl()) }}" placeholder="https://...">
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Essa imagem sera exibida no atendimento quando houver um link publico valido.
+                </div>
+            </div>
+            <div class="col-md-6">
                 <label class="form-label-erpro">Relacionamento</label>
                 <input type="text" name="relationship" class="form-control-erpro" value="{{ old('relationship', $contact->relationship) }}" placeholder="Ex.: Mae, Pai, Proprio aluno, Candidato">
             </div>

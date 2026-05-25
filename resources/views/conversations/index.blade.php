@@ -10,6 +10,11 @@
     <div style="display:flex;gap:10px;flex-wrap:wrap;">
         @auth
             @if(! auth()->user()->isViewer())
+                @if($canStartConversation)
+                    <button type="button" class="btn-primary-erpro" data-bs-toggle="modal" data-bs-target="#startConversationModal">
+                        <i class="bi bi-chat-dots"></i> Nova conversa
+                    </button>
+                @endif
                 <a href="{{ route('internal-requests.create') }}" class="btn-primary-erpro">
                     <i class="bi bi-building-add"></i> Nova solicitacao interna
                 </a>
@@ -70,6 +75,75 @@
 <div id="conversationListBlock">
     @include('conversations.partials.conversation-list', ['conversations' => $conversations])
 </div>
+
+@if($canStartConversation)
+    <div class="modal fade" id="startConversationModal" tabindex="-1" aria-labelledby="startConversationModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title" id="startConversationModalLabel">Nova conversa</h5>
+                        <div style="font-size:12px;color:#6b7280;">Inicie um atendimento com um contato cadastrado ou um novo numero de WhatsApp.</div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <form method="POST" action="{{ route('conversations.start') }}">
+                    @csrf
+                    <div class="modal-body">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Instancia WhatsApp</label>
+                                <select name="whatsapp_instance_id" class="form-control-erpro" required>
+                                    <option value="">Selecione</option>
+                                    @foreach($activeWhatsappInstances as $instance)
+                                        <option value="{{ $instance->id }}" @selected(old('whatsapp_instance_id') == $instance->id)>{{ $instance->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Departamento inicial</label>
+                                <select name="department_id" class="form-control-erpro" required>
+                                    <option value="">Selecione</option>
+                                    @foreach($startConversationDepartments as $department)
+                                        <option value="{{ $department->id }}" @selected(old('department_id') == $department->id)>{{ $department->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label-erpro">Contato ja cadastrado</label>
+                                <select name="contact_id" id="startConversationContactId" class="form-control-erpro" data-placeholder="Buscar contato por nome ou telefone">
+                                    <option value="">Cadastrar rapido por nome e telefone</option>
+                                    @foreach($startConversationContacts as $contact)
+                                        <option value="{{ $contact->id }}" @selected(old('contact_id') == $contact->id)>{{ $contact->name }} - {{ $contact->phone }}</option>
+                                    @endforeach
+                                </select>
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Se selecionar um contato cadastrado, os campos abaixo ficam opcionais.</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Nome do contato</label>
+                                <input type="text" name="contact_name" id="startConversationContactName" class="form-control-erpro" value="{{ old('contact_name') }}" placeholder="Ex.: Maria Silva">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">WhatsApp do contato</label>
+                                <input type="text" name="contact_phone" id="startConversationContactPhone" class="form-control-erpro" value="{{ old('contact_phone') }}" placeholder="Ex.: 5511999999999">
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label-erpro">Primeira mensagem</label>
+                                <textarea name="body" class="form-control-erpro" rows="4" placeholder="Digite a primeira mensagem para o cliente..." required>{{ old('body') }}</textarea>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn-outline-erpro" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn-primary-erpro">
+                            <i class="bi bi-send"></i> Iniciar conversa
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+@endif
 @endsection
 
 @push('scripts')
@@ -79,11 +153,30 @@
     const statsBlock = document.getElementById('conversationStats');
     const mineBlock = document.getElementById('myConversationsBlock');
     const listBlock = document.getElementById('conversationListBlock');
+    let lastInteractionAt = Date.now();
 
     currentParams.forEach((value, key) => refreshUrl.searchParams.set(key, value));
 
+    function markConversationInteraction() {
+        lastInteractionAt = Date.now();
+    }
+
+    ['input', 'change', 'focusin', 'keydown', 'submit'].forEach((eventName) => {
+        document.addEventListener(eventName, markConversationInteraction, true);
+    });
+
+    function shouldPauseRefresh() {
+        const activeTag = document.activeElement?.tagName?.toLowerCase();
+
+        if (['input', 'textarea', 'select'].includes(activeTag || '')) {
+            return true;
+        }
+
+        return Date.now() - lastInteractionAt < 10000;
+    }
+
     async function refreshConversationIndex() {
-        if (document.hidden) return;
+        if (document.hidden || shouldPauseRefresh()) return;
 
         try {
             const response = await fetch(refreshUrl.toString(), {
@@ -108,6 +201,34 @@
         }
     }
 
-    setInterval(refreshConversationIndex, 5000);
+    setInterval(refreshConversationIndex, 15000);
+
+    const startConversationContactId = document.getElementById('startConversationContactId');
+    const startConversationContactName = document.getElementById('startConversationContactName');
+    const startConversationContactPhone = document.getElementById('startConversationContactPhone');
+
+    function toggleStartConversationManualFields() {
+        const hasExistingContact = !! startConversationContactId?.value;
+
+        if (startConversationContactName) {
+            startConversationContactName.disabled = hasExistingContact;
+        }
+
+        if (startConversationContactPhone) {
+            startConversationContactPhone.disabled = hasExistingContact;
+        }
+    }
+
+    startConversationContactId?.addEventListener('change', toggleStartConversationManualFields);
+    toggleStartConversationManualFields();
+
+    @if($errors->any() && old('body'))
+        const startConversationModalElement = document.getElementById('startConversationModal');
+        if (startConversationModalElement && window.bootstrap) {
+            window.addEventListener('load', function () {
+                bootstrap.Modal.getOrCreateInstance(startConversationModalElement).show();
+            });
+        }
+    @endif
 </script>
 @endpush

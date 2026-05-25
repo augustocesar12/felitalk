@@ -27,6 +27,7 @@ class Department extends Model
         'is_internal_entry',
         'is_ticket_department',
         'show_attendant_name_on_messages',
+        'custom_message_variables',
         'sla_department_first_response_minutes',
         'sla_attendant_first_response_minutes',
         'sla_notify_responsible_after_minutes',
@@ -93,6 +94,11 @@ class Department extends Model
     public function quickReplies(): HasMany
     {
         return $this->hasMany(QuickReply::class);
+    }
+
+    public function messageTemplates(): HasMany
+    {
+        return $this->hasMany(MessageTemplate::class);
     }
 
     public function suggestedConversations(): HasMany

@@ -98,6 +98,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [AttendantSettingsController::class, 'store'])->name('store');
         Route::get('/{user}/edit', [AttendantSettingsController::class, 'edit'])->name('edit');
         Route::put('/{user}', [AttendantSettingsController::class, 'update'])->name('update');
+        Route::post('/{user}/resend-welcome', [AttendantSettingsController::class, 'resendWelcome'])->name('resend-welcome');
     });
     Route::prefix('settings/message-templates')->name('settings.message-templates.')->group(function () {
         Route::get('/', [MessageTemplateController::class, 'index'])->name('index');
@@ -109,6 +110,7 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/conversations', [ConversationController::class, 'index'])->name('conversations.index');
     Route::get('/conversations/refresh', [ConversationController::class, 'refresh'])->name('conversations.refresh');
+    Route::post('/conversations/start', [ConversationController::class, 'start'])->name('conversations.start');
     Route::get('/internal-requests/create', [InternalRequestController::class, 'create'])->name('internal-requests.create');
     Route::post('/internal-requests', [InternalRequestController::class, 'store'])->name('internal-requests.store');
     Route::get('/tickets', [TicketController::class, 'index'])->name('tickets.index');

@@ -316,8 +316,11 @@ class ConversationMessageController extends Controller
         $template = MessageTemplate::query()
             ->where('organization_id', $conversation->organization_id)
             ->where('channel', MessageTemplate::CHANNEL_WHATSAPP)
-            ->whereNull('system_key')
             ->where('is_active', true)
+            ->where(function ($query) use ($conversation) {
+                $query->whereNull('department_id')
+                    ->orWhere('department_id', $conversation->current_department_id);
+            })
             ->find($templateId);
 
         if (! $template) {

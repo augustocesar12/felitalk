@@ -10,6 +10,19 @@
                 </button>
             @endif
         </div>
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+            @if($conversation->contact?->photoUrl())
+                <img src="{{ $conversation->contact->photoUrl() }}" alt="Foto do contato" style="width:58px;height:58px;border-radius:16px;object-fit:cover;border:1px solid #dbe3f0;">
+            @else
+                <div style="width:58px;height:58px;border-radius:16px;background:#eff6ff;color:#1d4ed8;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;border:1px solid #dbe3f0;">
+                    {{ strtoupper(substr($conversation->contact?->name ?? 'C', 0, 1)) }}
+                </div>
+            @endif
+            <div style="min-width:0;">
+                <div style="font-size:16px;font-weight:700;color:#111827;">{{ $conversation->contact?->name ?? 'Contato sem nome' }}</div>
+                <div style="font-size:13px;color:#6b7280;">{{ $conversation->contact?->phone ?? '-' }}</div>
+            </div>
+        </div>
         <div class="detail-row"><span>Nome</span><span>{{ $conversation->contact?->name ?? '-' }}</span></div>
         <div class="detail-row"><span>Telefone</span><span>{{ $conversation->contact?->phone ?? '-' }}</span></div>
         <div class="detail-row"><span>Tipo</span><span>{{ $contactTypeOptions[$conversation->contact?->contact_type ?? 'unknown'] ?? ($conversation->contact?->contact_type ?? '-') }}</span></div>

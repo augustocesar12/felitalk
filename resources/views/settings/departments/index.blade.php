@@ -1,15 +1,23 @@
 @extends('layouts.painel')
-@section('title', 'Departamentos')
+@section('title', $limitedDepartmentManagerAccess ? 'Variaveis do departamento' : 'Departamentos')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>Departamentos</h1>
-        <p>Organize a estrutura entre departamentos e ajuste a hierarquia operacional.</p>
+        <h1>{{ $limitedDepartmentManagerAccess ? 'Variaveis do departamento' : 'Departamentos' }}</h1>
+        <p>
+            @if($limitedDepartmentManagerAccess)
+                Edite as variaveis personalizadas dos departamentos que estao sob sua gestao.
+            @else
+                Organize a estrutura entre departamentos e ajuste a hierarquia operacional.
+            @endif
+        </p>
     </div>
-    <a href="{{ route('settings.departments.create') }}" class="btn-primary-erpro">
-        <i class="bi bi-plus-lg"></i> Novo departamento
-    </a>
+    @unless($limitedDepartmentManagerAccess)
+        <a href="{{ route('settings.departments.create') }}" class="btn-primary-erpro">
+            <i class="bi bi-plus-lg"></i> Novo departamento
+        </a>
+    @endunless
 </div>
 
 <div class="erpro-card table-responsive-erpro">
@@ -41,13 +49,15 @@
                     <td>{{ $department->is_active ? 'Ativo' : 'Inativo' }}</td>
                     <td>
                         <a href="{{ route('settings.departments.edit', $department) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
-                            <i class="bi bi-pencil"></i> Editar
+                            <i class="bi bi-pencil"></i> {{ $limitedDepartmentManagerAccess ? 'Editar variaveis' : 'Editar' }}
                         </a>
                     </td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="7" style="text-align:center;color:#9ca3af;">Nenhum departamento cadastrado.</td>
+                    <td colspan="7" style="text-align:center;color:#9ca3af;">
+                        {{ $limitedDepartmentManagerAccess ? 'Nenhum departamento gerenciado disponivel.' : 'Nenhum departamento cadastrado.' }}
+                    </td>
                 </tr>
             @endforelse
         </tbody>

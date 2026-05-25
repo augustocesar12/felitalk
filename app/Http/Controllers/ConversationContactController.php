@@ -28,6 +28,7 @@ class ConversationContactController extends Controller
             'phone' => ['required', 'string', 'max:50'],
             'email' => ['nullable', 'email', 'max:255'],
             'document' => ['nullable', 'string', 'max:50'],
+            'photo_url' => ['nullable', 'url', 'max:1000'],
             'contact_type' => ['required', 'string', 'max:50'],
             'relationship' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:2000'],

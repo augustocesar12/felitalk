@@ -5,7 +5,13 @@
 <div class="page-header">
     <div>
         <h1>{{ $isEdit ? 'Editar template' : 'Novo template' }}</h1>
-        <p>Use variaveis como <code>@{{contact_name}}</code>, <code>@{{department_name}}</code>, <code>@{{user_name}}</code>, <code>@{{reset_url}}</code> e <code>@{{portal_url}}</code>.</p>
+        <p>
+            @if($limitedDepartmentManagerAccess)
+                Cadastre templates manuais do seu departamento usando variaveis como <code>@{{contact_name}}</code> e <code>@{{department_name}}</code>.
+            @else
+                Use variaveis como <code>@{{contact_name}}</code>, <code>@{{department_name}}</code>, <code>@{{user_name}}</code>, <code>@{{reset_url}}</code> e <code>@{{portal_url}}</code>.
+            @endif
+        </p>
     </div>
     <a href="{{ route('settings.message-templates.index') }}" class="btn-outline-erpro">
         <i class="bi bi-arrow-left"></i> Voltar
@@ -26,26 +32,49 @@
             </div>
             <div class="col-md-4">
                 <label class="form-label-erpro">Canal</label>
-                <select name="channel" class="form-control-erpro" required>
-                    @foreach(\App\Models\MessageTemplate::channelOptions() as $value => $label)
-                        <option value="{{ $value }}" @selected(old('channel', $template->channel) === $value)>{{ $label }}</option>
-                    @endforeach
-                </select>
+                @if($limitedDepartmentManagerAccess)
+                    <input type="hidden" name="channel" value="{{ \App\Models\MessageTemplate::CHANNEL_WHATSAPP }}">
+                    <div class="form-control-erpro" style="display:flex;align-items:center;min-height:42px;background:#f8fafc;color:#475569;">
+                        WhatsApp
+                    </div>
+                @else
+                    <select name="channel" class="form-control-erpro" required>
+                        @foreach(\App\Models\MessageTemplate::channelOptions() as $value => $label)
+                            <option value="{{ $value }}" @selected(old('channel', $template->channel) === $value)>{{ $label }}</option>
+                        @endforeach
+                    </select>
+                @endif
             </div>
             <div class="col-md-6">
-                <label class="form-label-erpro">Chave de sistema</label>
-                <select name="system_key" class="form-control-erpro">
-                    <option value="">Sem vinculo automatico</option>
-                    @foreach($systemTemplates as $key => $systemTemplate)
-                        <option value="{{ $key }}" @selected(old('system_key', $template->system_key) === $key)>
-                            {{ $key }} - {{ $systemTemplate['name'] }}
-                        </option>
+                <label class="form-label-erpro">Departamento</label>
+                <select name="department_id" class="form-control-erpro">
+                    <option value="">Template geral da organizacao</option>
+                    @foreach($departmentOptions as $department)
+                        <option value="{{ $department->id }}" @selected((string) old('department_id', $template->department_id) === (string) $department->id)>{{ $department->name }}</option>
                     @endforeach
                 </select>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                    Quando preenchida, essa chave vincula o template ao envio automatico correspondente.
+                    Templates de departamento aparecem no chat apenas para atendimentos do setor selecionado.
                 </div>
             </div>
+            @if(! $limitedDepartmentManagerAccess)
+                <div class="col-md-6">
+                    <label class="form-label-erpro">Chave de sistema</label>
+                    <select name="system_key" class="form-control-erpro">
+                        <option value="">Sem vinculo automatico</option>
+                        @foreach($systemTemplates as $key => $systemTemplate)
+                            <option value="{{ $key }}" @selected(old('system_key', $template->system_key) === $key)>
+                                {{ $key }} - {{ $systemTemplate['name'] }}
+                            </option>
+                        @endforeach
+                    </select>
+                    <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                        Quando preenchida, essa chave vincula o template ao envio automatico correspondente.
+                    </div>
+                </div>
+            @else
+                <input type="hidden" name="system_key" value="">
+            @endif
             <div class="col-md-3">
                 <label class="form-label-erpro">Categoria</label>
                 <input type="text" name="category" class="form-control-erpro" value="{{ old('category', $template->category) }}">
@@ -65,6 +94,13 @@
                 <label class="form-label-erpro">Assunto (somente e-mail)</label>
                 <input type="text" name="subject" class="form-control-erpro" value="{{ old('subject', $template->subject) }}">
             </div>
+            @if($limitedDepartmentManagerAccess)
+                <div class="col-12">
+                    <div class="alert-erpro alert-info-erpro">
+                        <i class="bi bi-info-circle"></i> Como gestor do departamento, voce pode cadastrar templates manuais do seu proprio setor.
+                    </div>
+                </div>
+            @endif
             <div class="col-12">
                 <label class="form-label-erpro">Corpo do template</label>
                 <textarea name="body" rows="14" class="form-control-erpro" required>{{ old('body', $template->body) }}</textarea>
