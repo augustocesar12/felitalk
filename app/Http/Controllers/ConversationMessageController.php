@@ -102,13 +102,14 @@ class ConversationMessageController extends Controller
                 $message,
                 true,
                 $conversation->requester_user_id === $request->user()->id
-                    ? 'Solicitacao atualizada com sucesso.'
+                    ? 'Solicitação atualizada com sucesso.'
                     : 'Resposta interna enviada com sucesso.'
             );
         }
 
         $outboundBody = $this->formatOutboundBodyWithAttendantName(
             $request,
+            $conversation,
             $this->messageVariableService->render($validated['body'], $conversation, $request->user())
         );
         $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody);
@@ -131,6 +132,7 @@ class ConversationMessageController extends Controller
         $caption = filled($validated['body'] ?? null)
             ? $this->formatOutboundBodyWithAttendantName(
                 $request,
+                $conversation,
                 $this->messageVariableService->render((string) $validated['body'], $conversation, $request->user())
             )
             : null;
@@ -259,9 +261,9 @@ class ConversationMessageController extends Controller
 
         if (! $this->canFallbackToSimulatedSend()) {
             $this->messageService->markAsFailed($message, $this->evolutionGoService->sanitizedErrorPayload(
-                'Nao ha instancia ativa associada a esta conversa.'
+                'Não há instância ativa associada a esta conversa.'
             ));
-            $this->registerEvent($conversation, $request, 'message.failed', 'Mensagem nao enviada: conversa sem instancia WhatsApp ativa.', $message);
+            $this->registerEvent($conversation, $request, 'message.failed', 'Mensagem não enviada: conversa sem instância WhatsApp ativa.', $message);
 
             return $this->messageResponse(
                 $request,
@@ -270,11 +272,11 @@ class ConversationMessageController extends Controller
                 false,
                 $message->message_type === 'text'
                     ? ($isRetry
-                        ? 'Esta conversa nao possui uma instancia WhatsApp ativa para reenvio.'
-                        : 'Esta conversa nao possui uma instancia WhatsApp ativa para envio.')
+                        ? 'Esta conversa não possui uma instância WhatsApp ativa para reenvio.'
+                        : 'Esta conversa não possui uma instância WhatsApp ativa para envio.')
                     : ($isRetry
-                        ? 'Esta conversa nao possui uma instancia WhatsApp ativa para reenviar o anexo.'
-                        : 'Esta conversa nao possui uma instancia WhatsApp ativa para enviar o anexo.')
+                        ? 'Esta conversa não possui uma instância WhatsApp ativa para reenviar o anexo.'
+                        : 'Esta conversa não possui uma instância WhatsApp ativa para enviar o anexo.')
             );
         }
 
@@ -390,6 +392,7 @@ class ConversationMessageController extends Controller
             ? trim($body)
             : $this->formatOutboundBodyWithAttendantName(
                 $request,
+                $conversation,
                 $this->messageVariableService->render($body, $conversation, $request->user())
             );
 
@@ -436,11 +439,27 @@ class ConversationMessageController extends Controller
         return $message->refresh()->load(['senderUser', 'attachments']);
     }
 
-    private function formatOutboundBodyWithAttendantName(Request $request, string $body): string
+    private function formatOutboundBodyWithAttendantName(Request $request, Conversation $conversation, string $body): string
     {
+        $conversation->loadMissing('currentDepartment');
+        $user = $request->user();
         $attendantName = trim((string) ($request->user()?->name ?? 'Atendente'));
+        $departmentName = trim((string) ($conversation->currentDepartment?->name ?? ''));
+        $shouldShowAttendantName = $user?->show_attendant_name_on_messages;
 
-        return sprintf('*%s* - %s', $attendantName, trim($body));
+        if ($shouldShowAttendantName === null) {
+            $shouldShowAttendantName = (bool) ($conversation->currentDepartment?->show_attendant_name_on_messages ?? true);
+        }
+
+        $label = $shouldShowAttendantName
+            ? ($departmentName !== '' ? $attendantName . ' - ' . $departmentName : $attendantName)
+            : $departmentName;
+
+        if ($label === '') {
+            return trim($body);
+        }
+
+        return sprintf('*%s* - %s', $label, trim($body));
     }
 
     private function messageResponse(
@@ -501,26 +520,26 @@ class ConversationMessageController extends Controller
     {
         if ($message->message_type === 'text') {
             return $isRetry
-                ? 'Nao foi possivel reenviar a mensagem pelo WhatsApp agora. Tente novamente em alguns instantes.'
-                : 'Nao foi possivel enviar a mensagem pelo WhatsApp agora. Tente novamente em alguns instantes.';
+                ? 'Não foi possível reenviar a mensagem pelo WhatsApp agora. Tente novamente em alguns instantes.'
+                : 'Não foi possível enviar a mensagem pelo WhatsApp agora. Tente novamente em alguns instantes.';
         }
 
         return $isRetry
-            ? 'Nao foi possivel reenviar o anexo pelo WhatsApp agora. Tente novamente em alguns instantes.'
-            : 'Nao foi possivel enviar o anexo pelo WhatsApp agora. Tente novamente em alguns instantes.';
+            ? 'Não foi possível reenviar o anexo pelo WhatsApp agora. Tente novamente em alguns instantes.'
+            : 'Não foi possível enviar o anexo pelo WhatsApp agora. Tente novamente em alguns instantes.';
     }
 
     private function providerFailureFeedback(ConversationMessage $message, bool $isRetry): string
     {
         if ($message->message_type === 'text') {
             return $isRetry
-                ? 'Nao foi possivel reenviar a mensagem pelo WhatsApp. Confira a instancia e tente novamente.'
-                : 'Nao foi possivel enviar a mensagem pelo WhatsApp. Confira a instancia e tente novamente.';
+                ? 'Não foi possível reenviar a mensagem pelo WhatsApp. Confira a instância e tente novamente.'
+                : 'Não foi possível enviar a mensagem pelo WhatsApp. Confira a instância e tente novamente.';
         }
 
         return $isRetry
-            ? 'Nao foi possivel reenviar o anexo pelo WhatsApp. Confira a instancia e tente novamente.'
-            : 'Nao foi possivel enviar o anexo pelo WhatsApp. Confira a instancia e tente novamente.';
+            ? 'Não foi possível reenviar o anexo pelo WhatsApp. Confira a instância e tente novamente.'
+            : 'Não foi possível enviar o anexo pelo WhatsApp. Confira a instância e tente novamente.';
     }
 
     private function providerSuccessFeedback(ConversationMessage $message, bool $isRetry): string

@@ -97,6 +97,20 @@
                                     <i class="bi bi-trash"></i> Excluir
                                 </button>
                             </form>
+                            <form method="POST"
+                                  action="{{ route('settings.contacts.anonymize', $contact) }}"
+                                  data-swal-confirm="true"
+                                  data-swal-icon="warning"
+                                  data-swal-title="Anonimizar contato?"
+                                  data-swal-text="Os identificadores diretos serao removidos, o historico sera preservado e o cadastro ficara inativo."
+                                  data-swal-confirm-button="Sim, anonimizar"
+                                  data-swal-confirm-color="#b45309">
+                                @csrf
+                                @method('PATCH')
+                                <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;color:#92400e;border-color:#fcd34d;">
+                                    <i class="bi bi-incognito"></i> Anonimizar
+                                </button>
+                            </form>
                         </div>
                     </td>
                 </tr>

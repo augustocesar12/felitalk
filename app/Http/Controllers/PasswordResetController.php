@@ -104,11 +104,11 @@ class PasswordResetController extends Controller
 
         if ($status !== Password::PASSWORD_RESET) {
             throw ValidationException::withMessages([
-                'email' => 'Nao foi possivel redefinir a senha com este link.',
+                'email' => 'Não foi possível redefinir a senha com este link.',
             ]);
         }
 
-        return redirect()->route('login')->with('success', 'Senha redefinida com sucesso. Voce ja pode entrar.');
+        return redirect()->route('login')->with('success', 'Senha redefinida com sucesso. Você já pode entrar.');
     }
 
     private function domainFromEmail(string $email): ?string

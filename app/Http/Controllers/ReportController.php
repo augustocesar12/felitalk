@@ -28,7 +28,7 @@ class ReportController extends Controller
         $organization = $this->resolveAuthorizedOrganization($request);
 
         $departmentId = $request->integer('department_id') ?: null;
-        $status = $request->string('status', 'open')->toString();
+        $status = $request->string('status', 'all')->toString();
         $origin = $request->string('origin', 'all')->toString();
         $dateFrom = $request->string('date_from')->toString();
         $dateTo = $request->string('date_to')->toString();

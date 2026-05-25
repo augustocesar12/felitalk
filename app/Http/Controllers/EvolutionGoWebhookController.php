@@ -225,12 +225,6 @@ class EvolutionGoWebhookController extends Controller
             }
         }
 
-        if (blank($providedSecret)) {
-            $providedSecret = $request->query('secret')
-                ?? $request->input('secret')
-                ?? $request->input('webhook_secret');
-        }
-
         if (is_string($providedSecret) && hash_equals($expectedSecret, $providedSecret)) {
             return true;
         }
@@ -260,11 +254,7 @@ class EvolutionGoWebhookController extends Controller
                 'event' => $request->input('event') ?? $request->input('data.event'),
                 'has_secret_header' => filled($request->header('X-Webhook-Secret')),
                 'has_authorization_header' => filled($request->header('Authorization')),
-                'has_payload_secret' => filled($request->input('secret')) || filled($request->input('webhook_secret')),
                 'has_payload_apikey' => filled($payloadApiKey),
-                'payload_apikey_suffix' => is_string($payloadApiKey) && $payloadApiKey !== ''
-                    ? substr($payloadApiKey, -6)
-                    : null,
                 'resolved_instance_id' => $instance?->id,
             ]);
 

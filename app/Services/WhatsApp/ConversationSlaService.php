@@ -16,6 +16,14 @@ class ConversationSlaService
      */
     public function metricsForConversation(Conversation $conversation): array
     {
+        if ($conversation->status === 'closed') {
+            $snapshot = $this->closedSnapshotMetrics($conversation);
+
+            if ($snapshot !== null) {
+                return $snapshot;
+            }
+        }
+
         $conversation->loadMissing(['currentDepartment', 'messages', 'events']);
 
         $departmentReferenceAt = $this->departmentReferenceAt($conversation);
@@ -41,6 +49,23 @@ class ConversationSlaService
                 $attendantTarget,
                 $notifyAttendantAfter
             ),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function snapshotForConversation(Conversation $conversation): array
+    {
+        $metrics = $this->metricsForConversation($conversation);
+
+        return [
+            'captured_at' => now()->toIso8601String(),
+            'department_id' => $conversation->current_department_id,
+            'department_name' => $conversation->currentDepartment?->name,
+            'assigned_user_id' => $conversation->assigned_user_id,
+            'assigned_user_name' => $conversation->assignedUser?->name,
+            'metrics' => $this->serializeMetrics($metrics),
         ];
     }
 
@@ -148,6 +173,8 @@ class ConversationSlaService
                 'response_at' => $responseAt,
                 'deadline_at' => null,
                 'notify_at' => null,
+                'target_minutes' => $targetMinutes,
+                'notify_after_minutes' => $notifyAfterMinutes,
                 'elapsed_minutes' => null,
                 'remaining_minutes' => null,
             ];
@@ -165,6 +192,8 @@ class ConversationSlaService
                 'response_at' => $responseAt,
                 'deadline_at' => $deadlineAt,
                 'notify_at' => $notifyAt,
+                'target_minutes' => $targetMinutes,
+                'notify_after_minutes' => $notifyAfterMinutes,
                 'elapsed_minutes' => $elapsed,
                 'remaining_minutes' => 0,
             ];
@@ -182,8 +211,71 @@ class ConversationSlaService
             'response_at' => null,
             'deadline_at' => $deadlineAt,
             'notify_at' => $notifyAt,
+            'target_minutes' => $targetMinutes,
+            'notify_after_minutes' => $notifyAfterMinutes,
             'elapsed_minutes' => Carbon::parse($referenceAt)->diffInMinutes($now),
             'remaining_minutes' => max(0, $remaining),
         ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function closedSnapshotMetrics(Conversation $conversation): ?array
+    {
+        $snapshot = $conversation->metadata['sla_snapshot']['metrics'] ?? null;
+
+        if (! is_array($snapshot)) {
+            return null;
+        }
+
+        return [
+            'department' => $this->hydrateSnapshotBlock($snapshot['department'] ?? null),
+            'attendant' => $this->hydrateSnapshotBlock($snapshot['attendant'] ?? null),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $metrics
+     * @return array<string, mixed>
+     */
+    private function serializeMetrics(array $metrics): array
+    {
+        return [
+            'department' => $this->serializeBlock($metrics['department'] ?? []),
+            'attendant' => $this->serializeBlock($metrics['attendant'] ?? []),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $block
+     * @return array<string, mixed>
+     */
+    private function serializeBlock(array $block): array
+    {
+        foreach (['reference_at', 'response_at', 'deadline_at', 'notify_at'] as $field) {
+            $block[$field] = isset($block[$field]) && $block[$field] instanceof CarbonInterface
+                ? $block[$field]->toIso8601String()
+                : ($block[$field] ?? null);
+        }
+
+        return $block;
+    }
+
+    /**
+     * @param mixed $block
+     * @return array<string, mixed>
+     */
+    private function hydrateSnapshotBlock(mixed $block): array
+    {
+        $block = is_array($block) ? $block : [];
+
+        foreach (['reference_at', 'response_at', 'deadline_at', 'notify_at'] as $field) {
+            $block[$field] = filled($block[$field] ?? null)
+                ? Carbon::parse((string) $block[$field])
+                : null;
+        }
+
+        return $block;
     }
 }

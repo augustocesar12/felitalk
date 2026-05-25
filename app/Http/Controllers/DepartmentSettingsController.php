@@ -37,6 +37,7 @@ class DepartmentSettingsController extends Controller
                 'is_public_entry' => true,
                 'is_internal_entry' => false,
                 'is_ticket_department' => false,
+                'show_attendant_name_on_messages' => true,
             ]),
             'parents' => $this->parentOptions($organization->id),
             'weekDays' => $this->weekDays(),
@@ -116,6 +117,7 @@ class DepartmentSettingsController extends Controller
             'is_public_entry' => ['nullable', 'boolean'],
             'is_internal_entry' => ['nullable', 'boolean'],
             'is_ticket_department' => ['nullable', 'boolean'],
+            'show_attendant_name_on_messages' => ['nullable', 'boolean'],
             'sla_department_first_response_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
             'sla_notify_responsible_after_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
             'sla_notify_attendant_after_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
@@ -134,6 +136,7 @@ class DepartmentSettingsController extends Controller
         $validated['is_public_entry'] = $request->boolean('is_public_entry', true);
         $validated['is_internal_entry'] = $request->boolean('is_internal_entry');
         $validated['is_ticket_department'] = $request->boolean('is_ticket_department');
+        $validated['show_attendant_name_on_messages'] = $request->boolean('show_attendant_name_on_messages', true);
         $validated['sla_department_first_response_minutes'] = filled($validated['sla_department_first_response_minutes'] ?? null)
             ? (int) $validated['sla_department_first_response_minutes']
             : null;

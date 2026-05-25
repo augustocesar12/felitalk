@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Contact;
 use App\Models\Conversation;
+use App\Models\ConversationEvent;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
@@ -136,17 +137,142 @@ class ReportSlaTest extends TestCase
         $this->actingAs($admin)
             ->get('/reports')
             ->assertOk()
-            ->assertSee('Relatorios e SLA')
+            ->assertSee('value="all" selected', false)
+            ->assertSee('Relatórios e SLA')
             ->assertSee('Coordenacao de Eixo')
-            ->assertSee('Saude do SLA')
+            ->assertSee('Saúde do SLA')
             ->assertSee('Atrasados agora')
-            ->assertSee('Fila critica')
+            ->assertSee('Fila crítica')
             ->assertSee('SLA departamento')
-            ->assertSee('Volume diario')
-            ->assertSee('Sem responsavel')
-            ->assertSee('Fora do horario')
+            ->assertSee('Volume diário')
+            ->assertSee('Sem responsável')
+            ->assertSee('Fora do horário')
             ->assertSee('Produtividade por atendente')
-            ->assertSee('Transferencias entre departamentos')
-            ->assertSee('Transferencias entre atendentes');
+            ->assertSee('Transferências entre departamentos')
+            ->assertSee('Transferências entre atendentes');
+    }
+
+    public function test_closed_report_uses_persisted_sla_snapshot_after_department_configuration_changes(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_active' => true,
+            'sla_department_first_response_minutes' => 120,
+            'sla_attendant_first_response_minutes' => 120,
+            'sla_notify_responsible_after_minutes' => 60,
+            'sla_notify_attendant_after_minutes' => 30,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Augusto Cesar',
+            'phone' => '5511999999999',
+            'contact_type' => 'community',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'principal',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'token',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => 'Preciso de apoio da secretaria.',
+            'last_message_at' => now()->subMinutes(10),
+            'closed_at' => now()->subMinutes(10),
+            'metadata' => [
+                'sla_snapshot' => [
+                    'captured_at' => now()->subMinutes(10)->toIso8601String(),
+                    'department_id' => $department->id,
+                    'department_name' => $department->name,
+                    'metrics' => [
+                        'department' => [
+                            'status' => 'late',
+                            'reference_at' => now()->subMinutes(130)->toIso8601String(),
+                            'response_at' => now()->subMinutes(5)->toIso8601String(),
+                            'deadline_at' => now()->subMinutes(10)->toIso8601String(),
+                            'notify_at' => now()->subMinutes(70)->toIso8601String(),
+                            'target_minutes' => 120,
+                            'notify_after_minutes' => 60,
+                            'elapsed_minutes' => 125,
+                            'remaining_minutes' => 0,
+                        ],
+                        'attendant' => [
+                            'status' => 'not_configured',
+                            'reference_at' => null,
+                            'response_at' => null,
+                            'deadline_at' => null,
+                            'notify_at' => null,
+                            'target_minutes' => null,
+                            'notify_after_minutes' => null,
+                            'elapsed_minutes' => null,
+                            'remaining_minutes' => null,
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        ConversationEvent::query()->create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'event_type' => 'conversation.closed',
+            'description' => 'Atendimento encerrado.',
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'whatsapp_instance_id' => $instance->id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $contact->phone,
+            'message_type' => 'text',
+            'body' => 'Preciso de apoio da secretaria.',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(130),
+        ]);
+
+        $department->forceFill([
+            'sla_department_first_response_minutes' => null,
+            'sla_attendant_first_response_minutes' => null,
+            'sla_notify_responsible_after_minutes' => null,
+            'sla_notify_attendant_after_minutes' => null,
+        ])->save();
+
+        $this->actingAs($admin)
+            ->get('/reports?status=closed')
+            ->assertOk()
+            ->assertSee('Respondido fora do prazo')
+            ->assertSee('2h 5min')
+            ->assertDontSee('Configure no departamento');
     }
 }

@@ -8,6 +8,7 @@ use App\Models\Organization;
 use App\Models\Student;
 use App\Models\Tag;
 use App\Services\WhatsApp\ContactCatalogService;
+use App\Services\Privacy\ContactAnonymizationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -17,6 +18,7 @@ class ContactSettingsController extends Controller
 {
     public function __construct(
         private readonly ContactCatalogService $contactCatalogService,
+        private readonly ContactAnonymizationService $contactAnonymizationService,
     ) {
     }
 
@@ -120,7 +122,7 @@ class ContactSettingsController extends Controller
         if ($contact->conversations()->exists()) {
             return redirect()
                 ->route('settings.contacts.index')
-                ->with('error', 'Este contato possui historico de conversas. Inative o cadastro em vez de excluir.');
+                ->with('error', 'Este contato possui histórico de conversas. Inative o cadastro em vez de excluir.');
         }
 
         $contact->delete();
@@ -128,6 +130,22 @@ class ContactSettingsController extends Controller
         return redirect()
             ->route('settings.contacts.index')
             ->with('success', 'Contato excluido com sucesso.');
+    }
+
+    public function anonymize(Request $request, Contact $contact): RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        abort_unless($contact->organization_id === $organization->id, 403);
+
+        $this->contactAnonymizationService->anonymize(
+            $contact,
+            $request->user(),
+            'Anonimizacao manual pela area administrativa'
+        );
+
+        return redirect()
+            ->route('settings.contacts.index')
+            ->with('success', 'Contato anonimizado com sucesso.');
     }
 
     private function resolveAuthorizedOrganization(Request $request): Organization
@@ -174,7 +192,7 @@ class ContactSettingsController extends Controller
     private function contactTypeOptions(): array
     {
         return [
-            'unknown' => 'Nao definido',
+            'unknown' => 'Não definido',
             'student' => 'Aluno',
             'parent' => 'Responsavel',
             'candidate' => 'Candidato',

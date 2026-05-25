@@ -52,7 +52,7 @@ class DepartmentMailNotificationService
             new DepartmentInternalConversationMail(
                 department: $department,
                 conversation: $conversation,
-                headline: 'Solicitacao interna encaminhada para ' . $department->name,
+                headline: 'Solicitação interna encaminhada para ' . $department->name,
                 summary: $summary,
                 actor: $actor,
                 reason: $reason,

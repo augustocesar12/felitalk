@@ -83,7 +83,7 @@ class EvolutionGoWebhookTest extends TestCase
             'direction' => 'outbound',
             'sender_type' => 'system',
             'status' => 'sent',
-            'body' => 'Ola! Recebemos sua mensagem para Secretaria. Em breve um atendente ira te responder.',
+            'body' => 'Ola Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar ira te responder.',
         ]);
 
         $this->assertDatabaseHas('conversation_events', [
@@ -162,6 +162,18 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertSame(1, ConversationMessage::query()->where('external_message_id', 'MSG-DUP')->count());
         $this->assertSame(1, Conversation::query()->count());
         $this->assertSame(1, ConversationMessage::query()->where('sender_type', 'system')->count());
+    }
+
+    public function test_it_rejects_webhook_secret_passed_only_in_query_string(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        $this->postJson('/webhooks/evolution-go?secret=test-webhook-secret', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-QUERY-SECRET',
+        ]))
+            ->assertUnauthorized()
+            ->assertJsonPath('success', false);
     }
 
     public function test_it_downloads_and_registers_inbound_document_attachment_locally(): void
@@ -732,7 +744,7 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'external_message_id' => 'AUTO-DISABLED-INTERNAL',
             'sender_type' => 'system',
-            'body' => 'Ola! Recebemos sua mensagem para Secretaria. Em breve um atendente ira te responder.',
+            'body' => 'Ola Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar ira te responder.',
         ]);
         $this->assertDatabaseMissing('conversation_events', [
             'event_type' => 'internal_service.audience_prompted',

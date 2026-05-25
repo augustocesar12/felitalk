@@ -491,7 +491,7 @@ class ConversationAttachmentService
             ->get($mediaUrl);
 
         if (! $response->successful()) {
-            throw new RuntimeException('Nao foi possivel baixar o anexo recebido da Evolution.');
+            throw new RuntimeException('Não foi possível baixar o anexo recebido da Evolution.');
         }
 
         return $response->body();

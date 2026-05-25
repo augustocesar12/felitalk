@@ -85,7 +85,7 @@ class InternalServiceFlowService
                 $inboundMessage,
                 $this->settingsService->renderTemplate((string) $settings['internal_service_registration_prompt'], $conversation),
                 'internal_service.registration_prompted',
-                'Solicitacao de matricula interna enviada ao contato.',
+                'Solicitação de matrícula interna enviada ao contato.',
                 ['source' => 'internal_service']
             );
 
@@ -134,7 +134,7 @@ class InternalServiceFlowService
                 $inboundMessage,
                 $this->settingsService->renderTemplate((string) $settings['internal_service_invalid_registration_message'], $conversation),
                 'internal_service.registration_invalid',
-                'Contato informou matricula interna invalida.',
+                'Contato informou matrícula interna inválida.',
                 ['source' => 'internal_service']
             );
 

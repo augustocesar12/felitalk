@@ -179,13 +179,7 @@ class TransferNotificationService
     ): array {
         $contactName = $conversation->contact?->name ?: 'Contato sem nome';
         $phone = $conversation->contact?->phone ?: '-';
-        $lastInboundMessage = $conversation->messages()
-            ->where('direction', 'inbound')
-            ->latest('id')
-            ->value('body');
-        $lastInboundMessage = filled($lastInboundMessage)
-            ? trim((string) $lastInboundMessage)
-            : trim((string) ($conversation->last_message ?: 'Sem mensagem do cliente.'));
+        $lastInboundMessage = trim((string) ($conversation->last_message ?: 'Sem mensagem.'));
 
         $portalPath = route('conversations.show', $conversation, false);
         $portalLink = rtrim((string) config('app.url'), '/') . $portalPath;
@@ -199,7 +193,7 @@ class TransferNotificationService
             $departmentName ? 'Departamento: ' . $departmentName : null,
             $actor?->name ? 'Encaminhado por: ' . $actor->name : null,
             filled($reason) ? 'Motivo: ' . trim((string) $reason) : null,
-            'Ultima mensagem do cliente: "' . $lastInboundMessage . '"',
+            'Ultima mensagem: "' . $lastInboundMessage . '"',
             filled($conversation->ai_summary) ? 'Resumo: ' . trim((string) $conversation->ai_summary) : null,
             'Abrir atendimento: ' . $portalLink,
         ]);

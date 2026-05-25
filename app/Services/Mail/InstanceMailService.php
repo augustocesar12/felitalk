@@ -77,6 +77,8 @@ class InstanceMailService
             return true;
         }
 
+        $this->logFallbackMailer('department', $department->organization_id);
+
         $rendered = $this->messageTemplateService->renderForMailable($department->organization_id, $mailable, $department->notification_email);
         Mail::to($department->notification_email)->send(new RenderedTemplateMail(
             $rendered['subject'],
@@ -93,7 +95,7 @@ class InstanceMailService
         );
         $this->logSent('department', $department->notification_email, null);
 
-        return true;
+        return $this->fallbackMailerCanDeliver();
     }
 
     public function preferredInstanceForOrganization(int $organizationId): ?WhatsappInstance
@@ -117,6 +119,8 @@ class InstanceMailService
             return true;
         }
 
+        $this->logFallbackMailer('user', $user->organization_id);
+
         $rendered = $this->messageTemplateService->renderForMailable($user->organization_id, $mailable, $user->email);
         Mail::to($user->email)->send(new RenderedTemplateMail(
             $rendered['subject'],
@@ -133,7 +137,7 @@ class InstanceMailService
         );
         $this->logSent('user', $user->email, null);
 
-        return true;
+        return $this->fallbackMailerCanDeliver();
     }
 
     private function sendUsingInstance(WhatsappInstance $instance, string $to, Mailable $mailable): void
@@ -243,13 +247,92 @@ class InstanceMailService
 
     private function logSent(string $scope, string $to, ?WhatsappInstance $instance): void
     {
-        Log::info('Email sent by portal mail service.', [
+        $transport = $instance?->mail_transport ?? config('mail.default');
+        $delivered = $instance !== null || ! $this->isNonDeliveringTransport((string) $transport);
+
+        Log::log($delivered ? 'info' : 'warning', $delivered
+            ? 'Email sent by portal mail service.'
+            : 'Email routed to non-delivery mail transport.', [
             'scope' => $scope,
             'recipient_domain' => $this->domainFromEmail($to),
             'whatsapp_instance_id' => $instance?->id,
             'organization_id' => $instance?->organization_id,
-            'transport' => $instance?->mail_transport ?? config('mail.default'),
+            'transport' => $transport,
+            'delivered' => $delivered,
         ]);
+    }
+
+    private function logFallbackMailer(string $scope, int $organizationId): void
+    {
+        $candidate = WhatsappInstance::query()
+            ->where('organization_id', $organizationId)
+            ->where('mail_notifications_enabled', true)
+            ->latest('id')
+            ->first();
+
+        Log::warning('Falling back to default Laravel mailer for portal email.', [
+            'scope' => $scope,
+            'organization_id' => $organizationId,
+            'default_mailer' => config('mail.default'),
+            'default_mailer_can_deliver' => $this->fallbackMailerCanDeliver(),
+            'candidate_instance_id' => $candidate?->id,
+            'candidate_transport' => $candidate?->mail_transport,
+            'candidate_missing_fields' => $this->missingConfigurationFields($candidate),
+        ]);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function missingConfigurationFields(?WhatsappInstance $instance): array
+    {
+        if (! $instance) {
+            return ['mail_notifications_enabled'];
+        }
+
+        $missing = [];
+
+        if (! $instance->mail_notifications_enabled) {
+            $missing[] = 'mail_notifications_enabled';
+        }
+
+        if (blank($instance->mail_from_address)) {
+            $missing[] = 'mail_from_address';
+        }
+
+        if (blank($instance->mail_from_name)) {
+            $missing[] = 'mail_from_name';
+        }
+
+        if (($instance->mail_transport ?? 'smtp') === 'api') {
+            if (blank($instance->mail_api_key)) {
+                $missing[] = 'mail_api_key';
+            }
+
+            if (blank($instance->mail_api_url) && blank(config('services.brevo.api_url'))) {
+                $missing[] = 'mail_api_url';
+            }
+
+            return $missing;
+        }
+
+        foreach (['mail_host', 'mail_port', 'mail_username', 'mail_password'] as $field) {
+            if (blank($instance->{$field})) {
+                $missing[] = $field;
+            }
+        }
+
+        return $missing;
+    }
+
+    private function fallbackMailerCanDeliver(): bool
+    {
+        return ! $this->isNonDeliveringTransport((string) config('mail.default'));
+    }
+
+    private function isNonDeliveringTransport(string $transport): bool
+    {
+        return in_array($transport, ['array', 'log'], true);
     }
 
     private function domainFromEmail(string $email): ?string
