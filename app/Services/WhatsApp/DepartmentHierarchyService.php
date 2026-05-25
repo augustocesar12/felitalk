@@ -69,7 +69,7 @@ class DepartmentHierarchyService
             return [];
         }
 
-        if ($user->isAdmin() || $user->isManager()) {
+        if ($user->hasGlobalManagementAccess()) {
             return Department::query()
                 ->where('organization_id', $organizationId)
                 ->pluck('id')

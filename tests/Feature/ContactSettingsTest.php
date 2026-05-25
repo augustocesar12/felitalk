@@ -109,6 +109,37 @@ class ContactSettingsTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_department_manager_can_access_contact_settings(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_active' => true,
+        ]);
+
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($manager->id, [
+            'organization_id' => $organization->id,
+            'role' => 'manager',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($manager)
+            ->get('/settings/contacts')
+            ->assertOk();
+    }
+
     public function test_manager_can_inactivate_reactivate_and_delete_contact_without_conversations(): void
     {
         $organization = Organization::query()->create([

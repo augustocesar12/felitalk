@@ -86,4 +86,11 @@ class Contact extends Model
             ->withPivot(['organization_id'])
             ->withTimestamps();
     }
+
+    public function photoUrl(): ?string
+    {
+        $url = trim((string) (($this->metadata ?? [])['photo_url'] ?? ''));
+
+        return $url !== '' ? $url : null;
+    }
 }

@@ -51,7 +51,7 @@ class ConversationPermissionService
             return true;
         }
 
-        if (in_array($user->role, [User::ROLE_ADMIN, User::ROLE_MANAGER], true)) {
+        if ($user->hasGlobalManagementAccess()) {
             return true;
         }
 
@@ -117,7 +117,7 @@ class ConversationPermissionService
             return false;
         }
 
-        if (in_array($user->role, [User::ROLE_ADMIN, User::ROLE_MANAGER], true)) {
+        if ($user->hasGlobalManagementAccess()) {
             return true;
         }
 
@@ -169,7 +169,7 @@ class ConversationPermissionService
             return false;
         }
 
-        return in_array($user->role, [User::ROLE_ADMIN, User::ROLE_MANAGER], true)
+        return $user->hasGlobalManagementAccess()
             || ($conversation->origin === 'internal_portal' && $conversation->requester_user_id === $user->id)
             || $user->departments()
                 ->where('departments.id', $conversation->current_department_id)

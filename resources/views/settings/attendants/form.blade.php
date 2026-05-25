@@ -13,6 +13,16 @@
 </div>
 
 <div class="erpro-card">
+    @if($isEdit)
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-bottom:18px;">
+            <form method="POST" action="{{ route('settings.attendants.resend-welcome', $user) }}">
+                @csrf
+                <button type="submit" class="btn-outline-erpro">
+                    <i class="bi bi-envelope-arrow-up"></i> Reenviar boas-vindas e troca de senha
+                </button>
+            </form>
+        </div>
+    @endif
     <form method="POST" action="{{ $isEdit ? route('settings.attendants.update', $user) : route('settings.attendants.store') }}">
         @csrf
         @if($isEdit)

@@ -5,7 +5,7 @@
 <div class="page-header">
     <div>
         <h1>{{ $isEdit ? 'Editar departamento' : 'Novo departamento' }}</h1>
-        <p>Defina a estrutura entre setores e como a hierarquia funciona na operacao.</p>
+        <p>{{ $limitedDepartmentManagerAccess ? 'Atualize as variaveis personalizadas usadas nas mensagens do seu departamento.' : 'Defina a estrutura entre setores e como a hierarquia funciona na operacao.' }}</p>
     </div>
     <a href="{{ route('settings.departments.index') }}" class="btn-outline-erpro">
         <i class="bi bi-arrow-left"></i> Voltar
@@ -22,26 +22,26 @@
         <div class="row g-3">
             <div class="col-md-6">
                 <label class="form-label-erpro">Nome</label>
-                <input type="text" name="name" class="form-control-erpro" value="{{ old('name', $department->name) }}" required>
+                <input type="text" name="name" class="form-control-erpro" value="{{ old('name', $department->name) }}" required @disabled($limitedDepartmentManagerAccess)>
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Slug</label>
-                <input type="text" name="slug" class="form-control-erpro" value="{{ old('slug', $department->slug) }}" placeholder="Preenchimento automatico se deixar em branco">
+                <input type="text" name="slug" class="form-control-erpro" value="{{ old('slug', $department->slug) }}" placeholder="Preenchimento automatico se deixar em branco" @disabled($limitedDepartmentManagerAccess)>
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Hierarquia / area</label>
-                <input type="text" name="hierarchy_name" class="form-control-erpro" value="{{ old('hierarchy_name', $department->hierarchy_name) }}" placeholder="Ex.: Operacoes, Academico, Diretoria">
+                <input type="text" name="hierarchy_name" class="form-control-erpro" value="{{ old('hierarchy_name', $department->hierarchy_name) }}" placeholder="Ex.: Operacoes, Academico, Diretoria" @disabled($limitedDepartmentManagerAccess)>
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">E-mail do departamento</label>
-                <input type="email" name="notification_email" class="form-control-erpro" value="{{ old('notification_email', $department->notification_email) }}" placeholder="Ex.: e232adm@cps.sp.gov.br">
+                <input type="email" name="notification_email" class="form-control-erpro" value="{{ old('notification_email', $department->notification_email) }}" placeholder="Ex.: e232adm@cps.sp.gov.br" @disabled($limitedDepartmentManagerAccess)>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
                     Usado para notificar solicitacoes internas e chamados encaminhados a este departamento.
                 </div>
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Departamento pai</label>
-                <select name="parent_department_id" class="form-control-erpro">
+                <select name="parent_department_id" class="form-control-erpro" @disabled($limitedDepartmentManagerAccess)>
                     <option value="">Sem departamento pai</option>
                     @foreach($parents as $parent)
                         <option value="{{ $parent->id }}" @selected((string) old('parent_department_id', $department->parent_department_id) === (string) $parent->id)>{{ $parent->name }}</option>
@@ -50,18 +50,18 @@
             </div>
             <div class="col-md-3">
                 <label class="form-label-erpro">Ordem</label>
-                <input type="number" name="sort_order" class="form-control-erpro" value="{{ old('sort_order', $department->sort_order ?? 0) }}" min="0" max="9999">
+                <input type="number" name="sort_order" class="form-control-erpro" value="{{ old('sort_order', $department->sort_order ?? 0) }}" min="0" max="9999" @disabled($limitedDepartmentManagerAccess)>
             </div>
             <div class="col-md-3">
                 <label class="form-label-erpro">Ativo</label>
-                <select name="is_active" class="form-control-erpro">
+                <select name="is_active" class="form-control-erpro" @disabled($limitedDepartmentManagerAccess)>
                     <option value="1" @selected((string) old('is_active', (int) $department->is_active) === '1')>Sim</option>
                     <option value="0" @selected((string) old('is_active', (int) $department->is_active) === '0')>Nao</option>
                 </select>
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Aparece no menu do cliente</label>
-                <select name="is_public_entry" class="form-control-erpro">
+                <select name="is_public_entry" class="form-control-erpro" @disabled($limitedDepartmentManagerAccess)>
                     <option value="1" @selected((string) old('is_public_entry', (int) ($department->is_public_entry ?? true)) === '1')>Sim, pode aparecer em menus e entrada automatica</option>
                     <option value="0" @selected((string) old('is_public_entry', (int) ($department->is_public_entry ?? true)) === '0')>Nao, so recebe por encaminhamento interno</option>
                 </select>
@@ -71,7 +71,7 @@
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Recebe atendimento interno direto</label>
-                <select name="is_internal_entry" class="form-control-erpro">
+                <select name="is_internal_entry" class="form-control-erpro" @disabled($limitedDepartmentManagerAccess)>
                     <option value="1" @selected((string) old('is_internal_entry', (int) ($department->is_internal_entry ?? false)) === '1')>Sim, pode aparecer no menu interno</option>
                     <option value="0" @selected((string) old('is_internal_entry', (int) ($department->is_internal_entry ?? false)) === '0')>Nao, so recebe por encaminhamento interno/manual</option>
                 </select>
@@ -81,7 +81,7 @@
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Departamento do modulo de chamados</label>
-                <select name="is_ticket_department" class="form-control-erpro">
+                <select name="is_ticket_department" class="form-control-erpro" @disabled($limitedDepartmentManagerAccess)>
                     <option value="1" @selected((string) old('is_ticket_department', (int) ($department->is_ticket_department ?? false)) === '1')>Sim, este setor recebe chamados/tickets</option>
                     <option value="0" @selected((string) old('is_ticket_department', (int) ($department->is_ticket_department ?? false)) === '0')>Nao, este setor nao participa do modulo de tickets</option>
                 </select>
@@ -91,7 +91,7 @@
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Exibir nome do atendente nas mensagens</label>
-                <select name="show_attendant_name_on_messages" class="form-control-erpro">
+                <select name="show_attendant_name_on_messages" class="form-control-erpro" @disabled($limitedDepartmentManagerAccess)>
                     <option value="1" @selected((string) old('show_attendant_name_on_messages', (int) ($department->show_attendant_name_on_messages ?? true)) === '1')>Sim, mostrar atendente e departamento</option>
                     <option value="0" @selected((string) old('show_attendant_name_on_messages', (int) ($department->show_attendant_name_on_messages ?? true)) === '0')>Nao, mostrar apenas o departamento</option>
                 </select>
@@ -101,36 +101,51 @@
             </div>
             <div class="col-12">
                 <label class="form-label-erpro">Descricao</label>
-                <textarea name="description" rows="3" class="form-control-erpro">{{ old('description', $department->description) }}</textarea>
+                <textarea name="description" rows="3" class="form-control-erpro" @disabled($limitedDepartmentManagerAccess)>{{ old('description', $department->description) }}</textarea>
+            </div>
+            <div class="col-12">
+                <label class="form-label-erpro">Variaveis personalizadas do departamento</label>
+                <textarea name="custom_message_variables" rows="6" class="form-control-erpro" placeholder="secretaria_email = secretaria@escola.com&#10;coordenador = Augusto">{{ old('custom_message_variables', $department->custom_message_variables) }}</textarea>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Uma variavel por linha no formato <code>alias = valor</code>. Elas ficam disponiveis em templates e mensagens como <code>@{{secretaria_email}}</code>.
+                </div>
             </div>
 
-            <div class="col-12">
+            @if($limitedDepartmentManagerAccess)
+                <div class="col-12">
+                    <div class="alert-erpro alert-info-erpro">
+                        <i class="bi bi-info-circle"></i> Seu perfil pode editar apenas as variaveis personalizadas deste departamento.
+                    </div>
+                </div>
+            @endif
+
+            <div class="col-12" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <hr style="margin:8px 0 2px;">
             </div>
 
-            <div class="col-12">
+            <div class="col-12" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <h3 style="font-size:16px;margin:4px 0 0;">SLA e escalonamento</h3>
                 <div style="font-size:12px;color:#6b7280;">
                     Defina prazos para primeira resposta do departamento e do atendente responsavel. Esses dados alimentam os relatórios e a futura rotina de escalonamento automatizado.
                 </div>
             </div>
 
-            <div class="col-md-3">
+            <div class="col-md-3" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <label class="form-label-erpro">Primeira resposta do departamento</label>
                 <input type="number" name="sla_department_first_response_minutes" class="form-control-erpro" value="{{ old('sla_department_first_response_minutes', $department->sla_department_first_response_minutes) }}" min="1" max="10080" placeholder="Ex.: 120">
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Em minutos.</div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-3" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <label class="form-label-erpro">Avisar responsavel apos</label>
                 <input type="number" name="sla_notify_responsible_after_minutes" class="form-control-erpro" value="{{ old('sla_notify_responsible_after_minutes', $department->sla_notify_responsible_after_minutes) }}" min="1" max="10080" placeholder="Ex.: 90">
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Em minutos.</div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-3" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <label class="form-label-erpro">Avisar atendente apos</label>
                 <input type="number" name="sla_notify_attendant_after_minutes" class="form-control-erpro" value="{{ old('sla_notify_attendant_after_minutes', $department->sla_notify_attendant_after_minutes) }}" min="1" max="10080" placeholder="Ex.: 60">
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Em minutos.</div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-3" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <label class="form-label-erpro">SLA do atendente</label>
                 <div class="form-control-erpro" style="display:flex;align-items:center;min-height:42px;background:#f8fafc;color:#475569;">
                     Usa o mesmo prazo da primeira resposta do departamento.
@@ -138,18 +153,18 @@
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Regra unificada para evitar divergencia.</div>
             </div>
 
-            <div class="col-12">
+            <div class="col-12" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <hr style="margin:8px 0 2px;">
             </div>
 
-            <div class="col-12">
+            <div class="col-12" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <h3 style="font-size:16px;margin:4px 0 0;">Horario do departamento</h3>
                 <div style="font-size:12px;color:#6b7280;">
                     Defina quando esse departamento recebe atendimento e quando notificacoes por transferencia podem ser disparadas para os responsaveis dele.
                 </div>
             </div>
 
-            <div class="col-12">
+            <div class="col-12" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 @foreach($weekDays as $day => $label)
                     @php
                         $row = $businessHours[$day] ?? ['is_closed' => false, 'intervals' => []];

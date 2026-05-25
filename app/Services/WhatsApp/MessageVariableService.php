@@ -3,6 +3,7 @@
 namespace App\Services\WhatsApp;
 
 use App\Models\Conversation;
+use App\Models\Department;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Support\Str;
@@ -105,7 +106,7 @@ class MessageVariableService
             ],
         ];
 
-        $custom = collect($this->customVariables($conversation->whatsappInstance))
+        $custom = collect($this->customVariables($conversation->whatsappInstance, $conversation->currentDepartment))
             ->map(fn (string $value, string $alias) => [
                 'alias' => $alias,
                 'token' => '{{' . $alias . '}}',
@@ -153,9 +154,20 @@ class MessageVariableService
     /**
      * @return array<string, string>
      */
-    public function customVariables(?WhatsappInstance $instance): array
+    public function customVariables(?WhatsappInstance $instance, ?Department $department = null): array
     {
-        $raw = trim((string) (($instance?->settings ?? [])['custom_message_variables'] ?? ''));
+        return array_merge(
+            $this->parseVariables((string) (($instance?->settings ?? [])['custom_message_variables'] ?? '')),
+            $this->parseVariables((string) ($department?->custom_message_variables ?? ''))
+        );
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function parseVariables(string $raw): array
+    {
+        $raw = trim($raw);
 
         if ($raw === '') {
             return [];

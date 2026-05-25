@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Organization;
+use App\Models\Department;
 use App\Models\Student;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -99,5 +100,36 @@ class StudentSettingsTest extends TestCase
         $this->actingAs($attendant)
             ->get('/settings/students')
             ->assertForbidden();
+    }
+
+    public function test_department_manager_can_access_student_settings(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_active' => true,
+        ]);
+
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($manager->id, [
+            'organization_id' => $organization->id,
+            'role' => 'manager',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($manager)
+            ->get('/settings/students')
+            ->assertOk();
     }
 }

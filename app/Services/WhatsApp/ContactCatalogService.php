@@ -37,6 +37,10 @@ class ContactCatalogService
                 ->whereIn('id', $studentIds)
                 ->orderBy('name')
                 ->value('name');
+            $metadata = $contact->metadata ?? [];
+            $metadata['photo_url'] = filled($validated['photo_url'] ?? null)
+                ? trim((string) $validated['photo_url'])
+                : null;
 
             $contact->forceFill([
                 'name' => trim((string) $validated['name']),
@@ -48,6 +52,7 @@ class ContactCatalogService
                 'student_name' => $primaryStudentName,
                 'relationship' => $validated['relationship'] ?: null,
                 'notes' => $validated['notes'] ?: null,
+                'metadata' => $metadata,
             ])->save();
 
             $contact->students()->sync($this->syncPayload($organizationId, $studentIds));

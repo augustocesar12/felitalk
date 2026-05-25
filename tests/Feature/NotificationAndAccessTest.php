@@ -207,6 +207,38 @@ class NotificationAndAccessTest extends TestCase
             ->assertSessionHas('success', fn (string $message) => str_contains($message, 'nao foi entregue'));
     }
 
+    public function test_it_can_resend_attendant_welcome_email_from_edit_screen(): void
+    {
+        Mail::fake();
+
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $attendant = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'email' => 'reenvio.atendente@example.test',
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/settings/attendants/{$attendant->id}/resend-welcome")
+            ->assertRedirect("/settings/attendants/{$attendant->id}/edit")
+            ->assertSessionHas('success');
+
+        Mail::assertSent(RenderedTemplateMail::class, function (RenderedTemplateMail $mail) {
+            return $mail->hasTo('reenvio.atendente@example.test')
+                && str_contains($mail->templateHtml, '/reset-password/');
+        });
+    }
+
     public function test_user_can_request_password_reset_email(): void
     {
         Mail::fake();
@@ -343,6 +375,51 @@ class NotificationAndAccessTest extends TestCase
         $this->assertDatabaseHas('message_template_usages', [
             'channel' => MessageTemplate::CHANNEL_EMAIL,
             'purpose' => 'email.password_reset',
+        ]);
+    }
+
+    public function test_department_manager_can_create_department_scoped_manual_template(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_active' => true,
+        ]);
+
+        $department->users()->attach($manager->id, [
+            'organization_id' => $organization->id,
+            'role' => 'manager',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($manager)
+            ->post('/settings/message-templates', [
+                'name' => 'Boas-vindas Secretaria',
+                'channel' => MessageTemplate::CHANNEL_WHATSAPP,
+                'department_id' => $department->id,
+                'category' => 'Secretaria',
+                'body' => 'Ola {{contact_first_name}}',
+                'is_active' => '1',
+            ])
+            ->assertRedirect('/settings/message-templates');
+
+        $this->assertDatabaseHas('message_templates', [
+            'organization_id' => $organization->id,
+            'department_id' => $department->id,
+            'name' => 'Boas-vindas Secretaria',
+            'channel' => MessageTemplate::CHANNEL_WHATSAPP,
         ]);
     }
 

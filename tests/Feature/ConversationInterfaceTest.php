@@ -66,6 +66,92 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Assumir');
     }
 
+    public function test_admin_can_start_outbound_conversation_with_existing_contact(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'outbound-start-123',
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->post('/conversations/start', [
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'department_id' => $conversation->current_department_id,
+                'contact_id' => $conversation->contact_id,
+                'body' => 'Bom dia! Estamos entrando em contato pela secretaria.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_user_id' => $user->id,
+            'body' => '*Augusto - Secretaria* - Bom dia! Estamos entrando em contato pela secretaria.',
+            'status' => 'sent',
+            'external_message_id' => 'outbound-start-123',
+        ]);
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://evolution.example.test/message/sendText/school-main');
+    }
+
+    public function test_admin_can_start_outbound_conversation_with_new_contact_phone(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'outbound-start-456',
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->post('/conversations/start', [
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'department_id' => $conversation->current_department_id,
+                'contact_name' => 'Joao Oliveira',
+                'contact_phone' => '(11) 98888-7777',
+                'body' => 'Ola, Joao! Seja bem-vindo ao atendimento.',
+            ])
+            ->assertRedirect();
+
+        $newContact = Contact::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('phone', '11988887777')
+            ->firstOrFail();
+
+        $newConversation = Conversation::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('contact_id', $newContact->id)
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $newConversation->id,
+            'direction' => 'outbound',
+            'sender_user_id' => $user->id,
+            'body' => '*Augusto - Secretaria* - Ola, Joao! Seja bem-vindo ao atendimento.',
+            'status' => 'sent',
+            'external_message_id' => 'outbound-start-456',
+        ]);
+    }
+
     public function test_conversation_show_renders_sweetalert_confirmations_for_sensitive_actions(): void
     {
         $conversation = $this->createConversation();
@@ -362,6 +448,87 @@ class ConversationInterfaceTest extends TestCase
             ->assertDontSee('Contatos')
             ->assertDontSee('Empresa')
             ->assertDontSee('Instancias WhatsApp');
+    }
+
+    public function test_sidebar_for_department_manager_shows_only_operational_catalogs_and_department_settings(): void
+    {
+        $conversation = $this->createConversation();
+        $departmentManager = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $conversation->currentDepartment->users()->attach($departmentManager->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'manager',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($departmentManager)
+            ->get('/conversations')
+            ->assertOk()
+            ->assertSee('Central WhatsApp')
+            ->assertSee('Anexos')
+            ->assertSee('Alunos')
+            ->assertSee('Contatos')
+            ->assertDontSee('Atendentes')
+            ->assertDontSee('Empresa')
+            ->assertDontSee('Instancias WhatsApp')
+            ->assertDontSee('Solicitacoes LGPD')
+            ->assertSee('Templates')
+            ->assertSee('Variaveis do departamento');
+    }
+
+    public function test_system_manager_with_department_scope_uses_restricted_department_manager_menu(): void
+    {
+        $conversation = $this->createConversation();
+        $departmentManager = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_MANAGER,
+        ]);
+
+        $conversation->currentDepartment->users()->attach($departmentManager->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'manager',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($departmentManager)
+            ->get('/conversations')
+            ->assertOk()
+            ->assertSee('Central WhatsApp')
+            ->assertSee('Anexos')
+            ->assertSee('Alunos')
+            ->assertSee('Contatos')
+            ->assertSee('Templates')
+            ->assertSee('Variaveis do departamento')
+            ->assertDontSee('Atendentes')
+            ->assertDontSee('Empresa')
+            ->assertDontSee('Instancias WhatsApp')
+            ->assertDontSee('Solicitacoes LGPD')
+            ->assertDontSee('Relatorios e SLA');
+    }
+
+    public function test_department_manager_variables_screen_hides_new_department_action(): void
+    {
+        $conversation = $this->createConversation();
+        $departmentManager = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_MANAGER,
+        ]);
+
+        $conversation->currentDepartment->users()->attach($departmentManager->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'manager',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($departmentManager)
+            ->get('/settings/departments')
+            ->assertOk()
+            ->assertSee('Variaveis do departamento')
+            ->assertSee('Editar variaveis')
+            ->assertDontSee('Novo departamento');
     }
 
     public function test_conversation_index_refresh_returns_updated_blocks(): void
@@ -921,6 +1088,66 @@ class ConversationInterfaceTest extends TestCase
             ->assertHeader('Content-Type', 'application/pdf');
     }
 
+    public function test_attendant_can_open_attachment_from_visible_conversation_without_attachment_portal_access(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation();
+        $attendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $conversation->currentDepartment->users()->attach($attendant->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'attendant',
+            'is_active' => true,
+            'can_view_descendant_histories' => false,
+        ]);
+
+        Storage::disk('local')->put('whatsapp-attachments/teste/comprovante.pdf', 'arquivo visivel');
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'document',
+            'body' => 'Segue comprovante.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => strlen('arquivo visivel'),
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/comprovante.pdf',
+            'stored_name' => 'comprovante-a1b2c3d4.pdf',
+            'display_name' => 'Comprovante.pdf',
+            'original_name' => 'Comprovante.pdf',
+        ]);
+
+        $this->actingAs($attendant)
+            ->get('/conversations/attachments')
+            ->assertForbidden();
+
+        $this->actingAs($attendant)
+            ->get(route('conversations.attachments.show', [$conversation, $attachment]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+    }
+
     public function test_attachment_index_lists_only_attachments_visible_to_user_hierarchy(): void
     {
         Storage::fake('local');
@@ -1450,6 +1677,33 @@ class ConversationInterfaceTest extends TestCase
             'conversation_id' => $conversation->id,
             'event_type' => 'message.template_used',
         ]);
+    }
+
+    public function test_whatsapp_system_template_is_available_in_chat_when_active(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+
+        MessageTemplate::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'created_by' => $user->id,
+            'name' => 'Transferencia para departamento',
+            'channel' => MessageTemplate::CHANNEL_WHATSAPP,
+            'system_key' => 'whatsapp.transfer_department',
+            'category' => 'Sistema',
+            'body' => 'Seu atendimento foi encaminhado para {{department_name}}.',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('Transferencia para departamento')
+            ->assertSee('manualMessageTemplates', false);
     }
 
     public function test_local_mode_keeps_simulated_message_when_instance_is_inactive(): void

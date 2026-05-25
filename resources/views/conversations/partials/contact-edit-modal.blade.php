@@ -35,6 +35,10 @@
                             <input type="text" id="conversationContactDocument" name="document" class="form-control-erpro" value="{{ old('document', $conversation->contact?->document) }}">
                         </div>
                         <div class="col-md-6">
+                            <label class="form-label-erpro">URL da foto</label>
+                            <input type="url" id="conversationContactPhotoUrl" name="photo_url" class="form-control-erpro" value="{{ old('photo_url', $conversation->contact?->photoUrl()) }}" placeholder="https://...">
+                        </div>
+                        <div class="col-md-6">
                             <label class="form-label-erpro">Relacionamento</label>
                             <input type="text" id="conversationContactRelationship" name="relationship" class="form-control-erpro" value="{{ old('relationship', $conversation->contact?->relationship) }}" placeholder="Ex.: Mae, Pai, Proprio aluno, Responsavel financeiro">
                         </div>

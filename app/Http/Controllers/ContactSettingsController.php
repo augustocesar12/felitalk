@@ -151,7 +151,7 @@ class ContactSettingsController extends Controller
     private function resolveAuthorizedOrganization(Request $request): Organization
     {
         $user = $request->user();
-        abort_unless($user && ($user->isAdmin() || $user->isManager()), 403);
+        abort_unless($user && $user->canManageContacts(), 403);
 
         return Organization::query()->findOrFail($user->organization_id);
     }
@@ -170,6 +170,7 @@ class ContactSettingsController extends Controller
             ],
             'email' => ['nullable', 'email', 'max:255'],
             'document' => ['nullable', 'string', 'max:50'],
+            'photo_url' => ['nullable', 'url', 'max:1000'],
             'contact_type' => ['required', 'string', 'max:50'],
             'is_active' => ['required', 'boolean'],
             'relationship' => ['nullable', 'string', 'max:100'],

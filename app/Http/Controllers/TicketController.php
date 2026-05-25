@@ -25,7 +25,7 @@ class TicketController extends Controller
             ->orderByDesc('last_message_at')
             ->orderByDesc('id');
 
-        if (! $request->user()?->isAdmin() && ! $request->user()?->isManager()) {
+        if (! $request->user()?->hasGlobalManagementAccess()) {
             $ticketDepartmentIds = $request->user()->departments()
                 ->wherePivot('is_active', true)
                 ->where('departments.is_ticket_department', true)
