@@ -83,7 +83,7 @@ class EvolutionGoWebhookTest extends TestCase
             'direction' => 'outbound',
             'sender_type' => 'system',
             'status' => 'sent',
-            'body' => 'Ola Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar ira te responder.',
+            'body' => 'Olá Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar irá te responder.',
         ]);
 
         $this->assertDatabaseHas('conversation_events', [
@@ -349,6 +349,44 @@ class EvolutionGoWebhookTest extends TestCase
             'direction' => 'outbound',
             'sender_type' => 'system',
         ]);
+    }
+
+    public function test_it_stores_contact_profile_photo_from_whatsapp_payload(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'MENU-PHOTO-001'],
+            ]),
+        ]);
+
+        $payload = [
+            'instance' => $instance->instance_key,
+            'data' => [
+                'key' => [
+                    'id' => 'MSG-PHOTO-001',
+                    'remoteJid' => '5511999999999@s.whatsapp.net',
+                    'fromMe' => false,
+                ],
+                'pushName' => 'Maria Silva',
+                'profilePicUrl' => 'https://cdn.example.test/maria-silva.jpg',
+                'message' => [
+                    'conversation' => 'Oi, tudo bem?',
+                ],
+            ],
+        ];
+
+        $this->postJson('/webhooks/evolution-go', $payload, $this->headers())
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $contact = Contact::query()
+            ->where('organization_id', $instance->organization_id)
+            ->where('phone', '5511999999999')
+            ->firstOrFail();
+
+        $this->assertSame('https://cdn.example.test/maria-silva.jpg', $contact->photoUrl());
     }
 
     public function test_it_routes_reopened_conversation_after_customer_selects_department(): void
@@ -744,7 +782,7 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'external_message_id' => 'AUTO-DISABLED-INTERNAL',
             'sender_type' => 'system',
-            'body' => 'Ola Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar ira te responder.',
+            'body' => 'Olá Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar irá te responder.',
         ]);
         $this->assertDatabaseMissing('conversation_events', [
             'event_type' => 'internal_service.audience_prompted',

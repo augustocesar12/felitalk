@@ -12,7 +12,16 @@
         </div>
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
             @if($conversation->contact?->photoUrl())
-                <img src="{{ $conversation->contact->photoUrl() }}" alt="Foto do contato" style="width:58px;height:58px;border-radius:16px;object-fit:cover;border:1px solid #dbe3f0;">
+                <button
+                    type="button"
+                    data-bs-toggle="modal"
+                    data-bs-target="#contactPhotoModal"
+                    style="padding:0;border:0;background:transparent;line-height:0;border-radius:16px;"
+                    aria-label="Ampliar foto do contato"
+                    title="Clique para ampliar"
+                >
+                    <img src="{{ $conversation->contact->photoUrl() }}" alt="Foto do contato" style="width:58px;height:58px;border-radius:16px;object-fit:cover;border:1px solid #dbe3f0;cursor:zoom-in;">
+                </button>
             @else
                 <div style="width:58px;height:58px;border-radius:16px;background:#eff6ff;color:#1d4ed8;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;border:1px solid #dbe3f0;">
                     {{ strtoupper(substr($conversation->contact?->name ?? 'C', 0, 1)) }}
@@ -121,3 +130,26 @@
         @endforelse
     </div>
 </aside>
+
+@if($conversation->contact?->photoUrl())
+    <div class="modal fade" id="contactPhotoModal" tabindex="-1" aria-labelledby="contactPhotoModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content" style="background:#0f172a;border:0;">
+                <div class="modal-header" style="border-bottom:0;padding-bottom:0;">
+                    <div>
+                        <h5 class="modal-title" id="contactPhotoModalLabel" style="color:#f8fafc;">{{ $conversation->contact?->name ?? 'Contato' }}</h5>
+                        <div style="font-size:12px;color:#cbd5e1;">{{ $conversation->contact?->phone ?? '' }}</div>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body" style="padding-top:12px;">
+                    <img
+                        src="{{ $conversation->contact->photoUrl() }}"
+                        alt="Foto ampliada do contato"
+                        style="width:100%;max-height:75vh;object-fit:contain;border-radius:18px;background:#020617;"
+                    >
+                </div>
+            </div>
+        </div>
+    </div>
+@endif
