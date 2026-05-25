@@ -23,7 +23,7 @@
         'reports.index'
     );
     $catalogsActive = request()->is('settings/departments*') || request()->is('settings/attendants*') || request()->is('settings/students*') || request()->is('settings/contacts*') || request()->is('settings/staff-members*');
-    $settingsActive = request()->is('settings/organization*') || request()->is('settings/whatsapp-instances*') || request()->is('settings/message-templates*') || request()->routeIs('admin.server-metrics.*');
+    $settingsActive = request()->is('settings/organization*') || request()->is('settings/whatsapp-instances*') || request()->is('settings/message-templates*') || request()->is('settings/privacy-requests*') || request()->routeIs('admin.server-metrics.*');
 @endphp
 
 <aside id="sidebar">
@@ -54,7 +54,7 @@
                 @endif
                 @if($canAccessReports)
                     <a href="{{ route('reports.index') }}" class="sidebar-link {{ request()->routeIs('reports.index') ? 'active' : '' }}">
-                        <i class="bi bi-bar-chart"></i><span>Relatorios e SLA</span>
+                        <i class="bi bi-bar-chart"></i><span>Relatórios e SLA</span>
                     </a>
                 @endif
             </div>
@@ -89,7 +89,7 @@
         @if($canManageCompany || $canManageInstances)
             <details class="sidebar-group" @if($settingsActive) open @endif>
                 <summary class="sidebar-group-summary">
-                    <span class="nav-section-label">Configuracoes</span>
+                    <span class="nav-section-label">Configurações</span>
                     <i class="bi bi-chevron-down sidebar-group-icon"></i>
                 </summary>
                 <div class="sidebar-group-links">
@@ -100,15 +100,20 @@
                     @endif
                     @if($canManageInstances)
                         <a href="{{ route('settings.whatsapp-instances.index') }}" class="sidebar-link {{ request()->is('settings/whatsapp-instances*') ? 'active' : '' }}">
-                            <i class="bi bi-phone"></i><span>Instancias WhatsApp</span>
+                            <i class="bi bi-phone"></i><span>Instâncias WhatsApp</span>
                         </a>
                         <a href="{{ route('settings.message-templates.index') }}" class="sidebar-link {{ request()->is('settings/message-templates*') ? 'active' : '' }}">
                             <i class="bi bi-chat-square-text"></i><span>Templates</span>
                         </a>
                     @endif
+                    @if($canManageCompany)
+                        <a href="{{ route('settings.privacy-requests.index') }}" class="sidebar-link {{ request()->is('settings/privacy-requests*') ? 'active' : '' }}">
+                            <i class="bi bi-shield-check"></i><span>Solicitações LGPD</span>
+                        </a>
+                    @endif
                     @if($canAccessServerMetrics)
                         <a href="{{ route('admin.server-metrics.index') }}" class="sidebar-link {{ request()->routeIs('admin.server-metrics.*') ? 'active' : '' }}">
-                            <i class="bi bi-speedometer2"></i><span>Metrica do servidor</span>
+                            <i class="bi bi-speedometer2"></i><span>Métrica do servidor</span>
                         </a>
                     @endif
                 </div>

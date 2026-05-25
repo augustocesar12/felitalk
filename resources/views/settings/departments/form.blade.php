@@ -89,6 +89,16 @@
                     Ative para setores como TI, Suporte, Help Desk e Infraestrutura.
                 </div>
             </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Exibir nome do atendente nas mensagens</label>
+                <select name="show_attendant_name_on_messages" class="form-control-erpro">
+                    <option value="1" @selected((string) old('show_attendant_name_on_messages', (int) ($department->show_attendant_name_on_messages ?? true)) === '1')>Sim, mostrar atendente e departamento</option>
+                    <option value="0" @selected((string) old('show_attendant_name_on_messages', (int) ($department->show_attendant_name_on_messages ?? true)) === '0')>Nao, mostrar apenas o departamento</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Este e o padrao do setor. Cada atendente pode manter esse padrao ou sobrescrever no proprio cadastro.
+                </div>
+            </div>
             <div class="col-12">
                 <label class="form-label-erpro">Descricao</label>
                 <textarea name="description" rows="3" class="form-control-erpro">{{ old('description', $department->description) }}</textarea>

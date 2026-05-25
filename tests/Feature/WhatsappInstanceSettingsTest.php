@@ -6,6 +6,7 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class WhatsappInstanceSettingsTest extends TestCase
@@ -182,6 +183,86 @@ class WhatsappInstanceSettingsTest extends TestCase
         $this->assertSame('Voce e interno ou externo?', $instance->settings['internal_service_audience_prompt']);
         $this->assertSame('Informe sua matricula.', $instance->settings['internal_service_registration_prompt']);
         $this->assertSame('Escolha o setor interno:', $instance->settings['internal_service_menu_intro']);
+    }
+
+    public function test_it_runs_a_real_instance_test_and_marks_it_connected(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Secretaria',
+            'provider' => 'evolution_go',
+            'instance_key' => 'secretaria',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'pending',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/instance/connectionState/secretaria' => Http::response([
+                'instance' => [
+                    'instanceName' => 'secretaria',
+                    'state' => 'open',
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/settings/whatsapp-instances/{$instance->id}/test")
+            ->assertRedirect('/settings/whatsapp-instances')
+            ->assertSessionHas('success');
+
+        $this->assertSame('connected', $instance->refresh()->status);
+    }
+
+    public function test_it_marks_instance_as_error_when_provider_test_fails(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Secretaria',
+            'provider' => 'evolution_go',
+            'instance_key' => 'secretaria',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'pending',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/instance/connectionState/secretaria' => Http::response([
+                'message' => 'Not Found',
+            ], 404),
+            'https://evolution.example.test/instance/fetchInstances' => Http::response([
+                'instances' => [],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/settings/whatsapp-instances/{$instance->id}/test")
+            ->assertRedirect('/settings/whatsapp-instances')
+            ->assertSessionHas('error');
+
+        $this->assertSame('error', $instance->refresh()->status);
     }
 
     public function test_manager_can_access_whatsapp_instance_settings(): void

@@ -45,6 +45,27 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Maria Silva');
     }
 
+    public function test_conversation_index_shows_assign_action_for_eligible_user(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Augusto',
+        ]);
+
+        $conversation->currentDepartment->users()->attach($user->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/conversations')
+            ->assertOk()
+            ->assertSee('Assumir');
+    }
+
     public function test_conversation_show_renders_sweetalert_confirmations_for_sensitive_actions(): void
     {
         $conversation = $this->createConversation();
@@ -197,7 +218,7 @@ class ConversationInterfaceTest extends TestCase
             'conversation_id' => $internalConversation->id,
             'direction' => 'outbound',
             'sender_type' => 'attendant',
-            'body' => '*' . $responsible->name . '* - Estamos verificando o acesso.',
+            'body' => '*' . $responsible->name . ' - TI* - Estamos verificando o acesso.',
             'status' => 'sent_simulated',
         ]);
     }
@@ -612,7 +633,7 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Atendente Atual')
             ->assertSee('Retorno para nova triagem')
             ->assertSee('Financeiro -> Secretaria')
-            ->assertSee('Visibilidade do historico');
+            ->assertSee('Visibilidade do histórico');
     }
 
     public function test_conversation_show_marks_inbound_messages_as_viewed_and_renders_marker(): void
@@ -642,16 +663,16 @@ class ConversationInterfaceTest extends TestCase
         $response = $this->actingAs($user)
             ->get("/conversations/{$conversation->id}")
             ->assertOk()
-            ->assertSee('Ultima mensagem do cliente visualizada')
+            ->assertSee('Última mensagem do cliente visualizada')
             ->assertSee('data-viewed-after-message-id="' . $message->id . '"', false);
 
         $this->assertStringContainsString(
-            'Ultima mensagem do cliente visualizada',
+            'Última mensagem do cliente visualizada',
             $response->getContent()
         );
         $this->assertLessThan(
             strpos($response->getContent(), 'Mensagem para visualizar.'),
-            strpos($response->getContent(), 'Ultima mensagem do cliente visualizada')
+            strpos($response->getContent(), 'Última mensagem do cliente visualizada')
         );
         $this->assertNotNull($message->refresh()->read_at);
         $this->assertSame(0, $conversation->refresh()->unread_count);
@@ -728,7 +749,7 @@ class ConversationInterfaceTest extends TestCase
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
             'sender_type' => 'attendant',
-            'body' => '*Augusto* - Ola, vamos ajudar por aqui.',
+            'body' => '*Augusto - Secretaria* - Ola, vamos ajudar por aqui.',
             'status' => 'sent',
             'external_message_id' => 'evo-message-123',
         ]);
@@ -742,7 +763,7 @@ class ConversationInterfaceTest extends TestCase
             return $request->url() === 'https://evolution.example.test/message/sendText/school-main'
                 && $request->hasHeader('apikey', 'secret')
                 && $request['number'] === '5511999999999'
-                && $request['text'] === '*Augusto* - Ola, vamos ajudar por aqui.';
+                && $request['text'] === '*Augusto - Secretaria* - Ola, vamos ajudar por aqui.';
         });
     }
 
@@ -770,12 +791,12 @@ class ConversationInterfaceTest extends TestCase
             ->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonPath('message.status', 'sent')
-            ->assertSee('*Augusto* - Linha 1')
+            ->assertSee('*Augusto - Secretaria* - Linha 1')
             ->assertSee('Linha 2');
 
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
-            'body' => "*Augusto* - Linha 1\nLinha 2",
+            'body' => "*Augusto - Secretaria* - Linha 1\nLinha 2",
             'status' => 'sent',
         ]);
     }
@@ -816,7 +837,7 @@ class ConversationInterfaceTest extends TestCase
             ->firstOrFail();
 
         $this->assertSame('sent', $message->status);
-        $this->assertSame('*Augusto* - Segue o documento solicitado.', $message->body);
+        $this->assertSame('*Augusto - Secretaria* - Segue o documento solicitado.', $message->body);
         $this->assertSame('Boletim Escolar 2026.pdf', $attachment->display_name);
         $this->assertSame('Boletim Escolar 2026.pdf', $attachment->original_name);
         $this->assertStringContainsString('.pdf', $attachment->stored_name);
@@ -1230,12 +1251,12 @@ class ConversationInterfaceTest extends TestCase
 
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
-            'body' => '*Augusto Cesar* - Ola Maria Silva, meu nome e Augusto Cesar. Pix: pix@escola.com.br. Site: https://empresa.example.test. CNPJ: 12.345.678/0001-99.',
+            'body' => '*Augusto Cesar - Secretaria* - Ola Maria Silva, meu nome e Augusto Cesar. Pix: pix@escola.com.br. Site: https://empresa.example.test. CNPJ: 12.345.678/0001-99.',
             'status' => 'sent',
         ]);
 
         Http::assertSent(function ($request) {
-            return $request['text'] === '*Augusto Cesar* - Ola Maria Silva, meu nome e Augusto Cesar. Pix: pix@escola.com.br. Site: https://empresa.example.test. CNPJ: 12.345.678/0001-99.';
+            return $request['text'] === '*Augusto Cesar - Secretaria* - Ola Maria Silva, meu nome e Augusto Cesar. Pix: pix@escola.com.br. Site: https://empresa.example.test. CNPJ: 12.345.678/0001-99.';
         });
     }
 
@@ -1270,7 +1291,76 @@ class ConversationInterfaceTest extends TestCase
 
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
-            'body' => '*Augusto Cesar* - Organizacao: Empresa Canonica',
+            'body' => '*Augusto Cesar - Secretaria* - Organizacao: Empresa Canonica',
+            'status' => 'sent',
+        ]);
+    }
+
+    public function test_department_can_hide_attendant_name_in_outbound_messages(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->currentDepartment->forceFill([
+            'show_attendant_name_on_messages' => false,
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto Cesar',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'evo-message-department-only'],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => 'Mensagem sem nome do atendente.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message.status', 'sent');
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => '*Secretaria* - Mensagem sem nome do atendente.',
+            'status' => 'sent',
+        ]);
+    }
+
+    public function test_attendant_can_override_department_setting_and_force_name_display(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->currentDepartment->forceFill([
+            'show_attendant_name_on_messages' => false,
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto Cesar',
+            'show_attendant_name_on_messages' => true,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'evo-message-override-show'],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => 'Mensagem com sobrescrita do atendente.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message.status', 'sent');
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => '*Augusto Cesar - Secretaria* - Mensagem com sobrescrita do atendente.',
             'status' => 'sent',
         ]);
     }
@@ -1293,7 +1383,7 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($user)
             ->get("/conversations/{$conversation->id}")
             ->assertOk()
-            ->assertSee('Digite <code>/</code> para inserir variaveis.', false)
+            ->assertSee('Digite <code>/</code> para inserir variáveis.', false)
             ->assertSee('"alias":"nome"', false)
             ->assertSee('"alias":"pix"', false)
             ->assertSee('{{contact_name}}', false)
@@ -1382,7 +1472,7 @@ class ConversationInterfaceTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
-            'body' => '*' . $user->name . '* - Mensagem local sem envio real.',
+            'body' => '*' . $user->name . ' - Secretaria* - Mensagem local sem envio real.',
             'status' => 'sent_simulated',
         ]);
 
@@ -1413,7 +1503,7 @@ class ConversationInterfaceTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
-            'body' => '*' . $user->name . '* - Tentativa com falha.',
+            'body' => '*' . $user->name . ' - Secretaria* - Tentativa com falha.',
             'status' => 'failed',
         ]);
 
@@ -1521,6 +1611,34 @@ class ConversationInterfaceTest extends TestCase
     public function test_conversation_can_be_closed_and_reopened_in_local_mode(): void
     {
         $conversation = $this->createConversation();
+        $conversation->currentDepartment->forceFill([
+            'sla_department_first_response_minutes' => 120,
+            'sla_attendant_first_response_minutes' => 120,
+            'sla_notify_responsible_after_minutes' => 60,
+            'sla_notify_attendant_after_minutes' => 30,
+        ])->save();
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'event_type' => 'conversation.created',
+            'description' => 'Atendimento criado.',
+            'created_at' => now()->subMinutes(90),
+            'updated_at' => now()->subMinutes(90),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => 'Primeira resposta',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(30),
+            'created_at' => now()->subMinutes(30),
+            'updated_at' => now()->subMinutes(30),
+        ]);
         $conversation->whatsappInstance->forceFill(['is_active' => false])->save();
         $user = User::factory()->create([
             'organization_id' => $conversation->organization_id,
@@ -1535,6 +1653,9 @@ class ConversationInterfaceTest extends TestCase
 
         $this->assertSame('closed', $conversation->status);
         $this->assertNotNull($conversation->closed_at);
+        $this->assertSame($conversation->current_department_id, $conversation->metadata['sla_snapshot']['department_id'] ?? null);
+        $this->assertSame('Secretaria', $conversation->metadata['sla_snapshot']['department_name'] ?? null);
+        $this->assertSame(120, $conversation->metadata['sla_snapshot']['metrics']['department']['target_minutes'] ?? null);
 
         $this->actingAs($user)
             ->post("/conversations/{$conversation->id}/reopen")

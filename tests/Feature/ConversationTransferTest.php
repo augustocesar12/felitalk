@@ -164,6 +164,9 @@ class ConversationTransferTest extends TestCase
     public function test_user_transfer_notifies_selected_attendant_via_whatsapp(): void
     {
         [$conversation, $secretaria, $coordenacao, $admin, $assignedUser, $targetUser] = $this->createTransferScenario();
+        $conversation->forceFill([
+            'last_message' => 'Atendimento em andamento com retorno recente.',
+        ])->save();
 
         Http::fake([
             'https://evolution.example.test/message/sendText/school-main' => Http::response([
@@ -187,6 +190,7 @@ class ConversationTransferTest extends TestCase
         $this->assertSame($targetUser->phone, $request['number']);
         $this->assertStringContainsString('Transferido para', $request['text']);
         $this->assertStringContainsString($targetUser->name, $request['text']);
+        $this->assertStringContainsString('Atendimento em andamento com retorno recente.', $request['text']);
     }
 
     public function test_internal_portal_department_transfer_sends_email_to_destination_department(): void

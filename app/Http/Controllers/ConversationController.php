@@ -20,6 +20,7 @@ use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageVariableService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\OutboundMessageRetryService;
+use App\Services\WhatsApp\ConversationSlaService;
 use App\Services\WhatsApp\TransferNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Notifications\DepartmentMailNotificationService;
@@ -47,6 +48,7 @@ class ConversationController extends Controller
         private readonly AutomationSettingsService $settingsService,
         private readonly MessageVariableService $messageVariableService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
+        private readonly ConversationSlaService $conversationSlaService,
         private readonly TransferNotificationService $transferNotificationService,
         private readonly PortalNotificationService $portalNotificationService,
         private readonly DepartmentMailNotificationService $departmentMailNotificationService,
@@ -412,11 +414,17 @@ class ConversationController extends Controller
         abort_unless($this->permissionService->canClose($request->user(), $conversation), 403);
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
+        $snapshot = $this->conversationSlaService->snapshotForConversation(
+            $conversation->loadMissing(['currentDepartment', 'assignedUser', 'messages', 'events'])
+        );
+        $metadata = $conversation->metadata ?? [];
+        $metadata['sla_snapshot'] = $snapshot;
 
         $conversation->forceFill([
             'status' => 'closed',
             'closed_by' => $request->user()?->id,
             'closed_at' => now(),
+            'metadata' => $metadata,
         ])->save();
 
         $conversation->events()->create([
@@ -533,6 +541,9 @@ class ConversationController extends Controller
         } else {
             $conversations = $query->paginate(20)->withQueryString();
         }
+        $conversations->setCollection(
+            $this->annotateConversationActions($conversations->getCollection(), $request)
+        );
         $myConversations = Conversation::query()
             ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
             ->where('organization_id', $organization->id)
@@ -547,6 +558,7 @@ class ConversationController extends Controller
             ->orderByDesc('id')
             ->limit(5)
             ->get();
+        $myConversations = $this->annotateConversationActions($myConversations, $request);
         $departments = Department::query()
             ->where('organization_id', $organization->id)
             ->where('is_active', true)
@@ -698,6 +710,19 @@ class ConversationController extends Controller
         abort_unless($user, 422, 'Crie um atendente para assumir este atendimento.');
 
         return $user;
+    }
+
+    /**
+     * @param Collection<int, Conversation> $conversations
+     * @return Collection<int, Conversation>
+     */
+    private function annotateConversationActions(Collection $conversations, Request $request): Collection
+    {
+        return $conversations->map(function (Conversation $conversation) use ($request) {
+            $conversation->setAttribute('can_assign', $this->permissionService->canAssign($request->user(), $conversation));
+
+            return $conversation;
+        });
     }
 
     private function sendClosingMessage(Conversation $conversation): void

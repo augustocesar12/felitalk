@@ -12,11 +12,11 @@
                     <th>Contato</th>
                     <th>Departamento</th>
                     <th>Atendente</th>
-                    <th>Ultima mensagem</th>
+                    <th>Última mensagem</th>
                     <th>Status</th>
                     <th>Prioridade</th>
-                    <th>Nao lidas</th>
-                    <th class="no-sort" style="width:90px;">Acoes</th>
+                    <th>Não lidas</th>
+                    <th class="no-sort" style="width:90px;">Ações</th>
                 </tr>
             </thead>
             <tbody>
@@ -25,17 +25,17 @@
                         <td>
                             <div style="display:flex;align-items:center;gap:8px;">
                                 @if($conversation->unread_count)
-                                    <span title="Atendimento com mensagens nao lidas" style="width:9px;height:9px;border-radius:999px;background:#2563eb;box-shadow:0 0 0 4px #dbeafe;display:inline-block;flex:0 0 auto;"></span>
+                                    <span title="Atendimento com mensagens não lidas" style="width:9px;height:9px;border-radius:999px;background:#2563eb;box-shadow:0 0 0 4px #dbeafe;display:inline-block;flex:0 0 auto;"></span>
                                 @else
                                     <span style="width:9px;height:9px;display:inline-block;flex:0 0 auto;"></span>
                                 @endif
                                 <div>
                                     <div style="font-weight:700;color:#111827;">
-                                        {{ $conversation->origin === 'internal_portal' ? ($conversation->internalReferenceCode() . ' Â· ' . ($conversation->subject ?: 'Solicitacao interna')) : ($conversation->contact?->name ?: $conversation->contact?->phone) }}
+                                        {{ $conversation->origin === 'internal_portal' ? ($conversation->internalReferenceCode() . ' · ' . ($conversation->subject ?: 'Solicitação interna')) : ($conversation->contact?->name ?: $conversation->contact?->phone) }}
                                     </div>
                                     <div style="font-size:12px;color:#6b7280;">
                                         @if($conversation->origin === 'internal_portal')
-                                            Solicitante: {{ $conversation->requesterUser?->name ?? ($conversation->metadata['requester_name'] ?? 'Nao identificado') }} · Canal interno
+                                            Solicitante: {{ $conversation->requesterUser?->name ?? ($conversation->metadata['requester_name'] ?? 'Não identificado') }} · Canal interno
                                         @else
                                             {{ $conversation->contact?->phone }}
                                             @if($conversation->contact?->contact_type)
@@ -52,13 +52,13 @@
                                 <div style="font-size:11px;color:#6b7280;margin-top:4px;">Interno portal</div>
                             @endif
                             @if(in_array($conversation->id, $outsideHoursConversationIds, true))
-                                <div style="font-size:11px;color:#c2410c;margin-top:4px;">Fora do horario</div>
+                                <div style="font-size:11px;color:#c2410c;margin-top:4px;">Fora do horário</div>
                             @endif
                         </td>
                         <td>
                             {{ $conversation->assignedUser?->name ?? 'Fila do departamento' }}
                             @if(! $conversation->assignedUser && $conversation->status !== 'closed')
-                                <div style="font-size:11px;color:#dc2626;margin-top:4px;">Sem responsavel</div>
+                                <div style="font-size:11px;color:#dc2626;margin-top:4px;">Sem responsável</div>
                             @endif
                         </td>
                         <td>
@@ -70,7 +70,7 @@
                             @if($conversation->isInternalPortal())
                                 <div style="margin-top:6px;">
                                     <span class="badge-erpro {{ $conversation->internalRequestType() === 'ticket' ? 'badge-yellow' : 'badge-blue' }}">
-                                        {{ $conversation->internalRequestType() === 'ticket' ? 'Ticket' : 'Solicitacao interna' }}
+                                        {{ $conversation->internalRequestType() === 'ticket' ? 'Ticket' : 'Solicitação interna' }}
                                     </span>
                                 </div>
                             @endif
@@ -84,9 +84,25 @@
                             @endif
                         </td>
                         <td>
-                            <a href="{{ route('conversations.show', $conversation) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
-                                <i class="bi bi-eye"></i> Abrir
-                            </a>
+                            <div style="display:flex;flex-direction:column;gap:6px;">
+                                <a href="{{ route('conversations.show', $conversation) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
+                                    <i class="bi bi-eye"></i> Abrir
+                                </a>
+                                @if($conversation->can_assign ?? false)
+                                    <form method="POST"
+                                          action="{{ route('conversations.assign', $conversation) }}"
+                                          data-swal-confirm="true"
+                                          data-swal-icon="question"
+                                          data-swal-title="Assumir atendimento?"
+                                          data-swal-text="Você passará a ser o atendente responsável por esta conversa."
+                                          data-swal-confirm-button="Sim, assumir">
+                                        @csrf
+                                        <button type="submit" class="btn-primary-erpro" style="padding:6px 10px;font-size:12px;width:100%;">
+                                            <i class="bi bi-person-check"></i> Assumir
+                                        </button>
+                                    </form>
+                                @endif
+                            </div>
                         </td>
                     </tr>
                 @endforeach

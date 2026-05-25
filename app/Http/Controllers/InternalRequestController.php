@@ -126,7 +126,7 @@ class InternalRequestController extends Controller
                 'event_type' => 'conversation.internal_created',
                 'description' => $validated['request_type'] === 'ticket'
                     ? 'Chamado interno criado pelo portal.'
-                    : 'Solicitacao interna criada pelo portal.',
+                    : 'Solicitação interna criada pelo portal.',
                 'to_department_id' => $conversation->current_department_id,
             ]);
 
@@ -161,7 +161,7 @@ class InternalRequestController extends Controller
             ->route('conversations.show', $conversation)
             ->with('success', $validated['request_type'] === 'ticket'
                 ? 'Chamado interno aberto com sucesso.'
-                : 'Solicitacao interna aberta com sucesso.');
+                : 'Solicitação interna aberta com sucesso.');
     }
 
     private function resolveOrganization(Request $request): ?Organization

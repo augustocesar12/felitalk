@@ -162,6 +162,51 @@ class NotificationAndAccessTest extends TestCase
         });
     }
 
+    public function test_creating_attendant_shows_warning_when_fallback_mailer_does_not_deliver(): void
+    {
+        Mail::fake();
+
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_active' => true,
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->post('/settings/attendants', [
+                'name' => 'Novo Atendente',
+                'email' => 'novo2.atendente@example.test',
+                'phone' => '5511999999999',
+                'password' => 'senha123',
+                'role' => User::ROLE_ATTENDANT,
+                'is_active' => '1',
+                'memberships' => [
+                    $department->id => [
+                        'enabled' => '1',
+                        'role' => 'attendant',
+                        'hierarchy_level' => '100',
+                        'can_view_descendant_histories' => '0',
+                    ],
+                ],
+            ]);
+
+        $response
+            ->assertRedirect('/settings/attendants')
+            ->assertSessionHas('success', fn (string $message) => str_contains($message, 'nao foi entregue'));
+    }
+
     public function test_user_can_request_password_reset_email(): void
     {
         Mail::fake();

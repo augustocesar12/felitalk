@@ -1,14 +1,14 @@
 @extends('layouts.painel')
-@section('title', 'Instancias WhatsApp')
+@section('title', 'Instâncias WhatsApp')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>Instancias WhatsApp</h1>
-        <p>Configuracoes preparadas para futura integracao com Evolution Go.</p>
+        <h1>Instâncias WhatsApp</h1>
+        <p>Configurações preparadas para futura integração com Evolution Go.</p>
     </div>
     <a href="{{ route('settings.whatsapp-instances.create') }}" class="btn-primary-erpro">
-        <i class="bi bi-plus-circle"></i> Nova instancia
+        <i class="bi bi-plus-circle"></i> Nova instância
     </a>
 </div>
 
@@ -16,9 +16,9 @@
     @if($instances->isEmpty())
         <div style="text-align:center;padding:48px 0;color:#9ca3af;">
             <i class="bi bi-phone" style="font-size:34px;display:block;margin-bottom:12px;opacity:.5;"></i>
-            <p style="font-size:14px;">Nenhuma instancia WhatsApp cadastrada.</p>
+            <p style="font-size:14px;">Nenhuma instância WhatsApp cadastrada.</p>
             <a href="{{ route('settings.whatsapp-instances.create') }}" class="btn-primary-erpro" style="margin-top:8px;">
-                <i class="bi bi-plus-circle"></i> Cadastrar instancia
+                <i class="bi bi-plus-circle"></i> Cadastrar instância
             </a>
         </div>
     @else
@@ -27,11 +27,11 @@
                 <tr>
                     <th>Nome</th>
                     <th>Provider</th>
-                    <th>Instancia</th>
+                    <th>Instância</th>
                     <th>Telefone</th>
                     <th>Status</th>
                     <th>Ativa</th>
-                    <th class="no-sort" style="width:190px;">Acoes</th>
+                    <th class="no-sort" style="width:190px;">Ações</th>
                 </tr>
             </thead>
             <tbody>
@@ -51,7 +51,7 @@
                         </td>
                         <td>
                             <span class="badge-erpro {{ $instance->is_active ? 'badge-green' : 'badge-gray' }}">
-                                {{ $instance->is_active ? 'Sim' : 'Nao' }}
+                                {{ $instance->is_active ? 'Sim' : 'Não' }}
                             </span>
                         </td>
                         <td>

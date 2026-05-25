@@ -6,16 +6,19 @@ use App\Models\Organization;
 use App\Models\WhatsappInstance;
 use App\Services\Mail\InstanceMailService;
 use App\Services\WhatsApp\AutomationSettingsService;
-use App\Services\WhatsApp\AutoReplyService;
+use App\Services\WhatsApp\EvolutionGoService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Throwable;
 
 class WhatsappInstanceController extends Controller
 {
     public function __construct(
         private readonly InstanceMailService $instanceMailService,
+        private readonly EvolutionGoService $evolutionGoService,
     ) {
     }
 
@@ -26,7 +29,7 @@ class WhatsappInstanceController extends Controller
         $organization = $this->resolveOrganization($request);
 
         if (! $organization) {
-            return redirect('/')->with('error', 'Crie uma organizacao antes de configurar o WhatsApp.');
+            return redirect('/')->with('error', 'Crie uma organização antes de configurar o WhatsApp.');
         }
 
         $instances = WhatsappInstance::query()
@@ -44,7 +47,7 @@ class WhatsappInstanceController extends Controller
         $organization = $this->resolveOrganization($request);
 
         if (! $organization) {
-            return redirect('/')->with('error', 'Crie uma organizacao antes de configurar o WhatsApp.');
+            return redirect('/')->with('error', 'Crie uma organização antes de configurar o WhatsApp.');
         }
 
         return view('settings.whatsapp-instances.form', [
@@ -135,13 +138,51 @@ class WhatsappInstanceController extends Controller
                 ->with('error', 'Preencha os campos obrigatorios antes de testar: ' . $missing->implode(', ') . '.');
         }
 
+        try {
+            $result = $this->evolutionGoService->testInstanceConnection($instance);
+        } catch (Throwable $exception) {
+            $instance->forceFill([
+                'status' => 'error',
+            ])->save();
+
+            Log::warning('WhatsApp instance connection test failed.', [
+                'instance_id' => $instance->id,
+                'organization_id' => $instance->organization_id,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return redirect()
+                ->route('settings.whatsapp-instances.index')
+                ->with('error', 'Não foi possível testar a instância agora. Confira a URL da Evolution, porta, firewall e credenciais da integração.');
+        }
+
+        if (! ($result['ok'] ?? false)) {
+            $instance->forceFill([
+                'status' => 'error',
+            ])->save();
+
+            Log::warning('WhatsApp instance provider test returned failure.', [
+                'instance_id' => $instance->id,
+                'organization_id' => $instance->organization_id,
+                'status' => $result['status'] ?? null,
+                'endpoint' => $result['endpoint'] ?? null,
+            ]);
+
+            return redirect()
+                ->route('settings.whatsapp-instances.index')
+                ->with('error', 'Falha no teste real da instância com a Evolution Go. Revise endpoint, status da instância e credenciais configuradas.');
+        }
+
         $instance->forceFill([
-            'status' => 'pending',
+            'status' => $result['instance_status'] ?? 'connected',
         ])->save();
 
         return redirect()
             ->route('settings.whatsapp-instances.index')
-            ->with('success', 'Configuracao validada localmente. O teste real com Evolution Go sera ligado na proxima etapa.');
+            ->with('success', 'Instancia validada com sucesso na Evolution Go.'
+                . (filled($result['endpoint'] ?? null) ? ' Endpoint: ' . $result['endpoint'] . '.' : '')
+            );
     }
 
     public function testEmail(Request $request, WhatsappInstance $instance): RedirectResponse
@@ -157,7 +198,7 @@ class WhatsappInstanceController extends Controller
         }
 
         if (! $this->instanceMailService->safelySendTestEmail($instance, $validated['test_email_recipient'])) {
-            return back()->with('error', 'Nao foi possivel confirmar o envio do e-mail. Verifique a URL da API, api_key e remetente do Brevo.');
+            return back()->with('error', 'Não foi possível confirmar o envio do e-mail. Verifique a URL da API, api_key e remetente do Brevo.');
         }
 
         return back()->with('success', 'E-mail de teste enviado com sucesso para ' . $validated['test_email_recipient'] . '.');

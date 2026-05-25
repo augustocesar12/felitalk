@@ -63,6 +63,17 @@
                     <option value="0" @selected((string) old('is_active', (int) $user->is_active) === '0')>Nao</option>
                 </select>
             </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Nome do atendente nas mensagens</label>
+                <select name="show_attendant_name_on_messages" class="form-control-erpro">
+                    <option value="inherit" @selected(old('show_attendant_name_on_messages', $user->show_attendant_name_on_messages === null ? 'inherit' : ((int) $user->show_attendant_name_on_messages === 1 ? '1' : '0')) === 'inherit')>Usar padrao do departamento</option>
+                    <option value="1" @selected(old('show_attendant_name_on_messages', $user->show_attendant_name_on_messages === null ? 'inherit' : ((int) $user->show_attendant_name_on_messages === 1 ? '1' : '0')) === '1')>Exibir nome do atendente</option>
+                    <option value="0" @selected(old('show_attendant_name_on_messages', $user->show_attendant_name_on_messages === null ? 'inherit' : ((int) $user->show_attendant_name_on_messages === 1 ? '1' : '0')) === '0')>Ocultar nome do atendente</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Quando oculto, a mensagem enviada mostra apenas o departamento. Se usar o padrao, vale a configuracao do setor atual.
+                </div>
+            </div>
 
             <div class="col-12">
                 <hr style="margin:8px 0 2px;">

@@ -8,7 +8,7 @@
         <p>
             {{ $displaySubtitle }}
             @if($internalReferenceCode)
-                - Codigo {{ $internalReferenceCode }}
+                - Código {{ $internalReferenceCode }}
             @endif
         </p>
     </div>
@@ -22,7 +22,7 @@
                   data-swal-confirm="true"
                   data-swal-icon="question"
                   data-swal-title="Assumir atendimento?"
-                  data-swal-text="Voce passara a ser o atendente responsavel por esta conversa."
+                  data-swal-text="Você passará a ser o atendente responsável por esta conversa."
                   data-swal-confirm-button="Sim, assumir">
                 @csrf
                 <button type="submit" class="btn-primary-erpro">
@@ -42,7 +42,7 @@
                   data-swal-confirm="true"
                   data-swal-icon="question"
                   data-swal-title="Reabrir atendimento?"
-                  data-swal-text="A conversa voltara para a fila ativa e podera receber novas mensagens."
+                  data-swal-text="A conversa voltará para a fila ativa e poderá receber novas mensagens."
                   data-swal-confirm-button="Sim, reabrir">
                 @csrf
                 <button type="submit" class="btn-outline-erpro" @disabled(! $canReopen)>
@@ -55,7 +55,7 @@
                   data-swal-confirm="true"
                   data-swal-icon="warning"
                   data-swal-title="Encerrar atendimento?"
-                  data-swal-text="O atendimento sera encerrado e o cliente precisara enviar nova mensagem para reabrir o fluxo."
+                  data-swal-text="O atendimento será encerrado e o cliente precisará enviar nova mensagem para reabrir o fluxo."
                   data-swal-confirm-button="Sim, encerrar"
                   data-swal-confirm-color="#dc2626">
                 @csrf
@@ -87,7 +87,7 @@
             @forelse($conversations as $item)
                 <a href="{{ route('conversations.show', $item) }}" class="conversation-mini-item {{ $item->id === $conversation->id ? 'active' : '' }}">
                     <div style="display:flex;justify-content:space-between;gap:8px;">
-                        <strong style="font-size:13px;">{{ $item->origin === 'internal_portal' ? ($item->internalReferenceCode() . ' Â· ' . ($item->subject ?: 'Solicitacao interna')) : ($item->contact?->name ?: $item->contact?->phone) }}</strong>
+                        <strong style="font-size:13px;">{{ $item->origin === 'internal_portal' ? ($item->internalReferenceCode() . ' · ' . ($item->subject ?: 'Solicitação interna')) : ($item->contact?->name ?: $item->contact?->phone) }}</strong>
                         @if($item->unread_count)
                             <span class="badge-erpro badge-red">{{ $item->unread_count }}</span>
                         @endif
@@ -109,7 +109,7 @@
                 <div style="font-size:13px;color:#6b7280;">
                     {{ $displaySubtitle }}
                     @if($internalReferenceCode)
-                        Â· {{ $internalReferenceCode }}
+                        · {{ $internalReferenceCode }}
                     @endif
                 </div>
             </div>
@@ -117,7 +117,7 @@
                 <span class="badge-erpro badge-blue">{{ $conversation->currentDepartment?->name }}</span>
                 <span id="conversationStatusBadge" class="badge-erpro {{ $conversation->status === 'closed' ? 'badge-gray' : 'badge-green' }}" data-status-code="{{ $conversation->status }}">{{ \App\Models\Conversation::statusLabel($conversation->status) }}</span>
                 <span class="badge-erpro {{ $isDepartmentOpen ? 'badge-green' : 'badge-yellow' }}">
-                    {{ $isDepartmentOpen ? 'Dentro do horario' : 'Fora do horario' }}
+                    {{ $isDepartmentOpen ? 'Dentro do horário' : 'Fora do horário' }}
                 </span>
             </div>
         </div>
@@ -126,13 +126,13 @@
             <div style="padding:10px 12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;min-width:220px;">
                 <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b;">Fila atual</div>
                 <div style="font-size:13px;color:#0f172a;margin-top:4px;">
-                    {{ $conversation->currentDepartment?->name }} · {{ $conversation->assignedUser?->name ?? 'Aguardando atribuicao' }}
+                    {{ $conversation->currentDepartment?->name }} · {{ $conversation->assignedUser?->name ?? 'Aguardando atribuição' }}
                 </div>
             </div>
             <div style="padding:10px 12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;flex:1 1 260px;">
-                <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b;">Visibilidade do historico</div>
+                <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b;">Visibilidade do histórico</div>
                 <div style="font-size:13px;color:#0f172a;margin-top:4px;">
-                    O historico exibido respeita o departamento do atendimento e a hierarquia do usuario logado.
+                    O histórico exibido respeita o departamento do atendimento e a hierarquia do usuário logado.
                 </div>
             </div>
         </div>
@@ -142,7 +142,7 @@
                 @if($lastViewedInboundMessageId && $message->id === $lastViewedInboundMessageId)
                     <div class="viewed-marker" id="lastViewedInboundMarker" data-viewed-after-message-id="{{ $message->id }}" style="display:flex;align-items:center;gap:10px;margin:14px 0;color:#2563eb;font-size:12px;font-weight:700;">
                         <span style="height:1px;background:#bfdbfe;flex:1;"></span>
-                        <span>Ultima mensagem do cliente visualizada</span>
+                        <span>Última mensagem do cliente visualizada</span>
                         <span style="height:1px;background:#bfdbfe;flex:1;"></span>
                     </div>
                 @endif
@@ -169,7 +169,7 @@
             <input type="file" id="replyAttachment" name="attachment" accept="{{ $attachmentAccept }}" style="display:none;" @disabled(! $canReply)>
             <div id="replyTemplateInfo" style="display:none;margin-top:10px;padding:10px 12px;border:1px dashed #bfdbfe;border-radius:12px;background:#eff6ff;color:#1d4ed8;font-size:12px;">
                 Template aplicado: <strong id="replyTemplateName"></strong>
-                <button type="button" id="clearReplyTemplate" style="border:0;background:transparent;color:#1d4ed8;font-weight:700;margin-left:8px;">remover vinculo</button>
+                <button type="button" id="clearReplyTemplate" style="border:0;background:transparent;color:#1d4ed8;font-weight:700;margin-left:8px;">remover vínculo</button>
             </div>
             <div id="replyAttachmentInfo" style="display:none;margin-top:10px;padding:10px 12px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;">
                 <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;">
@@ -188,9 +188,9 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;">
                 <div style="font-size:12px;color:#6b7280;">
                     @if($canReply)
-                        Enter envia. Shift + Enter pula linha. Digite <code>/</code> para inserir variaveis.
+                        Enter envia. Shift + Enter pula linha. Digite <code>/</code> para inserir variáveis.
                     @else
-                        Voce nao pode responder este atendimento no momento.
+                        Você não pode responder este atendimento no momento.
                     @endif
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -325,7 +325,7 @@
                 statusBadge.textContent = window.erproLabels?.conversationStatuses?.[data.conversation.status] || data.conversation.status;
             }
         } catch (error) {
-            console.debug('Nao foi possivel atualizar mensagens agora.', error);
+            console.debug('Não foi possível atualizar mensagens agora.', error);
         }
     }
 
@@ -552,7 +552,7 @@
             toggleReplyAttachmentInfo();
             closeVariableMenu();
             closeTemplateMenu();
-            showChatFeedback('success', hasAttachment ? 'Anexo encaminhado para envio. A conversa sera atualizada automaticamente.' : 'Mensagem encaminhada para envio. A conversa sera atualizada automaticamente.');
+            showChatFeedback('success', hasAttachment ? 'Anexo encaminhado para envio. A conversa será atualizada automaticamente.' : 'Mensagem encaminhada para envio. A conversa será atualizada automaticamente.');
             replySubmitButton?.setAttribute('disabled', 'disabled');
             replyAttachButton?.setAttribute('disabled', 'disabled');
 
@@ -611,14 +611,14 @@
                         if (replyTemplateName) replyTemplateName.textContent = originalTemplateName;
                         if (replyTemplateInfo) replyTemplateInfo.style.display = originalTemplateId ? 'block' : 'none';
                     }
-                    showChatFeedback('error', data.feedback || 'Nao foi possivel enviar a mensagem.');
+                    showChatFeedback('error', data.feedback || 'Não foi possível enviar a mensagem.');
                 }
             } catch (error) {
                 replyBody.value = originalBody;
                 if (replyTemplateId) replyTemplateId.value = originalTemplateId;
                 if (replyTemplateName) replyTemplateName.textContent = originalTemplateName;
                 if (replyTemplateInfo) replyTemplateInfo.style.display = originalTemplateId ? 'block' : 'none';
-                showChatFeedback('error', 'Nao foi possivel enviar a mensagem agora.');
+                showChatFeedback('error', 'Não foi possível enviar a mensagem agora.');
             } finally {
                 replySubmitButton?.removeAttribute('disabled');
                 replyAttachButton?.removeAttribute('disabled');
@@ -718,7 +718,7 @@
 
                 showChatFeedback(response.ok && data.success ? 'success' : 'error', data.feedback || 'Reenvio processado.');
             } catch (error) {
-                showChatFeedback('error', 'Nao foi possivel reenviar a mensagem agora.');
+                showChatFeedback('error', 'Não foi possível reenviar a mensagem agora.');
             } finally {
                 button?.removeAttribute('disabled');
             }

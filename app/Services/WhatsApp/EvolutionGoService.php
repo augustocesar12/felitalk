@@ -13,6 +13,90 @@ use Throwable;
 
 class EvolutionGoService
 {
+    public function testInstanceConnection(WhatsappInstance $instance): array
+    {
+        $settings = $instance->settings ?? [];
+        $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
+        $connectionStatePath = $settings['instance_test_path'] ?? '/instance/connectionState/{instance}';
+        $connectionStateEndpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $connectionStatePath);
+
+        try {
+            $response = Http::withHeaders([
+                'apikey' => $instance->api_key,
+                'Content-Type' => 'application/json',
+            ])
+                ->acceptJson()
+                ->connectTimeout(10)
+                ->timeout($timeoutSeconds)
+                ->get($connectionStateEndpoint);
+        } catch (Throwable $exception) {
+            Log::warning('Evolution Go instance connectionState request failed.', [
+                'whatsapp_instance_id' => $instance->id,
+                'instance_key' => $instance->instance_key,
+                'endpoint' => $connectionStateEndpoint,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw $exception;
+        }
+
+        $responseBody = $response->json() ?? $response->body();
+        $normalizedStatus = $this->normalizeInstanceStatusFromResponse($responseBody);
+
+        if ($response->successful()) {
+            return [
+                'ok' => true,
+                'status' => $response->status(),
+                'body' => $responseBody,
+                'endpoint' => $connectionStateEndpoint,
+                'instance_status' => $normalizedStatus,
+            ];
+        }
+
+        $fallbackPath = $settings['instance_list_path'] ?? '/instance/fetchInstances';
+        $fallbackEndpoint = rtrim($instance->base_url, '/') . $fallbackPath;
+
+        try {
+            $fallbackResponse = Http::withHeaders([
+                'apikey' => $instance->api_key,
+                'Content-Type' => 'application/json',
+            ])
+                ->acceptJson()
+                ->connectTimeout(10)
+                ->timeout($timeoutSeconds)
+                ->get($fallbackEndpoint);
+        } catch (Throwable $exception) {
+            Log::warning('Evolution Go instance fetchInstances request failed.', [
+                'whatsapp_instance_id' => $instance->id,
+                'instance_key' => $instance->instance_key,
+                'endpoint' => $fallbackEndpoint,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => $response->status(),
+                'body' => $responseBody,
+                'endpoint' => $connectionStateEndpoint,
+                'instance_status' => $normalizedStatus,
+            ];
+        }
+
+        $fallbackBody = $fallbackResponse->json() ?? $fallbackResponse->body();
+        $matchedInstance = $this->findInstanceInListing($fallbackBody, $instance->instance_key);
+        $fallbackStatus = $this->normalizeInstanceStatusFromResponse($matchedInstance ?? $fallbackBody);
+
+        return [
+            'ok' => $fallbackResponse->successful() && $matchedInstance !== null,
+            'status' => $fallbackResponse->status(),
+            'body' => $matchedInstance ?? $fallbackBody,
+            'endpoint' => $matchedInstance !== null ? $fallbackEndpoint : $connectionStateEndpoint,
+            'instance_status' => $fallbackStatus,
+        ];
+    }
+
     public function parseIncomingMessage(array $payload): array
     {
         $data = $payload['data'] ?? $payload;
@@ -391,6 +475,64 @@ class EvolutionGoService
 
         foreach ($candidates as $candidate) {
             if (is_string($candidate) && $candidate !== '') {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private function normalizeInstanceStatusFromResponse(mixed $responseBody): string
+    {
+        if (! is_array($responseBody)) {
+            return 'pending';
+        }
+
+        $status = strtolower((string) (
+            $responseBody['instance']['state']
+            ?? $responseBody['instance']['status']
+            ?? $responseBody['state']
+            ?? $responseBody['status']
+            ?? $responseBody['connectionStatus']
+            ?? ''
+        ));
+
+        return match (true) {
+            in_array($status, ['open', 'connected', 'online'], true) => 'connected',
+            in_array($status, ['close', 'closed', 'disconnected', 'offline'], true) => 'disconnected',
+            in_array($status, ['error', 'failed'], true) => 'error',
+            default => 'pending',
+        };
+    }
+
+    private function findInstanceInListing(mixed $responseBody, string $instanceKey): ?array
+    {
+        if (! is_array($responseBody)) {
+            return null;
+        }
+
+        $candidates = [];
+
+        if (isset($responseBody[0]) && is_array($responseBody[0])) {
+            $candidates = $responseBody;
+        } elseif (isset($responseBody['instances']) && is_array($responseBody['instances'])) {
+            $candidates = $responseBody['instances'];
+        } elseif (isset($responseBody['data']) && is_array($responseBody['data'])) {
+            $candidates = $responseBody['data'];
+        }
+
+        foreach ($candidates as $candidate) {
+            if (! is_array($candidate)) {
+                continue;
+            }
+
+            $candidateKey = (string) ($candidate['instanceName']
+                ?? $candidate['instance']['instanceName']
+                ?? $candidate['name']
+                ?? $candidate['instance_key']
+                ?? '');
+
+            if ($candidateKey === $instanceKey) {
                 return $candidate;
             }
         }

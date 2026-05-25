@@ -8,21 +8,21 @@ use App\Models\WhatsappInstance;
 class AutomationSettingsService
 {
     public const DEFAULT_AUTO_REPLY_ENABLED = true;
-    public const DEFAULT_AUTO_REPLY_MESSAGE = 'Ola! Recebemos sua mensagem para {department}. Em breve um atendente ira te responder.';
+    public const DEFAULT_AUTO_REPLY_MESSAGE = 'Olá {contact_name}! Recebemos sua mensagem para {department}. Em breve um atendente da {organization_name} irá te responder.';
     public const DEFAULT_AUTO_REPLY_COOLDOWN_MINUTES = 360;
     public const DEFAULT_CLOSING_MESSAGE_ENABLED = true;
     public const DEFAULT_CLOSING_MESSAGE = 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.';
     public const DEFAULT_REOPEN_DEPARTMENT_MENU_ENABLED = true;
-    public const DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO = 'Ola! Para iniciar um novo atendimento, escolha o departamento desejado:';
-    public const DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE = 'Atendimento direcionado para {department}. Em breve um atendente ira te responder.';
+    public const DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO = 'Olá! Para iniciar um novo atendimento, escolha o departamento desejado:';
+    public const DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE = 'Atendimento direcionado para {department}. Em breve um atendente irá te responder.';
     public const DEFAULT_KEYWORD_ROUTING_ENABLED = false;
     public const DEFAULT_KEYWORD_ROUTING_RULES = '';
     public const DEFAULT_INTERNAL_SERVICE_ENABLED = false;
     public const DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT = "Antes de continuar, preciso identificar seu atendimento:\n1. Atendimento interno\n2. Atendimento externo";
-    public const DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT = 'Perfeito. Informe sua matricula ou codigo interno para continuar.';
-    public const DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE = 'Nao localizei esse cadastro interno. Confira a matricula e envie novamente, ou responda 0 para seguir como atendimento externo.';
+    public const DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT = 'Perfeito. Informe sua matrícula ou código interno para continuar.';
+    public const DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE = 'Não localizei esse cadastro interno. Confira a matrícula e envie novamente, ou responda 0 para seguir como atendimento externo.';
     public const DEFAULT_INTERNAL_SERVICE_MENU_INTRO = 'Atendimento interno identificado. Escolha o departamento desejado:';
-    public const DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE = 'Atendimento interno direcionado para {department}. Em breve o setor responsavel fara o retorno.';
+    public const DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE = 'Atendimento interno direcionado para {department}. Em breve o setor responsável fará o retorno.';
     public const DEFAULT_SEND_TIMEOUT_SECONDS = 20;
     public const DEFAULT_CUSTOM_MESSAGE_VARIABLES = MessageVariableService::DEFAULT_CUSTOM_VARIABLES;
     public const DEFAULT_TEMPLATE_PROFILE = 'generic';
@@ -125,24 +125,24 @@ class AutomationSettingsService
         return [
             'generic' => [
                 'label' => 'Atendimento Geral',
-                'auto_reply_message' => 'Ola! Recebemos sua mensagem para {department}. Em breve um atendente ira te responder.',
+                'auto_reply_message' => 'Olá {contact_name}! Recebemos sua mensagem para {department}. Em breve um atendente da {organization_name} irá te responder.',
                 'closing_message' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
-                'reopen_department_menu_intro' => 'Ola! Para iniciar um novo atendimento, escolha o departamento desejado:',
-                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve um atendente ira te responder.',
+                'reopen_department_menu_intro' => 'Olá! Para iniciar um novo atendimento, escolha o departamento desejado:',
+                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve um atendente irá te responder.',
             ],
             'school' => [
-                'label' => 'Escola / Instituicao de Ensino',
-                'auto_reply_message' => 'Ola! Recebemos sua mensagem para {department}. Em breve um atendente da instituicao ira te responder.',
+                'label' => 'Escola / Instituição de Ensino',
+                'auto_reply_message' => 'Olá {contact_name}! Recebemos sua mensagem para {department}. Em breve um atendente da {organization_name} irá te responder.',
                 'closing_message' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
-                'reopen_department_menu_intro' => 'Ola! Para iniciar um novo atendimento, escolha o setor desejado:',
-                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve um atendente da instituicao ira te responder.',
+                'reopen_department_menu_intro' => 'Olá! Para iniciar um novo atendimento, escolha o setor desejado:',
+                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve um atendente da instituição irá te responder.',
             ],
             'clinic' => [
-                'label' => 'Clinica / Saude',
-                'auto_reply_message' => 'Ola! Recebemos sua mensagem para {department}. Em breve nossa equipe ira te responder.',
+                'label' => 'Clínica / Saúde',
+                'auto_reply_message' => 'Olá! Recebemos sua mensagem para {department}. Em breve nossa equipe irá te responder.',
                 'closing_message' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
-                'reopen_department_menu_intro' => 'Ola! Para iniciar um novo atendimento, escolha a area desejada:',
-                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve nossa equipe ira te responder.',
+                'reopen_department_menu_intro' => 'Olá! Para iniciar um novo atendimento, escolha a área desejada:',
+                'reopen_department_confirmation_message' => 'Atendimento direcionado para {department}. Em breve nossa equipe irá te responder.',
             ],
         ];
     }
@@ -153,9 +153,9 @@ class AutomationSettingsService
 
         return $this->messageVariableService->render($template, $conversation, null, array_merge([
             'department' => $conversation->currentDepartment?->name ?? 'nosso time',
-            'contact_name' => $conversation->contact?->name ?? 'voce',
-            'organization_name' => $conversation->organization?->name ?? 'nossa organizacao',
-            'school_name' => $conversation->organization?->name ?? 'nossa organizacao',
+            'contact_name' => $conversation->contact?->name ?? 'você',
+            'organization_name' => $conversation->organization?->name ?? 'nossa organização',
+            'school_name' => $conversation->organization?->name ?? 'nossa organização',
             'phone' => $conversation->contact?->phone ?? '',
         ], $extra));
     }

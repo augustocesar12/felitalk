@@ -17,6 +17,7 @@ use App\Http\Controllers\OrganizationSettingsController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\MessageTemplateController;
 use App\Http\Controllers\PasswordResetController;
+use App\Http\Controllers\PrivacyRequestController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\AttendantSettingsController;
 use App\Http\Controllers\WhatsappInstanceController;
@@ -83,7 +84,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/{contact}/edit', [ContactSettingsController::class, 'edit'])->name('edit');
         Route::put('/{contact}', [ContactSettingsController::class, 'update'])->name('update');
         Route::patch('/{contact}/toggle-active', [ContactSettingsController::class, 'toggleActive'])->name('toggle-active');
+        Route::patch('/{contact}/anonymize', [ContactSettingsController::class, 'anonymize'])->name('anonymize');
         Route::delete('/{contact}', [ContactSettingsController::class, 'destroy'])->name('destroy');
+    });
+    Route::prefix('settings/privacy-requests')->name('settings.privacy-requests.')->group(function () {
+        Route::get('/', [PrivacyRequestController::class, 'index'])->name('index');
+        Route::post('/', [PrivacyRequestController::class, 'store'])->name('store');
+        Route::patch('/{privacyRequest}', [PrivacyRequestController::class, 'update'])->name('update');
     });
     Route::prefix('settings/attendants')->name('settings.attendants.')->group(function () {
         Route::get('/', [AttendantSettingsController::class, 'index'])->name('index');

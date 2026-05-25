@@ -42,6 +42,7 @@ class AttendantSettingsController extends Controller
             'user' => new User([
                 'role' => User::ROLE_ATTENDANT,
                 'is_active' => true,
+                'show_attendant_name_on_messages' => null,
             ]),
             'departments' => $this->departments($organization->id),
             'memberships' => [],
@@ -72,8 +73,10 @@ class AttendantSettingsController extends Controller
         ]);
 
         try {
-            $this->instanceMailService->sendWelcomeForUser($user, $setupUrl);
-            $statusMessage .= ' Os dados de acesso foram enviados por e-mail.';
+            $sent = $this->instanceMailService->sendWelcomeForUser($user, $setupUrl);
+            $statusMessage .= $sent
+                ? ' Os dados de acesso foram enviados por e-mail.'
+                : ' O cadastro foi concluido, mas o e-mail de acesso nao foi entregue porque o mailer padrao atual nao envia mensagens reais.';
         } catch (\Throwable $exception) {
             report($exception);
             $statusMessage .= ' O cadastro foi concluido, mas o e-mail de acesso nao pode ser enviado.';
@@ -145,14 +148,22 @@ class AttendantSettingsController extends Controller
                 User::ROLE_VIEWER,
             ])],
             'is_active' => ['nullable', 'boolean'],
+            'show_attendant_name_on_messages' => ['nullable', Rule::in(['inherit', '1', '0'])],
             'business_hours' => ['nullable', 'array'],
             'business_hours.*.is_unavailable' => ['nullable', 'boolean'],
             'business_hours.*.intervals' => ['nullable', 'array'],
             'business_hours.*.intervals.*.starts_at' => ['nullable', 'date_format:H:i'],
             'business_hours.*.intervals.*.ends_at' => ['nullable', 'date_format:H:i'],
-        ]) + [
-            'is_active' => $request->boolean('is_active'),
-        ];
+        ]);
+
+        $validated['is_active'] = $request->boolean('is_active');
+        $validated['show_attendant_name_on_messages'] = match ((string) $request->input('show_attendant_name_on_messages', 'inherit')) {
+            '1' => true,
+            '0' => false,
+            default => null,
+        };
+
+        return $validated;
     }
 
     private function syncMemberships(User $user, Request $request, int $organizationId): void

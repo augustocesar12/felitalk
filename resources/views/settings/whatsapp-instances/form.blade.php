@@ -1,11 +1,11 @@
 @extends('layouts.painel')
-@section('title', $isEdit ? 'Editar Instancia WhatsApp' : 'Nova Instancia WhatsApp')
+@section('title', $isEdit ? 'Editar Instância WhatsApp' : 'Nova Instância WhatsApp')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>{{ $isEdit ? 'Editar instancia WhatsApp' : 'Nova instancia WhatsApp' }}</h1>
-        <p>A chave da API fica criptografada e nao e exibida apos salvar.</p>
+        <h1>{{ $isEdit ? 'Editar instância WhatsApp' : 'Nova instância WhatsApp' }}</h1>
+        <p>A chave da API fica criptografada e não é exibida após salvar.</p>
     </div>
     <a href="{{ route('settings.whatsapp-instances.index') }}" class="btn-outline-erpro">
         <i class="bi bi-arrow-left"></i> Voltar
@@ -75,7 +75,7 @@
                 <label class="form-label-erpro">Ativa</label>
                 <select name="is_active" class="form-control-erpro">
                     <option value="1" @selected((string) old('is_active', (int) $instance->is_active) === '1')>Sim</option>
-                    <option value="0" @selected((string) old('is_active', (int) $instance->is_active) === '0')>Nao</option>
+                    <option value="0" @selected((string) old('is_active', (int) $instance->is_active) === '0')>Não</option>
                 </select>
             </div>
             <div class="col-md-6">
@@ -94,12 +94,12 @@
                 <ul class="nav nav-tabs" id="instanceConfigTabs" role="tablist" style="border-bottom:1px solid #dbe3f0;">
                     <li class="nav-item" role="presentation">
                         <button class="nav-link active" id="automations-tab" data-bs-toggle="tab" data-bs-target="#automations-pane" type="button" role="tab" aria-controls="automations-pane" aria-selected="true">
-                            Automacoes
+                            Automações
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
                         <button class="nav-link" id="variables-tab" data-bs-toggle="tab" data-bs-target="#variables-pane" type="button" role="tab" aria-controls="variables-pane" aria-selected="false">
-                            Variaveis
+                            Variáveis
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
@@ -113,9 +113,9 @@
                     <div class="tab-pane fade show active" id="automations-pane" role="tabpanel" aria-labelledby="automations-tab" tabindex="0">
                         <div class="row g-3">
                             <div class="col-12">
-                                <h3 style="font-size:16px;margin:4px 0 0;">Mensagens automaticas</h3>
+                                <h3 style="font-size:16px;margin:4px 0 0;">Mensagens automáticas</h3>
                                 <div style="font-size:12px;color:#6b7280;">
-                                    Voce pode usar os placeholders <code>{department}</code>, <code>{contact_name}</code> e <code>{organization_name}</code>.
+                                    Você pode usar os placeholders <code>{department}</code>, <code>{contact_name}</code> e <code>{organization_name}</code>.
                                 </div>
                             </div>
                             <div class="col-md-8">
@@ -126,7 +126,7 @@
                                     @endforeach
                                 </select>
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                                    Escolha um modelo base e aplique os textos prontos. Depois voce pode personalizar livremente.
+                                    Escolha um modelo base e aplique os textos prontos. Depois você pode personalizar livremente.
                                 </div>
                             </div>
                             <div class="col-md-4" style="display:flex;align-items:end;">
@@ -135,17 +135,17 @@
                                 </button>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label-erpro">Saudacao inicial</label>
+                                <label class="form-label-erpro">Saudação inicial</label>
                                 <select name="auto_reply_enabled" class="form-control-erpro">
                                     <option value="1" @selected((string) old('auto_reply_enabled', (int) $automationSettings['auto_reply_enabled']) === '1')>Ativada</option>
                                     <option value="0" @selected((string) old('auto_reply_enabled', (int) $automationSettings['auto_reply_enabled']) === '0')>Desativada</option>
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label-erpro">Intervalo minimo entre respostas</label>
+                                <label class="form-label-erpro">Intervalo mínimo entre respostas</label>
                                 <input type="number" min="0" max="10080" name="auto_reply_cooldown_minutes" class="form-control-erpro" value="{{ old('auto_reply_cooldown_minutes', $automationSettings['auto_reply_cooldown_minutes']) }}" required>
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                                    Em minutos. Use 360 para limitar a uma saudacao a cada 6 horas.
+                                    Em minutos. Use 360 para limitar a uma saudação a cada 6 horas.
                                 </div>
                             </div>
                             <div class="col-12">
@@ -171,11 +171,11 @@
                             <div class="col-12">
                                 <h3 style="font-size:16px;margin:4px 0 0;">Atendimento interno</h3>
                                 <div style="font-size:12px;color:#6b7280;">
-                                    Use esse modulo para identificar professores e colaboradores antes de levar o atendimento para setores internos como RH, TI ou coordenacoes.
+                                    Use esse módulo para identificar professores e colaboradores antes de levar o atendimento para setores internos como RH, TI ou coordenações.
                                 </div>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label-erpro">Modulo de atendimento interno</label>
+                                <label class="form-label-erpro">Módulo de atendimento interno</label>
                                 <select name="internal_service_enabled" class="form-control-erpro">
                                     <option value="1" @selected((string) old('internal_service_enabled', (int) ($automationSettings['internal_service_enabled'] ?? false)) === '1')>Ativado</option>
                                     <option value="0" @selected((string) old('internal_service_enabled', (int) ($automationSettings['internal_service_enabled'] ?? false)) === '0')>Desativado</option>
@@ -186,19 +186,19 @@
                                 <textarea name="internal_service_audience_prompt" rows="3" class="form-control-erpro" maxlength="2000">{{ old('internal_service_audience_prompt', $automationSettings['internal_service_audience_prompt'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT) }}</textarea>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label-erpro">Mensagem para solicitar matricula</label>
+                                <label class="form-label-erpro">Mensagem para solicitar matrícula</label>
                                 <textarea name="internal_service_registration_prompt" rows="3" class="form-control-erpro" maxlength="2000">{{ old('internal_service_registration_prompt', $automationSettings['internal_service_registration_prompt'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT) }}</textarea>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label-erpro">Mensagem de matricula invalida</label>
+                                <label class="form-label-erpro">Mensagem de matrícula inválida</label>
                                 <textarea name="internal_service_invalid_registration_message" rows="3" class="form-control-erpro" maxlength="2000">{{ old('internal_service_invalid_registration_message', $automationSettings['internal_service_invalid_registration_message'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE) }}</textarea>
                             </div>
                             <div class="col-12">
-                                <label class="form-label-erpro">Introducao do menu interno</label>
+                                <label class="form-label-erpro">Introdução do menu interno</label>
                                 <textarea name="internal_service_menu_intro" rows="2" class="form-control-erpro" maxlength="2000">{{ old('internal_service_menu_intro', $automationSettings['internal_service_menu_intro'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_MENU_INTRO) }}</textarea>
                             </div>
                             <div class="col-12">
-                                <label class="form-label-erpro">Mensagem de confirmacao do setor interno</label>
+                                <label class="form-label-erpro">Mensagem de confirmação do setor interno</label>
                                 <textarea name="internal_service_confirmation_message" rows="2" class="form-control-erpro" maxlength="2000">{{ old('internal_service_confirmation_message', $automationSettings['internal_service_confirmation_message'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE) }}</textarea>
                             </div>
 
@@ -207,24 +207,24 @@
                             </div>
 
                             <div class="col-12">
-                                <h3 style="font-size:16px;margin:4px 0 0;">Fluxo pos-encerramento</h3>
+                                <h3 style="font-size:16px;margin:4px 0 0;">Fluxo pós-encerramento</h3>
                                 <div style="font-size:12px;color:#6b7280;">
-                                    Quando o cliente voltar a falar depois do encerramento, voce pode exibir um menu de departamentos.
+                                    Quando o cliente voltar a falar depois do encerramento, você pode exibir um menu de departamentos.
                                 </div>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label-erpro">Menu de departamentos apos encerramento</label>
+                                <label class="form-label-erpro">Menu de departamentos após encerramento</label>
                                 <select name="reopen_department_menu_enabled" class="form-control-erpro">
                                     <option value="1" @selected((string) old('reopen_department_menu_enabled', (int) $automationSettings['reopen_department_menu_enabled']) === '1')>Ativado</option>
                                     <option value="0" @selected((string) old('reopen_department_menu_enabled', (int) $automationSettings['reopen_department_menu_enabled']) === '0')>Desativado</option>
                                 </select>
                             </div>
                             <div class="col-12">
-                                <label class="form-label-erpro">Introducao do menu</label>
+                                <label class="form-label-erpro">Introdução do menu</label>
                                 <textarea id="reopenDepartmentMenuIntroField" name="reopen_department_menu_intro" rows="2" class="form-control-erpro" maxlength="2000">{{ old('reopen_department_menu_intro', $automationSettings['reopen_department_menu_intro']) }}</textarea>
                             </div>
                             <div class="col-12">
-                                <label class="form-label-erpro">Mensagem de confirmacao do departamento</label>
+                                <label class="form-label-erpro">Mensagem de confirmação do departamento</label>
                                 <textarea id="reopenDepartmentConfirmationField" name="reopen_department_confirmation_message" rows="2" class="form-control-erpro" maxlength="2000">{{ old('reopen_department_confirmation_message', $automationSettings['reopen_department_confirmation_message']) }}</textarea>
                             </div>
 
@@ -233,7 +233,7 @@
                             </div>
 
                             <div class="col-12">
-                                <h3 style="font-size:16px;margin:4px 0 0;">Encaminhamento automatico</h3>
+                                <h3 style="font-size:16px;margin:4px 0 0;">Encaminhamento automático</h3>
                                 <div style="font-size:12px;color:#6b7280;">
                                     Crie regras por palavra-chave no formato <code>boleto, mensalidade =&gt; Financeiro</code>. Use o nome ou o slug do departamento.
                                 </div>
@@ -247,7 +247,7 @@
                             </div>
                             <div class="col-12">
                                 <label class="form-label-erpro">Regras de encaminhamento</label>
-                                <textarea name="keyword_routing_rules" rows="6" class="form-control-erpro" maxlength="6000" placeholder="boleto, mensalidade => Financeiro&#10;matricula, inscricao => Comercial / Matriculas&#10;historico, declaracao => Secretaria">{{ old('keyword_routing_rules', $automationSettings['keyword_routing_rules']) }}</textarea>
+                                <textarea name="keyword_routing_rules" rows="6" class="form-control-erpro" maxlength="6000" placeholder="boleto, mensalidade => Financeiro&#10;matrícula, inscrição => Comercial / Matrículas&#10;histórico, declaração => Secretaria">{{ old('keyword_routing_rules', $automationSettings['keyword_routing_rules']) }}</textarea>
                             </div>
                         </div>
                     </div>
@@ -255,21 +255,21 @@
                     <div class="tab-pane fade" id="variables-pane" role="tabpanel" aria-labelledby="variables-tab" tabindex="0">
                         <div class="row g-3">
                             <div class="col-12">
-                                <h3 style="font-size:16px;margin:4px 0 0;">Variaveis para respostas</h3>
+                                <h3 style="font-size:16px;margin:4px 0 0;">Variáveis para respostas</h3>
                                 <div style="font-size:12px;color:#6b7280;">
-                                    No chat, o atendente pode digitar <code>/</code> para abrir o menu de variaveis. Cadastre atalhos fixos como <code>pix</code>, <code>site</code> e <code>portal_cliente</code>.
+                                    No chat, o atendente pode digitar <code>/</code> para abrir o menu de variáveis. Cadastre atalhos fixos como <code>pix</code>, <code>site</code> e <code>portal_cliente</code>.
                                 </div>
                             </div>
                             <div class="col-12">
-                                <label class="form-label-erpro">Variaveis personalizadas</label>
-                                <textarea name="custom_message_variables" rows="10" class="form-control-erpro" maxlength="6000" placeholder="pix = Chave Pix da organizacao&#10;site = https://empresa.exemplo.com.br&#10;portal_cliente = https://portal.exemplo.com">{{ old('custom_message_variables', $automationSettings['custom_message_variables']) }}</textarea>
+                                <label class="form-label-erpro">Variáveis personalizadas</label>
+                                <textarea name="custom_message_variables" rows="10" class="form-control-erpro" maxlength="6000" placeholder="pix = Chave Pix da organização&#10;site = https://empresa.exemplo.com.br&#10;portal_cliente = https://portal.exemplo.com">{{ old('custom_message_variables', $automationSettings['custom_message_variables']) }}</textarea>
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                                    Use uma variavel por linha no formato <code>atalho = valor</code>. Depois o atendente pode inserir no chat com <code>/atalho</code>.
+                                    Use uma variável por linha no formato <code>atalho = valor</code>. Depois o atendente pode inserir no chat com <code>/atalho</code>.
                                 </div>
                             </div>
                             <div class="col-12">
                                 <div style="padding:14px 16px;border:1px dashed #cbd5e1;border-radius:14px;background:#f8fafc;font-size:12px;color:#475569;">
-                                    Variaveis dinamicas ja disponiveis no chat: <code>/nome</code>, <code>/primeiro_nome</code>, <code>/telefone</code>, <code>/atendente</code>, <code>/departamento</code>, <code>/organizacao</code>, <code>/site</code>, <code>/documento_organizacao</code>, <code>/telefone_organizacao</code> e <code>/email_organizacao</code>.
+                                    Variáveis dinâmicas já disponíveis no chat: <code>/nome</code>, <code>/primeiro_nome</code>, <code>/telefone</code>, <code>/atendente</code>, <code>/departamento</code>, <code>/organizacao</code>, <code>/site</code>, <code>/documento_organizacao</code>, <code>/telefone_organizacao</code> e <code>/email_organizacao</code>.
                                     Aliases antigos continuam funcionando: <code>/escola</code>, <code>/cnpj</code>, <code>/telefone_escola</code> e <code>/email_escola</code>.
                                 </div>
                             </div>
@@ -281,7 +281,7 @@
                             <div class="col-12">
                                 <h3 style="font-size:16px;margin:4px 0 0;">E-mail (Brevo)</h3>
                                 <div style="font-size:12px;color:#6b7280;">
-                                    Configure o envio transacional para notificacoes internas, criacao de acessos e redefinicao de senha.
+                                    Configure o envio transacional para notificações internas, criação de acessos e redefinição de senha.
                                 </div>
                             </div>
                             <div class="col-md-6">
@@ -292,7 +292,7 @@
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label-erpro">Metodo de envio</label>
+                                <label class="form-label-erpro">Método de envio</label>
                                 <select name="mail_transport" id="mailTransportField" class="form-control-erpro" data-no-select2="true">
                                     <option value="smtp" @selected(old('mail_transport', $instance->mail_transport ?: 'smtp') === 'smtp')>SMTP do Brevo</option>
                                     <option value="api" @selected(old('mail_transport', $instance->mail_transport ?: 'smtp') === 'api')>API do Brevo</option>
@@ -300,7 +300,7 @@
                             </div>
                             <div class="col-12 js-mail-smtp-group">
                                 <div style="padding:12px 14px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;font-size:12px;color:#475569;">
-                                    Use esta opcao quando quiser enviar pelo relay SMTP do Brevo.
+                                    Use esta opção quando quiser enviar pelo relay SMTP do Brevo.
                                 </div>
                             </div>
                             <div class="col-md-6 js-mail-smtp-group">
@@ -340,7 +340,7 @@
                             </div>
                             <div class="col-12 js-mail-api-block" style="display:none;">
                                 <div style="padding:12px 14px;border:1px dashed #bfdbfe;border-radius:12px;background:#eff6ff;font-size:12px;color:#1d4ed8;margin-bottom:12px;">
-                                    Use esta opcao quando quiser enviar diretamente pelo endpoint HTTP do Brevo.
+                                    Use esta opção quando quiser enviar diretamente pelo endpoint HTTP do Brevo.
                                 </div>
                                 <label class="form-label-erpro">URL da API</label>
                                 <input type="url" name="mail_api_url" class="form-control-erpro" value="{{ old('mail_api_url', $instance->mail_api_url ?: $defaultBrevoApiUrl) }}" placeholder="https://api.brevo.com/v3/smtp/email">

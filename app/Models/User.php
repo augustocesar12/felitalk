@@ -30,6 +30,7 @@ class User extends Authenticatable
         'password',
         'role',
         'is_active',
+        'show_attendant_name_on_messages',
     ];
 
     protected $hidden = [
@@ -48,6 +49,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'show_attendant_name_on_messages' => 'boolean',
         ];
     }
 

@@ -210,4 +210,73 @@ class ContactSettingsTest extends TestCase
             'id' => $contact->id,
         ]);
     }
+
+    public function test_manager_can_anonymize_contact_with_history_preserving_record(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Entrada',
+            'slug' => 'entrada',
+            'is_default' => true,
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Instancia 1',
+            'provider' => 'evolution_go',
+            'instance_key' => 'instancia_1',
+            'base_url' => 'https://evolution.test',
+            'api_key' => 'secret',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_MANAGER,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Contato LGPD',
+            'phone' => '5511990000003',
+            'email' => 'lgpd@example.test',
+            'document' => '99999999999',
+            'contact_type' => 'candidate',
+            'notes' => 'Historico preservado.',
+            'is_active' => true,
+        ]);
+
+        $contact->conversations()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'current_department_id' => $department->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subDays(10),
+            'requires_human' => true,
+            'bot_enabled' => false,
+        ]);
+
+        $this->actingAs($manager)
+            ->patch("/settings/contacts/{$contact->id}/anonymize")
+            ->assertRedirect('/settings/contacts');
+
+        $contact->refresh();
+
+        $this->assertSame('Titular anonimizado', $contact->name);
+        $this->assertNull($contact->email);
+        $this->assertNull($contact->document);
+        $this->assertFalse($contact->is_active);
+        $this->assertStringStartsWith('anon-', $contact->phone);
+        $this->assertNotEmpty($contact->metadata['anonymized_at'] ?? null);
+    }
 }
