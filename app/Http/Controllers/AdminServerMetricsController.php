@@ -8,6 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\View\View;
 
 class AdminServerMetricsController extends Controller
@@ -121,69 +122,265 @@ class AdminServerMetricsController extends Controller
         ];
 
         try {
-            $sessionTable = (string) config('session.table', 'sessions');
-            $recentCutoff = CarbonImmutable::now()->subMinutes(5);
-            $recentCutoffTimestamp = $recentCutoff->getTimestamp();
-
-            $presenceRows = DB::table($sessionTable)
-                ->select('user_id', DB::raw('MAX(last_activity) as last_activity'))
-                ->whereNotNull('user_id')
-                ->groupBy('user_id');
-
-            /** @var Collection<int, User> $users */
-            $users = User::query()
-                ->select([
-                    'users.id',
-                    'users.name',
-                    'users.role',
-                    'session_presence.last_activity',
-                ])
-                ->joinSub($presenceRows, 'session_presence', function ($join): void {
-                    $join->on('session_presence.user_id', '=', 'users.id');
-                })
-                ->where('users.organization_id', $organizationId)
-                ->where('users.is_active', true)
-                ->orderByRaw('CASE WHEN session_presence.last_activity >= ? THEN 1 ELSE 0 END DESC', [$recentCutoffTimestamp])
-                ->orderByDesc('session_presence.last_activity')
-                ->get()
-                ->map(function (User $user) use ($recentCutoffTimestamp): User {
-                    $lastActivityTimestamp = (int) $user->getAttribute('last_activity');
-                    $lastActivityAt = CarbonImmutable::createFromTimestamp($lastActivityTimestamp);
-                    $isAttendant = $user->isAttendant();
-
-                    $user->setAttribute('role', User::roleLabel($user->role));
-                    $user->setAttribute('is_attendant', $isAttendant);
-                    $user->setAttribute('last_activity_at', $lastActivityAt->format('d/m/Y H:i:s'));
-                    $user->setAttribute('has_active_session', true);
-                    $user->setAttribute('is_recently_active', $lastActivityTimestamp >= $recentCutoffTimestamp);
-
-                    return $user;
-                });
-
-            return [
-                'web_sessions_total' => $users->count(),
-                'recently_active_total' => $users->where('is_recently_active', true)->count(),
-                'attendants_web_sessions_total' => $users->where('is_attendant', true)->count(),
-                'attendants_recently_active_total' => $users
-                    ->where('is_attendant', true)
-                    ->where('is_recently_active', true)
-                    ->count(),
-                'users' => $users
-                    ->map(fn (User $user): array => [
-                        'id' => $user->id,
-                        'name' => $user->name,
-                        'role' => (string) $user->getAttribute('role'),
-                        'is_attendant' => (bool) $user->getAttribute('is_attendant'),
-                        'last_activity_at' => (string) $user->getAttribute('last_activity_at'),
-                        'has_active_session' => (bool) $user->getAttribute('has_active_session'),
-                        'is_recently_active' => (bool) $user->getAttribute('is_recently_active'),
-                    ])
-                    ->values()
-                    ->all(),
-            ];
+            return match ((string) config('session.driver', 'database')) {
+                'database' => $this->databasePresenceSnapshot($organizationId, $emptyPresence),
+                'file' => $this->filePresenceSnapshot($organizationId, $emptyPresence),
+                default => $emptyPresence,
+            };
         } catch (\Throwable) {
             return $emptyPresence;
         }
+    }
+
+    /**
+     * @param array{
+     *     web_sessions_total:int,
+     *     recently_active_total:int,
+     *     attendants_web_sessions_total:int,
+     *     attendants_recently_active_total:int,
+     *     users:array<int, array{
+     *         id:int,
+     *         name:string,
+     *         role:string,
+     *         is_attendant:bool,
+     *         last_activity_at:string,
+     *         has_active_session:bool,
+     *         is_recently_active:bool
+     *     }>
+     * } $emptyPresence
+     * @return array{
+     *     web_sessions_total:int,
+     *     recently_active_total:int,
+     *     attendants_web_sessions_total:int,
+     *     attendants_recently_active_total:int,
+     *     users:array<int, array{
+     *         id:int,
+     *         name:string,
+     *         role:string,
+     *         is_attendant:bool,
+     *         last_activity_at:string,
+     *         has_active_session:bool,
+     *         is_recently_active:bool
+     *     }>
+     * }
+     */
+    private function databasePresenceSnapshot(int $organizationId, array $emptyPresence): array
+    {
+        $sessionTable = (string) config('session.table', 'sessions');
+
+        /** @var Collection<int, int> $activityByUser */
+        $activityByUser = DB::table($sessionTable)
+            ->select('user_id', DB::raw('MAX(last_activity) as last_activity'))
+            ->whereNotNull('user_id')
+            ->groupBy('user_id')
+            ->pluck('last_activity', 'user_id')
+            ->map(fn ($lastActivity): int => (int) $lastActivity);
+
+        return $this->buildPresenceSnapshot($organizationId, $activityByUser, $emptyPresence);
+    }
+
+    /**
+     * @param array{
+     *     web_sessions_total:int,
+     *     recently_active_total:int,
+     *     attendants_web_sessions_total:int,
+     *     attendants_recently_active_total:int,
+     *     users:array<int, array{
+     *         id:int,
+     *         name:string,
+     *         role:string,
+     *         is_attendant:bool,
+     *         last_activity_at:string,
+     *         has_active_session:bool,
+     *         is_recently_active:bool
+     *     }>
+     * } $emptyPresence
+     * @return array{
+     *     web_sessions_total:int,
+     *     recently_active_total:int,
+     *     attendants_web_sessions_total:int,
+     *     attendants_recently_active_total:int,
+     *     users:array<int, array{
+     *         id:int,
+     *         name:string,
+     *         role:string,
+     *         is_attendant:bool,
+     *         last_activity_at:string,
+     *         has_active_session:bool,
+     *         is_recently_active:bool
+     *     }>
+     * }
+     */
+    private function filePresenceSnapshot(int $organizationId, array $emptyPresence): array
+    {
+        $sessionPath = (string) config('session.files');
+
+        if (! is_dir($sessionPath)) {
+            return $emptyPresence;
+        }
+
+        $activeCutoffTimestamp = CarbonImmutable::now()
+            ->subMinutes((int) config('session.lifetime', 120))
+            ->getTimestamp();
+
+        $activityByUser = collect();
+
+        foreach (File::files($sessionPath) as $sessionFile) {
+            $lastActivityTimestamp = $sessionFile->getMTime();
+
+            if ($lastActivityTimestamp < $activeCutoffTimestamp) {
+                continue;
+            }
+
+            $attributes = $this->sessionAttributesFromFile($sessionFile->getPathname());
+            $userId = $this->extractUserIdFromSessionAttributes($attributes);
+
+            if (! $userId) {
+                continue;
+            }
+
+            $currentTimestamp = (int) $activityByUser->get($userId, 0);
+
+            if ($lastActivityTimestamp > $currentTimestamp) {
+                $activityByUser->put($userId, $lastActivityTimestamp);
+            }
+        }
+
+        /** @var Collection<int, int> $activityByUser */
+        $activityByUser = $activityByUser->map(fn ($lastActivity): int => (int) $lastActivity);
+
+        return $this->buildPresenceSnapshot($organizationId, $activityByUser, $emptyPresence);
+    }
+
+    /**
+     * @param Collection<int, int> $activityByUser
+     * @param array{
+     *     web_sessions_total:int,
+     *     recently_active_total:int,
+     *     attendants_web_sessions_total:int,
+     *     attendants_recently_active_total:int,
+     *     users:array<int, array{
+     *         id:int,
+     *         name:string,
+     *         role:string,
+     *         is_attendant:bool,
+     *         last_activity_at:string,
+     *         has_active_session:bool,
+     *         is_recently_active:bool
+     *     }>
+     * } $emptyPresence
+     * @return array{
+     *     web_sessions_total:int,
+     *     recently_active_total:int,
+     *     attendants_web_sessions_total:int,
+     *     attendants_recently_active_total:int,
+     *     users:array<int, array{
+     *         id:int,
+     *         name:string,
+     *         role:string,
+     *         is_attendant:bool,
+     *         last_activity_at:string,
+     *         has_active_session:bool,
+     *         is_recently_active:bool
+     *     }>
+     * }
+     */
+    private function buildPresenceSnapshot(int $organizationId, Collection $activityByUser, array $emptyPresence): array
+    {
+        if ($activityByUser->isEmpty()) {
+            return $emptyPresence;
+        }
+
+        $recentCutoffTimestamp = CarbonImmutable::now()->subMinutes(5)->getTimestamp();
+
+        $users = User::query()
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->whereIn('id', $activityByUser->keys()->all())
+            ->get(['id', 'name', 'role'])
+            ->map(function (User $user) use ($activityByUser, $recentCutoffTimestamp): array {
+                $lastActivityTimestamp = (int) $activityByUser->get($user->id, 0);
+
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'role' => User::roleLabel($user->role),
+                    'is_attendant' => $user->isAttendant(),
+                    'last_activity_at' => CarbonImmutable::createFromTimestamp($lastActivityTimestamp)->format('d/m/Y H:i:s'),
+                    'last_activity_timestamp' => $lastActivityTimestamp,
+                    'has_active_session' => true,
+                    'is_recently_active' => $lastActivityTimestamp >= $recentCutoffTimestamp,
+                ];
+            })
+            ->sortByDesc(fn (array $user): int => ($user['is_recently_active'] ? 1_000_000_000_000 : 0) + $user['last_activity_timestamp'])
+            ->values();
+
+        return [
+            'web_sessions_total' => $users->count(),
+            'recently_active_total' => $users->where('is_recently_active', true)->count(),
+            'attendants_web_sessions_total' => $users->where('is_attendant', true)->count(),
+            'attendants_recently_active_total' => $users
+                ->where('is_attendant', true)
+                ->where('is_recently_active', true)
+                ->count(),
+            'users' => $users
+                ->map(fn (array $user): array => [
+                    'id' => $user['id'],
+                    'name' => $user['name'],
+                    'role' => $user['role'],
+                    'is_attendant' => $user['is_attendant'],
+                    'last_activity_at' => $user['last_activity_at'],
+                    'has_active_session' => $user['has_active_session'],
+                    'is_recently_active' => $user['is_recently_active'],
+                ])
+                ->all(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function sessionAttributesFromFile(string $path): array
+    {
+        if (! is_file($path) || ! is_readable($path)) {
+            return [];
+        }
+
+        $payload = File::get($path);
+
+        if ($payload === '') {
+            return [];
+        }
+
+        if ((bool) config('session.encrypt', false)) {
+            $payload = app('encrypter')->decryptString($payload);
+        }
+
+        if ((string) config('session.serialization', 'json') === 'json') {
+            $attributes = json_decode($payload, true);
+
+            return is_array($attributes) ? $attributes : [];
+        }
+
+        $attributes = @unserialize($payload);
+
+        return is_array($attributes) ? $attributes : [];
+    }
+
+    /**
+     * @param array<string, mixed> $attributes
+     */
+    private function extractUserIdFromSessionAttributes(array $attributes): ?int
+    {
+        foreach ($attributes as $key => $value) {
+            if (! is_string($key) || ! str_starts_with($key, 'login_') || ! is_numeric($value)) {
+                continue;
+            }
+
+            return (int) $value;
+        }
+
+        return null;
     }
 
     private function authorizeAdmin(Request $request): void

@@ -6,6 +6,7 @@ use App\Models\Organization;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Tests\TestCase;
 
 class AdminServerMetricsTest extends TestCase
@@ -14,6 +15,11 @@ class AdminServerMetricsTest extends TestCase
 
     public function test_server_metrics_snapshot_includes_presence_metrics_for_current_organization(): void
     {
+        config([
+            'session.driver' => 'database',
+            'session.table' => 'sessions',
+        ]);
+
         $organization = Organization::query()->create([
             'name' => 'Etec Olimpia',
             'timezone' => 'America/Sao_Paulo',
@@ -173,5 +179,60 @@ class AdminServerMetricsTest extends TestCase
             ->assertSee('Ativos recentemente')
             ->assertSee('Usuarios conectados')
             ->assertSee('Nenhum usuario conectado no momento');
+    }
+
+    public function test_server_metrics_snapshot_supports_file_sessions(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Etec Olimpia',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        $attendant = User::factory()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Atendente Arquivo',
+            'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
+        ]);
+
+        $sessionPath = storage_path('framework/testing-sessions');
+
+        File::ensureDirectoryExists($sessionPath);
+        File::cleanDirectory($sessionPath);
+
+        config([
+            'session.driver' => 'file',
+            'session.files' => $sessionPath,
+            'session.encrypt' => true,
+            'session.serialization' => 'json',
+            'session.lifetime' => 120,
+        ]);
+
+        $payload = app('encrypter')->encryptString(json_encode([
+            'login_web_test' => $attendant->id,
+        ], JSON_THROW_ON_ERROR));
+
+        $filePath = $sessionPath . DIRECTORY_SEPARATOR . 'presence-session';
+        File::put($filePath, $payload);
+        touch($filePath, now()->subMinute()->timestamp);
+
+        $response = $this->actingAs($admin)
+            ->getJson(route('admin.server-metrics.snapshot'));
+
+        $response->assertOk();
+
+        $presence = $response->json('presence');
+
+        $this->assertSame(1, $presence['web_sessions_total']);
+        $this->assertSame(1, $presence['recently_active_total']);
+        $this->assertSame($attendant->id, $presence['users'][0]['id']);
+        $this->assertTrue($presence['users'][0]['is_attendant']);
     }
 }
