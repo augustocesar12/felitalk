@@ -130,7 +130,7 @@ class AttendantSettingsController extends Controller
 
     private function validateUser(Request $request, Organization $organization, ?User $user = null): array
     {
-        return $request->validate([
+        $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => [
                 'required',

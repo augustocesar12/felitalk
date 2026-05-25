@@ -41,6 +41,22 @@
     </div>
     <div class="server-metric-card">
         <div class="server-metric-top">
+            <span>Sessoes web ativas</span>
+            <i class="bi bi-people"></i>
+        </div>
+        <strong><span id="metric-presence-web-sessions">{{ $snapshot['presence']['web_sessions_total'] }}</span></strong>
+        <small><span id="metric-presence-attendants-web-sessions">{{ $snapshot['presence']['attendants_web_sessions_total'] }}</span> atendentes conectados</small>
+    </div>
+    <div class="server-metric-card">
+        <div class="server-metric-top">
+            <span>Ativos recentemente</span>
+            <i class="bi bi-broadcast-pin"></i>
+        </div>
+        <strong><span id="metric-presence-recently-active">{{ $snapshot['presence']['recently_active_total'] }}</span></strong>
+        <small><span id="metric-presence-attendants-recently-active">{{ $snapshot['presence']['attendants_recently_active_total'] }}</span> atendentes nos ultimos 5 min</small>
+    </div>
+    <div class="server-metric-card">
+        <div class="server-metric-top">
             <span>Memoria PHP</span>
             <i class="bi bi-braces"></i>
         </div>
@@ -67,16 +83,47 @@
 </div>
 
 <div class="server-metrics-layout">
-    <div class="erpro-card">
-        <div class="reports-section-heading">
-            <div>
-                <h2>Historico dos ultimos minutos</h2>
-                <p>Atualiza automaticamente a cada 5 segundos enquanto a pagina estiver aberta.</p>
+    <div>
+        <div class="erpro-card">
+            <div class="reports-section-heading">
+                <div>
+                    <h2>Historico dos ultimos minutos</h2>
+                    <p>Atualiza automaticamente a cada 5 segundos enquanto a pagina estiver aberta.</p>
+                </div>
+                <span class="reports-pill">Ultima leitura: <span id="metric-captured-at">{{ $snapshot['captured_at'] }}</span></span>
             </div>
-            <span class="reports-pill">Ultima leitura: <span id="metric-captured-at">{{ $snapshot['captured_at'] }}</span></span>
+            <div class="server-chart-wrap">
+                <canvas id="serverMetricsChart" height="120"></canvas>
+            </div>
         </div>
-        <div class="server-chart-wrap">
-            <canvas id="serverMetricsChart" height="120"></canvas>
+
+        <div class="erpro-card" style="margin-top: 1rem;">
+            <div class="reports-section-heading">
+                <div>
+                    <h2>Usuarios conectados</h2>
+                    <p>Presenca web da organizacao com destaque para atividade recente.</p>
+                </div>
+            </div>
+            <div class="server-diagnostic-list" id="metric-presence-users">
+                @forelse ($snapshot['presence']['users'] as $presenceUser)
+                    <div>
+                        <span>{{ $presenceUser['name'] }}</span>
+                        <strong>
+                            {{ $presenceUser['role'] }}
+                            @if ($presenceUser['is_attendant'])
+                                - Atendente
+                            @endif
+                            - {{ $presenceUser['is_recently_active'] ? 'Ativo agora' : 'Sessao aberta' }}
+                        </strong>
+                        <small>Ultima atividade: {{ $presenceUser['last_activity_at'] }}</small>
+                    </div>
+                @empty
+                    <div>
+                        <span>Nenhum usuario conectado no momento</span>
+                        <strong>Aguardando novas sessoes web</strong>
+                    </div>
+                @endforelse
+            </div>
         </div>
     </div>
 
@@ -195,6 +242,52 @@
             if (element) element.style.width = `${Math.max(0, Math.min(100, Number(value || 0)))}%`;
         }
 
+        function renderPresenceUsers(presence) {
+            const container = document.getElementById('metric-presence-users');
+
+            if (!container) {
+                return;
+            }
+
+            const users = Array.isArray(presence?.users) ? presence.users : [];
+
+            if (!users.length) {
+                container.innerHTML = `
+                    <div>
+                        <span>Nenhum usuario conectado no momento</span>
+                        <strong>Aguardando novas sessoes web</strong>
+                    </div>
+                `;
+
+                return;
+            }
+
+            container.innerHTML = '';
+
+            users.forEach((user) => {
+                const item = document.createElement('div');
+                const name = document.createElement('span');
+                const status = document.createElement('strong');
+                const meta = document.createElement('small');
+                const labels = [user.role];
+
+                if (user.is_attendant) {
+                    labels.push('Atendente');
+                }
+
+                labels.push(user.is_recently_active ? 'Ativo agora' : 'Sessao aberta');
+
+                name.textContent = user.name;
+                status.textContent = labels.join(' - ');
+                meta.textContent = `Ultima atividade: ${user.last_activity_at}`;
+
+                item.appendChild(name);
+                item.appendChild(status);
+                item.appendChild(meta);
+                container.appendChild(item);
+            });
+        }
+
         function pushPoint(snapshot) {
             labels.push(snapshot.captured_at.split(' ').pop());
             phpMemorySeries.push(snapshot.php.memory_percent ?? 0);
@@ -224,6 +317,10 @@
             setText('metric-db-latency', snapshot.database.latency_ms);
             setText('metric-memory-used', snapshot.php.memory_used_mb);
             setText('metric-memory-peak', snapshot.php.memory_peak_mb);
+            setText('metric-presence-web-sessions', snapshot.presence.web_sessions_total);
+            setText('metric-presence-recently-active', snapshot.presence.recently_active_total);
+            setText('metric-presence-attendants-web-sessions', snapshot.presence.attendants_web_sessions_total);
+            setText('metric-presence-attendants-recently-active', snapshot.presence.attendants_recently_active_total);
             setText('metric-disk-percent', snapshot.disk.used_percent ?? '-');
             setText('metric-disk-used', snapshot.disk.used_gb);
             setText('metric-disk-total', snapshot.disk.total_gb);
@@ -238,6 +335,7 @@
             setBar('metric-cpu-bar', snapshot.server.cpu_percent);
             setBar('metric-server-memory-bar', snapshot.server.memory_percent);
             setBar('metric-disk-bar', snapshot.disk.used_percent);
+            renderPresenceUsers(snapshot.presence);
             pushPoint(snapshot);
         }
 
