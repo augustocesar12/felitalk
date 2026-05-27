@@ -133,6 +133,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store'])->name('conversations.messages.store');
     Route::post('/conversations/{conversation}/attachments', [ConversationMessageController::class, 'storeAttachment'])->name('conversations.attachments.store');
     Route::post('/conversations/{conversation}/messages/{message}/retry', [ConversationMessageController::class, 'retry'])->name('conversations.messages.retry');
+    Route::post('/conversations/{conversation}/messages/{message}/shared-contact', [ConversationContactController::class, 'createFromSharedMessage'])->name('conversations.messages.shared-contact.store');
     Route::put('/conversations/{conversation}/contact', [ConversationContactController::class, 'update'])->name('conversations.contact.update');
 
     Route::prefix('settings/whatsapp-instances')->name('settings.whatsapp-instances.')->group(function () {
@@ -145,5 +146,6 @@ Route::middleware('auth')->group(function () {
         Route::post('/{instance}/test-email', [WhatsappInstanceController::class, 'testEmail'])->name('test-email');
         Route::post('/{instance}/test-portal-notification', [WhatsappInstanceController::class, 'testPortalNotification'])->name('test-portal-notification');
         Route::post('/{instance}/test-transfer-notification', [WhatsappInstanceController::class, 'testTransferNotification'])->name('test-transfer-notification');
+        Route::post('/{instance}/test-ai-summary', [WhatsappInstanceController::class, 'testAiSummary'])->name('test-ai-summary');
     });
 });

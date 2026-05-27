@@ -12,6 +12,13 @@
     </a>
 </div>
 
+@if(! ($inventoryModuleReady ?? true))
+    <div class="alert-erpro alert-warning-erpro" style="margin-bottom:18px;">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        O modulo de inventario ainda nao foi criado neste banco. Rode <code>php artisan migrate</code> para aplicar as tabelas <code>inventory_items</code> e <code>inventory_movements</code>.
+    </div>
+@endif
+
 <div style="display:grid;grid-template-columns:1.1fr 1.4fr;gap:18px;align-items:start;">
     <div class="erpro-card">
         <strong style="display:block;margin-bottom:14px;">Novo item</strong>
@@ -45,7 +52,7 @@
                 <label class="form-label-erpro">Descricao</label>
                 <textarea name="description" rows="3" class="form-control-erpro"></textarea>
             </div>
-            <button type="submit" class="btn-primary-erpro"><i class="bi bi-plus-circle"></i> Cadastrar item</button>
+            <button type="submit" class="btn-primary-erpro" @disabled(! ($inventoryModuleReady ?? true))><i class="bi bi-plus-circle"></i> Cadastrar item</button>
         </form>
     </div>
 
@@ -110,7 +117,7 @@
                                         <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:10px;">
                                             <input type="checkbox" name="is_active" value="1" @checked($item->is_active)> Ativo
                                         </label>
-                                        <button type="submit" class="btn-outline-erpro" style="width:100%;">Salvar</button>
+                                        <button type="submit" class="btn-outline-erpro" style="width:100%;" @disabled(! ($inventoryModuleReady ?? true))>Salvar</button>
                                     </div>
                                     <input type="hidden" name="description" value="{{ $item->description }}">
                                 </form>

@@ -323,6 +323,116 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertSame(strlen('pdf-content'), $attachment->file_size);
     }
 
+    public function test_it_parses_shared_contact_messages_into_readable_text_and_payload(): void
+    {
+        $instance = $this->createWhatsappInstance();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-CONTACT-001'],
+            ]),
+        ]);
+
+        $payload = [
+            'instance' => $instance->instance_key,
+            'data' => [
+                'key' => [
+                    'id' => 'MSG-CONTACT-001',
+                    'remoteJid' => '5511999999999@s.whatsapp.net',
+                    'fromMe' => false,
+                ],
+                'pushName' => 'Maria Silva',
+                'message' => [
+                    'contactMessage' => [
+                        'displayName' => 'Joao Silva',
+                        'vcard' => "BEGIN:VCARD\nVERSION:3.0\nFN:Joao Silva\nTEL;type=CELL;type=VOICE:5511912345678\nEND:VCARD",
+                    ],
+                ],
+            ],
+        ];
+
+        $this->postJson('/webhooks/evolution-go', $payload, $this->headers())
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $message = ConversationMessage::query()
+            ->where('external_message_id', 'MSG-CONTACT-001')
+            ->firstOrFail();
+
+        $this->assertSame('contact', $message->message_type);
+        $this->assertStringContainsString('Contato compartilhado:', (string) $message->body);
+        $this->assertStringContainsString('Joao Silva - 5511912345678', (string) $message->body);
+        $this->assertSame('Joao Silva', $message->payload['parsed_shared_contacts'][0]['name'] ?? null);
+        $this->assertSame('5511912345678', $message->payload['parsed_shared_contacts'][0]['phone'] ?? null);
+    }
+
+    public function test_it_can_create_contact_from_shared_contact_message(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $organization = Organization::query()->findOrFail($instance->organization_id);
+        $department = Department::query()->where('organization_id', $organization->id)->firstOrFail();
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Maria Silva',
+            'phone' => '5511999999999',
+            'contact_type' => 'unknown',
+            'is_active' => true,
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+        ]);
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'whatsapp_instance_id' => $instance->id,
+            'external_message_id' => 'MSG-CONTACT-CREATE-001',
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $contact->phone,
+            'message_type' => 'contact',
+            'body' => "Contato compartilhado:\n- Joao Silva - 5511912345678",
+            'status' => 'received',
+            'payload' => [
+                'parsed_shared_contacts' => [
+                    [
+                        'name' => 'Joao Silva',
+                        'phone' => '5511912345678',
+                        'vcard' => null,
+                    ],
+                ],
+            ],
+            'received_at' => now(),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/messages/{$message->id}/shared-contact", [
+                'shared_contact_index' => 0,
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}")
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseHas('contacts', [
+            'organization_id' => $organization->id,
+            'name' => 'Joao Silva',
+            'phone' => '5511912345678',
+        ]);
+    }
+
     public function test_it_reopens_recent_closed_conversation_for_same_contact(): void
     {
         $instance = $this->createWhatsappInstance();

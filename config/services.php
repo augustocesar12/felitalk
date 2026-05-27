@@ -46,4 +46,12 @@ return [
         'api_url' => env('BREVO_API_URL', 'https://api.brevo.com/v3/smtp/email'),
     ],
 
+    'openai' => [
+        'enabled' => env('OPENAI_ENABLED', false),
+        'api_key' => env('OPENAI_API_KEY'),
+        'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
+        'model' => env('OPENAI_MODEL', 'gpt-5-nano'),
+        'timeout' => (int) env('OPENAI_TIMEOUT', 20),
+    ],
+
 ];

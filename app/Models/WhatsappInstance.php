@@ -34,6 +34,8 @@ class WhatsappInstance extends Model
         'mail_transport',
         'mail_api_key',
         'mail_api_url',
+        'ai_base_url',
+        'ai_api_key',
     ];
 
     protected function casts(): array
@@ -48,6 +50,8 @@ class WhatsappInstance extends Model
             'mail_password' => 'encrypted',
             'mail_api_key' => 'encrypted',
             'mail_api_url' => 'string',
+            'ai_base_url' => 'string',
+            'ai_api_key' => 'encrypted',
             'last_connected_at' => 'datetime',
         ];
     }

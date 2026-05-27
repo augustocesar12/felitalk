@@ -191,6 +191,45 @@ class WhatsappInstanceSettingsTest extends TestCase
         $this->assertSame('Escolha o setor interno:', $instance->settings['internal_service_menu_intro']);
     }
 
+    public function test_it_stores_ai_summary_settings_in_instance_configuration(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->post('/settings/whatsapp-instances', [
+                'name' => 'WhatsApp IA',
+                'provider' => 'evolution_go',
+                'instance_key' => 'ia',
+                'base_url' => 'https://evolution.example.test',
+                'api_key' => 'plain-secret',
+                'phone_number' => '5511999999999',
+                'status' => 'pending',
+                'is_active' => '1',
+                'ai_summary_enabled' => '1',
+                'ai_summary_trigger' => 'on_transfer',
+                'ai_summary_model' => 'gpt-5-nano',
+                'ai_base_url' => 'https://api.openai.com/v1',
+                'ai_api_key' => 'instance-openai-secret',
+            ])->assertRedirect('/settings/whatsapp-instances');
+
+        $instance = WhatsappInstance::query()->firstOrFail();
+
+        $this->assertTrue($instance->settings['ai_summary_enabled']);
+        $this->assertSame('on_transfer', $instance->settings['ai_summary_trigger']);
+        $this->assertSame('gpt-5-nano', $instance->settings['ai_summary_model']);
+        $this->assertSame('https://api.openai.com/v1', $instance->ai_base_url);
+        $this->assertSame('instance-openai-secret', $instance->ai_api_key);
+    }
+
     public function test_it_runs_a_real_instance_test_and_marks_it_connected(): void
     {
         $organization = Organization::query()->create([
@@ -303,7 +342,8 @@ class WhatsappInstanceSettingsTest extends TestCase
         $this->actingAs($user)
             ->get("/settings/whatsapp-instances/{$instance->id}/edit")
             ->assertOk()
-            ->assertSee('WhatsApp Secretaria');
+            ->assertSee('WhatsApp Secretaria')
+            ->assertSee('IA');
     }
 
     public function test_attendant_cannot_access_whatsapp_instance_settings(): void
@@ -420,5 +460,107 @@ class WhatsappInstanceSettingsTest extends TestCase
                 && $request['number'] === '5511999999999'
                 && str_contains((string) $request['text'], 'Seu atendimento foi encaminhado para Secretaria.');
         });
+    }
+
+    public function test_it_tests_openai_connection_with_instance_model_settings(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp IA',
+            'provider' => 'evolution_go',
+            'instance_key' => 'whatsapp-ia',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'connected',
+            'is_active' => true,
+            'settings' => [
+                'ai_summary_enabled' => true,
+                'ai_summary_trigger' => 'on_transfer',
+                'ai_summary_model' => 'gpt-5-nano',
+            ],
+            'ai_base_url' => 'https://instance-openai.example/v1',
+            'ai_api_key' => 'instance-secret-key',
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://instance-openai.example/v1/responses' => Http::response([
+                'model' => 'gpt-5-nano',
+                'output_text' => 'ok',
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/settings/whatsapp-instances/{$instance->id}/test-ai-summary")
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://instance-openai.example/v1/responses'
+                && $request->hasHeader('Authorization', 'Bearer instance-secret-key')
+                && $request['model'] === 'gpt-5-nano';
+        });
+
+        $instance->refresh();
+        $this->assertSame('success', $instance->settings['ai_last_test_status'] ?? null);
+        $this->assertNotEmpty($instance->settings['ai_last_test_at'] ?? null);
+    }
+
+    public function test_it_can_test_openai_connection_via_json_without_page_reload(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp IA',
+            'provider' => 'evolution_go',
+            'instance_key' => 'whatsapp-ia-json',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'connected',
+            'is_active' => true,
+            'settings' => [
+                'ai_summary_enabled' => true,
+                'ai_summary_trigger' => 'on_transfer',
+                'ai_summary_model' => 'gpt-5-nano',
+            ],
+            'ai_base_url' => 'https://instance-openai.example/v1',
+            'ai_api_key' => 'instance-secret-key',
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://instance-openai.example/v1/responses' => Http::response([
+                'model' => 'gpt-5-nano',
+                'output_text' => 'ok',
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/settings/whatsapp-instances/{$instance->id}/test-ai-summary")
+            ->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'model' => 'gpt-5-nano',
+                'credential_source' => 'instance',
+            ]);
     }
 }

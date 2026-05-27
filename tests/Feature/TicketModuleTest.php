@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class TicketModuleTest extends TestCase
@@ -182,7 +183,95 @@ class TicketModuleTest extends TestCase
                 'body' => 'Sem conectividade na bancada.',
             ])
             ->assertRedirect('/internal-requests/create')
-            ->assertSessionHasErrors('ticket_location');
+            ->assertSessionHasErrors('ticket_environment');
+    }
+
+    public function test_ticket_creation_can_link_existing_contact(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Suporte',
+            'slug' => 'suporte',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $requester = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Patricia Souza',
+            'phone' => '5511999998888',
+            'email' => 'patricia@example.test',
+            'contact_type' => 'parent',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($requester)
+            ->post('/internal-requests', [
+                'request_type' => 'ticket',
+                'department_id' => $department->id,
+                'subject' => 'Teclado quebrado',
+                'priority' => 'normal',
+                'contact_id' => $contact->id,
+                'ticket_environment' => 'Laboratorio de Informatica 2',
+                'ticket_room' => 'Sala 08',
+                'ticket_equipment' => 'L232-01-01',
+                'body' => 'O teclado esta com fio rompido.',
+            ])
+            ->assertRedirect();
+
+        $ticket = Conversation::query()->latest('id')->firstOrFail();
+
+        $this->assertSame($contact->id, $ticket->contact_id);
+        $this->assertSame('Patricia Souza', $ticket->ticketCustomerName());
+        $this->assertSame('Laboratorio de Informatica 2', $ticket->metadata['internal_ticket_environment'] ?? null);
+        $this->assertSame('Sala 08', $ticket->metadata['internal_ticket_room'] ?? null);
+    }
+
+    public function test_ticket_creation_can_create_contact_from_manual_customer_phone(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $requester = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $this->actingAs($requester)
+            ->post('/internal-requests', [
+                'request_type' => 'ticket',
+                'department_id' => $department->id,
+                'subject' => 'Monitor apagado',
+                'priority' => 'high',
+                'customer_name' => 'Aluno Lucas',
+                'customer_phone' => '11977776666',
+                'customer_email' => 'lucas@example.test',
+                'ticket_environment' => 'Laboratorio 3',
+                'ticket_room' => 'Bancada 12',
+                'ticket_equipment' => 'MON-12',
+                'body' => 'Monitor nao liga desde a primeira aula.',
+            ])
+            ->assertRedirect();
+
+        $contact = Contact::query()->where('phone', '5511977776666')->firstOrFail();
+        $ticket = Conversation::query()->latest('id')->firstOrFail();
+
+        $this->assertSame('Aluno Lucas', $contact->name);
+        $this->assertSame($contact->id, $ticket->contact_id);
+        $this->assertSame('Aluno Lucas', $ticket->metadata['ticket_customer_name'] ?? null);
+        $this->assertSame('5511977776666', $ticket->metadata['ticket_customer_phone'] ?? null);
     }
 
     public function test_regular_internal_request_does_not_appear_in_ticket_module(): void
@@ -467,6 +556,37 @@ class TicketModuleTest extends TestCase
             ->get(route('inventory.index'))
             ->assertOk()
             ->assertSee('Inventario tecnico');
+    }
+
+    public function test_inventory_page_shows_warning_when_inventory_tables_are_missing(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($user->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        Schema::dropIfExists('inventory_movements');
+        Schema::dropIfExists('inventory_items');
+
+        $this->actingAs($user)
+            ->get(route('inventory.index'))
+            ->assertOk()
+            ->assertSee('O modulo de inventario ainda nao foi criado neste banco.');
     }
 
     public function test_whatsapp_origin_ticket_appears_in_ticket_module(): void

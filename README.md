@@ -2,6 +2,21 @@
 
 Painel Laravel para atendimento escolar com filas por departamento, atribuicao de conversas e integracao com Evolution Go.
 
+## Modulos principais
+
+- Central WhatsApp com filas, atribuicao, transferencia, encerramento e anexos.
+- Atendimento interno com solicitacoes internas e chamados tecnicos separados.
+- Modulo de chamados com status, notificacao ao cliente, ambiente/local e equipamento/etiqueta.
+- Inventario tecnico com baixa de estoque vinculada a tickets.
+- Notificacoes internas no portal, com tentativa de popup nativo do navegador quando permitido.
+- Tratamento de contato compartilhado no WhatsApp, com opcao de criar contato a partir da mensagem.
+
+## Documentacao no sistema
+
+- `Conta e Ajuda > Ajuda`: manual funcional tela a tela.
+- `Conta e Ajuda > Ajuda > Roadmap de Relatorios`: backlog do modulo de analytics e SLA.
+- `Conta e Ajuda > Ajuda > Diagnostico de Producao`: checklist tecnico para publicacao.
+
 ## Requisitos
 
 - PHP 8.3+

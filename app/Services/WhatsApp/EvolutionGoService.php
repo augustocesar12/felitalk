@@ -118,6 +118,11 @@ class EvolutionGoService
 
         $text = $this->extractText($message, $data);
         $messageType = $this->detectMessageType($message, $data);
+        $sharedContacts = $this->extractSharedContacts($message, $data);
+
+        if ($messageType === 'contact' && blank($text)) {
+            $text = $this->formatSharedContactsSummary($sharedContacts);
+        }
 
         return [
             'event_name' => $this->extractEventName($payload, $data),
@@ -154,6 +159,7 @@ class EvolutionGoService
                 ?? null,
             'body' => $text,
             'message_type' => $messageType,
+            'shared_contacts' => $sharedContacts,
             'media_url' => $data['mediaUrl']
                 ?? $data['media_url']
                 ?? $message['imageMessage']['url']
@@ -397,6 +403,78 @@ class EvolutionGoService
             ?? null;
     }
 
+    /**
+     * @return array<int, array{name:string,phone:string,vcard:?string}>
+     */
+    private function extractSharedContacts(array $message, array $data): array
+    {
+        $entries = [];
+
+        if (isset($message['contactMessage']) && is_array($message['contactMessage'])) {
+            $entries[] = $message['contactMessage'];
+        }
+
+        $arrayContacts = $message['contactsArrayMessage']['contacts'] ?? $message['contactsArrayMessage'] ?? $data['contacts'] ?? null;
+
+        if (is_array($arrayContacts)) {
+            foreach ($arrayContacts as $contactEntry) {
+                if (is_array($contactEntry)) {
+                    $entries[] = $contactEntry;
+                }
+            }
+        }
+
+        return collect($entries)
+            ->map(function (array $entry): array {
+                $vcard = $entry['vcard'] ?? $entry['Vcard'] ?? null;
+                $phone = $this->extractPhoneFromVcard(is_string($vcard) ? $vcard : null)
+                    ?: $this->normalizePhone((string) ($entry['phoneNumber'] ?? $entry['waid'] ?? ''));
+
+                return [
+                    'name' => trim((string) ($entry['displayName'] ?? $entry['fullName'] ?? $entry['name'] ?? 'Contato compartilhado')),
+                    'phone' => $phone,
+                    'vcard' => is_string($vcard) && $vcard !== '' ? $vcard : null,
+                ];
+            })
+            ->filter(fn (array $contact) => $contact['name'] !== '' || $contact['phone'] !== '')
+            ->unique(fn (array $contact) => $contact['name'] . '|' . $contact['phone'])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param array<int, array{name:string,phone:string,vcard:?string}> $sharedContacts
+     */
+    private function formatSharedContactsSummary(array $sharedContacts): ?string
+    {
+        if ($sharedContacts === []) {
+            return 'Contato compartilhado pelo cliente.';
+        }
+
+        $lines = ['Contato compartilhado:'];
+
+        foreach ($sharedContacts as $contact) {
+            $label = trim((string) ($contact['name'] ?? 'Contato'));
+            $phone = trim((string) ($contact['phone'] ?? ''));
+            $lines[] = '- ' . trim($label . ($phone !== '' ? ' - ' . $phone : ''));
+        }
+
+        return implode("\n", $lines);
+    }
+
+    private function extractPhoneFromVcard(?string $vcard): string
+    {
+        if (! $vcard) {
+            return '';
+        }
+
+        if (! preg_match('/(?:TEL[^:]*:)(.+)/i', $vcard, $matches)) {
+            return '';
+        }
+
+        return $this->normalizePhone(trim((string) ($matches[1] ?? '')));
+    }
+
     private function detectMessageType(array $message, array $data): string
     {
         $explicitType = $data['messageType'] ?? $data['type'] ?? null;
@@ -423,7 +501,7 @@ class EvolutionGoService
             isset($message['documentMessage']) => 'document',
             isset($message['stickerMessage']) => 'sticker',
             isset($message['locationMessage']) => 'location',
-            isset($message['contactMessage'], $message['contactsArrayMessage']) => 'contact',
+            isset($message['contactMessage']) || isset($message['contactsArrayMessage']) => 'contact',
             default => 'unknown',
         };
     }

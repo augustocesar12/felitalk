@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ApiUsageLog;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationEvent;
@@ -138,18 +139,92 @@ class ReportSlaTest extends TestCase
             ->get('/reports')
             ->assertOk()
             ->assertSee('value="all" selected', false)
-            ->assertSee('Relatórios e SLA')
+            ->assertSee('Relatorios e SLA')
             ->assertSee('Coordenacao de Eixo')
-            ->assertSee('Saúde do SLA')
+            ->assertSee('Saude do SLA')
             ->assertSee('Atrasados agora')
-            ->assertSee('Fila crítica')
+            ->assertSee('Fila critica')
             ->assertSee('SLA departamento')
-            ->assertSee('Volume diário')
-            ->assertSee('Sem responsável')
-            ->assertSee('Fora do horário')
+            ->assertSee('Volume diario')
+            ->assertSee('Sem responsavel')
+            ->assertSee('Fora do horario')
             ->assertSee('Produtividade por atendente')
-            ->assertSee('Transferências entre departamentos')
-            ->assertSee('Transferências entre atendentes');
+            ->assertSee('Transferencias entre departamentos')
+            ->assertSee('Transferencias entre atendentes');
+    }
+
+    public function test_reports_page_can_show_api_consumption_metrics_and_history(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Maria Silva',
+            'phone' => '5511999999999',
+            'contact_type' => 'community',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'principal',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'token',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => 'Preciso de suporte no portal.',
+            'last_message_at' => now()->subMinutes(20),
+        ]);
+
+        ApiUsageLog::query()->create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'provider' => 'openai',
+            'feature' => 'ai_summary',
+            'model' => 'gpt-5-nano',
+            'input_tokens' => 1500,
+            'output_tokens' => 120,
+            'total_tokens' => 1620,
+            'estimated_cost_usd' => 0.000123,
+            'currency' => 'USD',
+        ]);
+
+        $this->actingAs($admin)
+            ->get('/reports')
+            ->assertOk()
+            ->assertSee('Chamadas de API')
+            ->assertSee('Custo estimado API')
+            ->assertSee('Historico de consumo de API')
+            ->assertSee('gpt-5-nano')
+            ->assertSee('ai_summary');
     }
 
     public function test_closed_report_uses_persisted_sla_snapshot_after_department_configuration_changes(): void

@@ -17,13 +17,20 @@
 <div class="page-header">
     <div>
         <h1>{{ $ticket->internalReferenceCode() }} · {{ $ticket->subject ?: 'Chamado interno' }}</h1>
-        <p>{{ $ticket->currentDepartment?->name }} · {{ $ticket->requesterUser?->name ?? ($ticket->metadata['requester_name'] ?? 'Solicitante interno') }}</p>
+        <p>{{ $ticket->currentDepartment?->name }} · Cliente {{ $ticket->ticketCustomerName() }} · Aberto por {{ $ticket->requesterDisplayName() }}</p>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;">
         <a href="{{ route('tickets.index') }}" class="btn-outline-erpro"><i class="bi bi-arrow-left"></i> Voltar</a>
         <a href="{{ route('conversations.show', $ticket) }}" class="btn-primary-erpro"><i class="bi bi-chat-dots"></i> Abrir conversa</a>
     </div>
 </div>
+
+@if(! ($inventoryModuleReady ?? true))
+    <div class="alert-erpro alert-warning-erpro" style="margin-bottom:18px;">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        O modulo de inventario ainda nao foi criado neste banco. Rode <code>php artisan migrate</code> antes de registrar baixas de estoque neste chamado.
+    </div>
+@endif
 
 <div style="display:grid;grid-template-columns:2fr 1fr;gap:18px;align-items:start;">
     <div style="display:grid;gap:18px;">
@@ -41,16 +48,36 @@
 
             <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;">
                 <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
-                    <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Ambiente / local</div>
-                    <div style="margin-top:4px;font-weight:600;">{{ $ticket->metadata['internal_ticket_location'] ?? 'Nao informado' }}</div>
+                    <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Cliente</div>
+                    <div style="margin-top:4px;font-weight:600;">{{ $ticket->ticketCustomerName() }}</div>
+                    <div style="margin-top:4px;font-size:12px;color:#64748b;">{{ $ticket->ticketCustomerPhone() ?? 'Telefone nao informado' }}</div>
+                    @if($ticket->ticketCustomerEmail())
+                        <div style="margin-top:4px;font-size:12px;color:#64748b;">{{ $ticket->ticketCustomerEmail() }}</div>
+                    @endif
+                </div>
+                <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
+                    <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Ambiente / setor</div>
+                    <div style="margin-top:4px;font-weight:600;">{{ $ticket->ticketEnvironment() ?? 'Nao informado' }}</div>
+                </div>
+                <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
+                    <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Sala / ponto</div>
+                    <div style="margin-top:4px;font-weight:600;">{{ $ticket->ticketRoom() ?? 'Nao informado' }}</div>
                 </div>
                 <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
                     <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Equipamento / etiqueta</div>
                     <div style="margin-top:4px;font-weight:600;">{{ $ticket->metadata['internal_ticket_equipment'] ?? 'Nao informado' }}</div>
                 </div>
                 <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
+                    <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Aberto por</div>
+                    <div style="margin-top:4px;font-weight:600;">{{ $ticket->requesterDisplayName() }}</div>
+                </div>
+                <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
                     <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Responsavel atual</div>
                     <div style="margin-top:4px;font-weight:600;">{{ $ticket->assignedUser?->name ?? 'Fila do departamento' }}</div>
+                </div>
+                <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
+                    <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Local resumido</div>
+                    <div style="margin-top:4px;font-weight:600;">{{ $ticket->ticketLocationLabel() }}</div>
                 </div>
                 <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
                     <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Ultima atualizacao</div>
@@ -132,7 +159,7 @@
                 </div>
                 <div>
                     <label class="form-label-erpro">Observacao operacional</label>
-                    <textarea name="note" rows="4" class="form-control-erpro" placeholder="Ex.: em analise de rede, aguardando acesso a sala, chamado finalizado com troca de periférico."></textarea>
+                    <textarea name="note" rows="4" class="form-control-erpro" placeholder="Ex.: em analise de rede, aguardando acesso a sala, chamado finalizado com troca de periferico."></textarea>
                 </div>
                 <button type="submit" class="btn-primary-erpro"><i class="bi bi-arrow-repeat"></i> Salvar status</button>
             </form>
@@ -144,7 +171,7 @@
                 @csrf
                 <div>
                     <label class="form-label-erpro">Item</label>
-                    <select name="inventory_item_id" class="form-control-erpro" required>
+                    <select name="inventory_item_id" class="form-control-erpro" required @disabled(! ($inventoryModuleReady ?? true))>
                         <option value="">Selecione</option>
                         @foreach($inventoryItems as $item)
                             <option value="{{ $item->id }}">{{ $item->name }} · saldo {{ $item->current_stock }} {{ $item->unit }}</option>
@@ -153,13 +180,13 @@
                 </div>
                 <div>
                     <label class="form-label-erpro">Quantidade usada</label>
-                    <input type="number" min="1" name="quantity" class="form-control-erpro" required>
+                    <input type="number" min="1" name="quantity" class="form-control-erpro" required @disabled(! ($inventoryModuleReady ?? true))>
                 </div>
                 <div>
                     <label class="form-label-erpro">Observacao</label>
-                    <textarea name="notes" rows="3" class="form-control-erpro" placeholder="Ex.: troca de teclado do laboratorio 2."></textarea>
+                    <textarea name="notes" rows="3" class="form-control-erpro" placeholder="Ex.: troca de teclado do laboratorio 2." @disabled(! ($inventoryModuleReady ?? true))></textarea>
                 </div>
-                <button type="submit" class="btn-primary-erpro"><i class="bi bi-box-arrow-down"></i> Dar baixa</button>
+                <button type="submit" class="btn-primary-erpro" @disabled(! ($inventoryModuleReady ?? true))><i class="bi bi-box-arrow-down"></i> Dar baixa</button>
             </form>
         </div>
 

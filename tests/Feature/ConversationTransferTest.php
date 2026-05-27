@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\ApiUsageLog;
 use App\Models\Contact;
 use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\DepartmentBusinessHour;
 use App\Models\Organization;
@@ -146,6 +148,32 @@ class ConversationTransferTest extends TestCase
     {
         [$conversation, $secretaria, $coordenacao, $admin, $assignedUser, $targetUser, $outsideUser, $responsibleUser] = $this->createTransferScenario();
 
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Preciso de ajuda com a matricula do meu filho.',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(5),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => null,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $assignedUser->id,
+            'message_type' => 'text',
+            'body' => 'Estou verificando a turma correta para encaminhar voce.',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(3),
+        ]);
+
         foreach (range(0, 6) as $day) {
             DepartmentBusinessHour::query()->create([
                 'organization_id' => $conversation->organization_id,
@@ -178,6 +206,9 @@ class ConversationTransferTest extends TestCase
         $this->assertSame('https://evolution.example.test/message/sendText/school-main', $request->url());
         $this->assertSame($responsibleUser->phone, $request['number']);
         $this->assertStringContainsString('Encaminhado para analise pedagogica.', $request['text']);
+        $this->assertStringContainsString('Resumo do atendimento:', $request['text']);
+        $this->assertStringContainsString('Cliente: Preciso de ajuda com a matricula do meu filho.', $request['text']);
+        $this->assertStringContainsString('Atendente ' . $assignedUser->name . ': Estou verificando a turma correta para encaminhar voce.', $request['text']);
         $this->assertStringContainsString('Abrir atendimento:', $request['text']);
 
         $this->assertDatabaseHas('conversation_events', [
@@ -191,7 +222,21 @@ class ConversationTransferTest extends TestCase
         [$conversation, $secretaria, $coordenacao, $admin, $assignedUser, $targetUser] = $this->createTransferScenario();
         $conversation->forceFill([
             'last_message' => 'Atendimento em andamento com retorno recente.',
+            'ai_summary' => 'Cliente precisa de retorno sobre matricula e documentos pendentes.',
         ])->save();
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Quais documentos faltam para concluir?',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(4),
+        ]);
 
         Http::fake([
             'https://evolution.example.test/message/sendText/school-main' => Http::response([
@@ -215,7 +260,139 @@ class ConversationTransferTest extends TestCase
         $this->assertSame($targetUser->phone, $request['number']);
         $this->assertStringContainsString('Transferido para', $request['text']);
         $this->assertStringContainsString($targetUser->name, $request['text']);
+        $this->assertStringContainsString('Resumo do atendimento:', $request['text']);
+        $this->assertStringContainsString('Resumo automatico: Cliente precisa de retorno sobre matricula e documentos pendentes.', $request['text']);
+        $this->assertStringContainsString('Cliente: Quais documentos faltam para concluir?', $request['text']);
         $this->assertStringContainsString('Atendimento em andamento com retorno recente.', $request['text']);
+    }
+
+    public function test_transfer_generates_ai_summary_only_from_active_conversation_and_logs_api_usage(): void
+    {
+        config()->set('services.openai.api_key', 'openai-test-key');
+        config()->set('services.openai.model', 'gpt-5-nano');
+
+        [$conversation, $secretaria, , $admin, $assignedUser, $targetUser] = $this->createTransferScenario();
+        $conversation->whatsappInstance->update([
+            'settings' => array_merge($conversation->whatsappInstance->settings ?? [], [
+                'ai_summary_enabled' => true,
+                'ai_summary_trigger' => 'on_transfer',
+                'ai_summary_model' => 'gpt-5-nano',
+            ]),
+        ]);
+
+        $oldConversation = Conversation::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'contact_id' => $conversation->contact_id,
+            'current_department_id' => $secretaria->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => 'Mensagem antiga que nao pode entrar no resumo.',
+            'closed_at' => now()->subDay(),
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $oldConversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Atendimento antigo sobre historico escolar.',
+            'status' => 'read',
+            'received_at' => now()->subDay(),
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Meu login do portal nao entra.',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(6),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => null,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $assignedUser->id,
+            'message_type' => 'text',
+            'body' => 'Estou validando seu acesso e vou encaminhar para continuidade.',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(4),
+            'payload' => ['source' => 'panel'],
+        ]);
+
+        Http::fake([
+            'https://api.openai.com/v1/responses' => Http::response([
+                'model' => 'gpt-5-nano',
+                'output' => [[
+                    'type' => 'message',
+                    'content' => [[
+                        'type' => 'output_text',
+                        'text' => 'Cliente sem acesso ao portal; atendente ja iniciou validacao e o proximo passo e continuar a analise de login.',
+                    ]],
+                ]],
+                'usage' => [
+                    'input_tokens' => 900,
+                    'output_tokens' => 70,
+                    'total_tokens' => 970,
+                ],
+            ]),
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'notify-user-002'],
+            ]),
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-user", [
+                'assigned_user_id' => $targetUser->id,
+                'reason' => 'Transferido para continuidade do atendimento.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $conversation->refresh();
+
+        $this->assertSame(
+            'Cliente sem acesso ao portal; atendente ja iniciou validacao e o proximo passo e continuar a analise de login.',
+            $conversation->ai_summary
+        );
+
+        Http::assertSent(function ($request) {
+            if ($request->url() !== 'https://api.openai.com/v1/responses') {
+                return false;
+            }
+
+            $payload = $request->data();
+            $input = json_encode($payload['input'] ?? [], JSON_UNESCAPED_UNICODE);
+
+            return str_contains((string) $input, 'Meu login do portal nao entra.')
+                && str_contains((string) $input, 'Estou validando seu acesso e vou encaminhar para continuidade.')
+                && ! str_contains((string) $input, 'Atendimento antigo sobre historico escolar.');
+        });
+
+        $this->assertDatabaseHas('api_usage_logs', [
+            'conversation_id' => $conversation->id,
+            'provider' => 'openai',
+            'feature' => 'ai_summary',
+            'model' => 'gpt-5-nano',
+            'input_tokens' => 900,
+            'output_tokens' => 70,
+            'total_tokens' => 970,
+        ]);
+
+        $usageLog = ApiUsageLog::query()->where('conversation_id', $conversation->id)->first();
+        $this->assertNotNull($usageLog);
+        $this->assertSame('user_transfer', $usageLog->metadata['trigger'] ?? null);
     }
 
     public function test_department_transfer_can_notify_customer_when_enabled_in_instance_settings(): void

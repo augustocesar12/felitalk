@@ -25,6 +25,9 @@ class AutomationSettingsService
     public const DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE = 'Atendimento interno direcionado para {department}. Em breve o setor responsável fará o retorno.';
     public const DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_ENABLED = false;
     public const DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE = 'Seu atendimento foi encaminhado para {department}. Em breve o novo setor dara continuidade.';
+    public const DEFAULT_AI_SUMMARY_ENABLED = false;
+    public const DEFAULT_AI_SUMMARY_TRIGGER = 'on_transfer';
+    public const DEFAULT_AI_SUMMARY_MODEL = 'gpt-5-nano';
     public const DEFAULT_SEND_TIMEOUT_SECONDS = 20;
     public const DEFAULT_CUSTOM_MESSAGE_VARIABLES = MessageVariableService::DEFAULT_CUSTOM_VARIABLES;
     public const DEFAULT_TEMPLATE_PROFILE = 'generic';
@@ -58,6 +61,9 @@ class AutomationSettingsService
             'internal_service_confirmation_message' => self::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE,
             'customer_department_transfer_notification_enabled' => self::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_ENABLED,
             'customer_department_transfer_notification_message' => self::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE,
+            'ai_summary_enabled' => self::DEFAULT_AI_SUMMARY_ENABLED,
+            'ai_summary_trigger' => self::DEFAULT_AI_SUMMARY_TRIGGER,
+            'ai_summary_model' => self::DEFAULT_AI_SUMMARY_MODEL,
             'send_timeout_seconds' => self::DEFAULT_SEND_TIMEOUT_SECONDS,
             'custom_message_variables' => self::DEFAULT_CUSTOM_MESSAGE_VARIABLES,
             'message_template_profile' => self::DEFAULT_TEMPLATE_PROFILE,
@@ -119,6 +125,9 @@ class AutomationSettingsService
             $settings['customer_department_transfer_notification_message'] ?? null,
             self::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE
         );
+        $settings['ai_summary_enabled'] = filter_var($settings['ai_summary_enabled'], FILTER_VALIDATE_BOOL);
+        $settings['ai_summary_trigger'] = $this->normalizeAiSummaryTrigger((string) ($settings['ai_summary_trigger'] ?? self::DEFAULT_AI_SUMMARY_TRIGGER));
+        $settings['ai_summary_model'] = $this->normalizeAiSummaryModel((string) ($settings['ai_summary_model'] ?? self::DEFAULT_AI_SUMMARY_MODEL));
         $settings['send_timeout_seconds'] = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? self::DEFAULT_SEND_TIMEOUT_SECONDS)));
         $settings['custom_message_variables'] = trim((string) ($settings['custom_message_variables'] ?? ''));
         $settings['message_template_profile'] = $this->normalizeTemplateProfile((string) ($settings['message_template_profile'] ?? self::DEFAULT_TEMPLATE_PROFILE));
@@ -181,5 +190,32 @@ class AutomationSettingsService
         return array_key_exists($value, self::templateProfiles())
             ? $value
             : self::DEFAULT_TEMPLATE_PROFILE;
+    }
+
+    private function normalizeAiSummaryTrigger(string $value): string
+    {
+        return in_array($value, ['on_transfer', 'disabled'], true)
+            ? $value
+            : self::DEFAULT_AI_SUMMARY_TRIGGER;
+    }
+
+    private function normalizeAiSummaryModel(string $value): string
+    {
+        return array_key_exists($value, $this->aiSummaryModels())
+            ? $value
+            : self::DEFAULT_AI_SUMMARY_MODEL;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function aiSummaryModels(): array
+    {
+        return [
+            'gpt-5-nano' => 'gpt-5-nano',
+            'gpt-5-mini' => 'gpt-5-mini',
+            'gpt-4o-mini' => 'gpt-4o-mini',
+            'gpt-4.1-mini' => 'gpt-4.1-mini',
+        ];
     }
 }

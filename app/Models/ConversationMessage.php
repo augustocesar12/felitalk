@@ -87,6 +87,7 @@ class ConversationMessage extends Model
             'audio' => 'Audio',
             'video' => 'Video',
             'document' => 'Documento',
+            'contact' => 'Contato',
             'unknown' => 'Nao definido',
         ];
     }

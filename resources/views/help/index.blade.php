@@ -5,161 +5,206 @@
 <div class="page-header">
     <div>
         <h1>Central de Ajuda</h1>
-        <p>Manual completo de configuração, uso operacional e boas práticas da central de atendimento.</p>
+        <p>Documentacao funcional do sistema, revisada por tela, por fluxo e pelas funcionalidades mais recentes.</p>
     </div>
     <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
         <i class="bi bi-arrow-left"></i> Voltar para atendimento
     </a>
 </div>
 
-<div class="chat-shell" style="grid-template-columns:minmax(220px,260px) minmax(0,1fr);">
+<div class="chat-shell" style="grid-template-columns:minmax(240px,280px) minmax(0,1fr);">
     <aside class="erpro-card">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#374151;margin-bottom:12px;">
-            <i class="bi bi-journal-text"></i> Sumário
+            <i class="bi bi-journal-text"></i> Sumario
         </div>
         <div class="conversation-mini-list">
-            <a href="#visao-geral" class="conversation-mini-item active">Visão geral</a>
-            <a href="#primeiros-passos" class="conversation-mini-item">Primeiros passos</a>
-            <a href="#departamentos" class="conversation-mini-item">Departamentos e hierarquia</a>
-            <a href="#atendentes" class="conversation-mini-item">Atendentes e perfis</a>
-            <a href="#contatos" class="conversation-mini-item">Contatos, alunos e tags</a>
-            <a href="#automacoes" class="conversation-mini-item">Automações do WhatsApp</a>
-            <a href="#interno" class="conversation-mini-item">Solicitações internas e chamados</a>
-            <a href="#transferencias" class="conversation-mini-item">Transferências e notificações</a>
-            <a href="#relatorios-sla" class="conversation-mini-item">Relatórios e SLA</a>
-            <a href="#acessos" class="conversation-mini-item">E-mail, notificações e senha</a>
-            <a href="#anexos" class="conversation-mini-item">Anexos</a>
-            <a href="#producao" class="conversation-mini-item">Produção e métricas</a>
-            <a href="#operacao" class="conversation-mini-item">Operação diária</a>
-            <a href="#boas-praticas" class="conversation-mini-item">Boas práticas</a>
+            <a href="#visao-geral" class="conversation-mini-item active">Visao geral</a>
+            <a href="#mapa-telas" class="conversation-mini-item">Mapa de telas</a>
+            <a href="#central-whatsapp" class="conversation-mini-item">Central WhatsApp</a>
+            <a href="#conversa" class="conversation-mini-item">Tela da conversa</a>
+            <a href="#interno" class="conversation-mini-item">Solicitacoes internas</a>
+            <a href="#tickets" class="conversation-mini-item">Chamados e inventario</a>
+            <a href="#anexos" class="conversation-mini-item">Portal de anexos</a>
+            <a href="#relatorios" class="conversation-mini-item">Relatorios e SLA</a>
+            <a href="#cadastros" class="conversation-mini-item">Cadastros</a>
+            <a href="#departamentos" class="conversation-mini-item">Departamentos</a>
+            <a href="#instancias" class="conversation-mini-item">Instancias WhatsApp</a>
+            <a href="#templates" class="conversation-mini-item">Templates e variaveis</a>
+            <a href="#privacidade" class="conversation-mini-item">LGPD e privacidade</a>
+            <a href="#notificacoes" class="conversation-mini-item">Notificacoes</a>
+            <a href="#perfil" class="conversation-mini-item">Perfil e acesso</a>
+            <a href="#operacao" class="conversation-mini-item">Rotina operacional</a>
+            <a href="#boas-praticas" class="conversation-mini-item">Boas praticas</a>
         </div>
     </aside>
 
     <section class="erpro-card">
-        <section id="visao-geral" style="margin-bottom:24px;">
-            <h2 style="font-size:20px;font-weight:700;margin-bottom:8px;">Visão geral</h2>
-            <p style="color:#475569;line-height:1.7;">A central organiza o atendimento recebido no WhatsApp por departamentos, atendentes, horários, contatos e histórico segmentado por hierarquia. O objetivo é permitir que cada equipe veja apenas o que precisa, com rastreabilidade de transferências, anexos e automações.</p>
+        <section id="visao-geral" style="margin-bottom:26px;">
+            <h2 style="font-size:20px;font-weight:700;margin-bottom:8px;">Visao geral</h2>
+            <p style="color:#475569;line-height:1.75;">O sistema centraliza atendimentos recebidos pelo WhatsApp, distribuindo as conversas por departamentos, atendentes, horarios e regras operacionais. Alem do atendimento externo, ele tambem cobre solicitacoes internas entre setores, chamados tecnicos, inventario, anexos, notificacoes internas e relatorios de SLA.</p>
+            <p style="color:#475569;line-height:1.75;">As ultimas revisoes passaram a cobrir: fluxo interno via atalhos no WhatsApp, abertura separada de chamados, notificacoes do portal e do navegador, mensagem automatica ao cliente quando um chamado muda de status, opcao de aviso ao cliente em transferencia de departamento, tratamento de contato compartilhado no WhatsApp e criacao de contato a partir desse compartilhamento.</p>
         </section>
 
-        <section id="primeiros-passos" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Primeiros passos</h2>
-            <ol style="padding-left:18px;line-height:1.8;color:#475569;">
-                <li>Cadastre a empresa em <strong>Configurações &gt; Empresa</strong>.</li>
-                <li>Cadastre a instância do WhatsApp em <strong>Configurações &gt; Instâncias WhatsApp</strong>.</li>
-                <li>Monte a estrutura em <strong>Cadastros &gt; Departamentos</strong>.</li>
-                <li>Cadastre os usuários em <strong>Cadastros &gt; Atendentes</strong>.</li>
-                <li>Defina horários de departamentos e atendentes.</li>
-                <li>Revise automações e mensagens padrão da instância.</li>
-            </ol>
+        <section id="mapa-telas" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Mapa de telas</h2>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li><strong>Atendimento &gt; Central WhatsApp</strong>: fila principal de conversas, filtros, nova conversa e acesso a solicitacoes internas.</li>
+                <li><strong>Atendimento &gt; Chamados</strong>: lista operacional dos tickets internos.</li>
+                <li><strong>Atendimento &gt; Inventario</strong>: itens tecnicos e movimentacoes ligadas aos chamados.</li>
+                <li><strong>Atendimento &gt; Anexos</strong>: busca e auditoria de arquivos enviados/recebidos.</li>
+                <li><strong>Atendimento &gt; Relatorios e SLA</strong>: indicadores operacionais e atrasos.</li>
+                <li><strong>Cadastros</strong>: alunos, contatos, pessoas internas e atendentes.</li>
+                <li><strong>Configuracoes</strong>: empresa, instancias WhatsApp, departamentos, templates, LGPD e metricas do servidor.</li>
+                <li><strong>Conta e Ajuda</strong>: perfil, notificacoes e documentacao.</li>
+            </ul>
         </section>
 
-        <section id="departamentos" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Departamentos e hierarquia</h2>
-            <p style="color:#475569;line-height:1.7;">Cada departamento representa um setor real da operação. O campo <strong>Departamento pai</strong> define quem responde para quem. O campo <strong>Hierarquia / área</strong> funciona como grupo organizacional.</p>
-            <div class="alert-erpro alert-warning-erpro" style="margin-top:10px;">
-                <i class="bi bi-diagram-3"></i>
-                Departamentos marcados como <strong>Aparece no menu do cliente = Não</strong> não entram na triagem inicial e só recebem atendimentos por encaminhamento interno.
+        <section id="central-whatsapp" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Central WhatsApp</h2>
+            <p style="color:#475569;line-height:1.75;">A tela <strong>Central de Atendimento</strong> e o ponto principal da operacao. Ela mostra cards de status, minhas conversas, lista paginada e filtros por busca, situacao e departamento.</p>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li><strong>Nova conversa</strong>: inicia um atendimento ativo a partir de uma instancia WhatsApp, departamento, contato existente ou telefone informado na hora.</li>
+                <li><strong>Preenchimento automatico de telefone</strong>: se o numero for brasileiro e vier sem DDI, o sistema completa com <code>55</code>.</li>
+                <li><strong>Nova solicitacao interna</strong>: abre o formulario de demanda interna ou chamado tecnico.</li>
+                <li><strong>Atualizacao automatica</strong>: a lista e os cards tentam se atualizar periodicamente sem interromper o operador.</li>
+                <li><strong>Filtros principais</strong>: todos, meus atendimentos, aguardando, abertas, encerradas, interno portal, externo, chamados/tickets, sem responsavel e fora do horario.</li>
+            </ul>
+            <div class="alert-erpro alert-info-erpro" style="margin-top:10px;">
+                <i class="bi bi-telephone-forward"></i>
+                Mensagens externas novas nao reutilizam mais conversas de chamado. Isso evita que um ticket antigo altere departamento ou contexto ao receber nova demanda do mesmo contato.
             </div>
         </section>
 
-        <section id="atendentes" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Atendentes, perfis e horários</h2>
-            <p style="color:#475569;line-height:1.7;">O perfil do sistema controla o alcance global do usuário. O vínculo com departamentos define onde ele atua, seu papel naquele setor, o cargo e o nível hierárquico. Os horários do atendente aceitam múltiplos intervalos por dia.</p>
-            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
-                <li><strong>Administrador</strong>: acesso total.</li>
-                <li><strong>Gestor</strong>: visão gerencial ampla.</li>
-                <li><strong>Responsável</strong>: liderança de setor.</li>
-                <li><strong>Atendente</strong>: operação diária.</li>
-                <li><strong>Visualizador</strong>: acesso sem resposta.</li>
+        <section id="conversa" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Conversa / atendimento</h2>
+            <p style="color:#475569;line-height:1.75;">A tela individual da conversa concentra historico, resposta, contato, anexos, atribuicao, transferencia e encerramento.</p>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li><strong>Assumir atendimento</strong>: atribui a conversa para o operador atual quando ela esta na fila.</li>
+                <li><strong>Responder</strong>: aceita texto, anexos e templates manuais. Variaveis podem ser usadas com <code>/</code>.</li>
+                <li><strong>Editar contato</strong>: atualiza nome, telefone, email, documento, vinculos com alunos/turmas e tags.</li>
+                <li><strong>Transferir para departamento</strong>: remove a atribuicao atual e devolve a conversa para a fila do setor destino.</li>
+                <li><strong>Transferir para atendente</strong>: atribui diretamente para um operador do departamento atual.</li>
+                <li><strong>Atribuir para mim</strong>: quando o destino e o proprio usuario logado, o sistema trata como autoatribuicao valida e nao gera erro <code>422</code>.</li>
+                <li><strong>Encerrar</strong>: fecha a conversa e limpa estados transitorios do fluxo interno para nao contaminar atendimentos futuros.</li>
+                <li><strong>Reabrir</strong>: reabre manualmente uma conversa ja encerrada.</li>
+            </ul>
+            <p style="color:#475569;line-height:1.75;">Quando o cliente compartilha um contato pelo WhatsApp, a mensagem agora aparece como <strong>Contato compartilhado</strong>, com nome e telefone extraidos. O card da mensagem traz o botao <strong>Criar contato</strong>, que cria ou atualiza o cadastro a partir do numero compartilhado.</p>
+        </section>
+
+        <section id="interno" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Nova solicitacao interna</h2>
+            <p style="color:#475569;line-height:1.75;">Essa tela foi separada em dois modos:</p>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li><strong>Solicitacao interna</strong>: conversa administrativa entre setores.</li>
+                <li><strong>Chamado / ticket</strong>: fila tecnica para departamentos habilitados como modulo de chamados.</li>
+            </ul>
+            <p style="color:#475569;line-height:1.75;">Quando o tipo e <strong>Chamado / ticket</strong>, a tela muda dinamicamente e exige os campos <strong>Ambiente / local</strong> e opcionalmente <strong>Equipamento / etiqueta</strong>. Esses dados ficam gravados no ticket e visiveis depois no modulo de chamados.</p>
+            <p style="color:#475569;line-height:1.75;">No WhatsApp, o fluxo interno pode ser iniciado por atalhos como <code>/etec</code>, <code>/interno</code> e <code>/professor</code>, desde que o modulo interno esteja ativo na instancia.</p>
+        </section>
+
+        <section id="tickets" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Telas: Chamados e inventario</h2>
+            <p style="color:#475569;line-height:1.75;">O modulo de chamados lista apenas conversas classificadas como ticket. Tickets vindos do WhatsApp e do portal agora aparecem da mesma forma na central, mesmo que tenham sido criados em conversas ja existentes do contato.</p>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li><strong>Central de chamados</strong>: filtros por status e departamento, resumo por quantidade e acesso rapido para operar o ticket ou abrir a conversa.</li>
+                <li><strong>Tela do chamado</strong>: mostra referencia, departamento, solicitante, ambiente/local, equipamento/etiqueta, descricao tecnica, status, prioridade e historico.</li>
+                <li><strong>Atualizar status</strong>: ao alterar o status, o cliente pode receber mensagem automatica no WhatsApp com o novo estado e observacao operacional.</li>
+                <li><strong>Baixa de estoque</strong>: associa pecas e consumiveis ao ticket, abatendo saldo do inventario tecnico.</li>
+                <li><strong>Inventario tecnico</strong>: cadastro de itens, saldo atual, estoque minimo, status e historico de movimentacoes.</li>
             </ul>
         </section>
 
-        <section id="contatos" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Contatos, alunos, turmas e tags</h2>
-            <p style="color:#475569;line-height:1.7;">Os contatos podem representar alunos, responsáveis, candidatos, interessados, fornecedores e outros perfis. Eles podem ser vinculados a alunos, turmas e tags para enriquecer o atendimento e melhorar a triagem.</p>
-            <p style="color:#475569;line-height:1.7;">Na tela do atendimento, o contato pode ser editado diretamente, inclusive com relação a alunos e turmas vinculadas.</p>
+        <section id="anexos" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Portal de anexos</h2>
+            <p style="color:#475569;line-height:1.75;">Permite localizar imagens, documentos, audios e videos por nome, contato, telefone, tipo, departamento, atendente e intervalo de datas. A visibilidade segue a mesma hierarquia das conversas.</p>
+            <p style="color:#475569;line-height:1.75;">Cada linha mostra o arquivo, cliente, contexto, direcao de trafego e acoes para abrir, baixar ou ir para a conversa de origem.</p>
         </section>
 
-        <section id="automacoes" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Automações do WhatsApp</h2>
-            <p style="color:#475569;line-height:1.7;">Cada instância pode ter mensagem inicial, mensagem de encerramento, menu de departamentos na reabertura, roteamento por palavra-chave e variáveis dinâmicas. As mensagens podem usar dados como nome do contato, nome da organização e departamento.</p>
+        <section id="relatorios" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Relatorios e SLA</h2>
+            <p style="color:#475569;line-height:1.75;">Consolida visao operacional de fila, tempos de resposta, atrasos e cobertura por departamento. O backlog detalhado continua disponivel em <a href="{{ route('help.reports-roadmap') }}">Roadmap de Relatorios</a>.</p>
         </section>
 
-        <section id="interno" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Solicitações internas e chamados</h2>
-            <p style="color:#475569;line-height:1.7;">A plataforma agora possui dois fluxos internos pelo portal. A <strong>Solicitação interna</strong> serve para comunicações operacionais entre setores, como RH, Secretaria e Coordenação. O <strong>Chamado / ticket</strong> serve para filas especializadas, como TI, Suporte, Infraestrutura ou Help Desk.</p>
-            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
-                <li>Os usuários podem abrir uma nova demanda em <strong>Nova solicitação interna</strong>.</li>
-                <li>Ao escolher <strong>Solicitação interna</strong>, o sistema mostra apenas departamentos habilitados para atendimento interno direto.</li>
-                <li>Ao escolher <strong>Chamado / ticket</strong>, o sistema mostra apenas departamentos marcados como módulo de chamados.</li>
-                <li>O menu <strong>Chamados</strong> fica visível apenas para administradores, gestores e usuários vinculados a departamentos habilitados para tickets.</li>
-                <li>O solicitante acompanha a conversa pela mesma central, sem precisar usar o WhatsApp pessoal.</li>
-                <li>Se o departamento tiver um <strong>e-mail do departamento</strong> cadastrado, as solicitações internas e chamados também podem ser encaminhados por e-mail para esse setor.</li>
-            </ul>
-            <div class="alert-erpro alert-warning-erpro" style="margin-top:10px;">
-                <i class="bi bi-ticket-perforated"></i>
-                Para um setor aparecer no módulo de chamados, marque <strong>Departamento do módulo de chamados = Sim</strong> no cadastro do departamento.
-            </div>
+        <section id="cadastros" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Telas: Cadastros</h2>
+            <p style="color:#475569;line-height:1.75;"><strong>Contatos</strong>: lista e manutencao de responsaveis, leads, colaboradores e outros perfis. Permite editar, inativar, reativar, excluir quando sem historico e anonimizar para LGPD.</p>
+            <p style="color:#475569;line-height:1.75;"><strong>Novo contato / editar contato</strong>: aceita nome, telefone, tipo, email, documento, foto, relacionamento, status, tags, alunos, turmas, observacoes e criacao rapida de alunos/turmas/tags.</p>
+            <p style="color:#475569;line-height:1.75;"><strong>Alunos</strong>, <strong>Pessoas internas</strong> e <strong>Atendentes</strong> seguem a mesma logica de cadastro administrativo e alimentam os demais modulos.</p>
+            <p style="color:#475569;line-height:1.75;">No cadastro de atendentes, o telefone tambem aceita numero local brasileiro sem DDI e o sistema normaliza para <code>55</code>.</p>
         </section>
 
-        <section id="transferencias" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Transferências e notificações</h2>
-            <p style="color:#475569;line-height:1.7;">Ao encaminhar para um departamento, a conversa volta para a fila do setor e a notificação por WhatsApp vai para responsáveis ou gestores ativos dentro do horário. Ao transferir para um atendente específico, somente esse usuário recebe o aviso.</p>
-        </section>
-
-        <section id="relatorios-sla" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Relatórios e SLA</h2>
-            <p style="color:#475569;line-height:1.7;">O módulo de <strong>Relatórios e SLA</strong> consolida os principais atrasos operacionais da central. Os prazos são configurados por departamento e podem cobrir:</p>
-            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
-                <li>primeira resposta do departamento;</li>
-                <li>primeira resposta do atendente responsável;</li>
-                <li>momento para avisar o responsável do departamento;</li>
-                <li>momento para avisar o atendente atribuído.</li>
-            </ul>
-            <p style="color:#475569;line-height:1.7;">No relatório, você consegue identificar conversas no prazo, em risco e atrasadas, além de um resumo por departamento.</p>
-            <p style="color:#475569;line-height:1.7;">O projeto também possui um roadmap detalhado de analytics em <a href="{{ route('help.reports-roadmap') }}">Roadmap de Relatórios</a>, com backlog por fase, objetivos, filtros, métricas e visual sugerido.</p>
-        </section>
-
-        <section id="acessos" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">E-mail, notificacoes e redefinicao de senha</h2>
-            <p style="color:#475569;line-height:1.7;">As notificações internas do portal ficam no sino do topo da tela, sem criar um módulo próprio na barra lateral. Cada usuário pode abrir a central de notificações por esse atalho e marcar avisos como lidos.</p>
-            <p style="color:#475569;line-height:1.7;">Na configuração da instância WhatsApp, existe a seção <strong>E-mail (Brevo)</strong>. Nela você pode habilitar o envio de e-mails, escolher entre <strong>SMTP</strong> ou <strong>API</strong>, informar remetente, credenciais, <strong>URL da API</strong> e fazer um teste de envio.</p>
-            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
-                <li>Quando um atendente novo é cadastrado, ele recebe um e-mail com o acesso e um link para definir sua senha.</li>
-                <li>Na tela de login, o usuário pode usar <strong>Esqueci minha senha</strong> para receber um novo link de redefinição.</li>
-                <li>Se não houver uma instância ativa com e-mail configurado, o sistema usa o mailer padrão da aplicação como contingência.</li>
+        <section id="departamentos" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Departamentos</h2>
+            <p style="color:#475569;line-height:1.75;">O cadastro de departamentos controla menu publico, hierarquia, horario, SLA e funcoes especiais de cada setor.</p>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li><strong>Aparece no menu do cliente</strong>: define se entra na triagem inicial externa.</li>
+                <li><strong>Entrada interna</strong>: habilita o setor para solicitacoes internas pelo portal.</li>
+                <li><strong>Departamento do modulo de chamados</strong>: habilita o setor para tickets tecnicos.</li>
+                <li><strong>E-mail do departamento</strong>: usado em notificacoes internas por e-mail quando configurado.</li>
             </ul>
         </section>
 
-        <section id="anexos" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Anexos</h2>
-            <p style="color:#475569;line-height:1.7;">Imagens, documentos, áudios e vídeos ficam armazenados no servidor e podem ser vistos no histórico da conversa e no portal de anexos. A visibilidade segue a mesma regra de hierarquia dos atendimentos.</p>
+        <section id="instancias" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Telas: Instancias WhatsApp</h2>
+            <p style="color:#475569;line-height:1.75;">A lista de instancias mostra nome, provider, chave da instancia, telefone, status e se esta ativa. A tela de edicao concentra praticamente todas as automacoes do canal.</p>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li><strong>Teste de conexao</strong>: valida a comunicacao com a Evolution Go.</li>
+                <li><strong>Mensagens automaticas</strong>: saudacao inicial, encerramento e menu de departamentos apos reabertura.</li>
+                <li><strong>Atendimento interno</strong>: ativa o modulo interno, mensagens de matricula, menu interno e confirmacao.</li>
+                <li><strong>Transferencias</strong>: opcao para avisar o cliente quando o atendimento for transferido de departamento.</li>
+                <li><strong>Variaveis e templates</strong>: perfil base de mensagens e variaveis personalizadas.</li>
+                <li><strong>E-mail (Brevo)</strong>: SMTP/API, remetente e teste de envio.</li>
+                <li><strong>Teste de notificacoes</strong>: envia teste interno do portal para o usuario logado, testa popup nativo do navegador e testa a mensagem de transferencia via WhatsApp.</li>
+            </ul>
         </section>
 
-        <section id="producao" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Produção, seed e métricas técnicas</h2>
-            <p style="color:#475569;line-height:1.7;">Administradores possuem uma tela técnica em <strong>Configurações &gt; Métrica do servidor</strong>, com acompanhamento em tempo real de banco, memória PHP, disco e ambiente. O diagnóstico de publicação também está disponível em <a href="{{ route('help.production-readiness') }}">Diagnóstico de Produção</a>.</p>
+        <section id="templates" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Telas: Templates e variaveis</h2>
+            <p style="color:#475569;line-height:1.75;">Os templates manuais apoiam respostas recorrentes. Ja as variaveis personalizadas funcionam tanto em mensagens automaticas quanto no chat manual, via atalhos como <code>/nome</code>, <code>/departamento</code> ou variaveis cadastradas pelo time.</p>
         </section>
 
-        <section id="operacao" style="margin-bottom:24px;">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Operação diária</h2>
-            <ol style="padding-left:18px;line-height:1.8;color:#475569;">
-                <li>Abra a central e filtre por aguardando, minhas conversas, interno portal, tickets, sem responsável, fora do horário ou departamento.</li>
-                <li>Assuma o atendimento quando ele estiver na sua fila.</li>
-                <li>Responda, anexe arquivos e atualize o cadastro do contato se necessário.</li>
-                <li>Transfira quando o tema exigir outro setor ou especialista.</li>
-                <li>Encerre ao concluir e acompanhe nova triagem quando o cliente voltar.</li>
+        <section id="privacidade" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Solicitacoes LGPD e privacidade</h2>
+            <p style="color:#475569;line-height:1.75;">Permite registrar solicitacoes de privacidade e, quando necessario, anonimizar contatos preservando o historico das conversas sem manter identificadores pessoais diretos.</p>
+        </section>
+
+        <section id="notificacoes" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Notificacoes</h2>
+            <p style="color:#475569;line-height:1.75;">As notificacoes internas ficam no sino superior e tambem podem ser abertas na tela <strong>Notificacoes</strong>, onde o usuario acompanha os avisos e pode marcar tudo como lido.</p>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li><strong>Portal</strong>: novos atendimentos no departamento, transferencias, tickets e outros eventos internos.</li>
+                <li><strong>Navegador</strong>: quando permitido pelo browser, o sistema tenta exibir popup nativo. Se o ambiente bloquear, usa toast interno como fallback.</li>
+                <li><strong>Diagnostico</strong>: na tela da instancia existe uma verificacao do status das notificacoes nativas do navegador.</li>
+            </ul>
+        </section>
+
+        <section id="perfil" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Tela: Meu perfil e acessos</h2>
+            <p style="color:#475569;line-height:1.75;">A tela de perfil concentra dados pessoais, senha e preferencias basicas. Os acessos do sistema sao definidos pelo papel global do usuario e pelo vinculo dele com cada departamento.</p>
+        </section>
+
+        <section id="operacao" style="margin-bottom:26px;">
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Rotina operacional recomendada</h2>
+            <ol style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li>Validar empresa, departamentos, atendentes e instancia WhatsApp antes de iniciar a operacao.</li>
+                <li>Acompanhar a fila principal na Central WhatsApp usando filtros de prioridade, sem responsavel e fora do horario.</li>
+                <li>Assumir a conversa, responder, registrar anexos e manter o contato atualizado.</li>
+                <li>Transferir para outro setor ou atendente quando o assunto sair do escopo atual.</li>
+                <li>Usar solicitacao interna para demandas administrativas e ticket para problemas tecnicos.</li>
+                <li>Em tickets, atualizar status, registrar observacoes e controlar baixa de estoque quando necessario.</li>
+                <li>Encerrar a conversa somente quando a demanda estiver concluida ou formalmente pausada.</li>
             </ol>
         </section>
 
         <section id="boas-praticas">
-            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Boas práticas</h2>
-            <ul style="padding-left:18px;line-height:1.8;color:#475569;">
-                <li>Mantenha os horários atualizados para evitar notificações fora do expediente.</li>
-                <li>Use tags e vínculos com alunos para dar contexto ao atendimento.</li>
-                <li>Evite dar perfil de administrador para quem não precisa.</li>
-                <li>Use departamentos internos para setores que não devem aparecer ao cliente.</li>
-                <li>Revise periodicamente mensagens automáticas, variáveis e anexos armazenados.</li>
+            <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Boas praticas</h2>
+            <ul style="padding-left:18px;line-height:1.85;color:#475569;">
+                <li>Use etiqueta ou patrimonio do equipamento no ticket, em vez de tentar cadastrar todo o parque de uma vez.</li>
+                <li>Revise periodicamente as mensagens automaticas da instancia para evitar textos desatualizados.</li>
+                <li>Mantenha telefones com DDI padronizado para melhorar roteamento e notificacoes.</li>
+                <li>Evite usar o mesmo chamado para demandas diferentes; cada problema tecnico deve gerar um ticket proprio.</li>
+                <li>Use as notificacoes do portal como apoio, mas nao substitua por completo o monitoramento da fila principal.</li>
+                <li>Quando o cliente compartilhar um contato, aproveite o botao <strong>Criar contato</strong> para enriquecer a base sem redigitacao.</li>
             </ul>
         </section>
     </section>

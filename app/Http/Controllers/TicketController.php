@@ -14,6 +14,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Throwable;
@@ -74,22 +75,34 @@ class TicketController extends Controller
             'currentDepartment',
             'assignedUser',
             'requesterUser',
+            'contact',
             'messages.senderUser',
             'events.user',
-            'inventoryMovements.item',
-            'inventoryMovements.user',
         ]);
 
-        $inventoryItems = InventoryItem::query()
-            ->where('organization_id', $organization->id)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
+        $inventoryModuleReady = $this->inventoryTablesExist();
+        $inventoryItems = collect();
+
+        if ($inventoryModuleReady) {
+            $ticket->load([
+                'inventoryMovements.item',
+                'inventoryMovements.user',
+            ]);
+
+            $inventoryItems = InventoryItem::query()
+                ->where('organization_id', $organization->id)
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get();
+        } else {
+            $ticket->setRelation('inventoryMovements', collect());
+        }
 
         return view('tickets.show', [
             'ticket' => $ticket,
             'statusOptions' => Conversation::ticketStatusOptions(),
             'inventoryItems' => $inventoryItems,
+            'inventoryModuleReady' => $inventoryModuleReady,
         ]);
     }
 
@@ -159,6 +172,12 @@ class TicketController extends Controller
         abort_unless($request->user()?->canAccessTicketModule(), 403);
         abort_unless($this->canAccessTicket($request, $ticket, $organization), 403);
 
+        if (! $this->inventoryTablesExist()) {
+            return redirect()
+                ->route('tickets.show', $ticket)
+                ->with('warning', 'O modulo de inventario ainda nao foi migrado neste ambiente. Rode as migrations pendentes antes de registrar baixas.');
+        }
+
         $validated = $request->validate([
             'inventory_item_id' => ['required', Rule::exists('inventory_items', 'id')->where('organization_id', $organization->id)],
             'quantity' => ['required', 'integer', 'min:1'],
@@ -221,19 +240,25 @@ class TicketController extends Controller
         abort_unless($organization, 422, 'Organizacao nao encontrada.');
         abort_unless($request->user()?->canAccessTicketModule(), 403);
 
-        $items = InventoryItem::query()
-            ->where('organization_id', $organization->id)
-            ->orderBy('name')
-            ->get();
+        $inventoryModuleReady = $this->inventoryTablesExist();
+        $items = collect();
+        $recentMovements = collect();
 
-        $recentMovements = InventoryMovement::query()
-            ->with(['item', 'conversation', 'user'])
-            ->where('organization_id', $organization->id)
-            ->latest('id')
-            ->limit(20)
-            ->get();
+        if ($inventoryModuleReady) {
+            $items = InventoryItem::query()
+                ->where('organization_id', $organization->id)
+                ->orderBy('name')
+                ->get();
 
-        return view('tickets.inventory', compact('items', 'recentMovements'));
+            $recentMovements = InventoryMovement::query()
+                ->with(['item', 'conversation', 'user'])
+                ->where('organization_id', $organization->id)
+                ->latest('id')
+                ->limit(20)
+                ->get();
+        }
+
+        return view('tickets.inventory', compact('items', 'recentMovements', 'inventoryModuleReady'));
     }
 
     public function storeInventory(Request $request): RedirectResponse
@@ -241,6 +266,12 @@ class TicketController extends Controller
         $organization = $this->resolveOrganization($request);
         abort_unless($organization, 422, 'Organizacao nao encontrada.');
         abort_unless($request->user()?->canAccessTicketModule(), 403);
+
+        if (! $this->inventoryTablesExist()) {
+            return redirect()
+                ->route('inventory.index')
+                ->with('warning', 'O modulo de inventario ainda nao foi migrado neste ambiente. Rode as migrations pendentes antes de cadastrar itens.');
+        }
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -273,6 +304,12 @@ class TicketController extends Controller
         abort_unless($organization, 422, 'Organizacao nao encontrada.');
         abort_unless($request->user()?->canAccessTicketModule(), 403);
         abort_unless($item->organization_id === $organization->id, 404);
+
+        if (! $this->inventoryTablesExist()) {
+            return redirect()
+                ->route('inventory.index')
+                ->with('warning', 'O modulo de inventario ainda nao foi migrado neste ambiente. Rode as migrations pendentes antes de atualizar itens.');
+        }
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -318,10 +355,15 @@ class TicketController extends Controller
         return in_array($ticket->current_department_id, $ticketDepartmentIds, true);
     }
 
+    private function inventoryTablesExist(): bool
+    {
+        return Schema::hasTable('inventory_items') && Schema::hasTable('inventory_movements');
+    }
+
     private function ticketQuery(Request $request, Organization $organization)
     {
         $query = Conversation::query()
-            ->with(['currentDepartment', 'assignedUser', 'requesterUser'])
+            ->with(['currentDepartment', 'assignedUser', 'requesterUser', 'contact'])
             ->where('organization_id', $organization->id)
             ->where('metadata->internal_request_type', 'ticket')
             ->orderByRaw("case when status in ('waiting','analysis','open','paused') then 0 else 1 end")
