@@ -440,7 +440,20 @@ class ConversationController extends Controller
             ->where('organization_id', $conversation->organization_id)
             ->findOrFail($validated['assigned_user_id']);
 
-        $this->ensureUserBelongsToDepartment($targetUser->id, $conversation->current_department_id, $conversation->organization_id);
+        $isSelfTransfer = (int) $targetUser->id === (int) $request->user()?->id;
+
+        if (! $isSelfTransfer) {
+            $this->ensureUserBelongsToDepartment($targetUser->id, $conversation->current_department_id, $conversation->organization_id);
+        }
+
+        if ((int) $conversation->assigned_user_id === (int) $targetUser->id) {
+            return redirect()
+                ->route('conversations.show', $conversation)
+                ->with('warning', $isSelfTransfer
+                    ? 'Esse atendimento ja esta atribuido a voce.'
+                    : 'Esse atendimento ja esta atribuido ao atendente selecionado.'
+                );
+        }
 
         $fromUserId = $conversation->assigned_user_id;
 
@@ -462,29 +475,34 @@ class ConversationController extends Controller
             'to_user_id' => $targetUser->id,
         ]);
 
-        $this->transferNotificationService->notifyUserTransfer(
-            $conversation->fresh(['contact', 'whatsappInstance', 'organization', 'currentDepartment']),
-            $targetUser,
-            $request->user(),
-            $validated['reason'] ?? null
-        );
+        if (! $isSelfTransfer) {
+            $this->transferNotificationService->notifyUserTransfer(
+                $conversation->fresh(['contact', 'whatsappInstance', 'organization', 'currentDepartment']),
+                $targetUser,
+                $request->user(),
+                $validated['reason'] ?? null
+            );
 
-        $this->portalNotificationService->notifyUsers(
-            [$targetUser],
-            'Atendimento transferido para voce',
-            ($conversation->contact?->name ?: $conversation->subject ?: 'Atendimento') . ' foi atribuido diretamente a voce.',
-            route('conversations.show', $conversation),
-            'transferencia',
-            'green',
-            [
-                'conversation_id' => $conversation->id,
-                'department_id' => $conversation->current_department_id,
-            ]
-        );
+            $this->portalNotificationService->notifyUsers(
+                [$targetUser],
+                'Atendimento transferido para voce',
+                ($conversation->contact?->name ?: $conversation->subject ?: 'Atendimento') . ' foi atribuido diretamente a voce.',
+                route('conversations.show', $conversation),
+                'transferencia',
+                'green',
+                [
+                    'conversation_id' => $conversation->id,
+                    'department_id' => $conversation->current_department_id,
+                ]
+            );
+        }
 
         return redirect()
             ->route('conversations.show', $conversation)
-            ->with('success', 'Atendimento transferido para ' . $targetUser->name . '.');
+            ->with('success', $isSelfTransfer
+                ? 'Atendimento atribuido a voce.'
+                : 'Atendimento transferido para ' . $targetUser->name . '.'
+            );
     }
 
     public function close(Request $request, Conversation $conversation): RedirectResponse
