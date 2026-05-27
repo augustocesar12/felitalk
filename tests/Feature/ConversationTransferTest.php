@@ -207,7 +207,7 @@ class ConversationTransferTest extends TestCase
         $this->assertSame($responsibleUser->phone, $request['number']);
         $this->assertStringContainsString('Encaminhado para analise pedagogica.', $request['text']);
         $this->assertStringContainsString('Resumo do atendimento:', $request['text']);
-        $this->assertStringContainsString('Cliente: Preciso de ajuda com a matricula do meu filho.', $request['text']);
+        $this->assertStringContainsString('Responsavel: Preciso de ajuda com a matricula do meu filho.', $request['text']);
         $this->assertStringContainsString('Atendente ' . $assignedUser->name . ': Estou verificando a turma correta para encaminhar voce.', $request['text']);
         $this->assertStringContainsString('Abrir atendimento:', $request['text']);
 
@@ -262,7 +262,7 @@ class ConversationTransferTest extends TestCase
         $this->assertStringContainsString($targetUser->name, $request['text']);
         $this->assertStringContainsString('Resumo do atendimento:', $request['text']);
         $this->assertStringContainsString('Resumo automatico: Cliente precisa de retorno sobre matricula e documentos pendentes.', $request['text']);
-        $this->assertStringContainsString('Cliente: Quais documentos faltam para concluir?', $request['text']);
+        $this->assertStringContainsString('Responsavel: Quais documentos faltam para concluir?', $request['text']);
         $this->assertStringContainsString('Atendimento em andamento com retorno recente.', $request['text']);
     }
 
@@ -339,7 +339,7 @@ class ConversationTransferTest extends TestCase
                     'type' => 'message',
                     'content' => [[
                         'type' => 'output_text',
-                        'text' => 'Cliente sem acesso ao portal; atendente ja iniciou validacao e o proximo passo e continuar a analise de login.',
+                        'text' => "Resumo: Responsavel relata que nao consegue acessar o portal do aluno e ja recebeu orientacao inicial.\nHumor: preocupado",
                     ]],
                 ]],
                 'usage' => [
@@ -363,9 +363,10 @@ class ConversationTransferTest extends TestCase
         $conversation->refresh();
 
         $this->assertSame(
-            'Cliente sem acesso ao portal; atendente ja iniciou validacao e o proximo passo e continuar a analise de login.',
+            'Responsavel relata que nao consegue acessar o portal do aluno e ja recebeu orientacao inicial.',
             $conversation->ai_summary
         );
+        $this->assertSame('preocupado', $conversation->ai_sentiment);
 
         Http::assertSent(function ($request) {
             if ($request->url() !== 'https://api.openai.com/v1/responses') {
@@ -398,7 +399,7 @@ class ConversationTransferTest extends TestCase
             'conversation_id' => $conversation->id,
             'sender_type' => 'system',
             'status' => 'sent_simulated',
-            'body' => "Resumo automatico para transferencia ao atendente {$targetUser->name}:\nCliente sem acesso ao portal; atendente ja iniciou validacao e o proximo passo e continuar a analise de login.\n\nMensagem interna do sistema. Nao enviada ao cliente.",
+            'body' => "Resumo da transferencia para o atendente {$targetUser->name}:\nResumo: Responsavel relata que nao consegue acessar o portal do aluno e ja recebeu orientacao inicial.\nHumor do responsavel: preocupado\n\nMensagem interna do sistema. Nao enviada ao cliente.",
         ]);
     }
 
