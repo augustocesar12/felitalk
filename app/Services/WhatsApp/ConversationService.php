@@ -18,13 +18,39 @@ class ConversationService
         WhatsappInstance $instance,
         array $messageData
     ): Conversation {
-        $openConversation = Conversation::query()
+        $openConversations = Conversation::query()
             ->where('organization_id', $instance->organization_id)
             ->where('contact_id', $contact->id)
             ->whereIn('status', ['waiting', 'open', 'pending_contact', 'pending_agent', 'transferred'])
             ->latest('last_message_at')
             ->latest('id')
-            ->first();
+            ->get();
+
+        $shortcutCommand = $this->normalizeShortcutCommand((string) ($messageData['body'] ?? ''));
+
+        if ($shortcutCommand !== null) {
+            $activeInternalFlow = $openConversations->first(fn (Conversation $conversation) => $this->isAwaitingInternalFlow($conversation));
+
+            if ($activeInternalFlow) {
+                return $activeInternalFlow;
+            }
+
+            return $this->createIncomingConversation($contact, $instance, $messageData);
+        }
+
+        $activeInternalFlow = $openConversations->first(fn (Conversation $conversation) => $this->isAwaitingInternalFlow($conversation));
+
+        if ($activeInternalFlow) {
+            return $activeInternalFlow;
+        }
+
+        $externalConversation = $openConversations->first(fn (Conversation $conversation) => $this->isExternalConversation($conversation));
+
+        if ($externalConversation) {
+            return $externalConversation;
+        }
+
+        $openConversation = $openConversations->first();
 
         if ($openConversation) {
             return $openConversation;
@@ -78,33 +104,7 @@ class ConversationService
             return $recentClosedConversation;
         }
 
-        $department = $this->getDefaultDepartment($instance->organization);
-
-        $conversation = Conversation::query()->create([
-            'organization_id' => $instance->organization_id,
-            'whatsapp_instance_id' => $instance->id,
-            'contact_id' => $contact->id,
-            'current_department_id' => $department->id,
-            'status' => 'waiting',
-            'priority' => 'normal',
-            'origin' => 'whatsapp',
-            'last_message' => $messageData['body'],
-            'last_message_at' => $messageData['received_at'],
-            'unread_count' => 0,
-        ]);
-
-        $conversation->events()->create([
-            'organization_id' => $instance->organization_id,
-            'department_id' => $department->id,
-            'event_type' => 'conversation.created',
-            'description' => 'Conversa criada automaticamente a partir de mensagem recebida pelo WhatsApp.',
-            'to_department_id' => $department->id,
-            'metadata' => [
-                'source' => 'webhook',
-            ],
-        ]);
-
-        return $conversation;
+        return $this->createIncomingConversation($contact, $instance, $messageData);
     }
 
     public function registerMessageReceived(Conversation $conversation, ConversationMessage $message): void
@@ -257,5 +257,77 @@ class ConversationService
         }
 
         return $department;
+    }
+
+    private function createIncomingConversation(
+        Contact $contact,
+        WhatsappInstance $instance,
+        array $messageData
+    ): Conversation {
+        $department = $this->getDefaultDepartment($instance->organization);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => $messageData['body'],
+            'last_message_at' => $messageData['received_at'],
+            'unread_count' => 0,
+        ]);
+
+        $conversation->events()->create([
+            'organization_id' => $instance->organization_id,
+            'department_id' => $department->id,
+            'event_type' => 'conversation.created',
+            'description' => 'Conversa criada automaticamente a partir de mensagem recebida pelo WhatsApp.',
+            'to_department_id' => $department->id,
+            'metadata' => [
+                'source' => 'webhook',
+            ],
+        ]);
+
+        return $conversation;
+    }
+
+    private function isAwaitingInternalFlow(Conversation $conversation): bool
+    {
+        $metadata = $conversation->metadata ?? [];
+
+        return (bool) ($metadata['awaiting_internal_registration'] ?? false)
+            || (bool) ($metadata['awaiting_internal_menu_choice'] ?? false)
+            || (bool) ($metadata['awaiting_internal_department_selection'] ?? false)
+            || (bool) ($metadata['awaiting_internal_ticket_department_selection'] ?? false)
+            || (bool) ($metadata['awaiting_internal_ticket_intake'] ?? false);
+    }
+
+    private function isExternalConversation(Conversation $conversation): bool
+    {
+        $metadata = $conversation->metadata ?? [];
+        $internalRequestType = (string) ($metadata['internal_request_type'] ?? '');
+
+        if (in_array($internalRequestType, ['request', 'ticket'], true)) {
+            return false;
+        }
+
+        if ($this->isAwaitingInternalFlow($conversation)) {
+            return false;
+        }
+
+        return ($metadata['service_audience'] ?? 'external') !== 'internal';
+    }
+
+    private function normalizeShortcutCommand(string $body): ?string
+    {
+        $normalized = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $body) ?? $body;
+        $normalized = mb_strtolower(trim($normalized));
+        $normalized = preg_replace('/^[\/\\\\\s]+/', '', $normalized) ?? $normalized;
+
+        return in_array($normalized, ['etec', 'interno', 'professor', 'atalho'], true)
+            ? $normalized
+            : null;
     }
 }

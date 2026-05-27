@@ -76,15 +76,7 @@ class InternalServiceFlowService
             return $this->handleInternalRegistration($conversation, $inboundMessage, $settings);
         }
 
-        $staffMember = $this->resolveTrustedInternalIdentity($conversation->contact);
-
-        if (! $staffMember) {
-            return false;
-        }
-
-        $this->markContactAsInternal($conversation->contact, $staffMember, true);
-
-        return $this->promptInternalEntryMenu($conversation, $inboundMessage, $settings, $staffMember);
+        return false;
     }
 
     private function startShortcutFlow(Conversation $conversation, ConversationMessage $inboundMessage, array $settings): bool
