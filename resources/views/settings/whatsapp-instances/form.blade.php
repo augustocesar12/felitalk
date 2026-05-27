@@ -203,6 +203,31 @@
                             </div>
 
                             <div class="col-12">
+                                <h3 style="font-size:16px;margin:4px 0 0;">Transferencias</h3>
+                                <div style="font-size:12px;color:#6b7280;">
+                                    Avise o cliente automaticamente quando o atendimento for encaminhado para outro departamento.
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Avisar cliente na transferencia de departamento</label>
+                                <select name="customer_department_transfer_notification_enabled" class="form-control-erpro">
+                                    <option value="1" @selected((string) old('customer_department_transfer_notification_enabled', (int) ($automationSettings['customer_department_transfer_notification_enabled'] ?? false)) === '1')>Ativado</option>
+                                    <option value="0" @selected((string) old('customer_department_transfer_notification_enabled', (int) ($automationSettings['customer_department_transfer_notification_enabled'] ?? false)) === '0')>Desativado</option>
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label-erpro">Mensagem para o cliente</label>
+                                <textarea name="customer_department_transfer_notification_message" rows="2" class="form-control-erpro" maxlength="2000">{{ old('customer_department_transfer_notification_message', $automationSettings['customer_department_transfer_notification_message'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE) }}</textarea>
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                    Use <code>{department}</code>, <code>{contact_name}</code> e <code>{organization_name}</code>.
+                                </div>
+                            </div>
+
+                            <div class="col-12">
+                                <hr style="margin:8px 0 2px;">
+                            </div>
+
+                            <div class="col-12">
                                 <h3 style="font-size:16px;margin:4px 0 0;">Fluxo pós-encerramento</h3>
                                 <div style="font-size:12px;color:#6b7280;">
                                     Quando o cliente voltar a falar depois do encerramento, você pode exibir um menu de departamentos.

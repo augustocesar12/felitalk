@@ -126,14 +126,14 @@ class ConversationInterfaceTest extends TestCase
                 'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
                 'department_id' => $conversation->current_department_id,
                 'contact_name' => 'Joao Oliveira',
-                'contact_phone' => '(11) 98888-7777',
+                'contact_phone' => '+55 (11) 98888-7777',
                 'body' => 'Ola, Joao! Seja bem-vindo ao atendimento.',
             ])
             ->assertRedirect();
 
         $newContact = Contact::query()
             ->where('organization_id', $conversation->organization_id)
-            ->where('phone', '11988887777')
+            ->where('phone', '5511988887777')
             ->firstOrFail();
 
         $newConversation = Conversation::query()
@@ -149,6 +149,30 @@ class ConversationInterfaceTest extends TestCase
             'body' => '*Augusto - Secretaria* - Ola, Joao! Seja bem-vindo ao atendimento.',
             'status' => 'sent',
             'external_message_id' => 'outbound-start-456',
+        ]);
+    }
+
+    public function test_start_outbound_conversation_requires_country_code_for_new_contact_phone(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->post('/conversations/start', [
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'department_id' => $conversation->current_department_id,
+                'contact_name' => 'Joao Oliveira',
+                'contact_phone' => '(11) 98888-7777',
+                'body' => 'Ola, Joao! Seja bem-vindo ao atendimento.',
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('contacts', [
+            'organization_id' => $conversation->organization_id,
+            'phone' => '5511988887777',
         ]);
     }
 

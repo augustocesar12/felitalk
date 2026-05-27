@@ -218,6 +218,48 @@ class DepartmentHierarchySettingsTest extends TestCase
         ]);
     }
 
+    public function test_manager_can_create_attendant_without_country_code_and_system_prefixes_brazil_code(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_default' => true,
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_MANAGER,
+        ]);
+
+        $this->actingAs($manager)
+            ->post('/settings/attendants', [
+                'name' => 'Ana Atendimento',
+                'email' => 'ana-sem-ddi@example.test',
+                'phone' => '11999999999',
+                'password' => 'secret123',
+                'role' => User::ROLE_ATTENDANT,
+                'is_active' => '1',
+                'memberships' => [
+                    $department->id => [
+                        'enabled' => '1',
+                        'role' => 'attendant',
+                        'hierarchy_level' => '100',
+                        'can_view_descendant_histories' => '0',
+                    ],
+                ],
+            ])
+            ->assertRedirect('/settings/attendants');
+
+        $this->assertDatabaseHas('users', [
+            'organization_id' => $organization->id,
+            'email' => 'ana-sem-ddi@example.test',
+            'phone' => '5511999999999',
+        ]);
+    }
+
     public function test_manager_can_update_department_with_multiple_intervals_per_day(): void
     {
         $organization = $this->createOrganization();

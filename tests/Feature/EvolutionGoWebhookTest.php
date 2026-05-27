@@ -11,6 +11,7 @@ use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Models\StaffMember;
+use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -134,6 +135,44 @@ class EvolutionGoWebhookTest extends TestCase
             'sender_type' => 'system',
             'body' => 'Seu atendimento foi encaminhado para Financeiro. Em breve retornaremos.',
         ]);
+    }
+
+    public function test_it_creates_portal_notification_for_department_users_when_new_conversation_arrives(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $department = Department::query()->where('organization_id', $instance->organization_id)->firstOrFail();
+        $user = User::factory()->create([
+            'organization_id' => $instance->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($user->id, [
+            'organization_id' => $instance->organization_id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-PORTAL-001'],
+            ]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-PORTAL-001',
+            'body' => 'Preciso de atendimento novo.',
+        ]), $this->headers())->assertOk();
+
+        $this->assertDatabaseHas('notifications', [
+            'notifiable_id' => $user->id,
+            'notifiable_type' => User::class,
+            'type' => \App\Notifications\PortalAlertNotification::class,
+        ]);
+
+        $notification = $user->notifications()->latest()->first();
+
+        $this->assertSame('Novo atendimento no seu departamento', $notification->data['title'] ?? null);
+        $this->assertStringContainsString('Maria Silva iniciou um novo atendimento', $notification->data['message'] ?? '');
     }
 
     public function test_it_ignores_duplicate_external_message_ids(): void

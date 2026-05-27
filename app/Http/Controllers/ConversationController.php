@@ -27,6 +27,7 @@ use App\Services\WhatsApp\ConversationSlaService;
 use App\Services\WhatsApp\TransferNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Notifications\DepartmentMailNotificationService;
+use App\Support\PhoneNumber;
 use App\Services\Templates\MessageTemplateService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -36,6 +37,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Throwable;
 
@@ -103,7 +105,13 @@ class ConversationController extends Controller
             'body' => ['required', 'string', 'max:4000'],
         ]);
 
-        $phone = preg_replace('/\D+/', '', (string) ($validated['contact_phone'] ?? '')) ?: null;
+        if (filled($validated['contact_phone'] ?? null) && ! PhoneNumber::isValid((string) $validated['contact_phone'])) {
+            throw ValidationException::withMessages([
+                'contact_phone' => 'Informe um WhatsApp valido. Ex.: 11999999999, 5511999999999 ou +5511999999999.',
+            ]);
+        }
+
+        $phone = PhoneNumber::normalize($validated['contact_phone'] ?? null);
         abort_unless(($validated['contact_id'] ?? null) || $phone, 422, 'Selecione um contato existente ou informe um numero de telefone.');
         abort_unless(($validated['contact_id'] ?? null) || filled($validated['contact_name'] ?? null), 422, 'Informe o nome do contato para iniciar uma nova conversa.');
 
@@ -375,6 +383,12 @@ class ConversationController extends Controller
             $conversation->fresh(['contact', 'whatsappInstance', 'organization']),
             $targetDepartment,
             $request->user(),
+            $validated['reason'] ?? null
+        );
+
+        $this->notifyCustomerAboutDepartmentTransfer(
+            $conversation->fresh(['contact', 'whatsappInstance', 'organization', 'currentDepartment']),
+            $targetDepartment,
             $validated['reason'] ?? null
         );
 
@@ -1092,6 +1106,155 @@ class ConversationController extends Controller
         );
 
         return $metadata;
+    }
+
+    private function notifyCustomerAboutDepartmentTransfer(Conversation $conversation, Department $targetDepartment, ?string $reason = null): void
+    {
+        if (blank($conversation->contact?->phone)) {
+            return;
+        }
+
+        $settings = $this->settingsService->resolve($conversation->whatsappInstance);
+
+        if (! ($settings['customer_department_transfer_notification_enabled'] ?? false)) {
+            return;
+        }
+
+        $body = $this->settingsService->renderTemplate(
+            (string) ($settings['customer_department_transfer_notification_message'] ?? ''),
+            $conversation,
+            [
+                'department' => $targetDepartment->name,
+            ]
+        );
+
+        if (filled($reason)) {
+            $body .= "\nMotivo: " . trim((string) $reason);
+        }
+
+        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, [
+            'source' => 'customer_department_transfer_notification',
+            'target_department_id' => $targetDepartment->id,
+        ]);
+
+        if ($this->shouldSendRealAutomatedMessage($conversation)) {
+            try {
+                $response = $this->evolutionGoService->sendText(
+                    $conversation->whatsappInstance,
+                    (string) $conversation->contact?->phone,
+                    $body
+                );
+
+                if (! ($response['ok'] ?? false)) {
+                    $this->messageService->markAsFailed(
+                        $message,
+                        $this->evolutionGoService->sanitizedErrorPayload(
+                            'A Evolution Go retornou erro ao enviar o aviso de transferencia ao cliente.',
+                            $response['status'] ?? null,
+                            $response['body'] ?? null
+                        )
+                    );
+
+                    $this->registerCustomerTransferNotificationEvent(
+                        $conversation,
+                        'conversation.customer_transfer_notification_failed',
+                        'Falha ao enviar aviso de transferencia de departamento ao cliente.',
+                        $message->id
+                    );
+
+                    return;
+                }
+
+                $this->messageService->markAsSent($message, $response);
+                $this->updateConversationAfterAutomatedOutboundMessage($conversation, $message);
+                $this->registerCustomerTransferNotificationEvent(
+                    $conversation,
+                    'conversation.customer_transfer_notified',
+                    'Aviso de transferencia de departamento enviado ao cliente.',
+                    $message->id
+                );
+
+                return;
+            } catch (Throwable $exception) {
+                Log::warning('Customer department transfer notification failed.', [
+                    'conversation_id' => $conversation->id,
+                    'message_id' => $message->id,
+                    'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                    'exception' => $exception::class,
+                    'error' => $exception->getMessage(),
+                ]);
+
+                $this->messageService->markAsFailed(
+                    $message,
+                    $this->evolutionGoService->sanitizedErrorPayload(
+                        'Falha inesperada ao enviar o aviso de transferencia ao cliente.',
+                        null,
+                        [
+                            'exception' => $exception::class,
+                            'error' => $exception->getMessage(),
+                        ]
+                    )
+                );
+
+                $this->registerCustomerTransferNotificationEvent(
+                    $conversation,
+                    'conversation.customer_transfer_notification_failed',
+                    'Falha inesperada ao enviar aviso de transferencia de departamento ao cliente.',
+                    $message->id
+                );
+
+                return;
+            }
+        }
+
+        $this->messageService->markAsSentSimulated($message);
+        $this->updateConversationAfterAutomatedOutboundMessage($conversation, $message);
+        $this->registerCustomerTransferNotificationEvent(
+            $conversation,
+            'conversation.customer_transfer_notified',
+            'Aviso de transferencia de departamento registrado em modo simulado para o cliente.',
+            $message->id
+        );
+    }
+
+    private function shouldSendRealAutomatedMessage(Conversation $conversation): bool
+    {
+        $instance = $conversation->whatsappInstance;
+
+        if (! $instance || blank($conversation->contact?->phone)) {
+            return false;
+        }
+
+        return $instance->is_active
+            && filled($instance->base_url)
+            && filled($instance->instance_key)
+            && filled($instance->api_key);
+    }
+
+    private function updateConversationAfterAutomatedOutboundMessage(Conversation $conversation, ConversationMessage $message): void
+    {
+        $conversation->forceFill([
+            'last_message' => $message->body,
+            'last_message_at' => now(),
+            'first_response_at' => $conversation->first_response_at ?: now(),
+        ])->save();
+    }
+
+    private function registerCustomerTransferNotificationEvent(
+        Conversation $conversation,
+        string $eventType,
+        string $description,
+        int $messageId
+    ): void {
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'event_type' => $eventType,
+            'description' => $description,
+            'metadata' => [
+                'message_id' => $messageId,
+            ],
+        ]);
     }
 
     /**

@@ -537,4 +537,32 @@ class NotificationAndAccessTest extends TestCase
             ->assertSee('data-swal-confirm', false)
             ->assertSee('Marcar tudo como lido');
     }
+
+    public function test_notifications_poll_returns_recent_and_new_notifications(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $user->notify(new \App\Notifications\PortalAlertNotification(
+            title: 'Novo atendimento',
+            message: 'Um novo atendimento chegou para seu setor.',
+            url: route('conversations.index'),
+        ));
+
+        $response = $this->actingAs($user)
+            ->getJson('/notifications/poll?since=' . urlencode(now()->subMinute()->toDateTimeString()));
+
+        $response->assertOk()
+            ->assertJsonPath('unread_count', 1)
+            ->assertJsonPath('new_notifications.0.title', 'Novo atendimento')
+            ->assertJsonPath('recent_notifications.0.title', 'Novo atendimento');
+    }
 }

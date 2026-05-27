@@ -125,7 +125,8 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label-erpro">WhatsApp do contato</label>
-                                <input type="text" name="contact_phone" id="startConversationContactPhone" class="form-control-erpro" value="{{ old('contact_phone') }}" placeholder="Ex.: 5511999999999">
+                                <input type="text" name="contact_phone" id="startConversationContactPhone" class="form-control-erpro" value="{{ old('contact_phone') }}" placeholder="Ex.: 11999999999, 5511999999999 ou +5511999999999">
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Se informar sem DDI, o sistema completa com 55 ao iniciar a conversa.</div>
                             </div>
                             <div class="col-12">
                                 <label class="form-label-erpro">Primeira mensagem</label>

@@ -193,6 +193,45 @@ class ConversationTransferTest extends TestCase
         $this->assertStringContainsString('Atendimento em andamento com retorno recente.', $request['text']);
     }
 
+    public function test_department_transfer_can_notify_customer_when_enabled_in_instance_settings(): void
+    {
+        [$conversation, $secretaria, $coordenacao, $admin] = $this->createTransferScenario();
+
+        $conversation->whatsappInstance->update([
+            'settings' => array_merge($conversation->whatsappInstance->settings ?? [], [
+                'customer_department_transfer_notification_enabled' => true,
+                'customer_department_transfer_notification_message' => 'Seu atendimento foi encaminhado para {department}.',
+            ]),
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'notify-customer-001'],
+            ]),
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-department", [
+                'department_id' => $coordenacao->id,
+                'reason' => 'Encaminhado para o setor correto.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        Http::assertSentCount(1);
+
+        $recorded = Http::recorded();
+        $request = $recorded->first()[0];
+
+        $this->assertSame($conversation->contact->phone, $request['number']);
+        $this->assertStringContainsString('Seu atendimento foi encaminhado para Coordenacao.', $request['text']);
+        $this->assertStringContainsString('Motivo: Encaminhado para o setor correto.', $request['text']);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.customer_transfer_notified',
+        ]);
+    }
+
     public function test_internal_portal_department_transfer_sends_email_to_destination_department(): void
     {
         Mail::fake();
