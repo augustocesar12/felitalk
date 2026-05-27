@@ -413,6 +413,71 @@ class EvolutionGoWebhookTest extends TestCase
         ]);
     }
 
+    public function test_internal_shortcut_has_priority_even_after_reopened_menu_was_already_prompted(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'internal_service_enabled' => true,
+            ]),
+        ]);
+
+        StaffMember::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Ana Paula',
+            'staff_type' => 'employee',
+            'phone' => '5511911112222',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'MENU-INTERNAL-OVERRIDE-PROMPTED'],
+            ]),
+        ]);
+
+        $department = Department::query()->where('organization_id', $instance->organization_id)->firstOrFail();
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511911112222',
+            'contact_type' => 'unknown',
+        ]);
+
+        Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'metadata' => array_merge(
+                \App\Services\WhatsApp\DepartmentSelectionService::awaitingMetadata(),
+                ['department_selection_prompted_at' => now()->toISOString()]
+            ),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-INTERNAL-OVERRIDE-PROMPTED',
+            'phone' => '5511911112222',
+            'body' => '/interno',
+        ]), $this->headers())->assertOk();
+
+        $conversation = Conversation::query()->where('contact_id', $contact->id)->firstOrFail();
+
+        $this->assertTrue((bool) ($conversation->metadata['awaiting_internal_menu_choice'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'internal_service.menu_prompted',
+        ]);
+        $this->assertDatabaseMissing('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'department_selection.invalid',
+        ]);
+    }
+
     public function test_it_stores_contact_profile_photo_from_whatsapp_payload(): void
     {
         $instance = $this->createWhatsappInstance();

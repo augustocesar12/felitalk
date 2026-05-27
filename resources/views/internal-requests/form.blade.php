@@ -4,8 +4,8 @@
 @section('content')
 <div class="page-header">
     <div>
-        <h1>Nova solicitacao interna</h1>
-        <p>Abra uma demanda interna para outro departamento sem depender do WhatsApp pessoal.</p>
+        <h1 id="internalRequestTitle">Nova solicitacao interna</h1>
+        <p id="internalRequestIntro">Abra uma demanda interna para outro departamento sem depender do WhatsApp pessoal.</p>
     </div>
     <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
         <i class="bi bi-arrow-left"></i> Voltar
@@ -50,10 +50,54 @@
                 <label class="form-label-erpro">Assunto</label>
                 <input type="text" name="subject" class="form-control-erpro" value="{{ old('subject') }}" required>
             </div>
+            <div id="ticketFields" class="col-12" style="display:none;">
+                <div style="padding:16px;border:1px solid #dbeafe;border-radius:16px;background:linear-gradient(180deg,#f8fbff 0%,#eff6ff 100%);">
+                    <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:14px;">
+                        <div>
+                            <strong style="display:block;font-size:15px;color:#0f172a;">Dados tecnicos do chamado</strong>
+                            <div style="font-size:12px;color:#475569;margin-top:4px;">
+                                Informe o ambiente afetado e, se existir, a etiqueta ou identificacao do equipamento.
+                            </div>
+                        </div>
+                        <span class="badge-erpro badge-blue">Chamado interno</span>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label-erpro">Ambiente / local</label>
+                            <input
+                                type="text"
+                                name="ticket_location"
+                                id="internalTicketLocation"
+                                class="form-control-erpro"
+                                value="{{ old('ticket_location') }}"
+                                placeholder="Ex.: Laboratorio de Informatica 1, sala 8, secretaria"
+                            >
+                            <div style="font-size:12px;color:#6b7280;margin-top:6px;">
+                                Use o nome da sala, laboratorio, setor ou outro ponto de referencia.
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label-erpro">Equipamento / etiqueta</label>
+                            <input
+                                type="text"
+                                name="ticket_equipment"
+                                id="internalTicketEquipment"
+                                class="form-control-erpro"
+                                value="{{ old('ticket_equipment') }}"
+                                placeholder="Ex.: L232-01-01, patrimonio 45821, impressora secretaria"
+                            >
+                            <div style="font-size:12px;color:#6b7280;margin-top:6px;">
+                                Preferencialmente informe a etiqueta do dispositivo. Isso evita a necessidade de cadastrar todo o parque agora.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
             <div class="col-12">
-                <label class="form-label-erpro">Descricao da solicitacao</label>
+                <label class="form-label-erpro" id="internalRequestBodyLabel">Descricao da solicitacao</label>
                 <textarea name="body" rows="7" class="form-control-erpro" required>{{ old('body') }}</textarea>
-                <div style="font-size:12px;color:#6b7280;margin-top:6px;">
+                <div id="internalRequestBodyHelp" style="font-size:12px;color:#6b7280;margin-top:6px;">
                     Esse texto sera a primeira mensagem da conversa interna ou do chamado.
                 </div>
             </div>
@@ -80,11 +124,39 @@
         const typeField = document.getElementById('internalRequestType');
         const departmentField = document.getElementById('internalRequestDepartment');
         const ticketHint = document.getElementById('ticketHint');
+        const ticketFields = document.getElementById('ticketFields');
+        const ticketLocationField = document.getElementById('internalTicketLocation');
+        const pageTitle = document.getElementById('internalRequestTitle');
+        const pageIntro = document.getElementById('internalRequestIntro');
+        const bodyLabel = document.getElementById('internalRequestBodyLabel');
+        const bodyHelp = document.getElementById('internalRequestBodyHelp');
 
         function refreshTicketState() {
             const isTicket = typeField?.value === 'ticket';
             if (ticketHint) {
                 ticketHint.style.display = isTicket ? 'block' : 'none';
+            }
+            if (ticketFields) {
+                ticketFields.style.display = isTicket ? 'block' : 'none';
+            }
+            if (ticketLocationField) {
+                ticketLocationField.required = isTicket;
+            }
+            if (pageTitle) {
+                pageTitle.textContent = isTicket ? 'Novo chamado interno' : 'Nova solicitacao interna';
+            }
+            if (pageIntro) {
+                pageIntro.textContent = isTicket
+                    ? 'Registre um chamado interno com ambiente e identificacao do equipamento para facilitar o atendimento tecnico.'
+                    : 'Abra uma demanda interna para outro departamento sem depender do WhatsApp pessoal.';
+            }
+            if (bodyLabel) {
+                bodyLabel.textContent = isTicket ? 'Descricao tecnica do problema' : 'Descricao da solicitacao';
+            }
+            if (bodyHelp) {
+                bodyHelp.textContent = isTicket
+                    ? 'Descreva o problema, sintomas, impacto e o que ja foi testado. Esse texto vira a primeira mensagem do chamado.'
+                    : 'Esse texto sera a primeira mensagem da conversa interna ou do chamado.';
             }
 
             if (!departmentField) return;

@@ -60,6 +60,8 @@ class InternalRequestController extends Controller
             'subject' => ['required', 'string', 'max:255'],
             'priority' => ['required', Rule::in(['low', 'normal', 'high', 'urgent'])],
             'body' => ['required', 'string', 'max:4000'],
+            'ticket_location' => ['nullable', 'string', 'max:255'],
+            'ticket_equipment' => ['nullable', 'string', 'max:255'],
         ]);
 
         $destinationDepartment = Department::query()
@@ -80,7 +82,16 @@ class InternalRequestController extends Controller
                 ->withInput();
         }
 
+        if ($validated['request_type'] === 'ticket' && blank($validated['ticket_location'] ?? null)) {
+            return back()
+                ->withErrors(['ticket_location' => 'Informe o ambiente, sala ou local do chamado.'])
+                ->withInput();
+        }
+
         $conversation = DB::transaction(function () use ($request, $organization, $validated) {
+            $ticketLocation = trim((string) ($validated['ticket_location'] ?? ''));
+            $ticketEquipment = trim((string) ($validated['ticket_equipment'] ?? ''));
+
             $conversation = Conversation::query()->create([
                 'organization_id' => $organization->id,
                 'whatsapp_instance_id' => null,
@@ -99,6 +110,11 @@ class InternalRequestController extends Controller
                     'internal_request_type' => $validated['request_type'],
                     'requester_name' => $request->user()->name,
                     'requester_phone' => $request->user()->phone,
+                    'internal_ticket_location' => $validated['request_type'] === 'ticket' ? $ticketLocation : null,
+                    'internal_ticket_equipment' => $validated['request_type'] === 'ticket' && $ticketEquipment !== '' ? $ticketEquipment : null,
+                    'internal_ticket_details' => $validated['request_type'] === 'ticket' ? trim($validated['body']) : null,
+                    'internal_ticket_opened_at' => $validated['request_type'] === 'ticket' ? now()->toISOString() : null,
+                    'internal_ticket_opened_via' => $validated['request_type'] === 'ticket' ? 'internal_portal' : null,
                 ],
             ]);
 

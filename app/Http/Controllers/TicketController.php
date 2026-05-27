@@ -310,7 +310,6 @@ class TicketController extends Controller
         $query = Conversation::query()
             ->with(['currentDepartment', 'assignedUser', 'requesterUser'])
             ->where('organization_id', $organization->id)
-            ->where('origin', 'internal_portal')
             ->where('metadata->internal_request_type', 'ticket')
             ->orderByRaw("case when status in ('waiting','analysis','open','paused') then 0 else 1 end")
             ->orderByDesc('last_message_at')
