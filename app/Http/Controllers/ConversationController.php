@@ -481,7 +481,7 @@ class ConversationController extends Controller
         $snapshot = $this->conversationSlaService->snapshotForConversation(
             $conversation->loadMissing(['currentDepartment', 'assignedUser', 'messages', 'events'])
         );
-        $metadata = $conversation->metadata ?? [];
+        $metadata = $this->sanitizeMetadataForClosure($conversation->metadata ?? []);
         $metadata['sla_snapshot'] = $snapshot;
 
         $conversation->forceFill([
@@ -1074,6 +1074,24 @@ class ConversationController extends Controller
             && filled($instance->base_url)
             && filled($instance->instance_key)
             && filled($instance->api_key);
+    }
+
+    private function sanitizeMetadataForClosure(array $metadata): array
+    {
+        unset(
+            $metadata['awaiting_internal_registration'],
+            $metadata['awaiting_internal_menu_choice'],
+            $metadata['awaiting_internal_department_selection'],
+            $metadata['awaiting_internal_ticket_department_selection'],
+            $metadata['awaiting_internal_ticket_intake'],
+            $metadata['internal_ticket_intake_step'],
+            $metadata['internal_ticket_department_id'],
+            $metadata['awaiting_department_selection'],
+            $metadata['department_selection_prompted_at'],
+            $metadata['internal_shortcut_triggered_at']
+        );
+
+        return $metadata;
     }
 
     /**
