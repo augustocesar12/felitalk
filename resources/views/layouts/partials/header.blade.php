@@ -2,6 +2,7 @@
     $topbarUser = auth()->user();
     $recentNotifications = $topbarUser?->notifications()->latest()->limit(6)->get() ?? collect();
     $unreadNotificationsCount = $topbarUser?->unreadNotifications()->count() ?? 0;
+    $browserNotificationTest = session('browser_notification_test');
 @endphp
 
 <div id="topbar">
@@ -58,13 +59,38 @@
                 const button = document.getElementById('portalNotificationsButton');
                 const badge = document.getElementById('portalNotificationsBadge');
                 const subtitle = document.getElementById('portalNotificationsSubtitle');
+                const lastPollStorageKey = 'erpro.portalNotificationsLastPollAt';
+                const shownNotificationsStorageKey = 'erpro.portalNotificationsShownIds';
+                const permissionPromptStorageKey = 'erpro.browserNotificationPromptedAt';
+                const immediateNotificationTest = @json($browserNotificationTest);
 
                 if (!list) {
                     return;
                 }
 
-                let lastPolledAt = new Date().toISOString();
-                let permissionPrompted = localStorage.getItem('erpro.browserNotificationPrompted') === '1';
+                const storedLastPollAt = sessionStorage.getItem(lastPollStorageKey);
+                let lastPolledAt = storedLastPollAt || new Date(Date.now() - 30000).toISOString();
+                let permissionPrompted = localStorage.getItem(permissionPromptStorageKey) === '1';
+
+                function readShownNotificationIds() {
+                    try {
+                        const parsed = JSON.parse(sessionStorage.getItem(shownNotificationsStorageKey) || '[]');
+
+                        return Array.isArray(parsed) ? parsed : [];
+                    } catch (error) {
+                        return [];
+                    }
+                }
+
+                function rememberShownNotificationId(id) {
+                    const ids = readShownNotificationIds();
+
+                    if (!ids.includes(id)) {
+                        ids.push(id);
+                    }
+
+                    sessionStorage.setItem(shownNotificationsStorageKey, JSON.stringify(ids.slice(-50)));
+                }
 
                 function escapeHtml(value) {
                     return String(value ?? '')
@@ -119,10 +145,9 @@
                         return;
                     }
 
-                    permissionPrompted = true;
-                    localStorage.setItem('erpro.browserNotificationPrompted', '1');
-
                     if (typeof Swal === 'undefined') {
+                        permissionPrompted = true;
+                        localStorage.setItem(permissionPromptStorageKey, '1');
                         Notification.requestPermission();
                         return;
                     }
@@ -138,28 +163,66 @@
                         cancelButtonColor: '#94a3b8',
                     }).then((result) => {
                         if (result.isConfirmed) {
+                            permissionPrompted = true;
+                            localStorage.setItem(permissionPromptStorageKey, '1');
                             Notification.requestPermission();
                         }
                     });
                 }
 
-                function showBrowserNotifications(items) {
-                    if (!('Notification' in window) || Notification.permission !== 'granted' || !Array.isArray(items)) {
+                function showPortalToast(title, message, url) {
+                    if (typeof Swal === 'undefined') {
                         return;
                     }
 
-                    items.forEach((item) => {
-                        const notification = new Notification(item.title || 'Notificacao', {
-                            body: item.message || '',
-                            tag: item.id,
-                        });
+                    Swal.fire({
+                        toast: true,
+                        position: 'top-end',
+                        icon: 'info',
+                        title: title || 'Notificacao',
+                        text: message || '',
+                        showConfirmButton: Boolean(url),
+                        confirmButtonText: url ? 'Abrir' : 'Ok',
+                        timer: url ? undefined : 5000,
+                        timerProgressBar: !url,
+                    }).then((result) => {
+                        if (result.isConfirmed && url) {
+                            window.location.href = url;
+                        }
+                    });
+                }
 
-                        notification.onclick = function () {
-                            window.focus();
-                            if (item.direct_url) {
-                                window.location.href = item.direct_url;
-                            }
-                        };
+                function showBrowserNotifications(items, forceToastFallback = false) {
+                    if (!Array.isArray(items)) {
+                        return;
+                    }
+
+                    const shownIds = readShownNotificationIds();
+
+                    items.forEach((item) => {
+                        if (!item?.id || shownIds.includes(item.id)) {
+                            return;
+                        }
+
+                        rememberShownNotificationId(item.id);
+
+                        if ('Notification' in window && Notification.permission === 'granted' && !forceToastFallback) {
+                            const notification = new Notification(item.title || 'Notificacao', {
+                                body: item.message || '',
+                                tag: item.id,
+                            });
+
+                            notification.onclick = function () {
+                                window.focus();
+                                if (item.direct_url) {
+                                    window.location.href = item.direct_url;
+                                }
+                            };
+
+                            return;
+                        }
+
+                        showPortalToast(item.title, item.message, item.direct_url);
                     });
                 }
 
@@ -185,12 +248,21 @@
                         updateList(data.recent_notifications || []);
                         showBrowserNotifications(data.new_notifications || []);
                         lastPolledAt = data.polled_at || new Date().toISOString();
+                        sessionStorage.setItem(lastPollStorageKey, lastPolledAt);
                     } catch (error) {
                         console.warn('Falha ao atualizar notificacoes do portal.', error);
                     }
                 }
 
                 maybeAskBrowserPermission();
+                if (immediateNotificationTest?.title) {
+                    showBrowserNotifications([{
+                        id: `test-${Date.now()}`,
+                        title: immediateNotificationTest.title,
+                        message: immediateNotificationTest.message,
+                        direct_url: immediateNotificationTest.url || null,
+                    }], !window.isSecureContext || !('Notification' in window));
+                }
                 pollNotifications();
                 window.setInterval(pollNotifications, 20000);
             })();
