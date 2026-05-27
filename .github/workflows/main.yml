@@ -34,8 +34,8 @@ jobs:
         with:
           server: ${{ secrets.FTP_SERVER_2 }}
           username: ${{ secrets.FTP_USERNAME_2 }}
-          password: ${{ secrets.FTP_PASSWORD_2 }}
-          port: ${{ secrets.FPT_PORT }}
+          password: ${{ secrets.FPT_PASSWORD_2 }}
+          port: ${{ secrets.FTP_PORT }}
           local-dir: ./
           server-dir: /
           exclude: |
