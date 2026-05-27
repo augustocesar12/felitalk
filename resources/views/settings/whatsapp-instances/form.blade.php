@@ -24,7 +24,13 @@
                 \App\Services\WhatsApp\AutomationSettingsService::defaultSettings(),
                 $instance->settings ?? []
             );
+            $aiSettings = $aiSettings ?? [
+                'credential_source' => 'environment',
+                'base_url' => config('services.openai.base_url', 'https://api.openai.com/v1'),
+                'ready' => filled(config('services.openai.api_key')),
+            ];
             $templateProfiles = \App\Services\WhatsApp\AutomationSettingsService::templateProfiles();
+            $aiSummaryModels = \App\Services\WhatsApp\AutomationSettingsService::aiSummaryModels();
             $defaultBrevoHost = config('services.brevo.smtp_host');
             $defaultBrevoPort = config('services.brevo.smtp_port');
             $defaultBrevoScheme = config('services.brevo.smtp_scheme');
@@ -100,6 +106,11 @@
                     <li class="nav-item" role="presentation">
                         <button class="nav-link" id="variables-tab" data-bs-toggle="tab" data-bs-target="#variables-pane" type="button" role="tab" aria-controls="variables-pane" aria-selected="false">
                             Variáveis
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="ai-tab" data-bs-toggle="tab" data-bs-target="#ai-pane" type="button" role="tab" aria-controls="ai-pane" aria-selected="false">
+                            IA
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
@@ -297,6 +308,114 @@
                         </div>
                     </div>
 
+
+                    <div class="tab-pane fade" id="ai-pane" role="tabpanel" aria-labelledby="ai-tab" tabindex="0">
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <h3 style="font-size:16px;margin:4px 0 0;">Resumo por IA</h3>
+                                <div style="font-size:12px;color:#6b7280;">
+                                    Gera um resumo apenas do atendimento ativo atual e deixa esse contexto pronto para o proximo atendente nas transferencias. A chave da OpenAI continua sendo global no ambiente.
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Resumo automatico</label>
+                                <select name="ai_summary_enabled" class="form-control-erpro">
+                                    <option value="1" @selected((string) old('ai_summary_enabled', (int) ($automationSettings['ai_summary_enabled'] ?? false)) === '1')>Ativado</option>
+                                    <option value="0" @selected((string) old('ai_summary_enabled', (int) ($automationSettings['ai_summary_enabled'] ?? false)) === '0')>Desativado</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Momento do resumo</label>
+                                <select name="ai_summary_trigger" class="form-control-erpro">
+                                    <option value="on_transfer" @selected(old('ai_summary_trigger', $automationSettings['ai_summary_trigger'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_AI_SUMMARY_TRIGGER) === 'on_transfer')>Ao transferir atendimento</option>
+                                    <option value="disabled" @selected(old('ai_summary_trigger', $automationSettings['ai_summary_trigger'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_AI_SUMMARY_TRIGGER) === 'disabled')>Nao gerar automaticamente</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Modelo da OpenAI</label>
+                                <select name="ai_summary_model" class="form-control-erpro">
+                                    @foreach($aiSummaryModels as $value => $label)
+                                        <option value="{{ $value }}" @selected(old('ai_summary_model', $automationSettings['ai_summary_model'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_AI_SUMMARY_MODEL) === $value)>{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">API URL da OpenAI</label>
+                                <input type="url" name="ai_base_url" class="form-control-erpro" value="{{ old('ai_base_url', $instance->ai_base_url ?: ($aiSettings['base_url'] ?? config('services.openai.base_url', 'https://api.openai.com/v1'))) }}" placeholder="https://api.openai.com/v1">
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                    Deixe em branco para usar a URL global do ambiente.
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Segredo / API key da OpenAI</label>
+                                <input type="password" name="ai_api_key" class="form-control-erpro" value="" autocomplete="new-password">
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                    {{ $isEdit ? 'Deixe em branco para manter a chave atual da instancia ou continuar usando o .env.' : 'Opcional. Se nao informar, a instancia usara a chave global do ambiente.' }}
+                                </div>
+                            </div>
+                            <div class="col-12">
+                                <div style="padding:14px 16px;border:1px dashed #cbd5e1;border-radius:14px;background:#f8fafc;font-size:12px;color:#475569;">
+                                    O resumo considera somente o atendimento ativo atual. Recomendacao atual: <code>gpt-5-nano</code> para menor custo. O consumo e o custo estimado ficam registrados nos relatorios.
+                                </div>
+                            </div>
+                            <div class="col-12">
+                                <div id="aiSummaryStatusCard" style="padding:14px 16px;border:1px solid #dbe3f0;border-radius:14px;background:#f8fafc;">
+                                    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                                        <div id="aiCredentialSourceField" style="font-size:12px;color:#475569;">
+                                            <strong>Origem da credencial:</strong>
+                                            {{ ($aiSettings['credential_source'] ?? 'environment') === 'instance' ? 'Configurada nesta instancia' : 'Fallback do ambiente (.env)' }}
+                                        </div>
+                                        <div id="aiSummaryReadyField" style="font-size:12px;color:{{ ($aiSettings['ready'] ?? false) ? '#166534' : '#991b1b' }};">
+                                            <strong>Status:</strong>
+                                            {{ ($aiSettings['ready'] ?? false) ? 'Pronto para testar' : 'Sem credencial disponivel' }}
+                                        </div>
+                                    </div>
+                                    <div id="aiLastTestWrapper" style="display:{{ !empty($automationSettings['ai_last_test_at']) ? 'block' : 'none' }};">
+                                        <div id="aiLastTestField" style="font-size:12px;color:#475569;margin-top:8px;">
+                                            <strong>Ultimo teste:</strong>
+                                            @if(!empty($automationSettings['ai_last_test_at']))
+                                                {{ \Illuminate\Support\Carbon::parse($automationSettings['ai_last_test_at'])->format('d/m/Y H:i') }}
+                                                - {{ ($automationSettings['ai_last_test_status'] ?? '') === 'success' ? 'Sucesso' : 'Falha' }}
+                                                @if(!empty($automationSettings['ai_last_test_model']))
+                                                    - modelo {{ $automationSettings['ai_last_test_model'] }}
+                                                @endif
+                                            @endif
+                                        </div>
+                                        <div id="aiLastTestMessageField" style="font-size:12px;color:#64748b;margin-top:4px;display:{{ !empty($automationSettings['ai_last_test_message']) ? 'block' : 'none' }};">
+                                            {{ $automationSettings['ai_last_test_message'] ?? '' }}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            @if($isEdit)
+                                <div class="col-12">
+                                    <div style="padding:16px 18px;border:1px solid #dbe3f0;border-radius:14px;background:#fff;">
+                                        <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;">
+                                            <div style="flex:1 1 320px;">
+                                                <label class="form-label-erpro">Teste da conexao com a OpenAI</label>
+                                                <div style="font-size:12px;color:#6b7280;">
+                                                    Valida a chave global <code>OPENAI_API_KEY</code> com o modelo configurado nesta instancia. O teste nao resume um atendimento real.
+                                                </div>
+                                            </div>
+                                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                                <div id="aiSummaryTestFeedback" style="font-size:12px;color:#64748b;display:none;"></div>
+                                                <button
+                                                    type="button"
+                                                    id="testAiSummaryButton"
+                                                    class="btn-outline-erpro"
+                                                    data-url="{{ route('settings.whatsapp-instances.test-ai-summary', $instance) }}"
+                                                    data-csrf="{{ csrf_token() }}"
+                                                >
+                                                    <i class="bi bi-cpu"></i> Testar OpenAI
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            @endif
+                        </div>
+                    </div>
+
                     <div class="tab-pane fade" id="email-pane" role="tabpanel" aria-labelledby="email-tab" tabindex="0">
                         <div class="row g-3">
                             <div class="col-12">
@@ -475,6 +594,13 @@
     const browserNotificationDiagnosticsHint = document.getElementById('browserNotificationDiagnosticsHint');
     const portalNotificationTestForm = document.getElementById('portalNotificationTestForm');
     const browserNativeNotificationButton = document.getElementById('browserNativeNotificationButton');
+    const testAiSummaryButton = document.getElementById('testAiSummaryButton');
+    const aiSummaryTestFeedback = document.getElementById('aiSummaryTestFeedback');
+    const aiCredentialSourceField = document.getElementById('aiCredentialSourceField');
+    const aiSummaryReadyField = document.getElementById('aiSummaryReadyField');
+    const aiLastTestWrapper = document.getElementById('aiLastTestWrapper');
+    const aiLastTestField = document.getElementById('aiLastTestField');
+    const aiLastTestMessageField = document.getElementById('aiLastTestMessageField');
 
     function applyTemplateProfile(profileKey) {
         const profile = templateProfiles?.[profileKey];
@@ -601,6 +727,71 @@
             : 'Nao foi possivel abrir o popup nativo neste momento.';
     }
 
+    async function runAiSummaryConnectionTest() {
+        if (!testAiSummaryButton) {
+            return;
+        }
+
+        const originalHtml = testAiSummaryButton.innerHTML;
+        testAiSummaryButton.disabled = true;
+        testAiSummaryButton.innerHTML = '<i class="bi bi-arrow-repeat"></i> Testando...';
+
+        if (aiSummaryTestFeedback) {
+            aiSummaryTestFeedback.style.display = 'block';
+            aiSummaryTestFeedback.style.color = '#64748b';
+            aiSummaryTestFeedback.textContent = 'Validando conexao com a OpenAI...';
+        }
+
+        try {
+            const response = await fetch(testAiSummaryButton.dataset.url, {
+                method: 'POST',
+                headers: {
+                    'X-CSRF-TOKEN': testAiSummaryButton.dataset.csrf,
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+
+            const data = await response.json();
+            const ok = !!data.ok;
+
+            if (aiSummaryTestFeedback) {
+                aiSummaryTestFeedback.style.color = ok ? '#166534' : '#991b1b';
+                aiSummaryTestFeedback.textContent = data.message || (ok ? 'Conexao validada.' : 'Falha ao validar conexao.');
+            }
+
+            if (aiSummaryReadyField) {
+                aiSummaryReadyField.style.color = ok ? '#166534' : '#991b1b';
+                aiSummaryReadyField.innerHTML = '<strong>Status:</strong> ' + (ok ? 'Ultimo teste com sucesso' : 'Ultimo teste com falha');
+            }
+
+            if (aiCredentialSourceField && data.credential_source) {
+                aiCredentialSourceField.innerHTML = '<strong>Origem da credencial:</strong> ' + (data.credential_source === 'instance'
+                    ? 'Configurada nesta instancia'
+                    : 'Fallback do ambiente (.env)');
+            }
+
+            if (aiLastTestWrapper && aiLastTestField) {
+                aiLastTestWrapper.style.display = 'block';
+                aiLastTestField.innerHTML = '<strong>Ultimo teste:</strong> ' + (data.tested_at || '-') + ' - ' + (ok ? 'Sucesso' : 'Falha') + (data.model ? ' - modelo ' + data.model : '');
+            }
+
+            if (aiLastTestMessageField) {
+                aiLastTestMessageField.style.display = 'block';
+                aiLastTestMessageField.textContent = data.message || '';
+            }
+        } catch (error) {
+            if (aiSummaryTestFeedback) {
+                aiSummaryTestFeedback.style.display = 'block';
+                aiSummaryTestFeedback.style.color = '#991b1b';
+                aiSummaryTestFeedback.textContent = 'Nao foi possivel concluir o teste agora.';
+            }
+        } finally {
+            testAiSummaryButton.disabled = false;
+            testAiSummaryButton.innerHTML = originalHtml;
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
         if (mailTransportField) {
             mailTransportField.addEventListener('change', syncMailTransportFields);
@@ -627,6 +818,12 @@
         if (browserNativeNotificationButton) {
             browserNativeNotificationButton.addEventListener('click', function () {
                 runBrowserNativeNotificationTest();
+            });
+        }
+
+        if (testAiSummaryButton) {
+            testAiSummaryButton.addEventListener('click', function () {
+                runAiSummaryConnectionTest();
             });
         }
     });

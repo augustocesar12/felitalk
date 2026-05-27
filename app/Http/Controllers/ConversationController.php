@@ -27,6 +27,7 @@ use App\Services\WhatsApp\ConversationSlaService;
 use App\Services\WhatsApp\TransferNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Notifications\DepartmentMailNotificationService;
+use App\Services\AI\ConversationAiSummaryService;
 use App\Support\PhoneNumber;
 use App\Services\Templates\MessageTemplateService;
 use Illuminate\Http\JsonResponse;
@@ -59,6 +60,7 @@ class ConversationController extends Controller
         private readonly PortalNotificationService $portalNotificationService,
         private readonly DepartmentMailNotificationService $departmentMailNotificationService,
         private readonly MessageTemplateService $messageTemplateService,
+        private readonly ConversationAiSummaryService $conversationAiSummaryService,
     ) {
     }
 
@@ -379,6 +381,12 @@ class ConversationController extends Controller
             'to_user_id' => null,
         ]);
 
+        $this->conversationAiSummaryService->refreshForConversation(
+            $conversation->fresh(['contact', 'requesterUser', 'currentDepartment', 'messages.senderUser']),
+            $request->user(),
+            'department_transfer'
+        );
+
         $this->transferNotificationService->notifyDepartmentTransfer(
             $conversation->fresh(['contact', 'whatsappInstance', 'organization']),
             $targetDepartment,
@@ -474,6 +482,12 @@ class ConversationController extends Controller
             'from_user_id' => $fromUserId,
             'to_user_id' => $targetUser->id,
         ]);
+
+        $this->conversationAiSummaryService->refreshForConversation(
+            $conversation->fresh(['contact', 'requesterUser', 'currentDepartment', 'messages.senderUser']),
+            $request->user(),
+            'user_transfer'
+        );
 
         if (! $isSelfTransfer) {
             $this->transferNotificationService->notifyUserTransfer(

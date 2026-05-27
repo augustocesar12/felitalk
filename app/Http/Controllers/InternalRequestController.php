@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Notifications\DepartmentMailNotificationService;
+use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +42,12 @@ class InternalRequestController extends Controller
                 ->orderBy('sort_order')
                 ->orderBy('name')
                 ->get(),
+            'contacts' => Contact::query()
+                ->where('organization_id', $organization->id)
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->limit(300)
+                ->get(['id', 'name', 'phone', 'email', 'contact_type']),
         ]);
     }
 
@@ -61,7 +69,18 @@ class InternalRequestController extends Controller
             'priority' => ['required', Rule::in(['low', 'normal', 'high', 'urgent'])],
             'body' => ['required', 'string', 'max:4000'],
             'ticket_location' => ['nullable', 'string', 'max:255'],
+            'ticket_room' => ['nullable', 'string', 'max:255'],
+            'ticket_environment' => ['nullable', 'string', 'max:255'],
             'ticket_equipment' => ['nullable', 'string', 'max:255'],
+            'contact_id' => [
+                'nullable',
+                Rule::exists('contacts', 'id')
+                    ->where('organization_id', $organization->id)
+                    ->where('is_active', true),
+            ],
+            'customer_name' => ['nullable', 'string', 'max:255'],
+            'customer_phone' => ['nullable', 'string', 'max:40'],
+            'customer_email' => ['nullable', 'email:rfc', 'max:255'],
         ]);
 
         $destinationDepartment = Department::query()
@@ -82,20 +101,65 @@ class InternalRequestController extends Controller
                 ->withInput();
         }
 
-        if ($validated['request_type'] === 'ticket' && blank($validated['ticket_location'] ?? null)) {
+        if (
+            $validated['request_type'] === 'ticket'
+            && blank($validated['ticket_location'] ?? null)
+            && blank($validated['ticket_room'] ?? null)
+            && blank($validated['ticket_environment'] ?? null)
+        ) {
             return back()
-                ->withErrors(['ticket_location' => 'Informe o ambiente, sala ou local do chamado.'])
+                ->withErrors(['ticket_environment' => 'Informe ao menos a sala, ambiente ou local do chamado.'])
                 ->withInput();
         }
 
-        $conversation = DB::transaction(function () use ($request, $organization, $validated) {
+        $normalizedCustomerPhone = null;
+
+        if (filled($validated['customer_phone'] ?? null)) {
+            if (! PhoneNumber::isValid($validated['customer_phone'])) {
+                return back()
+                    ->withErrors(['customer_phone' => 'Informe o telefone do cliente com DDI ou um numero brasileiro valido.'])
+                    ->withInput();
+            }
+
+            $normalizedCustomerPhone = PhoneNumber::normalize((string) $validated['customer_phone']);
+        }
+
+        $conversation = DB::transaction(function () use ($request, $organization, $validated, $normalizedCustomerPhone) {
             $ticketLocation = trim((string) ($validated['ticket_location'] ?? ''));
+            $ticketRoom = trim((string) ($validated['ticket_room'] ?? ''));
+            $ticketEnvironment = trim((string) ($validated['ticket_environment'] ?? ''));
             $ticketEquipment = trim((string) ($validated['ticket_equipment'] ?? ''));
+            $manualCustomerName = trim((string) ($validated['customer_name'] ?? ''));
+            $manualCustomerEmail = trim((string) ($validated['customer_email'] ?? ''));
+
+            if ($ticketLocation === '') {
+                $ticketLocation = implode(' / ', array_filter([$ticketEnvironment, $ticketRoom]));
+            }
+
+            $contact = null;
+
+            if ($validated['request_type'] === 'ticket' && filled($validated['contact_id'] ?? null)) {
+                $contact = Contact::query()
+                    ->where('organization_id', $organization->id)
+                    ->find($validated['contact_id']);
+            } elseif ($validated['request_type'] === 'ticket' && $normalizedCustomerPhone) {
+                $contact = Contact::query()->firstOrNew([
+                    'organization_id' => $organization->id,
+                    'phone' => $normalizedCustomerPhone,
+                ]);
+
+                $contact->forceFill([
+                    'name' => $manualCustomerName !== '' ? $manualCustomerName : $contact->name,
+                    'email' => $manualCustomerEmail !== '' ? $manualCustomerEmail : $contact->email,
+                    'contact_type' => $contact->contact_type ?: 'unknown',
+                    'is_active' => true,
+                ])->save();
+            }
 
             $conversation = Conversation::query()->create([
                 'organization_id' => $organization->id,
                 'whatsapp_instance_id' => null,
-                'contact_id' => null,
+                'contact_id' => $contact?->id,
                 'requester_user_id' => $request->user()->id,
                 'current_department_id' => (int) $validated['department_id'],
                 'status' => 'waiting',
@@ -110,7 +174,18 @@ class InternalRequestController extends Controller
                     'internal_request_type' => $validated['request_type'],
                     'requester_name' => $request->user()->name,
                     'requester_phone' => $request->user()->phone,
+                    'ticket_customer_name' => $validated['request_type'] === 'ticket'
+                        ? ($contact?->name ?: ($manualCustomerName !== '' ? $manualCustomerName : null))
+                        : null,
+                    'ticket_customer_phone' => $validated['request_type'] === 'ticket'
+                        ? ($contact?->phone ?: $normalizedCustomerPhone)
+                        : null,
+                    'ticket_customer_email' => $validated['request_type'] === 'ticket'
+                        ? ($contact?->email ?: ($manualCustomerEmail !== '' ? $manualCustomerEmail : null))
+                        : null,
                     'internal_ticket_location' => $validated['request_type'] === 'ticket' ? $ticketLocation : null,
+                    'internal_ticket_room' => $validated['request_type'] === 'ticket' && $ticketRoom !== '' ? $ticketRoom : null,
+                    'internal_ticket_environment' => $validated['request_type'] === 'ticket' && $ticketEnvironment !== '' ? $ticketEnvironment : null,
                     'internal_ticket_equipment' => $validated['request_type'] === 'ticket' && $ticketEquipment !== '' ? $ticketEquipment : null,
                     'internal_ticket_details' => $validated['request_type'] === 'ticket' ? trim($validated['body']) : null,
                     'internal_ticket_opened_at' => $validated['request_type'] === 'ticket' ? now()->toISOString() : null,

@@ -5,10 +5,12 @@ namespace App\Services\WhatsApp;
 use App\Models\Conversation;
 use App\Models\Department;
 use App\Models\MessageTemplate;
+use App\Models\ConversationMessage;
 use App\Models\User;
 use App\Services\Templates\MessageTemplateService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 class TransferNotificationService
@@ -180,6 +182,7 @@ class TransferNotificationService
         $contactName = $conversation->contact?->name ?: 'Contato sem nome';
         $phone = $conversation->contact?->phone ?: '-';
         $lastInboundMessage = trim((string) ($conversation->last_message ?: 'Sem mensagem.'));
+        $transferSummary = $this->buildTransferSummary($conversation);
 
         $portalPath = route('conversations.show', $conversation, false);
         $portalLink = rtrim((string) config('app.url'), '/') . $portalPath;
@@ -193,6 +196,8 @@ class TransferNotificationService
             $departmentName ? 'Departamento: ' . $departmentName : null,
             $actor?->name ? 'Encaminhado por: ' . $actor->name : null,
             filled($reason) ? 'Motivo: ' . trim((string) $reason) : null,
+            'Resumo do atendimento:',
+            $transferSummary,
             'Ultima mensagem: "' . $lastInboundMessage . '"',
             filled($conversation->ai_summary) ? 'Resumo: ' . trim((string) $conversation->ai_summary) : null,
             'Abrir atendimento: ' . $portalLink,
@@ -213,6 +218,7 @@ class TransferNotificationService
                 'actor_name' => $actor?->name ?: 'Sistema',
                 'reason' => filled($reason) ? trim((string) $reason) : '-',
                 'last_inbound_message' => $lastInboundMessage,
+                'transfer_summary' => $transferSummary,
                 'portal_url' => $portalLink,
                 'contact_name' => $contactName,
                 'contact_phone' => $phone,
@@ -222,9 +228,66 @@ class TransferNotificationService
 
         if (blank($rendered['body'] ?? null)) {
             $rendered['body'] = $fallbackBody;
+        } elseif (! str_contains((string) $rendered['body'], $transferSummary)) {
+            $rendered['body'] = rtrim((string) $rendered['body']);
+            $rendered['body'] .= "\nResumo do atendimento:\n" . $transferSummary;
         }
 
         return $rendered;
+    }
+
+    private function buildTransferSummary(Conversation $conversation): string
+    {
+        $conversation->loadMissing(['messages.senderUser', 'currentDepartment']);
+
+        $summaryLines = [];
+
+        if (filled($conversation->ai_summary)) {
+            $summaryLines[] = '- Resumo automatico: ' . $this->truncateLine((string) $conversation->ai_summary, 220);
+        }
+
+        $summaryLines[] = '- Status atual: ' . Conversation::statusLabel($conversation->status);
+
+        if ($conversation->currentDepartment?->name) {
+            $summaryLines[] = '- Departamento atual: ' . $conversation->currentDepartment->name;
+        }
+
+        $recentMessages = $conversation->messages
+            ->filter(fn (ConversationMessage $message) => filled($message->body))
+            ->reject(function (ConversationMessage $message) {
+                return in_array((string) ($message->payload['source'] ?? ''), [
+                    'customer_department_transfer_notification',
+                    'conversation_closure',
+                    'ticket_status_update',
+                ], true);
+            })
+            ->sortByDesc('id')
+            ->take(3)
+            ->reverse()
+            ->values();
+
+        foreach ($recentMessages as $message) {
+            $summaryLines[] = '- ' . $this->messageActorLabel($message) . ': ' . $this->truncateLine((string) $message->body, 140);
+        }
+
+        return implode("\n", array_slice($summaryLines, 0, 5));
+    }
+
+    private function messageActorLabel(ConversationMessage $message): string
+    {
+        return match ($message->sender_type) {
+            'contact' => 'Cliente',
+            'attendant' => $message->senderUser?->name ? 'Atendente ' . $message->senderUser->name : 'Atendente',
+            'requester' => $message->senderUser?->name ? 'Solicitante ' . $message->senderUser->name : 'Solicitante',
+            default => $message->senderUser?->name ?: 'Sistema',
+        };
+    }
+
+    private function truncateLine(string $value, int $limit): string
+    {
+        $singleLine = preg_replace('/\s+/', ' ', trim($value)) ?: '';
+
+        return Str::limit($singleLine, $limit, '...');
     }
 
     private function registerEvent(Conversation $conversation, int $departmentId, string $eventType, string $description, array $metadata = []): void

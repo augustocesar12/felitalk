@@ -15,6 +15,7 @@
             $isVideo = $mediaUrl && ($messageType === 'video' || str_starts_with($mimeType, 'video/'));
             $isDocument = $mediaUrl && ! $isImage && ! $isAudio && ! $isVideo;
             $attachmentLabel = $attachment?->display_name;
+            $sharedContacts = collect($message->payload['parsed_shared_contacts'] ?? [])->filter(fn ($item) => is_array($item));
         @endphp
         @if($message->department?->name)
             <div style="font-size:11px;font-weight:700;color:#6b7280;margin-bottom:4px;">
@@ -22,6 +23,28 @@
             </div>
         @endif
         <div style="white-space:pre-wrap;">{{ $message->body ?: ($attachmentLabel ? '[' . \App\Models\ConversationMessage::typeLabel($message->message_type) . '] ' . $attachmentLabel : '[' . \App\Models\ConversationMessage::typeLabel($message->message_type) . ']') }}</div>
+        @if($messageType === 'contact' && $sharedContacts->isNotEmpty())
+            <div style="margin-top:10px;padding:10px 12px;border:1px solid rgba(37,99,235,.18);border-radius:10px;background:#f8fbff;">
+                @foreach($sharedContacts as $sharedContact)
+                    <div style="font-size:13px;font-weight:700;color:#1e3a8a;">{{ $sharedContact['name'] ?? 'Contato compartilhado' }}</div>
+                    @if(filled($sharedContact['phone'] ?? null))
+                        <div style="font-size:12px;color:#475569;margin-top:2px;">{{ $sharedContact['phone'] }}</div>
+                    @endif
+                    @if($message->conversation && auth()->check() && filled($sharedContact['phone'] ?? null))
+                        <form method="POST" action="{{ route('conversations.messages.shared-contact.store', [$message->conversation_id, $message]) }}" style="margin-top:8px;">
+                            @csrf
+                            <input type="hidden" name="shared_contact_index" value="{{ $loop->index }}">
+                            <button type="submit" class="btn-outline-erpro" style="padding:5px 9px;font-size:12px;">
+                                <i class="bi bi-person-plus"></i> Criar contato
+                            </button>
+                        </form>
+                    @endif
+                    @if(! $loop->last)
+                        <div style="height:1px;background:#dbeafe;margin:8px 0;"></div>
+                    @endif
+                @endforeach
+            </div>
+        @endif
         @if($mediaUrl)
             <div style="margin-top:10px;">
                 @if($isImage)

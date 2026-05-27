@@ -78,4 +78,9 @@ class Organization extends Model
     {
         return $this->hasMany(AutomationWebhook::class);
     }
+
+    public function apiUsageLogs(): HasMany
+    {
+        return $this->hasMany(ApiUsageLog::class);
+    }
 }

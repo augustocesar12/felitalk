@@ -17,7 +17,7 @@
 <div class="page-header">
     <div>
         <h1>Central de chamados</h1>
-        <p>Visao operacional dos tickets internos, com status, responsavel e historico de atendimento.</p>
+        <p>Visao operacional dos tickets internos, com status, cliente, responsavel e historico de atendimento.</p>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;">
         <a href="{{ route('inventory.index') }}" class="btn-outline-erpro">
@@ -70,7 +70,7 @@
             <tr>
                 <th>Chamado</th>
                 <th>Departamento</th>
-                <th>Solicitante</th>
+                <th>Cliente</th>
                 <th>Responsavel</th>
                 <th>Status</th>
                 <th>Prioridade</th>
@@ -86,9 +86,18 @@
                         <div style="font-size:12px;color:#6b7280;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                             {{ $ticket->metadata['internal_ticket_details'] ?? $ticket->last_message ?? '-' }}
                         </div>
+                        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+                            {{ $ticket->ticketLocationLabel() }}
+                            @if($ticket->metadata['internal_ticket_equipment'] ?? null)
+                                · {{ $ticket->metadata['internal_ticket_equipment'] }}
+                            @endif
+                        </div>
                     </td>
                     <td><span class="badge-erpro badge-blue">{{ $ticket->currentDepartment?->name ?? '-' }}</span></td>
-                    <td>{{ $ticket->requesterUser?->name ?? ($ticket->metadata['requester_name'] ?? 'Nao identificado') }}</td>
+                    <td>
+                        <strong>{{ $ticket->ticketCustomerName() }}</strong>
+                        <div style="font-size:12px;color:#6b7280;">Aberto por {{ $ticket->requesterDisplayName() }}</div>
+                    </td>
                     <td>{{ $ticket->assignedUser?->name ?? 'Fila do departamento' }}</td>
                     <td><span class="badge-erpro {{ $statusStyles[$ticket->status] ?? 'badge-gray' }}">{{ \App\Models\Conversation::ticketStatusLabel($ticket->status) }}</span></td>
                     <td><span class="badge-erpro {{ in_array($ticket->priority, ['high', 'urgent'], true) ? 'badge-red' : 'badge-gray' }}">{{ \App\Models\Conversation::priorityLabel($ticket->priority) }}</span></td>

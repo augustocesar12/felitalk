@@ -24,6 +24,12 @@ class MessageService
 
     public function createInboundMessage(Conversation $conversation, array $messageData): ConversationMessage
     {
+        $payload = $messageData['payload'];
+
+        if (! empty($messageData['shared_contacts']) && is_array($messageData['shared_contacts'])) {
+            $payload['parsed_shared_contacts'] = $messageData['shared_contacts'];
+        }
+
         return ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -38,7 +44,7 @@ class MessageService
             'media_url' => $messageData['media_url'],
             'media_mime_type' => $messageData['media_mime_type'],
             'status' => 'received',
-            'payload' => $messageData['payload'],
+            'payload' => $payload,
             'received_at' => $messageData['received_at'],
         ]);
     }

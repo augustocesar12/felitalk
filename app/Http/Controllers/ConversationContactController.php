@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Contact;
 use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\ContactCatalogService;
 use Illuminate\Http\RedirectResponse;
@@ -50,5 +52,58 @@ class ConversationContactController extends Controller
         return redirect()
             ->route('conversations.show', $conversation)
             ->with('success', 'Contato atualizado com sucesso.');
+    }
+
+    public function createFromSharedMessage(Request $request, Conversation $conversation, ConversationMessage $message): RedirectResponse
+    {
+        abort_unless($this->permissionService->canEditContact($request->user(), $conversation), 403);
+        abort_unless($message->conversation_id === $conversation->id, 404);
+
+        $validated = $request->validate([
+            'shared_contact_index' => ['required', 'integer', 'min:0'],
+        ]);
+
+        $sharedContacts = collect($message->payload['parsed_shared_contacts'] ?? [])
+            ->filter(fn ($item) => is_array($item))
+            ->values();
+
+        $sharedContact = $sharedContacts->get((int) $validated['shared_contact_index']);
+
+        abort_unless(is_array($sharedContact), 422, 'Contato compartilhado nao encontrado nesta mensagem.');
+
+        $phone = preg_replace('/\D+/', '', (string) ($sharedContact['phone'] ?? '')) ?: null;
+        abort_unless(filled($phone), 422, 'O contato compartilhado nao possui telefone valido para cadastro.');
+
+        $contact = Contact::query()->firstOrNew([
+            'organization_id' => $conversation->organization_id,
+            'phone' => $phone,
+        ]);
+
+        $isNew = ! $contact->exists;
+
+        $this->contactCatalogService->save($contact, $conversation->organization_id, [
+            'name' => trim((string) ($sharedContact['name'] ?? 'Contato compartilhado')),
+            'phone' => $phone,
+            'email' => $contact->email,
+            'document' => $contact->document,
+            'photo_url' => $contact->metadata['photo_url'] ?? null,
+            'contact_type' => $contact->contact_type ?: 'unknown',
+            'is_active' => true,
+            'relationship' => $contact->relationship,
+            'notes' => $contact->notes,
+            'student_ids' => [],
+            'new_students' => '',
+            'classroom_ids' => [],
+            'new_classrooms' => '',
+            'tag_ids' => [],
+            'new_tags' => '',
+        ]);
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with('success', $isNew
+                ? 'Contato criado a partir do compartilhamento.'
+                : 'Contato existente atualizado a partir do compartilhamento.'
+            );
     }
 }

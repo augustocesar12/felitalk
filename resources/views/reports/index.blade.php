@@ -1,5 +1,5 @@
 @extends('layouts.painel')
-@section('title', 'Relatórios e SLA')
+@section('title', 'Relatorios e SLA')
 
 @php
     $slaStatusLabels = [
@@ -40,9 +40,17 @@
         return $rest > 0 ? "{$hours}h {$rest}min" : "{$hours}h";
     };
 
+    $formatUsd = function (float $value): string {
+        return 'US$ ' . number_format($value, 4, ',', '.');
+    };
+
+    $formatNumber = function (int $value): string {
+        return number_format($value, 0, ',', '.');
+    };
+
     $conversationTitle = function ($conversation): string {
         if ($conversation->isInternalPortal()) {
-            return trim(($conversation->internalReferenceCode() ?: 'Interno') . ' - ' . ($conversation->subject ?: 'Solicitação interna'));
+            return trim(($conversation->internalReferenceCode() ?: 'Interno') . ' - ' . ($conversation->subject ?: 'Solicitacao interna'));
         }
 
         return $conversation->contact?->name ?: ($conversation->contact?->phone ?: 'Contato sem nome');
@@ -52,8 +60,8 @@
 @section('content')
 <div class="page-header reports-page-header">
     <div>
-        <h1>Relatórios e SLA</h1>
-        <p>Visão operacional dos atendimentos, com foco em risco, atraso e primeira resposta.</p>
+        <h1>Relatorios e SLA</h1>
+        <p>Visao operacional dos atendimentos, com foco em risco, produtividade e consumo tecnico da plataforma.</p>
     </div>
     <div class="reports-header-actions">
         <a href="{{ route('help.reports-roadmap') }}" class="btn-outline-erpro">
@@ -72,7 +80,7 @@
             <input type="date" name="date_from" value="{{ $dateFrom }}" class="form-control-erpro">
         </div>
         <div class="col-sm-6 col-lg-2">
-            <label class="form-label-erpro">Até</label>
+            <label class="form-label-erpro">Ate</label>
             <input type="date" name="date_to" value="{{ $dateTo }}" class="form-control-erpro">
         </div>
         <div class="col-lg-3">
@@ -85,7 +93,7 @@
             </select>
         </div>
         <div class="col-sm-6 col-lg-2">
-            <label class="form-label-erpro">Situação</label>
+            <label class="form-label-erpro">Situacao</label>
             <select name="status" class="form-control-erpro">
                 <option value="open" @selected($status === 'open')>Abertos</option>
                 <option value="closed" @selected($status === 'closed')>Encerrados</option>
@@ -111,7 +119,7 @@
 
 <div class="reports-kpi-grid">
     <div class="reports-kpi reports-kpi-primary">
-        <div class="reports-kpi-label">Saúde do SLA</div>
+        <div class="reports-kpi-label">Saude do SLA</div>
         <div class="reports-kpi-value">{{ $summary['sla_health_percent'] !== null ? $summary['sla_health_percent'] . '%' : '-' }}</div>
         <div class="reports-kpi-note">Atendimentos dentro do prazo do departamento.</div>
     </div>
@@ -123,12 +131,12 @@
     <div class="reports-kpi reports-kpi-warning">
         <div class="reports-kpi-label">Em risco</div>
         <div class="reports-kpi-value">{{ $summary['at_risk_total'] }}</div>
-        <div class="reports-kpi-note">Já chegaram ao tempo de aviso.</div>
+        <div class="reports-kpi-note">Ja chegaram ao tempo de aviso.</div>
     </div>
     <div class="reports-kpi">
-        <div class="reports-kpi-label">Sem responsável</div>
+        <div class="reports-kpi-label">Sem responsavel</div>
         <div class="reports-kpi-value">{{ $summary['unassigned'] }}</div>
-        <div class="reports-kpi-note">Média sem dono: {{ $formatMinutes($summary['avg_unassigned_minutes']) }}.</div>
+        <div class="reports-kpi-note">Media sem dono: {{ $formatMinutes($summary['avg_unassigned_minutes']) }}.</div>
     </div>
     <div class="reports-kpi">
         <div class="reports-kpi-label">Volume analisado</div>
@@ -136,24 +144,24 @@
         <div class="reports-kpi-note">{{ $summary['open'] }} abertos / {{ $summary['waiting'] }} aguardando / {{ $summary['closed'] }} encerrados.</div>
     </div>
     <div class="reports-kpi">
-        <div class="reports-kpi-label">Média 1ª resp. depto</div>
+        <div class="reports-kpi-label">Media 1a resp. depto</div>
         <div class="reports-kpi-value">{{ $formatMinutes($summary['avg_department_first_response_minutes']) }}</div>
         <div class="reports-kpi-note">Calculado apenas onde houve resposta.</div>
     </div>
     <div class="reports-kpi">
-        <div class="reports-kpi-label">Média 1ª resp. atendente</div>
+        <div class="reports-kpi-label">Media 1a resp. atendente</div>
         <div class="reports-kpi-value">{{ $formatMinutes($summary['avg_attendant_first_response_minutes']) }}</div>
-        <div class="reports-kpi-note">Primeira resposta após atribuição.</div>
+        <div class="reports-kpi-note">Primeira resposta apos atribuicao.</div>
     </div>
     <div class="reports-kpi">
-        <div class="reports-kpi-label">Fora do horário</div>
+        <div class="reports-kpi-label">Fora do horario</div>
         <div class="reports-kpi-value">{{ $summary['outside_hours_percent'] }}%</div>
         <div class="reports-kpi-note">{{ $summary['outside_hours'] }} atendimento(s) no recorte.</div>
     </div>
     <div class="reports-kpi">
-        <div class="reports-kpi-label">Tempo médio de resolução</div>
+        <div class="reports-kpi-label">Tempo medio de resolucao</div>
         <div class="reports-kpi-value">{{ $formatMinutes($summary['avg_resolution_minutes']) }}</div>
-        <div class="reports-kpi-note">Média dos atendimentos encerrados.</div>
+        <div class="reports-kpi-note">Media dos atendimentos encerrados.</div>
     </div>
     <div class="reports-kpi">
         <div class="reports-kpi-label">Respostas enviadas</div>
@@ -161,9 +169,19 @@
         <div class="reports-kpi-note">Mensagens ativas dos atendentes.</div>
     </div>
     <div class="reports-kpi">
-        <div class="reports-kpi-label">Transferências</div>
+        <div class="reports-kpi-label">Transferencias</div>
         <div class="reports-kpi-value">{{ $summary['department_transfers'] + $summary['user_transfers'] }}</div>
         <div class="reports-kpi-note">{{ $summary['department_transfers'] }} depto / {{ $summary['user_transfers'] }} atendente.</div>
+    </div>
+    <div class="reports-kpi">
+        <div class="reports-kpi-label">Chamadas de API</div>
+        <div class="reports-kpi-value">{{ $formatNumber($summary['api_calls'] ?? 0) }}</div>
+        <div class="reports-kpi-note">{{ $formatNumber($summary['api_total_tokens'] ?? 0) }} tokens no recorte.</div>
+    </div>
+    <div class="reports-kpi">
+        <div class="reports-kpi-label">Custo estimado API</div>
+        <div class="reports-kpi-value">{{ $formatUsd((float) ($summary['api_cost_usd'] ?? 0)) }}</div>
+        <div class="reports-kpi-note">{{ $formatNumber($summary['api_input_tokens'] ?? 0) }} entrada / {{ $formatNumber($summary['api_output_tokens'] ?? 0) }} saida.</div>
     </div>
 </div>
 
@@ -171,8 +189,8 @@
     <div class="erpro-card reports-action-card">
         <div class="reports-section-heading">
             <div>
-                <h2>Fila crítica</h2>
-                <p>Prioridade de atuação no recorte atual.</p>
+                <h2>Fila critica</h2>
+                <p>Prioridade de atuacao no recorte atual.</p>
             </div>
             <span class="reports-pill">{{ $summary['critical'] }} itens</span>
         </div>
@@ -180,8 +198,8 @@
         @if($criticalRows->isEmpty())
             <div class="reports-empty-state">
                 <i class="bi bi-check2-circle"></i>
-                <strong>Nenhum atendimento crítico encontrado.</strong>
-                <span>Os SLAs do recorte estão sob controle.</span>
+                <strong>Nenhum atendimento critico encontrado.</strong>
+                <span>Os SLAs do recorte estao sob controle.</span>
             </div>
         @else
             <div class="reports-critical-list">
@@ -194,7 +212,7 @@
                     <a href="{{ route('conversations.show', $conversation) }}" class="reports-critical-item">
                         <div class="reports-critical-main">
                             <strong>{{ $conversationTitle($conversation) }}</strong>
-                            <span>{{ $conversation->currentDepartment?->name ?? 'Departamento não definido' }}</span>
+                            <span>{{ $conversation->currentDepartment?->name ?? 'Departamento nao definido' }}</span>
                         </div>
                         <div class="reports-critical-badges">
                             @if(in_array($departmentSla['status'], ['overdue', 'late', 'at_risk'], true))
@@ -204,10 +222,10 @@
                                 <span class="badge-erpro {{ $slaBadgeMap[$attendantSla['status']] }}">Atendente: {{ $slaStatusLabels[$attendantSla['status']] }}</span>
                             @endif
                             @if($row['flags']['unassigned'])
-                                <span class="badge-erpro badge-gray">Sem responsável</span>
+                                <span class="badge-erpro badge-gray">Sem responsavel</span>
                             @endif
                             @if($row['flags']['outside_hours'])
-                                <span class="badge-erpro badge-yellow">Fora do horário</span>
+                                <span class="badge-erpro badge-yellow">Fora do horario</span>
                             @endif
                         </div>
                         <div class="reports-critical-meta">
@@ -251,13 +269,13 @@
         <div class="erpro-card reports-volume-card">
             <div class="reports-section-heading">
                 <div>
-                    <h2>Volume diário</h2>
-                    <p>Entradas por dia no período.</p>
+                    <h2>Volume diario</h2>
+                    <p>Entradas por dia no periodo.</p>
                 </div>
             </div>
 
             @if($volumeByDate->isEmpty())
-                <div class="reports-muted">Nenhum atendimento encontrado no período selecionado.</div>
+                <div class="reports-muted">Nenhum atendimento encontrado no periodo selecionado.</div>
             @else
                 <div class="reports-volume-list">
                     @foreach($volumeByDate as $point)
@@ -270,26 +288,110 @@
                 </div>
             @endif
         </div>
+
+        <div class="erpro-card reports-volume-card">
+            <div class="reports-section-heading">
+                <div>
+                    <h2>Consumo de API</h2>
+                    <p>Historico por data de uso de IA, tokens e custo estimado.</p>
+                </div>
+            </div>
+
+            @if($apiUsageByDate->isEmpty())
+                <div class="reports-muted">Sem consumo de API registrado no periodo.</div>
+            @else
+                @php
+                    $maxApiTokens = max(1, (int) $apiUsageByDate->max('total_tokens'));
+                @endphp
+                <div class="reports-volume-list">
+                    @foreach($apiUsageByDate as $point)
+                        <div class="reports-volume-row" style="grid-template-columns:64px 1fr 72px 100px;">
+                            <span>{{ $point['label'] }}</span>
+                            <div><i style="width:{{ max(4, (int) round((($point['total_tokens'] ?: 0) / $maxApiTokens) * 100)) }}%;"></i></div>
+                            <strong>{{ $formatNumber($point['calls']) }}</strong>
+                            <strong>{{ $formatUsd((float) $point['estimated_cost_usd']) }}</strong>
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+        </div>
     </div>
 </div>
 
 <div class="erpro-card reports-table-card table-responsive-erpro">
     <div class="reports-section-heading">
         <div>
+            <h2>Historico de consumo de API</h2>
+            <p>Registro das chamadas de IA por recurso, modelo, tokens e custo estimado.</p>
+        </div>
+    </div>
+    <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="8">
+        <thead>
+            <tr>
+                <th>Data</th>
+                <th>Recurso</th>
+                <th>Modelo</th>
+                <th>Atendimento</th>
+                <th>Entrada</th>
+                <th>Saida</th>
+                <th>Total</th>
+                <th>Custo</th>
+            </tr>
+        </thead>
+        <tbody>
+            @forelse($apiUsageLogs as $log)
+                <tr>
+                    <td>{{ $log->created_at?->format('d/m/Y H:i') ?? '-' }}</td>
+                    <td>
+                        <strong>{{ strtoupper($log->provider) }}</strong>
+                        <div class="reports-cell-sub">{{ $log->feature }}</div>
+                    </td>
+                    <td>{{ $log->model ?: '-' }}</td>
+                    <td>
+                        @if($log->conversation)
+                            <strong>{{ $conversationTitle($log->conversation) }}</strong>
+                        @else
+                            -
+                        @endif
+                    </td>
+                    <td>{{ $formatNumber((int) $log->input_tokens) }}</td>
+                    <td>{{ $formatNumber((int) $log->output_tokens) }}</td>
+                    <td>{{ $formatNumber((int) $log->total_tokens) }}</td>
+                    <td>{{ $formatUsd((float) $log->estimated_cost_usd) }}</td>
+                </tr>
+            @empty
+                <tr>
+                    <td style="text-align:center;color:#9ca3af;">Nenhum consumo</td>
+                    <td style="color:#9ca3af;">-</td>
+                    <td style="color:#9ca3af;">-</td>
+                    <td style="color:#9ca3af;">Periodo selecionado</td>
+                    <td style="color:#9ca3af;">0</td>
+                    <td style="color:#9ca3af;">0</td>
+                    <td style="color:#9ca3af;">0</td>
+                    <td style="color:#9ca3af;">US$ 0,0000</td>
+                </tr>
+            @endforelse
+        </tbody>
+    </table>
+</div>
+
+<div class="erpro-card reports-table-card table-responsive-erpro">
+    <div class="reports-section-heading">
+        <div>
             <h2>Produtividade por atendente</h2>
-            <p>Visão de carga, respostas enviadas, encerramentos e tempo médio de resolução.</p>
+            <p>Visao de carga, respostas enviadas, encerramentos e tempo medio de resolucao.</p>
         </div>
     </div>
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="8">
         <thead>
             <tr>
                 <th>Atendente</th>
-                <th>Atribuídos</th>
+                <th>Atribuidos</th>
                 <th>Em aberto</th>
                 <th>Encerrados</th>
                 <th>Respostas enviadas</th>
-                <th>Média 1ª resposta</th>
-                <th>Média de resolução</th>
+                <th>Media 1a resposta</th>
+                <th>Media de resolucao</th>
             </tr>
         </thead>
         <tbody>
@@ -312,8 +414,8 @@
     <div class="erpro-card reports-table-card table-responsive-erpro">
         <div class="reports-section-heading">
             <div>
-                <h2>Transferências entre departamentos</h2>
-                <p>Principais rotas de encaminhamento no período.</p>
+                <h2>Transferencias entre departamentos</h2>
+                <p>Principais rotas de encaminhamento no periodo.</p>
             </div>
         </div>
         <table class="table-erpro js-erpro-datatable" data-datatable-mode="compact" data-page-length="6">
@@ -339,8 +441,8 @@
     <div class="erpro-card reports-table-card table-responsive-erpro">
         <div class="reports-section-heading">
             <div>
-                <h2>Transferências entre atendentes</h2>
-                <p>Redistribuição individual de atendimentos.</p>
+                <h2>Transferencias entre atendentes</h2>
+                <p>Redistribuicao individual de atendimentos.</p>
             </div>
         </div>
         <table class="table-erpro js-erpro-datatable" data-datatable-mode="compact" data-page-length="6">
@@ -368,7 +470,7 @@
     <div class="reports-section-heading">
         <div>
             <h2>Resumo por departamento</h2>
-            <p>Departamentos com maior volume e pendências de SLA.</p>
+            <p>Departamentos com maior volume e pendencias de SLA.</p>
         </div>
     </div>
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="8">
@@ -376,12 +478,12 @@
             <tr>
                 <th>Departamento</th>
                 <th>Total</th>
-                <th>Saúde SLA</th>
-                <th>Média 1ª resposta</th>
+                <th>Saude SLA</th>
+                <th>Media 1a resposta</th>
                 <th>Depto atrasado</th>
                 <th>Depto em risco</th>
                 <th>Atendente atrasado</th>
-                <th>Sem responsável</th>
+                <th>Sem responsavel</th>
             </tr>
         </thead>
         <tbody>
@@ -410,7 +512,7 @@
     <div class="reports-section-heading">
         <div>
             <h2>SLA por atendente</h2>
-            <p>Ranking de carga individual, atrasos e tempo médio de primeira resposta.</p>
+            <p>Ranking de carga individual, atrasos e tempo medio de primeira resposta.</p>
         </div>
     </div>
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="8">
@@ -418,9 +520,9 @@
             <tr>
                 <th>Atendente</th>
                 <th>Departamento atual</th>
-                <th>Total atribuído</th>
-                <th>Saúde SLA</th>
-                <th>Média 1ª resposta</th>
+                <th>Total atribuido</th>
+                <th>Saude SLA</th>
+                <th>Media 1a resposta</th>
                 <th>Em risco</th>
                 <th>Atrasados</th>
             </tr>
@@ -450,7 +552,7 @@
     <div class="reports-section-heading">
         <div>
             <h2>Atendimentos do recorte</h2>
-            <p>Listagem completa com prazos, responsável e sinais de atenção.</p>
+            <p>Listagem completa com prazos, responsavel e sinais de atencao.</p>
         </div>
     </div>
 
@@ -459,12 +561,12 @@
             <tr>
                 <th>Atendimento</th>
                 <th>Departamento</th>
-                <th>Responsável</th>
+                <th>Responsavel</th>
                 <th>SLA departamento</th>
                 <th>SLA atendente</th>
                 <th>Sinais</th>
                 <th>Status</th>
-                <th class="no-sort">Ações</th>
+                <th class="no-sort">Acoes</th>
             </tr>
         </thead>
         <tbody>
@@ -522,10 +624,10 @@
                                 <span>Ticket</span>
                             @endif
                             @if($row['flags']['unassigned'])
-                                <span>Sem responsável</span>
+                                <span>Sem responsavel</span>
                             @endif
                             @if($row['flags']['outside_hours'])
-                                <span>Fora do horário</span>
+                                <span>Fora do horario</span>
                             @endif
                             @if($row['severity_score'] === 0)
                                 <span class="is-soft">Normal</span>

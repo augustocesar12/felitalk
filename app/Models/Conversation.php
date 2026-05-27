@@ -137,6 +137,68 @@ class Conversation extends Model
         return sprintf('%s-%06d', $prefix, (int) $this->id);
     }
 
+    public function requesterDisplayName(): string
+    {
+        return (string) ($this->requesterUser?->name
+            ?? $this->metadata['requester_name']
+            ?? 'Solicitante interno');
+    }
+
+    public function ticketCustomerName(): string
+    {
+        return (string) ($this->contact?->name
+            ?? $this->metadata['ticket_customer_name']
+            ?? $this->requesterDisplayName());
+    }
+
+    public function ticketCustomerPhone(): ?string
+    {
+        $phone = trim((string) ($this->contact?->phone ?? $this->metadata['ticket_customer_phone'] ?? ''));
+
+        return $phone !== '' ? $phone : null;
+    }
+
+    public function ticketCustomerEmail(): ?string
+    {
+        $email = trim((string) ($this->contact?->email ?? $this->metadata['ticket_customer_email'] ?? ''));
+
+        return $email !== '' ? $email : null;
+    }
+
+    public function ticketRoom(): ?string
+    {
+        $room = trim((string) ($this->metadata['internal_ticket_room'] ?? ''));
+
+        return $room !== '' ? $room : null;
+    }
+
+    public function ticketEnvironment(): ?string
+    {
+        $environment = trim((string) ($this->metadata['internal_ticket_environment'] ?? ''));
+
+        if ($environment !== '') {
+            return $environment;
+        }
+
+        $legacyLocation = trim((string) ($this->metadata['internal_ticket_location'] ?? ''));
+
+        return $legacyLocation !== '' ? $legacyLocation : null;
+    }
+
+    public function ticketLocationLabel(): string
+    {
+        $parts = array_filter([
+            $this->ticketEnvironment(),
+            $this->ticketRoom(),
+        ]);
+
+        if ($parts !== []) {
+            return implode(' / ', $parts);
+        }
+
+        return 'Nao informado';
+    }
+
     public function organization(): BelongsTo
     {
         return $this->belongsTo(Organization::class);
@@ -195,5 +257,10 @@ class Conversation extends Model
     public function inventoryMovements(): HasMany
     {
         return $this->hasMany(InventoryMovement::class);
+    }
+
+    public function apiUsageLogs(): HasMany
+    {
+        return $this->hasMany(ApiUsageLog::class);
     }
 }

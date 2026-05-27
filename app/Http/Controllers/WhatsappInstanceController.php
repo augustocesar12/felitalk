@@ -4,11 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
+use App\Services\AI\ConversationAiSummaryService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Mail\InstanceMailService;
 use App\Services\WhatsApp\AutomationSettingsService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Support\PhoneNumber;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -24,6 +26,7 @@ class WhatsappInstanceController extends Controller
         private readonly EvolutionGoService $evolutionGoService,
         private readonly PortalNotificationService $portalNotificationService,
         private readonly AutomationSettingsService $settingsService,
+        private readonly ConversationAiSummaryService $conversationAiSummaryService,
     ) {
     }
 
@@ -63,6 +66,7 @@ class WhatsappInstanceController extends Controller
                 'settings' => AutomationSettingsService::defaultSettings(),
             ]),
             'isEdit' => false,
+            'aiSettings' => $this->conversationAiSummaryService->resolveAiSettings(null),
         ]);
     }
 
@@ -93,6 +97,7 @@ class WhatsappInstanceController extends Controller
         return view('settings.whatsapp-instances.form', [
             'instance' => $instance,
             'isEdit' => true,
+            'aiSettings' => $this->conversationAiSummaryService->resolveAiSettings($instance),
         ]);
     }
 
@@ -117,6 +122,14 @@ class WhatsappInstanceController extends Controller
 
         if (blank($validated['mail_api_url'] ?? null)) {
             unset($validated['mail_api_url']);
+        }
+
+        if (blank($validated['ai_api_key'] ?? null)) {
+            unset($validated['ai_api_key']);
+        }
+
+        if (blank($validated['ai_base_url'] ?? null)) {
+            unset($validated['ai_base_url']);
         }
 
         $validated['settings'] = $this->buildSettings($request, $instance);
@@ -277,6 +290,40 @@ class WhatsappInstanceController extends Controller
         return back()->with('success', 'Teste de notificacao via WhatsApp enviado para ' . $phone . '.');
     }
 
+    public function testAiSummary(Request $request, WhatsappInstance $instance): RedirectResponse|JsonResponse
+    {
+        $this->authorizeOrganization($request, $instance);
+
+        $result = $this->conversationAiSummaryService->testConnection($instance);
+
+        $instance->forceFill([
+            'settings' => array_merge($instance->settings ?? [], [
+                'ai_last_test_status' => $result['ok'] ? 'success' : 'error',
+                'ai_last_test_message' => $result['message'],
+                'ai_last_test_model' => $result['model'] ?? null,
+                'ai_last_test_at' => now()->toIso8601String(),
+            ]),
+        ])->save();
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => (bool) $result['ok'],
+                'message' => $result['message'],
+                'model' => $result['model'] ?? null,
+                'credential_source' => $result['credential_source'] ?? null,
+                'tested_at' => now()->format('d/m/Y H:i'),
+                'ready' => true,
+            ], $result['ok'] ? 200 : 422);
+        }
+
+        return back()->with(
+            $result['ok'] ? 'success' : 'error',
+            $result['ok']
+                ? ($result['message'] . (filled($result['model'] ?? null) ? ' Modelo: ' . $result['model'] . '.' : ''))
+                : $result['message']
+        );
+    }
+
     private function validateInstance(Request $request, Organization $organization, ?WhatsappInstance $instance = null): array
     {
         return $request->validate([
@@ -313,6 +360,11 @@ class WhatsappInstanceController extends Controller
             'internal_service_confirmation_message' => ['nullable', 'string', 'max:2000'],
             'customer_department_transfer_notification_enabled' => ['nullable', 'boolean'],
             'customer_department_transfer_notification_message' => ['nullable', 'string', 'max:2000'],
+            'ai_summary_enabled' => ['nullable', 'boolean'],
+            'ai_summary_trigger' => ['nullable', Rule::in(['on_transfer', 'disabled'])],
+            'ai_summary_model' => ['nullable', Rule::in(array_keys(AutomationSettingsService::aiSummaryModels()))],
+            'ai_base_url' => ['nullable', 'url', 'max:255'],
+            'ai_api_key' => ['nullable', 'string', 'max:4000'],
             'send_timeout_seconds' => ['nullable', 'integer', 'min:5', 'max:120'],
             'custom_message_variables' => ['nullable', 'string', 'max:6000'],
             'message_template_profile' => ['nullable', Rule::in(array_keys(AutomationSettingsService::templateProfiles()))],
@@ -378,6 +430,9 @@ class WhatsappInstanceController extends Controller
         $settings['customer_department_transfer_notification_message'] = $request->filled('customer_department_transfer_notification_message')
             ? $request->string('customer_department_transfer_notification_message')->toString()
             : AutomationSettingsService::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE;
+        $settings['ai_summary_enabled'] = $request->boolean('ai_summary_enabled');
+        $settings['ai_summary_trigger'] = $request->string('ai_summary_trigger', AutomationSettingsService::DEFAULT_AI_SUMMARY_TRIGGER)->toString();
+        $settings['ai_summary_model'] = $request->string('ai_summary_model', AutomationSettingsService::DEFAULT_AI_SUMMARY_MODEL)->toString();
         $settings['send_timeout_seconds'] = min(120, max(5, $request->integer('send_timeout_seconds', AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
         $settings['custom_message_variables'] = $request->filled('custom_message_variables')
             ? $request->string('custom_message_variables')->toString()
@@ -408,6 +463,9 @@ class WhatsappInstanceController extends Controller
             $validated['internal_service_confirmation_message'],
             $validated['customer_department_transfer_notification_enabled'],
             $validated['customer_department_transfer_notification_message'],
+            $validated['ai_summary_enabled'],
+            $validated['ai_summary_trigger'],
+            $validated['ai_summary_model'],
             $validated['send_timeout_seconds'],
             $validated['custom_message_variables'],
             $validated['message_template_profile']

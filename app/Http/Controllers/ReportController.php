@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ApiUsageLog;
 use App\Models\Conversation;
 use App\Models\Department;
 use App\Models\Organization;
@@ -262,6 +263,36 @@ class ReportController extends Controller
         $summary['department_transfers'] = $departmentTransferEvents->count();
         $summary['user_transfers'] = $userTransferEvents->count();
 
+        $apiUsageLogs = ApiUsageLog::query()
+            ->with(['conversation.contact'])
+            ->where('organization_id', $organization->id)
+            ->whereBetween('created_at', [$from, $to])
+            ->orderByDesc('created_at')
+            ->limit(200)
+            ->get();
+
+        $summary['api_calls'] = $apiUsageLogs->count();
+        $summary['api_input_tokens'] = (int) $apiUsageLogs->sum('input_tokens');
+        $summary['api_output_tokens'] = (int) $apiUsageLogs->sum('output_tokens');
+        $summary['api_total_tokens'] = (int) $apiUsageLogs->sum('total_tokens');
+        $summary['api_cost_usd'] = (float) $apiUsageLogs->sum('estimated_cost_usd');
+
+        $apiUsageByDate = $apiUsageLogs
+            ->groupBy(fn (ApiUsageLog $log) => $log->created_at?->format('Y-m-d'))
+            ->map(function ($items, $date) {
+                return [
+                    'date' => $date,
+                    'label' => Carbon::parse($date)->format('d/m'),
+                    'calls' => $items->count(),
+                    'input_tokens' => (int) $items->sum('input_tokens'),
+                    'output_tokens' => (int) $items->sum('output_tokens'),
+                    'total_tokens' => (int) $items->sum('total_tokens'),
+                    'estimated_cost_usd' => (float) $items->sum('estimated_cost_usd'),
+                ];
+            })
+            ->sortBy('date')
+            ->values();
+
         $volumeByDate = $conversations
             ->groupBy(fn (Conversation $conversation) => $conversation->created_at?->format('Y-m-d'))
             ->map(function ($items, $date) {
@@ -308,7 +339,9 @@ class ReportController extends Controller
             'status',
             'origin',
             'dateFrom',
-            'dateTo'
+            'dateTo',
+            'apiUsageLogs',
+            'apiUsageByDate'
         ));
     }
 
