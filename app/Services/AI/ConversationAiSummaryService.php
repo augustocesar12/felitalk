@@ -174,6 +174,18 @@ class ConversationAiSummaryService
         }
 
         try {
+            Log::info('OpenAI test connection request prepared.', [
+                'instance_id' => $instance?->id,
+                'organization_id' => $instance?->organization_id,
+                'base_url' => $settings['base_url'],
+                'credential_source' => $settings['credential_source'],
+                'raw_request' => [
+                    'model' => $settings['model'],
+                    'input' => 'Responda apenas: ok',
+                    'max_output_tokens' => 20,
+                ],
+            ]);
+
             $response = Http::baseUrl($settings['base_url'])
                 ->withToken((string) $settings['api_key'])
                 ->acceptJson()
@@ -185,6 +197,13 @@ class ConversationAiSummaryService
                 ]);
 
             if ($response->failed()) {
+                Log::warning('OpenAI test connection failed response.', [
+                    'instance_id' => $instance?->id,
+                    'organization_id' => $instance?->organization_id,
+                    'status' => $response->status(),
+                    'raw_response' => $response->json() ?? $response->body(),
+                ]);
+
                 return [
                     'ok' => false,
                     'message' => 'A OpenAI retornou erro ao validar a conexao.',
@@ -228,6 +247,7 @@ class ConversationAiSummaryService
                 'usage' => $usage,
                 'credential_source' => $settings['credential_source'],
                 'response_id' => $json['id'] ?? null,
+                'raw_response' => $json,
             ]);
 
             return [
@@ -317,6 +337,14 @@ class ConversationAiSummaryService
         }
 
         try {
+            Log::info('OpenAI conversation summary request prepared.', [
+                'conversation_id' => $conversation->id,
+                'organization_id' => $conversation->organization_id,
+                'base_url' => $settings['base_url'],
+                'credential_source' => $settings['credential_source'] ?? null,
+                'raw_request' => $payload,
+            ]);
+
             $response = Http::baseUrl((string) $settings['base_url'])
                 ->withToken((string) $settings['api_key'])
                 ->acceptJson()
@@ -329,6 +357,8 @@ class ConversationAiSummaryService
                     'status' => $response->status(),
                     'body' => $response->json(),
                     'model' => $payload['model'],
+                    'raw_request' => $payload,
+                    'raw_response' => $response->json() ?? $response->body(),
                 ]);
 
                 return null;
@@ -344,6 +374,8 @@ class ConversationAiSummaryService
                 'usage' => $json['usage'] ?? null,
                 'response_id' => $json['id'] ?? null,
                 'summary_preview' => mb_substr($summary, 0, 180),
+                'raw_request' => $payload,
+                'raw_response' => $json,
             ]);
 
             return [
