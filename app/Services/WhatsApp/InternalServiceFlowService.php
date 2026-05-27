@@ -27,14 +27,31 @@ class InternalServiceFlowService
         $conversation->loadMissing(['contact', 'whatsappInstance', 'organization.departments']);
 
         $settings = $this->settingsService->resolve($conversation->whatsappInstance);
+        $body = (string) ($inboundMessage->body ?? '');
 
         if (! $settings['internal_service_enabled']) {
             return false;
         }
 
+        if ($this->isInternalShortcutCommand($body)) {
+            return $this->startShortcutFlow($conversation, $inboundMessage, $settings);
+        }
+
         if ((bool) ($conversation->metadata['awaiting_department_selection'] ?? false)
             && ! $this->isAwaitingInternalFlow($conversation)) {
             return false;
+        }
+
+        if ($this->isAwaitingInternalTicketIntake($conversation)) {
+            return $this->handleInternalTicketIntake($conversation, $inboundMessage);
+        }
+
+        if ($this->isAwaitingInternalTicketDepartmentSelection($conversation)) {
+            return $this->handleInternalTicketDepartmentSelection($conversation, $inboundMessage);
+        }
+
+        if ($this->isAwaitingInternalMenuChoice($conversation)) {
+            return $this->handleInternalMenuChoice($conversation, $inboundMessage, $settings);
         }
 
         if ($this->isAwaitingInternalDepartmentSelection($conversation)) {
@@ -45,71 +62,43 @@ class InternalServiceFlowService
             return $this->handleInternalRegistration($conversation, $inboundMessage, $settings);
         }
 
-        if ($this->isAwaitingInternalAudienceChoice($conversation)) {
-            return $this->handleAudienceChoice($conversation, $inboundMessage, $settings);
+        $staffMember = $this->resolveTrustedInternalIdentity($conversation->contact);
+
+        if (! $staffMember) {
+            return false;
         }
 
+        $this->markContactAsInternal($conversation->contact, $staffMember, true);
+
+        return $this->promptInternalEntryMenu($conversation, $inboundMessage, $settings, $staffMember);
+    }
+
+    private function startShortcutFlow(Conversation $conversation, ConversationMessage $inboundMessage, array $settings): bool
+    {
         $staffMember = $this->resolveTrustedInternalIdentity($conversation->contact);
 
         if ($staffMember) {
             $this->markContactAsInternal($conversation->contact, $staffMember, true);
 
-            return $this->promptInternalDepartmentMenu($conversation, $inboundMessage, $settings, $staffMember);
+            return $this->promptInternalEntryMenu($conversation, $inboundMessage, $settings, $staffMember);
         }
 
         $this->sendSystemMessage(
             $conversation,
             $inboundMessage,
-            $this->settingsService->renderTemplate((string) $settings['internal_service_audience_prompt'], $conversation),
-            'internal_service.audience_prompted',
-            'Triagem inicial do atendimento interno enviada ao contato.',
+            $this->settingsService->renderTemplate((string) $settings['internal_service_registration_prompt'], $conversation),
+            'internal_service.registration_prompted',
+            'Solicitacao de matricula interna enviada ao contato pelo atalho.',
             ['source' => 'internal_service']
         );
 
         $conversation->forceFill([
-            'metadata' => array_merge($conversation->metadata ?? [], [
-                'awaiting_internal_audience_choice' => true,
+            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
+                'service_audience' => 'internal',
+                'awaiting_internal_registration' => true,
+                'internal_shortcut_triggered_at' => now()->toISOString(),
             ]),
         ])->save();
-
-        return true;
-    }
-
-    private function handleAudienceChoice(Conversation $conversation, ConversationMessage $inboundMessage, array $settings): bool
-    {
-        $choice = $this->normalizeChoice((string) ($inboundMessage->body ?? ''));
-
-        if ($choice === 'internal') {
-            $this->sendSystemMessage(
-                $conversation,
-                $inboundMessage,
-                $this->settingsService->renderTemplate((string) $settings['internal_service_registration_prompt'], $conversation),
-                'internal_service.registration_prompted',
-                'Solicitação de matrícula interna enviada ao contato.',
-                ['source' => 'internal_service']
-            );
-
-            $conversation->forceFill([
-                'metadata' => array_merge($this->clearAudienceChoiceMetadata($conversation->metadata ?? []), [
-                    'awaiting_internal_registration' => true,
-                ]),
-            ])->save();
-
-            return true;
-        }
-
-        if ($choice === 'external') {
-            return $this->promptExternalDepartmentMenu($conversation, $inboundMessage);
-        }
-
-        $this->sendSystemMessage(
-            $conversation,
-            $inboundMessage,
-            "Opcao invalida.\n\n" . $this->settingsService->renderTemplate((string) $settings['internal_service_audience_prompt'], $conversation),
-            'internal_service.audience_invalid',
-            'Resposta invalida para a triagem de atendimento interno.',
-            ['source' => 'internal_service']
-        );
 
         return true;
     }
@@ -134,7 +123,7 @@ class InternalServiceFlowService
                 $inboundMessage,
                 $this->settingsService->renderTemplate((string) $settings['internal_service_invalid_registration_message'], $conversation),
                 'internal_service.registration_invalid',
-                'Contato informou matrícula interna inválida.',
+                'Contato informou matricula interna invalida.',
                 ['source' => 'internal_service']
             );
 
@@ -143,7 +132,35 @@ class InternalServiceFlowService
 
         $this->markContactAsInternal($conversation->contact, $staffMember, false);
 
-        return $this->promptInternalDepartmentMenu($conversation, $inboundMessage, $settings, $staffMember);
+        return $this->promptInternalEntryMenu($conversation, $inboundMessage, $settings, $staffMember);
+    }
+
+    private function handleInternalMenuChoice(Conversation $conversation, ConversationMessage $inboundMessage, array $settings): bool
+    {
+        $choice = $this->normalizeInternalEntryChoice((string) ($inboundMessage->body ?? ''));
+
+        if ($choice === 'request') {
+            return $this->promptInternalDepartmentMenu(
+                $conversation,
+                $inboundMessage,
+                'Solicitacao interna identificada. Escolha o departamento desejado:'
+            );
+        }
+
+        if ($choice === 'ticket') {
+            return $this->promptTicketDepartmentMenu($conversation, $inboundMessage);
+        }
+
+        $this->sendSystemMessage(
+            $conversation,
+            $inboundMessage,
+            "Opcao invalida.\n\n" . $this->buildInternalEntryMenuMessage($conversation, (string) $settings['internal_service_menu_intro']),
+            'internal_service.menu_invalid',
+            'Contato respondeu com opcao invalida no menu principal do atendimento interno.',
+            ['source' => 'internal_service']
+        );
+
+        return true;
     }
 
     private function handleInternalDepartmentSelection(Conversation $conversation, ConversationMessage $inboundMessage, array $settings): bool
@@ -155,7 +172,7 @@ class InternalServiceFlowService
             $this->sendSystemMessage(
                 $conversation,
                 $inboundMessage,
-                "Opcao invalida.\n\n" . $this->buildMenuMessage($conversation, $departments, (string) $settings['internal_service_menu_intro']),
+                "Opcao invalida.\n\n" . $this->buildMenuMessage($conversation, $departments, 'Solicitacao interna identificada. Escolha o departamento desejado:'),
                 'internal_service.department_invalid',
                 'Contato respondeu com opcao invalida no menu interno.',
                 ['source' => 'internal_service']
@@ -169,7 +186,12 @@ class InternalServiceFlowService
             'assigned_user_id' => null,
             'assigned_at' => null,
             'status' => 'waiting',
-            'metadata' => $this->clearInternalFlowMetadata($conversation->metadata ?? []),
+            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
+                'service_audience' => 'internal',
+                'internal_request_type' => 'request',
+                'requester_name' => $conversation->contact?->name,
+                'requester_phone' => $conversation->contact?->phone,
+            ]),
         ])->save();
 
         $conversation->events()->create([
@@ -190,7 +212,7 @@ class InternalServiceFlowService
             $this->settingsService->renderTemplate(
                 (string) $settings['internal_service_confirmation_message'],
                 $conversation,
-                ['{department}' => $selectedDepartment->name]
+                ['department' => $selectedDepartment->name]
             ),
             'internal_service.department_confirmed',
             'Confirmacao de departamento interno enviada ao contato.',
@@ -200,34 +222,185 @@ class InternalServiceFlowService
         return true;
     }
 
-    private function promptInternalDepartmentMenu(
-        Conversation $conversation,
-        ConversationMessage $inboundMessage,
-        array $settings,
-        StaffMember $staffMember
-    ): bool {
-        $departments = $this->internalDepartments($conversation);
+    private function handleInternalTicketDepartmentSelection(Conversation $conversation, ConversationMessage $inboundMessage): bool
+    {
+        $departments = $this->ticketDepartments($conversation);
+        $selectedDepartment = $this->resolveDepartmentSelection($departments, (string) ($inboundMessage->body ?? ''));
 
-        if ($departments->isEmpty()) {
-            $conversation->events()->create([
-                'organization_id' => $conversation->organization_id,
-                'department_id' => $conversation->current_department_id,
-                'event_type' => 'internal_service.no_departments',
-                'description' => 'Modulo interno ativo, mas sem departamentos configurados para atendimento interno.',
-                'metadata' => [
-                    'staff_member_id' => $staffMember->id,
-                ],
-            ]);
+        if (! $selectedDepartment) {
+            $this->sendSystemMessage(
+                $conversation,
+                $inboundMessage,
+                "Opcao invalida.\n\n" . $this->buildMenuMessage($conversation, $departments, 'Chamado identificado. Escolha o departamento desejado:'),
+                'internal_service.ticket_department_invalid',
+                'Contato respondeu com opcao invalida no menu de departamentos do chamado.',
+                ['source' => 'internal_service']
+            );
 
-            return $this->promptExternalDepartmentMenu($conversation, $inboundMessage);
+            return true;
         }
 
         $this->sendSystemMessage(
             $conversation,
             $inboundMessage,
-            $this->buildMenuMessage($conversation, $departments, (string) $settings['internal_service_menu_intro']),
-            'internal_service.department_prompted',
-            'Menu de departamentos internos enviado ao contato.',
+            "Perfeito. Vamos abrir seu chamado para {$selectedDepartment->name}.\n\n1/3 Informe uma descricao curta do problema.",
+            'internal_service.ticket_intake_summary_prompted',
+            'Coleta da descricao inicial do chamado enviada ao contato.',
+            ['source' => 'internal_service']
+        );
+
+        $conversation->forceFill([
+            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
+                'service_audience' => 'internal',
+                'internal_request_type' => 'ticket',
+                'internal_ticket_department_id' => $selectedDepartment->id,
+                'awaiting_internal_ticket_intake' => true,
+                'internal_ticket_intake_step' => 'summary',
+            ]),
+        ])->save();
+
+        return true;
+    }
+
+    private function handleInternalTicketIntake(Conversation $conversation, ConversationMessage $inboundMessage): bool
+    {
+        $body = trim((string) ($inboundMessage->body ?? ''));
+        $metadata = $conversation->metadata ?? [];
+
+        if ($body === '') {
+            $this->sendSystemMessage(
+                $conversation,
+                $inboundMessage,
+                'Preciso dessa informacao para continuar o chamado. Envie a resposta da etapa atual.',
+                'internal_service.ticket_intake_invalid',
+                'Contato enviou resposta vazia durante a abertura do chamado.',
+                ['source' => 'internal_service']
+            );
+
+            return true;
+        }
+
+        $step = (string) ($metadata['internal_ticket_intake_step'] ?? 'summary');
+
+        if ($step === 'summary') {
+            $conversation->forceFill([
+                'metadata' => array_merge($metadata, [
+                    'internal_ticket_summary' => $body,
+                    'internal_ticket_intake_step' => 'location',
+                ]),
+            ])->save();
+
+            $this->sendSystemMessage(
+                $conversation,
+                $inboundMessage,
+                '2/3 Informe a sala, ambiente ou equipamento afetado.',
+                'internal_service.ticket_intake_location_prompted',
+                'Coleta da localizacao do chamado enviada ao contato.',
+                ['source' => 'internal_service']
+            );
+
+            return true;
+        }
+
+        if ($step === 'location') {
+            $conversation->forceFill([
+                'metadata' => array_merge($metadata, [
+                    'internal_ticket_location' => $body,
+                    'internal_ticket_intake_step' => 'details',
+                ]),
+            ])->save();
+
+            $this->sendSystemMessage(
+                $conversation,
+                $inboundMessage,
+                '3/3 Conte o que ocorreu ou como o problema acontece.',
+                'internal_service.ticket_intake_details_prompted',
+                'Coleta dos detalhes finais do chamado enviada ao contato.',
+                ['source' => 'internal_service']
+            );
+
+            return true;
+        }
+
+        return $this->finalizeInternalTicket($conversation, $inboundMessage, $body);
+    }
+
+    private function finalizeInternalTicket(Conversation $conversation, ConversationMessage $inboundMessage, string $details): bool
+    {
+        $metadata = $conversation->metadata ?? [];
+        $departmentId = $metadata['internal_ticket_department_id'] ?? null;
+        $department = $departmentId
+            ? Department::query()
+                ->where('organization_id', $conversation->organization_id)
+                ->where('is_active', true)
+                ->where('is_ticket_department', true)
+                ->find($departmentId)
+            : null;
+
+        if (! $department) {
+            return $this->promptTicketDepartmentMenu($conversation, $inboundMessage);
+        }
+
+        $summary = trim((string) ($metadata['internal_ticket_summary'] ?? 'Chamado interno'));
+        $location = trim((string) ($metadata['internal_ticket_location'] ?? 'Nao informado'));
+
+        $conversation->forceFill([
+            'current_department_id' => $department->id,
+            'assigned_user_id' => null,
+            'assigned_at' => null,
+            'status' => 'waiting',
+            'subject' => Str::limit($summary, 255, ''),
+            'metadata' => array_merge($this->clearInternalFlowMetadata($metadata), [
+                'service_audience' => 'internal',
+                'internal_request_type' => 'ticket',
+                'requester_name' => $conversation->contact?->name,
+                'requester_phone' => $conversation->contact?->phone,
+                'internal_ticket_summary' => $summary,
+                'internal_ticket_location' => $location,
+                'internal_ticket_details' => $details,
+                'internal_ticket_opened_at' => now()->toISOString(),
+                'internal_ticket_opened_via' => 'whatsapp_shortcut',
+            ]),
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $department->id,
+            'event_type' => 'conversation.internal_ticket_created',
+            'description' => 'Chamado interno aberto pelo WhatsApp com atalho.',
+            'to_department_id' => $department->id,
+            'metadata' => [
+                'message_id' => $inboundMessage->id,
+                'department_name' => $department->name,
+                'summary' => $summary,
+                'location' => $location,
+            ],
+        ]);
+
+        $this->sendSystemMessage(
+            $conversation,
+            $inboundMessage,
+            "Chamado {$conversation->internalReferenceCode()} aberto para {$department->name}.\nResumo: {$summary}\nLocal: {$location}\nEm breve o setor responsavel fara o retorno.",
+            'internal_service.ticket_created',
+            'Confirmacao de abertura de chamado enviada ao contato.',
+            ['source' => 'internal_service']
+        );
+
+        return true;
+    }
+
+    private function promptInternalEntryMenu(
+        Conversation $conversation,
+        ConversationMessage $inboundMessage,
+        array $settings,
+        StaffMember $staffMember
+    ): bool {
+        $this->sendSystemMessage(
+            $conversation,
+            $inboundMessage,
+            $this->buildInternalEntryMenuMessage($conversation, (string) $settings['internal_service_menu_intro']),
+            'internal_service.menu_prompted',
+            'Menu principal do atendimento interno enviado ao contato.',
             [
                 'source' => 'internal_service',
                 'staff_member_id' => $staffMember->id,
@@ -237,7 +410,84 @@ class InternalServiceFlowService
         $conversation->forceFill([
             'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
                 'service_audience' => 'internal',
+                'awaiting_internal_menu_choice' => true,
+            ]),
+        ])->save();
+
+        return true;
+    }
+
+    private function promptInternalDepartmentMenu(
+        Conversation $conversation,
+        ConversationMessage $inboundMessage,
+        string $intro
+    ): bool {
+        $departments = $this->internalDepartments($conversation);
+
+        if ($departments->isEmpty()) {
+            $this->sendSystemMessage(
+                $conversation,
+                $inboundMessage,
+                'Nao encontrei departamentos habilitados para solicitacao interna no momento.',
+                'internal_service.no_departments',
+                'Fluxo interno sem departamentos disponiveis para solicitacao.',
+                ['source' => 'internal_service']
+            );
+
+            return true;
+        }
+
+        $this->sendSystemMessage(
+            $conversation,
+            $inboundMessage,
+            $this->buildMenuMessage($conversation, $departments, $intro),
+            'internal_service.department_prompted',
+            'Menu de departamentos internos enviado ao contato.',
+            ['source' => 'internal_service']
+        );
+
+        $conversation->forceFill([
+            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
+                'service_audience' => 'internal',
                 'awaiting_internal_department_selection' => true,
+                'internal_request_type' => 'request',
+            ]),
+        ])->save();
+
+        return true;
+    }
+
+    private function promptTicketDepartmentMenu(Conversation $conversation, ConversationMessage $inboundMessage): bool
+    {
+        $departments = $this->ticketDepartments($conversation);
+
+        if ($departments->isEmpty()) {
+            $this->sendSystemMessage(
+                $conversation,
+                $inboundMessage,
+                'Nao encontrei departamentos habilitados para chamados no momento.',
+                'internal_service.no_ticket_departments',
+                'Fluxo interno sem departamentos disponiveis para chamados.',
+                ['source' => 'internal_service']
+            );
+
+            return true;
+        }
+
+        $this->sendSystemMessage(
+            $conversation,
+            $inboundMessage,
+            $this->buildMenuMessage($conversation, $departments, 'Chamado identificado. Escolha o departamento desejado:'),
+            'internal_service.ticket_department_prompted',
+            'Menu de departamentos de chamados enviado ao contato.',
+            ['source' => 'internal_service']
+        );
+
+        $conversation->forceFill([
+            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
+                'service_audience' => 'internal',
+                'awaiting_internal_ticket_department_selection' => true,
+                'internal_request_type' => 'ticket',
             ]),
         ])->save();
 
@@ -337,18 +587,25 @@ class InternalServiceFlowService
      */
     private function internalDepartments(Conversation $conversation): Collection
     {
-        $departments = $conversation->organization->departments()
+        return $conversation->organization->departments()
             ->where('is_active', true)
             ->where('is_internal_entry', true)
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get();
+    }
 
-        if ($departments->isNotEmpty()) {
-            return $departments;
-        }
-
-        return $this->publicDepartments($conversation);
+    /**
+     * @return Collection<int, Department>
+     */
+    private function ticketDepartments(Conversation $conversation): Collection
+    {
+        return $conversation->organization->departments()
+            ->where('is_active', true)
+            ->where('is_ticket_department', true)
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
     }
 
     private function sendSystemMessage(
@@ -447,6 +704,17 @@ class InternalServiceFlowService
         return implode("\n", $lines);
     }
 
+    private function buildInternalEntryMenuMessage(Conversation $conversation, string $intro): string
+    {
+        return implode("\n", [
+            $this->settingsService->renderTemplate($intro, $conversation),
+            '1. Solicitacao interna',
+            '2. Chamado / ticket',
+            '',
+            'Responda com o numero da opcao desejada.',
+        ]);
+    }
+
     private function resolveDepartmentSelection(Collection $departments, string $body): ?Department
     {
         $normalizedBody = trim($body);
@@ -469,15 +737,25 @@ class InternalServiceFlowService
         });
     }
 
-    private function normalizeChoice(string $body): ?string
+    private function normalizeInternalEntryChoice(string $body): ?string
     {
         $normalized = Str::lower(Str::ascii(trim($body)));
 
         return match ($normalized) {
-            '1', 'interno', 'atendimento interno' => 'internal',
-            '2', 'externo', 'atendimento externo' => 'external',
+            '1', 'solicitacao', 'solicitacao interna' => 'request',
+            '2', 'chamado', 'ticket', 'chamado / ticket' => 'ticket',
             default => null,
         };
+    }
+
+    private function isInternalShortcutCommand(string $body): bool
+    {
+        return in_array(Str::lower(Str::ascii(trim($body))), [
+            '/etec',
+            '/interno',
+            '/professor',
+            '/atalho',
+        ], true);
     }
 
     private function normalizePhone(?string $phone): string
@@ -487,14 +765,11 @@ class InternalServiceFlowService
 
     private function isAwaitingInternalFlow(Conversation $conversation): bool
     {
-        return $this->isAwaitingInternalAudienceChoice($conversation)
-            || $this->isAwaitingInternalRegistration($conversation)
-            || $this->isAwaitingInternalDepartmentSelection($conversation);
-    }
-
-    private function isAwaitingInternalAudienceChoice(Conversation $conversation): bool
-    {
-        return (bool) ($conversation->metadata['awaiting_internal_audience_choice'] ?? false);
+        return $this->isAwaitingInternalRegistration($conversation)
+            || $this->isAwaitingInternalMenuChoice($conversation)
+            || $this->isAwaitingInternalDepartmentSelection($conversation)
+            || $this->isAwaitingInternalTicketDepartmentSelection($conversation)
+            || $this->isAwaitingInternalTicketIntake($conversation);
     }
 
     private function isAwaitingInternalRegistration(Conversation $conversation): bool
@@ -502,24 +777,39 @@ class InternalServiceFlowService
         return (bool) ($conversation->metadata['awaiting_internal_registration'] ?? false);
     }
 
+    private function isAwaitingInternalMenuChoice(Conversation $conversation): bool
+    {
+        return (bool) ($conversation->metadata['awaiting_internal_menu_choice'] ?? false);
+    }
+
     private function isAwaitingInternalDepartmentSelection(Conversation $conversation): bool
     {
         return (bool) ($conversation->metadata['awaiting_internal_department_selection'] ?? false);
     }
 
-    private function clearAudienceChoiceMetadata(array $metadata): array
+    private function isAwaitingInternalTicketDepartmentSelection(Conversation $conversation): bool
     {
-        unset($metadata['awaiting_internal_audience_choice']);
+        return (bool) ($conversation->metadata['awaiting_internal_ticket_department_selection'] ?? false);
+    }
 
-        return $metadata;
+    private function isAwaitingInternalTicketIntake(Conversation $conversation): bool
+    {
+        return (bool) ($conversation->metadata['awaiting_internal_ticket_intake'] ?? false);
     }
 
     private function clearInternalFlowMetadata(array $metadata): array
     {
         unset(
-            $metadata['awaiting_internal_audience_choice'],
             $metadata['awaiting_internal_registration'],
-            $metadata['awaiting_internal_department_selection']
+            $metadata['awaiting_internal_menu_choice'],
+            $metadata['awaiting_internal_department_selection'],
+            $metadata['awaiting_internal_ticket_department_selection'],
+            $metadata['awaiting_internal_ticket_intake'],
+            $metadata['internal_ticket_intake_step'],
+            $metadata['internal_ticket_department_id'],
+            $metadata['awaiting_department_selection'],
+            $metadata['department_selection_prompted_at'],
+            $metadata['internal_shortcut_triggered_at']
         );
 
         return $metadata;

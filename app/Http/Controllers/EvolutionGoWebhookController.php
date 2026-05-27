@@ -108,7 +108,7 @@ class EvolutionGoWebhookController extends Controller
                 return compact('contact', 'conversation', 'message');
             });
 
-            if ($this->departmentSelectionService->handleIncomingMessage($result['conversation'], $result['message'])) {
+            if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
                 return response()->json([
@@ -119,7 +119,7 @@ class EvolutionGoWebhookController extends Controller
                 ]);
             }
 
-            if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
+            if ($this->departmentSelectionService->handleIncomingMessage($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
                 return response()->json([

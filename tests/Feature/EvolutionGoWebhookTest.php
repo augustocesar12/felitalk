@@ -351,6 +351,68 @@ class EvolutionGoWebhookTest extends TestCase
         ]);
     }
 
+    public function test_internal_shortcut_has_priority_over_reopened_department_selection_menu(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'internal_service_enabled' => true,
+            ]),
+        ]);
+
+        StaffMember::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Ana Paula',
+            'staff_type' => 'employee',
+            'phone' => '5511911112222',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'MENU-INTERNAL-OVERRIDE'],
+            ]),
+        ]);
+
+        $department = Department::query()->where('organization_id', $instance->organization_id)->firstOrFail();
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511911112222',
+            'contact_type' => 'unknown',
+        ]);
+
+        Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'metadata' => \App\Services\WhatsApp\DepartmentSelectionService::awaitingMetadata(),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-INTERNAL-OVERRIDE',
+            'phone' => '5511911112222',
+            'body' => '/etec',
+        ]), $this->headers())->assertOk();
+
+        $conversation = Conversation::query()->where('contact_id', $contact->id)->firstOrFail();
+
+        $this->assertTrue((bool) ($conversation->metadata['awaiting_internal_menu_choice'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'internal_service.menu_prompted',
+        ]);
+        $this->assertDatabaseMissing('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'department_selection.invalid',
+        ]);
+    }
+
     public function test_it_stores_contact_profile_photo_from_whatsapp_payload(): void
     {
         $instance = $this->createWhatsappInstance();
@@ -789,7 +851,7 @@ class EvolutionGoWebhookTest extends TestCase
         ]);
     }
 
-    public function test_internal_service_prompts_for_identity_and_routes_after_valid_registration(): void
+    public function test_internal_service_shortcut_prompts_for_registration_and_routes_after_valid_registration(): void
     {
         $instance = $this->createWhatsappInstance();
         $instance->update([
@@ -828,19 +890,19 @@ class EvolutionGoWebhookTest extends TestCase
         $this->postJson('/webhooks/evolution-go', $this->payload([
             'messageId' => 'MSG-INTERNAL-STEP-1',
             'phone' => $phone,
-            'body' => 'Preciso de uma declaracao ao RH.',
+            'body' => '/etec',
         ]), $this->headers())->assertOk();
 
         $this->postJson('/webhooks/evolution-go', $this->payload([
             'messageId' => 'MSG-INTERNAL-STEP-2',
             'phone' => $phone,
-            'body' => '1',
+            'body' => 'PROF-001',
         ]), $this->headers())->assertOk();
 
         $this->postJson('/webhooks/evolution-go', $this->payload([
             'messageId' => 'MSG-INTERNAL-STEP-3',
             'phone' => $phone,
-            'body' => 'PROF-001',
+            'body' => '1',
         ]), $this->headers())->assertOk();
 
         $this->postJson('/webhooks/evolution-go', $this->payload([
@@ -859,19 +921,56 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertFalse((bool) ($conversation->metadata['awaiting_internal_department_selection'] ?? false));
         $this->assertDatabaseHas('conversation_events', [
             'conversation_id' => $conversation->id,
-            'event_type' => 'internal_service.audience_prompted',
+            'event_type' => 'internal_service.registration_prompted',
         ]);
         $this->assertDatabaseHas('conversation_events', [
             'conversation_id' => $conversation->id,
-            'event_type' => 'internal_service.registration_prompted',
+            'event_type' => 'internal_service.menu_prompted',
         ]);
         $this->assertDatabaseHas('conversation_events', [
             'conversation_id' => $conversation->id,
             'event_type' => 'internal_service.department_confirmed',
         ]);
+        $this->assertDatabaseMissing('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'internal_service.audience_prompted',
+        ]);
     }
 
-    public function test_internal_service_recognizes_staff_member_by_phone_and_skips_registration(): void
+    public function test_internal_service_keeps_external_flow_for_regular_messages_even_when_enabled(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'internal_service_enabled' => true,
+            ]),
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-INTERNAL-ENABLED-001'],
+            ]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-INTERNAL-ENABLED-001',
+            'body' => 'Bom dia, preciso falar com a secretaria.',
+        ]), $this->headers())->assertOk();
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'external_message_id' => 'AUTO-INTERNAL-ENABLED-001',
+            'sender_type' => 'system',
+            'body' => 'Olá Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar irá te responder.',
+        ]);
+        $this->assertDatabaseMissing('conversation_events', [
+            'event_type' => 'internal_service.audience_prompted',
+        ]);
+        $this->assertDatabaseMissing('conversation_events', [
+            'event_type' => 'internal_service.registration_prompted',
+        ]);
+    }
+
+    public function test_internal_service_recognizes_staff_member_by_phone_and_opens_internal_menu(): void
     {
         $instance = $this->createWhatsappInstance();
         $instance->update([
@@ -906,21 +1005,120 @@ class EvolutionGoWebhookTest extends TestCase
         $this->postJson('/webhooks/evolution-go', $this->payload([
             'messageId' => 'MSG-INTERNAL-BY-PHONE',
             'phone' => '5511977776666',
-            'body' => 'Estou com problema no computador.',
+            'body' => '/professor',
         ]), $this->headers())->assertOk();
 
         $contact = Contact::query()->where('phone', '5511977776666')->firstOrFail();
         $conversation = Conversation::query()->where('contact_id', $contact->id)->firstOrFail();
 
         $this->assertTrue((bool) ($contact->metadata['internal_trusted_by_phone'] ?? false));
-        $this->assertTrue((bool) ($conversation->metadata['awaiting_internal_department_selection'] ?? false));
+        $this->assertTrue((bool) ($conversation->metadata['awaiting_internal_menu_choice'] ?? false));
         $this->assertDatabaseHas('conversation_events', [
             'conversation_id' => $conversation->id,
-            'event_type' => 'internal_service.department_prompted',
+            'event_type' => 'internal_service.menu_prompted',
         ]);
         $this->assertDatabaseMissing('conversation_events', [
             'conversation_id' => $conversation->id,
             'event_type' => 'internal_service.registration_prompted',
+        ]);
+    }
+
+    public function test_internal_service_shortcut_can_open_ticket_and_collect_required_information(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'internal_service_enabled' => true,
+            ]),
+        ]);
+
+        $ti = Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+            'sort_order' => 2,
+        ]);
+
+        StaffMember::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Carlos Henrique',
+            'staff_type' => 'teacher',
+            'registration_code' => 'PROF-001',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::sequence()
+                ->push(['key' => ['id' => 'INTERNAL-TICKET-001']])
+                ->push(['key' => ['id' => 'INTERNAL-TICKET-002']])
+                ->push(['key' => ['id' => 'INTERNAL-TICKET-003']])
+                ->push(['key' => ['id' => 'INTERNAL-TICKET-004']])
+                ->push(['key' => ['id' => 'INTERNAL-TICKET-005']])
+                ->push(['key' => ['id' => 'INTERNAL-TICKET-006']])
+                ->push(['key' => ['id' => 'INTERNAL-TICKET-007']]),
+        ]);
+
+        $phone = '5511966665555';
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-TICKET-STEP-1',
+            'phone' => $phone,
+            'body' => '/interno',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-TICKET-STEP-2',
+            'phone' => $phone,
+            'body' => 'PROF-001',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-TICKET-STEP-3',
+            'phone' => $phone,
+            'body' => '2',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-TICKET-STEP-4',
+            'phone' => $phone,
+            'body' => '1',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-TICKET-STEP-5',
+            'phone' => $phone,
+            'body' => 'Computador nao liga',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-TICKET-STEP-6',
+            'phone' => $phone,
+            'body' => 'Sala 12 - laboratorio 2',
+        ]), $this->headers())->assertOk();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-TICKET-STEP-7',
+            'phone' => $phone,
+            'body' => 'Ao apertar o botao ele nao apresenta imagem nem acende leds.',
+        ]), $this->headers())->assertOk();
+
+        $contact = Contact::query()->where('phone', $phone)->firstOrFail();
+        $conversation = Conversation::query()->where('contact_id', $contact->id)->firstOrFail();
+
+        $this->assertSame($ti->id, $conversation->current_department_id);
+        $this->assertSame('ticket', $conversation->metadata['internal_request_type'] ?? null);
+        $this->assertSame('Computador nao liga', $conversation->subject);
+        $this->assertSame('Sala 12 - laboratorio 2', $conversation->metadata['internal_ticket_location'] ?? null);
+        $this->assertSame('Ao apertar o botao ele nao apresenta imagem nem acende leds.', $conversation->metadata['internal_ticket_details'] ?? null);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.internal_ticket_created',
+        ]);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'internal_service.ticket_created',
         ]);
     }
 

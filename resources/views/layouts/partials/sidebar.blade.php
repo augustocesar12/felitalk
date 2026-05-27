@@ -25,6 +25,12 @@
         'conversations.reopen',
         'conversations.attachments.*',
         'tickets.index',
+        'tickets.show',
+        'tickets.status',
+        'tickets.inventory-consumption',
+        'inventory.index',
+        'inventory.store',
+        'inventory.update',
         'reports.index'
     );
     $catalogsActive = request()->is('settings/students*')
@@ -61,8 +67,11 @@
                     </a>
                 @endif
                 @if($canAccessTickets)
-                    <a href="{{ route('tickets.index') }}" class="sidebar-link {{ request()->routeIs('tickets.index') ? 'active' : '' }}">
+                    <a href="{{ route('tickets.index') }}" class="sidebar-link {{ request()->routeIs('tickets.index', 'tickets.show', 'tickets.status', 'tickets.inventory-consumption') ? 'active' : '' }}">
                         <i class="bi bi-ticket-perforated"></i><span>Chamados</span>
+                    </a>
+                    <a href="{{ route('inventory.index') }}" class="sidebar-link {{ request()->routeIs('inventory.index', 'inventory.store', 'inventory.update') ? 'active' : '' }}">
+                        <i class="bi bi-box-seam"></i><span>Inventario</span>
                     </a>
                 @endif
                 @if($canAccessReports)

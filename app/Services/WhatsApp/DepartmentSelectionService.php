@@ -129,7 +129,7 @@ class DepartmentSelectionService
             $this->settingsService->renderTemplate(
                 (string) $settings['reopen_department_confirmation_message'],
                 $conversation,
-                ['{department}' => $selectedDepartment->name]
+                ['department' => $selectedDepartment->name]
             ),
             'department_selection.confirmed',
             'Confirmacao de departamento enviada ao cliente.'
