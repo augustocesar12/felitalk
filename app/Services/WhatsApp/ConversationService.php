@@ -50,12 +50,6 @@ class ConversationService
             return $externalConversation;
         }
 
-        $openConversation = $openConversations->first();
-
-        if ($openConversation) {
-            return $openConversation;
-        }
-
         $recentClosedConversation = Conversation::query()
             ->where('organization_id', $instance->organization_id)
             ->where('contact_id', $contact->id)
@@ -68,10 +62,12 @@ class ConversationService
         if ($recentClosedConversation) {
             $defaultDepartment = $this->getDefaultDepartment($instance->organization);
             $previousDepartmentId = $recentClosedConversation->current_department_id;
+            $baseMetadata = $this->sanitizeMetadataForExternalReopen($recentClosedConversation->metadata ?? []);
             $metadata = array_merge(
-                $recentClosedConversation->metadata ?? [],
+                $baseMetadata,
                 DepartmentSelectionService::awaitingMetadata(),
                 [
+                    'service_audience' => 'external',
                     'reopened_after_close_at' => now()->toISOString(),
                     'previous_closed_department_id' => $previousDepartmentId,
                 ]
@@ -329,5 +325,28 @@ class ConversationService
         return in_array($normalized, ['etec', 'interno', 'professor', 'atalho'], true)
             ? $normalized
             : null;
+    }
+
+    private function sanitizeMetadataForExternalReopen(array $metadata): array
+    {
+        unset(
+            $metadata['awaiting_internal_registration'],
+            $metadata['awaiting_internal_menu_choice'],
+            $metadata['awaiting_internal_department_selection'],
+            $metadata['awaiting_internal_ticket_department_selection'],
+            $metadata['awaiting_internal_ticket_intake'],
+            $metadata['internal_ticket_intake_step'],
+            $metadata['internal_ticket_department_id'],
+            $metadata['internal_shortcut_triggered_at'],
+            $metadata['internal_request_type'],
+            $metadata['internal_ticket_summary'],
+            $metadata['internal_ticket_location'],
+            $metadata['internal_ticket_details'],
+            $metadata['internal_ticket_equipment'],
+            $metadata['internal_ticket_opened_at'],
+            $metadata['internal_ticket_opened_via']
+        );
+
+        return $metadata;
     }
 }

@@ -1260,6 +1260,151 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertSame($externalConversation->id, $externalInbound->conversation_id);
     }
 
+    public function test_closed_internal_conversation_reopens_as_external_menu_without_reusing_internal_flags(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'internal_service_enabled' => true,
+            ]),
+        ]);
+
+        $defaultDepartment = Department::query()->where('organization_id', $instance->organization_id)->firstOrFail();
+        $ti = Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+            'sort_order' => 2,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511944443333',
+            'contact_type' => 'employee',
+        ]);
+
+        Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $ti->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subHour(),
+            'metadata' => [
+                'service_audience' => 'internal',
+                'awaiting_internal_menu_choice' => true,
+                'internal_request_type' => 'ticket',
+                'internal_ticket_location' => 'Laboratorio 2 maquina 20',
+            ],
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'REOPEN-EXTERNAL-001'],
+            ]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-REOPEN-EXTERNAL-001',
+            'phone' => $contact->phone,
+            'body' => 'Bom dia',
+        ]), $this->headers())->assertOk();
+
+        $conversation = Conversation::query()->where('contact_id', $contact->id)->firstOrFail();
+
+        $this->assertSame('waiting', $conversation->status);
+        $this->assertSame($defaultDepartment->id, $conversation->current_department_id);
+        $this->assertTrue((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_internal_menu_choice'] ?? false));
+        $this->assertSame('external', $conversation->metadata['service_audience'] ?? null);
+        $this->assertNull($conversation->metadata['internal_request_type'] ?? null);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'department_selection.prompted',
+        ]);
+        $this->assertDatabaseMissing('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'internal_service.menu_prompted',
+        ]);
+    }
+
+    public function test_regular_message_does_not_reuse_open_ticket_conversation_or_change_ticket_department(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->update([
+            'settings' => array_merge($instance->settings ?? [], [
+                'internal_service_enabled' => true,
+            ]),
+        ]);
+
+        $defaultDepartment = Department::query()->where('organization_id', $instance->organization_id)->firstOrFail();
+        $ti = Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Tecnologia da Informacao e Comunicacao',
+            'slug' => 'tic',
+            'is_active' => true,
+            'is_ticket_department' => true,
+            'sort_order' => 2,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511933332222',
+            'contact_type' => 'employee',
+        ]);
+
+        $ticketConversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $ti->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'subject' => 'Teclado quebrado',
+            'origin' => 'whatsapp',
+            'last_message' => 'O teclado esta quebrado.',
+            'last_message_at' => now()->subMinutes(5),
+            'unread_count' => 0,
+            'metadata' => [
+                'service_audience' => 'internal',
+                'internal_request_type' => 'ticket',
+                'internal_ticket_location' => 'Laboratorio 2 maquina 20',
+                'internal_ticket_details' => 'O teclado esta quebrado.',
+            ],
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'EXTERNAL-MENU-NEW-001'],
+            ]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-NEW-EXTERNAL-001',
+            'phone' => $contact->phone,
+            'body' => 'Bom dia',
+        ]), $this->headers())->assertOk();
+
+        $externalConversation = Conversation::query()
+            ->where('contact_id', $contact->id)
+            ->where('id', '!=', $ticketConversation->id)
+            ->latest('id')
+            ->firstOrFail();
+
+        $ticketConversation->refresh();
+
+        $this->assertSame(2, Conversation::query()->where('contact_id', $contact->id)->count());
+        $this->assertSame($ti->id, $ticketConversation->current_department_id);
+        $this->assertSame('ticket', $ticketConversation->metadata['internal_request_type'] ?? null);
+        $this->assertSame($defaultDepartment->id, $externalConversation->current_department_id);
+        $this->assertFalse((bool) ($externalConversation->metadata['awaiting_internal_menu_choice'] ?? false));
+        $this->assertNull($externalConversation->metadata['internal_request_type'] ?? null);
+    }
+
     public function test_internal_service_shortcut_can_open_ticket_and_collect_required_information(): void
     {
         $instance = $this->createWhatsappInstance();
