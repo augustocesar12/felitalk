@@ -28,12 +28,26 @@ class InternalServiceFlowService
 
         $settings = $this->settingsService->resolve($conversation->whatsappInstance);
         $body = (string) ($inboundMessage->body ?? '');
+        $shortcutCommand = $this->normalizeShortcutCommand($body);
+
+        if ($shortcutCommand !== null && ! $settings['internal_service_enabled']) {
+            $this->sendSystemMessage(
+                $conversation,
+                $inboundMessage,
+                'O atendimento interno por atalho esta desativado nesta instancia no momento. Ative o modulo interno nas configuracoes do WhatsApp para usar /etec, /interno ou /professor.',
+                'internal_service.shortcut_disabled',
+                'Contato tentou usar atalho interno com modulo desativado.',
+                ['source' => 'internal_service']
+            );
+
+            return true;
+        }
 
         if (! $settings['internal_service_enabled']) {
             return false;
         }
 
-        if ($this->isInternalShortcutCommand($body)) {
+        if ($shortcutCommand !== null) {
             return $this->startShortcutFlow($conversation, $inboundMessage, $settings);
         }
 
@@ -750,12 +764,18 @@ class InternalServiceFlowService
 
     private function isInternalShortcutCommand(string $body): bool
     {
-        return in_array(Str::lower(Str::ascii(trim($body))), [
-            '/etec',
-            '/interno',
-            '/professor',
-            '/atalho',
-        ], true);
+        return $this->normalizeShortcutCommand($body) !== null;
+    }
+
+    private function normalizeShortcutCommand(string $body): ?string
+    {
+        $normalized = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $body) ?? $body;
+        $normalized = Str::lower(Str::ascii(trim($normalized)));
+        $normalized = preg_replace('/^[\/\\\\\s]+/', '', $normalized) ?? $normalized;
+
+        return in_array($normalized, ['etec', 'interno', 'professor', 'atalho'], true)
+            ? $normalized
+            : null;
     }
 
     private function normalizePhone(?string $phone): string

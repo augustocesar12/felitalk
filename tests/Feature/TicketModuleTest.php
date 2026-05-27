@@ -129,6 +129,8 @@ class TicketModuleTest extends TestCase
                 'department_id' => $department->id,
                 'subject' => 'Notebook sem acesso',
                 'priority' => 'high',
+                'ticket_location' => 'Laboratorio 1',
+                'ticket_equipment' => 'L232-01-01',
                 'body' => 'Meu notebook esta sem acesso a rede interna.',
             ])
             ->assertRedirect();
@@ -139,11 +141,45 @@ class TicketModuleTest extends TestCase
             ->firstOrFail();
 
         $this->assertSame('ticket', $ticket->metadata['internal_request_type'] ?? null);
+        $this->assertSame('Laboratorio 1', $ticket->metadata['internal_ticket_location'] ?? null);
+        $this->assertSame('L232-01-01', $ticket->metadata['internal_ticket_equipment'] ?? null);
+        $this->assertSame('Meu notebook esta sem acesso a rede interna.', $ticket->metadata['internal_ticket_details'] ?? null);
 
         $this->actingAs($ticketUser)
             ->get('/tickets')
             ->assertOk()
             ->assertSee('Notebook sem acesso');
+    }
+
+    public function test_ticket_creation_requires_location_field(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Suporte',
+            'slug' => 'suporte',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $requester = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $this->actingAs($requester)
+            ->from('/internal-requests/create')
+            ->post('/internal-requests', [
+                'request_type' => 'ticket',
+                'department_id' => $department->id,
+                'subject' => 'Desktop sem rede',
+                'priority' => 'normal',
+                'ticket_location' => '',
+                'ticket_equipment' => 'L232-01-01',
+                'body' => 'Sem conectividade na bancada.',
+            ])
+            ->assertRedirect('/internal-requests/create')
+            ->assertSessionHasErrors('ticket_location');
     }
 
     public function test_regular_internal_request_does_not_appear_in_ticket_module(): void
@@ -334,5 +370,50 @@ class TicketModuleTest extends TestCase
             ->get(route('inventory.index'))
             ->assertOk()
             ->assertSee('Inventario tecnico');
+    }
+
+    public function test_whatsapp_origin_ticket_appears_in_ticket_module(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($user->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'current_department_id' => $department->id,
+            'requester_user_id' => $user->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'subject' => 'Teclado quebrado no laboratorio',
+            'origin' => 'whatsapp',
+            'last_message' => 'O teclado esta quebrado.',
+            'last_message_at' => now(),
+            'metadata' => [
+                'internal_request_type' => 'ticket',
+                'internal_ticket_location' => 'Laboratorio 2 maquina 20',
+                'internal_ticket_details' => 'O teclado esta quebrado.',
+            ],
+        ]);
+
+        $this->actingAs($user)
+            ->get('/tickets')
+            ->assertOk()
+            ->assertSee('Teclado quebrado no laboratorio');
     }
 }

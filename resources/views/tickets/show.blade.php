@@ -45,6 +45,10 @@
                     <div style="margin-top:4px;font-weight:600;">{{ $ticket->metadata['internal_ticket_location'] ?? 'Nao informado' }}</div>
                 </div>
                 <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
+                    <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Equipamento / etiqueta</div>
+                    <div style="margin-top:4px;font-weight:600;">{{ $ticket->metadata['internal_ticket_equipment'] ?? 'Nao informado' }}</div>
+                </div>
+                <div style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;">
                     <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Responsavel atual</div>
                     <div style="margin-top:4px;font-weight:600;">{{ $ticket->assignedUser?->name ?? 'Fila do departamento' }}</div>
                 </div>

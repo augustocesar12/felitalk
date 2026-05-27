@@ -577,8 +577,7 @@ class ConversationController extends Controller
         } elseif ($filter === 'external') {
             $query->where('origin', '!=', 'internal_portal');
         } elseif ($filter === 'tickets') {
-            $query->where('origin', 'internal_portal')
-                ->where('metadata->internal_request_type', 'ticket');
+            $query->where('metadata->internal_request_type', 'ticket');
         } elseif ($filter === 'unassigned') {
             $query->whereNull('assigned_user_id')
                 ->where('status', '!=', 'closed');

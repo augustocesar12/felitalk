@@ -45,7 +45,7 @@ class ReportController extends Controller
             ->when($status === 'closed', fn ($q) => $q->where('status', 'closed'))
             ->when($origin === 'internal', fn ($q) => $q->where('origin', 'internal_portal'))
             ->when($origin === 'external', fn ($q) => $q->where('origin', '!=', 'internal_portal'))
-            ->when($origin === 'tickets', fn ($q) => $q->where('origin', 'internal_portal')->where('metadata->internal_request_type', 'ticket'))
+            ->when($origin === 'tickets', fn ($q) => $q->where('metadata->internal_request_type', 'ticket'))
             ->orderByDesc('updated_at')
             ->limit(300);
 

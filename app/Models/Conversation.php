@@ -106,7 +106,7 @@ class Conversation extends Model
 
     public function isTicket(): bool
     {
-        return $this->isInternalPortal() && $this->internalRequestType() === 'ticket';
+        return $this->internalRequestType() === 'ticket';
     }
 
     /**
