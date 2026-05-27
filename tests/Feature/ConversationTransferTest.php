@@ -98,6 +98,31 @@ class ConversationTransferTest extends TestCase
         ]);
     }
 
+    public function test_admin_can_assign_conversation_to_self_without_department_membership(): void
+    {
+        [$conversation, $secretaria, , $admin] = $this->createTransferScenario();
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-user", [
+                'assigned_user_id' => $admin->id,
+                'reason' => 'Vou assumir este atendimento.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}")
+            ->assertSessionHas('success', 'Atendimento atribuido a voce.');
+
+        $conversation->refresh();
+
+        $this->assertSame($secretaria->id, $conversation->current_department_id);
+        $this->assertSame($admin->id, $conversation->assigned_user_id);
+        $this->assertSame('open', $conversation->status);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transferred_user',
+            'to_user_id' => $admin->id,
+        ]);
+    }
+
     public function test_attendant_can_transfer_unassigned_conversation_in_own_department(): void
     {
         [$conversation, , $coordenacao, , $assignedUser] = $this->createTransferScenario();
