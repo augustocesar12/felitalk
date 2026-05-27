@@ -411,6 +411,40 @@
             </form>
         </div>
     </div>
+
+    <div class="erpro-card" style="margin-top:16px;">
+        <div style="display:flex;flex-direction:column;gap:18px;">
+            <div>
+                <h3 style="font-size:16px;margin:0 0 4px;">Teste de notificacoes</h3>
+                <div style="font-size:12px;color:#6b7280;">Valide o aviso interno do portal e a mensagem de transferencia enviada ao cliente.</div>
+            </div>
+
+            <form method="POST" action="{{ route('settings.whatsapp-instances.test-portal-notification', $instance) }}" style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;">
+                @csrf
+                <div style="flex:1 1 320px;">
+                    <label class="form-label-erpro">Notificacao interna do portal</label>
+                    <div style="font-size:12px;color:#6b7280;">Envia um aviso para o seu usuario logado. Se o navegador tiver permissao, o popup nativo tambem deve aparecer.</div>
+                </div>
+                <button type="submit" class="btn-outline-erpro">
+                    <i class="bi bi-bell"></i> Testar portal
+                </button>
+            </form>
+
+            <form method="POST" action="{{ route('settings.whatsapp-instances.test-transfer-notification', $instance) }}" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;min-width:min(100%, 640px);">
+                @csrf
+                <div style="flex:1 1 320px;">
+                    <label class="form-label-erpro">WhatsApp para teste da transferencia</label>
+                    <input type="text" name="test_notification_phone" class="form-control-erpro" value="{{ old('test_notification_phone', $instance->phone_number) }}" placeholder="11999999999">
+                    <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                        Usa a mensagem configurada em "Avisar cliente na transferencia de departamento".
+                    </div>
+                </div>
+                <button type="submit" class="btn-outline-erpro">
+                    <i class="bi bi-send"></i> Testar WhatsApp
+                </button>
+            </form>
+        </div>
+    </div>
 @endif
 @endsection
 

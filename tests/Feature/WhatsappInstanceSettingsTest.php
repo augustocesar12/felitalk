@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Notifications\PortalAlertNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -34,6 +35,7 @@ class WhatsappInstanceSettingsTest extends TestCase
         $user = User::factory()->create([
             'organization_id' => $organization->id,
             'role' => User::ROLE_ADMIN,
+            'is_active' => true,
         ]);
 
         $this->actingAs($user)
@@ -53,6 +55,7 @@ class WhatsappInstanceSettingsTest extends TestCase
         $user = User::factory()->create([
             'organization_id' => $organization->id,
             'role' => User::ROLE_ADMIN,
+            'is_active' => true,
         ]);
 
         $this->actingAs($user)
@@ -96,6 +99,7 @@ class WhatsappInstanceSettingsTest extends TestCase
         $user = User::factory()->create([
             'organization_id' => $organization->id,
             'role' => User::ROLE_ADMIN,
+            'is_active' => true,
         ]);
 
         $this->actingAs($user)
@@ -127,6 +131,7 @@ class WhatsappInstanceSettingsTest extends TestCase
         $user = User::factory()->create([
             'organization_id' => $organization->id,
             'role' => User::ROLE_ADMIN,
+            'is_active' => true,
         ]);
 
         $this->actingAs($user)
@@ -157,6 +162,7 @@ class WhatsappInstanceSettingsTest extends TestCase
         $user = User::factory()->create([
             'organization_id' => $organization->id,
             'role' => User::ROLE_ADMIN,
+            'is_active' => true,
         ]);
 
         $this->actingAs($user)
@@ -206,6 +212,7 @@ class WhatsappInstanceSettingsTest extends TestCase
         $user = User::factory()->create([
             'organization_id' => $organization->id,
             'role' => User::ROLE_ADMIN,
+            'is_active' => true,
         ]);
 
         Http::fake([
@@ -329,5 +336,89 @@ class WhatsappInstanceSettingsTest extends TestCase
         $this->actingAs($user)
             ->get("/settings/whatsapp-instances/{$instance->id}/edit")
             ->assertForbidden();
+    }
+
+    public function test_it_sends_a_test_portal_notification_to_the_current_user(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Secretaria',
+            'provider' => 'evolution_go',
+            'instance_key' => 'secretaria',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->post("/settings/whatsapp-instances/{$instance->id}/test-portal-notification")
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseHas('notifications', [
+            'notifiable_id' => $user->id,
+            'notifiable_type' => User::class,
+            'type' => PortalAlertNotification::class,
+        ]);
+    }
+
+    public function test_it_sends_a_test_transfer_notification_via_whatsapp(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Secretaria',
+            'provider' => 'evolution_go',
+            'instance_key' => 'secretaria',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret-key',
+            'status' => 'connected',
+            'is_active' => true,
+            'settings' => [
+                'customer_department_transfer_notification_enabled' => true,
+                'customer_department_transfer_notification_message' => 'Seu atendimento foi encaminhado para {department}.',
+            ],
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/secretaria' => Http::response([
+                'key' => ['id' => 'test-transfer-001'],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/settings/whatsapp-instances/{$instance->id}/test-transfer-notification", [
+                'test_notification_phone' => '11999999999',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://evolution.example.test/message/sendText/secretaria'
+                && $request['number'] === '5511999999999'
+                && str_contains((string) $request['text'], 'Seu atendimento foi encaminhado para Secretaria.');
+        });
     }
 }

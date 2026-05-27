@@ -4,13 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
+use App\Services\Notifications\PortalNotificationService;
 use App\Services\Mail\InstanceMailService;
 use App\Services\WhatsApp\AutomationSettingsService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Throwable;
 
@@ -19,6 +22,8 @@ class WhatsappInstanceController extends Controller
     public function __construct(
         private readonly InstanceMailService $instanceMailService,
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly PortalNotificationService $portalNotificationService,
+        private readonly AutomationSettingsService $settingsService,
     ) {
     }
 
@@ -204,6 +209,68 @@ class WhatsappInstanceController extends Controller
         return back()->with('success', 'E-mail de teste enviado com sucesso para ' . $validated['test_email_recipient'] . '.');
     }
 
+    public function testPortalNotification(Request $request, WhatsappInstance $instance): RedirectResponse
+    {
+        $this->authorizeOrganization($request, $instance);
+
+        $this->portalNotificationService->notifyUsers(
+            [$request->user()],
+            'Teste de notificacao do portal',
+            'Se voce recebeu este aviso, as notificacoes internas e do navegador estao funcionando neste usuario.',
+            route('settings.whatsapp-instances.edit', $instance),
+            'teste',
+            'green',
+            [
+                'whatsapp_instance_id' => $instance->id,
+                'notification_test' => true,
+            ]
+        );
+
+        return back()->with('success', 'Notificacao de teste enviada para seu usuario no portal.');
+    }
+
+    public function testTransferNotification(Request $request, WhatsappInstance $instance): RedirectResponse
+    {
+        $this->authorizeOrganization($request, $instance);
+
+        $validated = $request->validate([
+            'test_notification_phone' => ['required', 'string', 'max:50'],
+        ]);
+
+        if (! PhoneNumber::isValid((string) $validated['test_notification_phone'])) {
+            throw ValidationException::withMessages([
+                'test_notification_phone' => 'Informe um WhatsApp valido. Ex.: 11999999999, 5511999999999 ou +5511999999999.',
+            ]);
+        }
+
+        $phone = PhoneNumber::normalize($validated['test_notification_phone']);
+        $settings = $this->settingsService->resolve($instance);
+        $body = $this->renderTransferNotificationPreview(
+            (string) ($settings['customer_department_transfer_notification_message'] ?? ''),
+            $instance
+        );
+
+        try {
+            $response = $this->evolutionGoService->sendText($instance, (string) $phone, $body);
+        } catch (Throwable $exception) {
+            Log::warning('WhatsApp transfer notification test failed.', [
+                'instance_id' => $instance->id,
+                'organization_id' => $instance->organization_id,
+                'phone' => $phone,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return back()->with('error', 'Nao foi possivel enviar o teste de notificacao via WhatsApp agora.');
+        }
+
+        if (! ($response['ok'] ?? false)) {
+            return back()->with('error', 'A Evolution Go retornou erro ao enviar o teste de notificacao via WhatsApp.');
+        }
+
+        return back()->with('success', 'Teste de notificacao via WhatsApp enviado para ' . $phone . '.');
+    }
+
     private function validateInstance(Request $request, Organization $organization, ?WhatsappInstance $instance = null): array
     {
         return $request->validate([
@@ -362,5 +429,14 @@ class WhatsappInstanceController extends Controller
                 && $instance->organization_id === $organization->id,
             403
         );
+    }
+
+    private function renderTransferNotificationPreview(string $template, WhatsappInstance $instance): string
+    {
+        return strtr($template !== '' ? $template : AutomationSettingsService::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE, [
+            '{department}' => 'Secretaria',
+            '{contact_name}' => 'Cliente de teste',
+            '{organization_name}' => $instance->organization->name ?? 'nossa organizacao',
+        ]);
     }
 }
