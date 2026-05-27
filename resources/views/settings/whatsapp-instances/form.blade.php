@@ -424,6 +424,11 @@
                 <div style="flex:1 1 320px;">
                     <label class="form-label-erpro">Notificacao interna do portal</label>
                     <div style="font-size:12px;color:#6b7280;">Envia um aviso para o seu usuario logado. Se o navegador tiver permissao, o popup nativo tambem deve aparecer.</div>
+                    <div id="browserNotificationDiagnostics" style="margin-top:10px;padding:12px 14px;border:1px solid #dbe3f0;border-radius:12px;background:#f8fafc;">
+                        <div style="font-size:12px;font-weight:700;color:#334155;">Diagnostico do navegador</div>
+                        <div id="browserNotificationDiagnosticsStatus" style="font-size:13px;color:#0f172a;margin-top:6px;">Verificando configuracao do navegador...</div>
+                        <div id="browserNotificationDiagnosticsHint" style="font-size:12px;color:#64748b;margin-top:4px;"></div>
+                    </div>
                 </div>
                 <button type="submit" class="btn-outline-erpro">
                     <i class="bi bi-bell"></i> Testar portal
@@ -461,6 +466,8 @@
         reopen_department_confirmation_message: document.getElementById('reopenDepartmentConfirmationField'),
     };
     const mailTransportField = document.getElementById('mailTransportField');
+    const browserNotificationDiagnosticsStatus = document.getElementById('browserNotificationDiagnosticsStatus');
+    const browserNotificationDiagnosticsHint = document.getElementById('browserNotificationDiagnosticsHint');
 
     function applyTemplateProfile(profileKey) {
         const profile = templateProfiles?.[profileKey];
@@ -499,16 +506,51 @@
         });
     }
 
-    document.addEventListener('DOMContentLoaded', function () {
-        if (!mailTransportField) return;
-
-        mailTransportField.addEventListener('change', syncMailTransportFields);
-
-        if (window.jQuery) {
-            jQuery(mailTransportField).on('change', syncMailTransportFields);
+    function updateBrowserNotificationDiagnostics() {
+        if (!browserNotificationDiagnosticsStatus || !browserNotificationDiagnosticsHint) {
+            return;
         }
 
-        syncMailTransportFields();
+        if (!('Notification' in window)) {
+            browserNotificationDiagnosticsStatus.textContent = 'Este navegador nao suporta notificacoes nativas.';
+            browserNotificationDiagnosticsHint.textContent = 'O portal ainda pode mostrar avisos internos pelo sino e pelo toast na tela.';
+            return;
+        }
+
+        if (!window.isSecureContext) {
+            browserNotificationDiagnosticsStatus.textContent = 'Popup nativo bloqueado por contexto inseguro.';
+            browserNotificationDiagnosticsHint.textContent = 'Para notificacoes nativas, abra o portal em HTTPS ou localhost. Em HTTP comum, muitos navegadores bloqueiam esse recurso.';
+            return;
+        }
+
+        if (Notification.permission === 'granted') {
+            browserNotificationDiagnosticsStatus.textContent = 'Notificacoes nativas permitidas neste navegador.';
+            browserNotificationDiagnosticsHint.textContent = 'Se ainda assim nao aparecer popup, confira tambem as permissoes do site e as notificacoes do Windows.';
+            return;
+        }
+
+        if (Notification.permission === 'denied') {
+            browserNotificationDiagnosticsStatus.textContent = 'Notificacoes nativas negadas para este site.';
+            browserNotificationDiagnosticsHint.textContent = 'Reative a permissao nas configuracoes do navegador para esse dominio e teste novamente.';
+            return;
+        }
+
+        browserNotificationDiagnosticsStatus.textContent = 'Permissao ainda nao concedida para notificacoes nativas.';
+        browserNotificationDiagnosticsHint.textContent = 'Clique em "Testar portal" e, quando o navegador pedir, escolha permitir.';
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        if (mailTransportField) {
+            mailTransportField.addEventListener('change', syncMailTransportFields);
+
+            if (window.jQuery) {
+                jQuery(mailTransportField).on('change', syncMailTransportFields);
+            }
+
+            syncMailTransportFields();
+        }
+
+        updateBrowserNotificationDiagnostics();
     });
 </script>
 @endpush
