@@ -419,7 +419,7 @@
                 <div style="font-size:12px;color:#6b7280;">Valide o aviso interno do portal e a mensagem de transferencia enviada ao cliente.</div>
             </div>
 
-            <form method="POST" action="{{ route('settings.whatsapp-instances.test-portal-notification', $instance) }}" style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;">
+            <form id="portalNotificationTestForm" method="POST" action="{{ route('settings.whatsapp-instances.test-portal-notification', $instance) }}" style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;">
                 @csrf
                 <div style="flex:1 1 320px;">
                     <label class="form-label-erpro">Notificacao interna do portal</label>
@@ -468,6 +468,7 @@
     const mailTransportField = document.getElementById('mailTransportField');
     const browserNotificationDiagnosticsStatus = document.getElementById('browserNotificationDiagnosticsStatus');
     const browserNotificationDiagnosticsHint = document.getElementById('browserNotificationDiagnosticsHint');
+    const portalNotificationTestForm = document.getElementById('portalNotificationTestForm');
 
     function applyTemplateProfile(profileKey) {
         const profile = templateProfiles?.[profileKey];
@@ -539,6 +540,28 @@
         browserNotificationDiagnosticsHint.textContent = 'Clique em "Testar portal" e, quando o navegador pedir, escolha permitir.';
     }
 
+    function triggerImmediateBrowserNotificationTest() {
+        if (!('Notification' in window) || Notification.permission !== 'granted') {
+            return false;
+        }
+
+        try {
+            const notification = new Notification('Teste de notificacao do portal', {
+                body: 'Se este popup apareceu, a notificacao nativa do navegador esta funcionando neste dispositivo.',
+                tag: 'portal-notification-immediate-test',
+            });
+
+            notification.onclick = function () {
+                window.focus();
+            };
+
+            return true;
+        } catch (error) {
+            console.warn('Falha ao disparar notificacao imediata de teste.', error);
+            return false;
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
         if (mailTransportField) {
             mailTransportField.addEventListener('change', syncMailTransportFields);
@@ -551,6 +574,16 @@
         }
 
         updateBrowserNotificationDiagnostics();
+
+        if (portalNotificationTestForm) {
+            portalNotificationTestForm.addEventListener('submit', function () {
+                const notificationShown = triggerImmediateBrowserNotificationTest();
+
+                if (notificationShown) {
+                    browserNotificationDiagnosticsHint.textContent = 'Teste local disparado. Se o popup nao apareceu, confira o foco assistido do Windows, o modo nao perturbe e as notificacoes do navegador no sistema.';
+                }
+            });
+        }
     });
 </script>
 @endpush
