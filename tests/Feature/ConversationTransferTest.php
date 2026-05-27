@@ -393,6 +393,13 @@ class ConversationTransferTest extends TestCase
         $usageLog = ApiUsageLog::query()->where('conversation_id', $conversation->id)->first();
         $this->assertNotNull($usageLog);
         $this->assertSame('user_transfer', $usageLog->metadata['trigger'] ?? null);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'status' => 'sent_simulated',
+            'body' => "Resumo automatico para transferencia ao atendente {$targetUser->name}:\nCliente sem acesso ao portal; atendente ja iniciou validacao e o proximo passo e continuar a analise de login.\n\nMensagem interna do sistema. Nao enviada ao cliente.",
+        ]);
     }
 
     public function test_department_transfer_can_notify_customer_when_enabled_in_instance_settings(): void

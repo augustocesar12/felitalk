@@ -122,6 +122,8 @@ class ConversationAiSummaryService
             'metadata' => [
                 'trigger' => $trigger,
                 'latest_message_id' => $latestMessageId,
+                'response_id' => $response['response_id'] ?? null,
+                'summary_preview' => mb_substr($summary, 0, 180),
             ],
         ]);
 
@@ -183,11 +185,47 @@ class ConversationAiSummaryService
             }
 
             $json = $response->json();
+            $usage = is_array($json['usage'] ?? null) ? $json['usage'] : [];
+            $model = (string) ($json['model'] ?? $settings['model']);
+
+            if ($instance) {
+                ApiUsageLog::query()->create([
+                    'organization_id' => $instance->organization_id,
+                    'conversation_id' => null,
+                    'user_id' => null,
+                    'provider' => 'openai',
+                    'feature' => 'ai_summary_test',
+                    'model' => $model,
+                    'input_tokens' => (int) ($usage['input_tokens'] ?? 0),
+                    'output_tokens' => (int) ($usage['output_tokens'] ?? 0),
+                    'total_tokens' => (int) ($usage['total_tokens'] ?? 0),
+                    'estimated_cost_usd' => $this->estimateCostUsd(
+                        $model,
+                        (int) ($usage['input_tokens'] ?? 0),
+                        (int) ($usage['output_tokens'] ?? 0)
+                    ),
+                    'currency' => 'USD',
+                    'metadata' => [
+                        'test_type' => 'connection',
+                        'credential_source' => $settings['credential_source'],
+                        'response_id' => $json['id'] ?? null,
+                    ],
+                ]);
+            }
+
+            Log::info('OpenAI test connection succeeded.', [
+                'instance_id' => $instance?->id,
+                'organization_id' => $instance?->organization_id,
+                'model' => $model,
+                'usage' => $usage,
+                'credential_source' => $settings['credential_source'],
+                'response_id' => $json['id'] ?? null,
+            ]);
 
             return [
                 'ok' => true,
                 'message' => 'Conexao com a OpenAI validada com sucesso.',
-                'model' => (string) ($json['model'] ?? $settings['model']),
+                'model' => $model,
                 'credential_source' => $settings['credential_source'],
             ];
         } catch (Throwable $exception) {
@@ -221,6 +259,7 @@ class ConversationAiSummaryService
                     'customer_department_transfer_notification',
                     'conversation_closure',
                     'ticket_status_update',
+                    'ai_transfer_summary',
                 ], true);
             })
             ->take(-12)
@@ -270,6 +309,7 @@ class ConversationAiSummaryService
                     'conversation_id' => $conversation->id,
                     'status' => $response->status(),
                     'body' => $response->json(),
+                    'model' => $payload['model'],
                 ]);
 
                 return null;
@@ -278,10 +318,20 @@ class ConversationAiSummaryService
             $json = $response->json();
             $summary = $this->extractSummaryText(is_array($json) ? $json : []);
 
+            Log::info('OpenAI conversation summary succeeded.', [
+                'conversation_id' => $conversation->id,
+                'organization_id' => $conversation->organization_id,
+                'model' => $json['model'] ?? $payload['model'],
+                'usage' => $json['usage'] ?? null,
+                'response_id' => $json['id'] ?? null,
+                'summary_preview' => mb_substr($summary, 0, 180),
+            ]);
+
             return [
                 'summary' => $summary,
                 'usage' => is_array($json['usage'] ?? null) ? $json['usage'] : [],
                 'model' => (string) ($json['model'] ?? $payload['model']),
+                'response_id' => $json['id'] ?? null,
             ];
         } catch (Throwable $exception) {
             Log::warning('OpenAI conversation summary request threw an exception.', [

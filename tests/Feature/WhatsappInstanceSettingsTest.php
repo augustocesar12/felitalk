@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Models\ApiUsageLog;
 use App\Notifications\PortalAlertNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -514,6 +515,11 @@ class WhatsappInstanceSettingsTest extends TestCase
         $instance->refresh();
         $this->assertSame('success', $instance->settings['ai_last_test_status'] ?? null);
         $this->assertNotEmpty($instance->settings['ai_last_test_at'] ?? null);
+        $this->assertDatabaseHas('api_usage_logs', [
+            'organization_id' => $organization->id,
+            'feature' => 'ai_summary_test',
+            'model' => 'gpt-5-nano',
+        ]);
     }
 
     public function test_it_can_test_openai_connection_via_json_without_page_reload(): void

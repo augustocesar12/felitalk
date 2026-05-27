@@ -386,6 +386,11 @@ class ConversationController extends Controller
             $request->user(),
             'department_transfer'
         );
+        $this->appendAiTransferSummaryMessage(
+            $conversation->fresh(['contact', 'currentDepartment']),
+            'department',
+            $targetDepartment->name
+        );
 
         $this->transferNotificationService->notifyDepartmentTransfer(
             $conversation->fresh(['contact', 'whatsappInstance', 'organization']),
@@ -487,6 +492,11 @@ class ConversationController extends Controller
             $conversation->fresh(['contact', 'requesterUser', 'currentDepartment', 'messages.senderUser']),
             $request->user(),
             'user_transfer'
+        );
+        $this->appendAiTransferSummaryMessage(
+            $conversation->fresh(['contact', 'currentDepartment']),
+            'user',
+            $targetUser->name
         );
 
         if (! $isSelfTransfer) {
@@ -1247,6 +1257,31 @@ class ConversationController extends Controller
             'Aviso de transferencia de departamento registrado em modo simulado para o cliente.',
             $message->id
         );
+    }
+
+    private function appendAiTransferSummaryMessage(Conversation $conversation, string $scope, ?string $targetName = null): void
+    {
+        $summary = trim((string) ($conversation->ai_summary ?? ''));
+
+        if ($summary === '') {
+            return;
+        }
+
+        $headline = $scope === 'department'
+            ? 'Resumo automatico para transferencia ao departamento ' . ($targetName ?: 'de destino')
+            : 'Resumo automatico para transferencia ao atendente ' . ($targetName ?: 'de destino');
+
+        $message = $this->messageService->createSystemOutboundMessage(
+            $conversation,
+            $headline . ":\n" . $summary . "\n\nMensagem interna do sistema. Nao enviada ao cliente.",
+            [
+                'source' => 'ai_transfer_summary',
+                'transfer_scope' => $scope,
+                'transfer_target' => $targetName,
+            ]
+        );
+
+        $this->messageService->markAsSentSimulated($message);
     }
 
     private function shouldSendRealAutomatedMessage(Conversation $conversation): bool
