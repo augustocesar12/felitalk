@@ -143,5 +143,7 @@ Route::middleware('auth')->group(function () {
         Route::put('/{instance}', [WhatsappInstanceController::class, 'update'])->name('update');
         Route::post('/{instance}/test', [WhatsappInstanceController::class, 'test'])->name('test');
         Route::post('/{instance}/test-email', [WhatsappInstanceController::class, 'testEmail'])->name('test-email');
+        Route::post('/{instance}/test-portal-notification', [WhatsappInstanceController::class, 'testPortalNotification'])->name('test-portal-notification');
+        Route::post('/{instance}/test-transfer-notification', [WhatsappInstanceController::class, 'testTransferNotification'])->name('test-transfer-notification');
     });
 });
