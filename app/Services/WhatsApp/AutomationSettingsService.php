@@ -23,6 +23,8 @@ class AutomationSettingsService
     public const DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE = 'Não localizei esse cadastro interno. Confira a matrícula e envie novamente, ou responda 0 para seguir como atendimento externo.';
     public const DEFAULT_INTERNAL_SERVICE_MENU_INTRO = 'Atendimento interno identificado. Escolha o departamento desejado:';
     public const DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE = 'Atendimento interno direcionado para {department}. Em breve o setor responsável fará o retorno.';
+    public const DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_ENABLED = false;
+    public const DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE = 'Seu atendimento foi encaminhado para {department}. Em breve o novo setor dara continuidade.';
     public const DEFAULT_SEND_TIMEOUT_SECONDS = 20;
     public const DEFAULT_CUSTOM_MESSAGE_VARIABLES = MessageVariableService::DEFAULT_CUSTOM_VARIABLES;
     public const DEFAULT_TEMPLATE_PROFILE = 'generic';
@@ -54,6 +56,8 @@ class AutomationSettingsService
             'internal_service_invalid_registration_message' => self::DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE,
             'internal_service_menu_intro' => self::DEFAULT_INTERNAL_SERVICE_MENU_INTRO,
             'internal_service_confirmation_message' => self::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE,
+            'customer_department_transfer_notification_enabled' => self::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_ENABLED,
+            'customer_department_transfer_notification_message' => self::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE,
             'send_timeout_seconds' => self::DEFAULT_SEND_TIMEOUT_SECONDS,
             'custom_message_variables' => self::DEFAULT_CUSTOM_MESSAGE_VARIABLES,
             'message_template_profile' => self::DEFAULT_TEMPLATE_PROFILE,
@@ -109,6 +113,11 @@ class AutomationSettingsService
         $settings['internal_service_confirmation_message'] = $this->normalizeMessage(
             $settings['internal_service_confirmation_message'] ?? null,
             self::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE
+        );
+        $settings['customer_department_transfer_notification_enabled'] = filter_var($settings['customer_department_transfer_notification_enabled'], FILTER_VALIDATE_BOOL);
+        $settings['customer_department_transfer_notification_message'] = $this->normalizeMessage(
+            $settings['customer_department_transfer_notification_message'] ?? null,
+            self::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE
         );
         $settings['send_timeout_seconds'] = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? self::DEFAULT_SEND_TIMEOUT_SECONDS)));
         $settings['custom_message_variables'] = trim((string) ($settings['custom_message_variables'] ?? ''));

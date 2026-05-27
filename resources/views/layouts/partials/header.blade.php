@@ -16,30 +16,184 @@
     <div class="topbar-actions">
         @auth
             <div class="dropdown">
-                <button class="topbar-btn position-relative" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notificacoes">
+                <button id="portalNotificationsButton" class="topbar-btn position-relative" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notificacoes">
                     <i class="bi bi-bell"></i>
                     @if($unreadNotificationsCount > 0)
-                        <span class="notification-badge">{{ $unreadNotificationsCount > 99 ? '99+' : $unreadNotificationsCount }}</span>
+                        <span id="portalNotificationsBadge" class="notification-badge">{{ $unreadNotificationsCount > 99 ? '99+' : $unreadNotificationsCount }}</span>
                     @endif
                 </button>
                 <div class="dropdown-menu dropdown-menu-end p-0" style="width:min(420px, calc(100vw - 32px));border-radius:18px;overflow:hidden;">
                     <div style="padding:16px 18px;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;gap:12px;">
                         <div>
                             <div style="font-size:15px;font-weight:700;">Notificacoes</div>
-                            <div style="font-size:12px;color:#64748b;">Avisos internos do portal</div>
+                            <div id="portalNotificationsSubtitle" style="font-size:12px;color:#64748b;">Avisos internos do portal</div>
                         </div>
                         <a href="{{ route('notifications.index') }}" style="font-size:12px;text-decoration:none;">Ver todas</a>
                     </div>
-                    @forelse($recentNotifications as $notification)
-                        <a href="{{ route('notifications.open', $notification->id) }}" class="dropdown-item" style="padding:14px 18px;white-space:normal;border-bottom:1px solid #eef2f7;background:{{ $notification->read_at ? '#fff' : '#f8fbff' }};">
-                            <div style="font-size:13px;font-weight:700;">{{ $notification->data['title'] ?? 'Notificacao' }}</div>
-                            <div style="font-size:12px;color:#64748b;line-height:1.5;margin-top:4px;">{{ $notification->data['message'] ?? '' }}</div>
-                        </a>
-                    @empty
-                        <div style="padding:18px;color:#64748b;font-size:13px;">Nenhuma notificacao no momento.</div>
-                    @endforelse
+                    <div
+                        id="portalNotificationsList"
+                        data-poll-url="{{ route('notifications.poll') }}"
+                        data-index-url="{{ route('notifications.index') }}"
+                    >
+                        @forelse($recentNotifications as $notification)
+                            <a href="{{ route('notifications.open', $notification->id) }}" class="dropdown-item" style="padding:14px 18px;white-space:normal;border-bottom:1px solid #eef2f7;background:{{ $notification->read_at ? '#fff' : '#f8fbff' }};">
+                                <div style="font-size:13px;font-weight:700;">{{ $notification->data['title'] ?? 'Notificacao' }}</div>
+                                <div style="font-size:12px;color:#64748b;line-height:1.5;margin-top:4px;">{{ $notification->data['message'] ?? '' }}</div>
+                            </a>
+                        @empty
+                            <div style="padding:18px;color:#64748b;font-size:13px;">Nenhuma notificacao no momento.</div>
+                        @endforelse
+                    </div>
                 </div>
             </div>
         @endauth
     </div>
 </div>
+
+@auth
+    @push('scripts')
+        <script>
+            (function () {
+                const list = document.getElementById('portalNotificationsList');
+                const button = document.getElementById('portalNotificationsButton');
+                const badge = document.getElementById('portalNotificationsBadge');
+                const subtitle = document.getElementById('portalNotificationsSubtitle');
+
+                if (!list) {
+                    return;
+                }
+
+                let lastPolledAt = new Date().toISOString();
+                let permissionPrompted = localStorage.getItem('erpro.browserNotificationPrompted') === '1';
+
+                function escapeHtml(value) {
+                    return String(value ?? '')
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#039;');
+                }
+
+                function renderNotificationItem(item) {
+                    const background = item.read_at ? '#fff' : '#f8fbff';
+
+                    return `
+                        <a href="${escapeHtml(item.url)}" class="dropdown-item" style="padding:14px 18px;white-space:normal;border-bottom:1px solid #eef2f7;background:${background};">
+                            <div style="font-size:13px;font-weight:700;">${escapeHtml(item.title || 'Notificacao')}</div>
+                            <div style="font-size:12px;color:#64748b;line-height:1.5;margin-top:4px;">${escapeHtml(item.message || '')}</div>
+                        </a>
+                    `;
+                }
+
+                function updateBadge(unreadCount) {
+                    if (badge) {
+                        badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+                        badge.style.display = unreadCount > 0 ? '' : 'none';
+                    } else if (unreadCount > 0 && button) {
+                        const badgeElement = document.createElement('span');
+                        badgeElement.id = 'portalNotificationsBadge';
+                        badgeElement.className = 'notification-badge';
+                        badgeElement.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+                        button.appendChild(badgeElement);
+                    }
+
+                    if (subtitle) {
+                        subtitle.textContent = unreadCount > 0
+                            ? `Voce tem ${unreadCount} notificacao${unreadCount > 1 ? 'es' : ''} nao lida${unreadCount > 1 ? 's' : ''}.`
+                            : 'Avisos internos do portal';
+                    }
+                }
+
+                function updateList(items) {
+                    if (!Array.isArray(items) || items.length === 0) {
+                        list.innerHTML = '<div style="padding:18px;color:#64748b;font-size:13px;">Nenhuma notificacao no momento.</div>';
+                        return;
+                    }
+
+                    list.innerHTML = items.map(renderNotificationItem).join('');
+                }
+
+                function maybeAskBrowserPermission() {
+                    if (!('Notification' in window) || permissionPrompted || Notification.permission !== 'default') {
+                        return;
+                    }
+
+                    permissionPrompted = true;
+                    localStorage.setItem('erpro.browserNotificationPrompted', '1');
+
+                    if (typeof Swal === 'undefined') {
+                        Notification.requestPermission();
+                        return;
+                    }
+
+                    Swal.fire({
+                        icon: 'info',
+                        title: 'Ativar notificacoes do navegador?',
+                        text: 'Assim voce recebe aviso quando um novo atendimento ou transferencia chegar ao seu setor.',
+                        showCancelButton: true,
+                        confirmButtonText: 'Ativar',
+                        cancelButtonText: 'Agora nao',
+                        confirmButtonColor: '#2563eb',
+                        cancelButtonColor: '#94a3b8',
+                    }).then((result) => {
+                        if (result.isConfirmed) {
+                            Notification.requestPermission();
+                        }
+                    });
+                }
+
+                function showBrowserNotifications(items) {
+                    if (!('Notification' in window) || Notification.permission !== 'granted' || !Array.isArray(items)) {
+                        return;
+                    }
+
+                    items.forEach((item) => {
+                        const notification = new Notification(item.title || 'Notificacao', {
+                            body: item.message || '',
+                            tag: item.id,
+                        });
+
+                        notification.onclick = function () {
+                            window.focus();
+                            if (item.direct_url) {
+                                window.location.href = item.direct_url;
+                            }
+                        };
+                    });
+                }
+
+                async function pollNotifications() {
+                    try {
+                        const url = new URL(list.dataset.pollUrl, window.location.origin);
+                        url.searchParams.set('since', lastPolledAt);
+
+                        const response = await fetch(url.toString(), {
+                            headers: {
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'Accept': 'application/json',
+                            },
+                            credentials: 'same-origin',
+                        });
+
+                        if (!response.ok) {
+                            return;
+                        }
+
+                        const data = await response.json();
+                        updateBadge(Number(data.unread_count || 0));
+                        updateList(data.recent_notifications || []);
+                        showBrowserNotifications(data.new_notifications || []);
+                        lastPolledAt = data.polled_at || new Date().toISOString();
+                    } catch (error) {
+                        console.warn('Falha ao atualizar notificacoes do portal.', error);
+                    }
+                }
+
+                maybeAskBrowserPermission();
+                pollNotifications();
+                window.setInterval(pollNotifications, 20000);
+            })();
+        </script>
+    @endpush
+@endauth

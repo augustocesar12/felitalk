@@ -238,6 +238,8 @@ class WhatsappInstanceController extends Controller
             'internal_service_invalid_registration_message' => ['nullable', 'string', 'max:2000'],
             'internal_service_menu_intro' => ['nullable', 'string', 'max:2000'],
             'internal_service_confirmation_message' => ['nullable', 'string', 'max:2000'],
+            'customer_department_transfer_notification_enabled' => ['nullable', 'boolean'],
+            'customer_department_transfer_notification_message' => ['nullable', 'string', 'max:2000'],
             'send_timeout_seconds' => ['nullable', 'integer', 'min:5', 'max:120'],
             'custom_message_variables' => ['nullable', 'string', 'max:6000'],
             'message_template_profile' => ['nullable', Rule::in(array_keys(AutomationSettingsService::templateProfiles()))],
@@ -299,6 +301,10 @@ class WhatsappInstanceController extends Controller
         $settings['internal_service_confirmation_message'] = $request->filled('internal_service_confirmation_message')
             ? $request->string('internal_service_confirmation_message')->toString()
             : AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE;
+        $settings['customer_department_transfer_notification_enabled'] = $request->boolean('customer_department_transfer_notification_enabled');
+        $settings['customer_department_transfer_notification_message'] = $request->filled('customer_department_transfer_notification_message')
+            ? $request->string('customer_department_transfer_notification_message')->toString()
+            : AutomationSettingsService::DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE;
         $settings['send_timeout_seconds'] = min(120, max(5, $request->integer('send_timeout_seconds', AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
         $settings['custom_message_variables'] = $request->filled('custom_message_variables')
             ? $request->string('custom_message_variables')->toString()
@@ -327,6 +333,8 @@ class WhatsappInstanceController extends Controller
             $validated['internal_service_invalid_registration_message'],
             $validated['internal_service_menu_intro'],
             $validated['internal_service_confirmation_message'],
+            $validated['customer_department_transfer_notification_enabled'],
+            $validated['customer_department_transfer_notification_message'],
             $validated['send_timeout_seconds'],
             $validated['custom_message_variables'],
             $validated['message_template_profile']

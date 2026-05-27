@@ -16,6 +16,7 @@ use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\InternalServiceFlowService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use App\Services\Notifications\PortalNotificationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -33,6 +34,7 @@ class EvolutionGoWebhookController extends Controller
         private readonly InternalServiceFlowService $internalServiceFlowService,
         private readonly KeywordRoutingService $keywordRoutingService,
         private readonly AutoReplyService $autoReplyService,
+        private readonly PortalNotificationService $portalNotificationService,
     ) {
     }
 
@@ -131,6 +133,7 @@ class EvolutionGoWebhookController extends Controller
             }
 
             $this->keywordRoutingService->routeForIncomingMessage($result['conversation'], $result['message']);
+            $this->notifyPortalAboutNewArrivalIfNeeded($result['conversation']);
             $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
             dispatch(function () use ($result, $messageData) {
@@ -328,5 +331,57 @@ class EvolutionGoWebhookController extends Controller
                 ]);
             }
         })->afterResponse();
+    }
+
+    private function notifyPortalAboutNewArrivalIfNeeded(Conversation $conversation): void
+    {
+        $conversation->loadMissing(['contact', 'currentDepartment.users']);
+
+        $metadata = $conversation->metadata ?? [];
+
+        if (($metadata['service_audience'] ?? 'external') === 'internal') {
+            return;
+        }
+
+        if (! $this->wasStartedForIncomingMessage($conversation)) {
+            return;
+        }
+
+        $recipients = $conversation->currentDepartment?->users()
+            ->wherePivot('is_active', true)
+            ->where('users.is_active', true)
+            ->get() ?? collect();
+
+        if ($recipients->isEmpty()) {
+            return;
+        }
+
+        $subject = $conversation->contact?->name ?: 'Novo contato';
+        $departmentName = $conversation->currentDepartment?->name ?: 'seu departamento';
+
+        $this->portalNotificationService->notifyUsers(
+            $recipients,
+            'Novo atendimento no seu departamento',
+            $subject . ' iniciou um novo atendimento para ' . $departmentName . '.',
+            route('conversations.show', $conversation),
+            'atendimento',
+            'green',
+            [
+                'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id,
+            ]
+        );
+    }
+
+    private function wasStartedForIncomingMessage(Conversation $conversation): bool
+    {
+        return $conversation->events()
+            ->whereIn('event_type', ['conversation.created', 'conversation.reopened'])
+            ->where('created_at', '>=', now()->subMinutes(2))
+            ->where(function ($query) {
+                $query->where('metadata->source', 'webhook')
+                    ->orWhereNull('metadata');
+            })
+            ->exists();
     }
 }

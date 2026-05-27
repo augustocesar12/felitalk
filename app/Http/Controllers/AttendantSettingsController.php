@@ -7,11 +7,13 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\UserBusinessHour;
 use App\Services\Mail\InstanceMailService;
+use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class AttendantSettingsController extends Controller
@@ -190,6 +192,13 @@ class AttendantSettingsController extends Controller
             '0' => false,
             default => null,
         };
+        $validated['phone'] = PhoneNumber::normalize($validated['phone'] ?? null);
+
+        if (filled($request->input('phone')) && ! PhoneNumber::isValid((string) $request->input('phone'))) {
+            throw ValidationException::withMessages([
+                'phone' => 'Informe um WhatsApp valido. Ex.: 11999999999, 5511999999999 ou +5511999999999.',
+            ]);
+        }
 
         return $validated;
     }
