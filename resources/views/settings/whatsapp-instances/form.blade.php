@@ -423,16 +423,21 @@
                 @csrf
                 <div style="flex:1 1 320px;">
                     <label class="form-label-erpro">Notificacao interna do portal</label>
-                    <div style="font-size:12px;color:#6b7280;">Envia um aviso para o seu usuario logado. Se o navegador tiver permissao, o popup nativo tambem deve aparecer.</div>
+                    <div style="font-size:12px;color:#6b7280;">Use o teste local para validar o popup nativo sem recarregar a tela. Depois, se quiser, envie tambem um aviso real para o seu usuario no portal.</div>
                     <div id="browserNotificationDiagnostics" style="margin-top:10px;padding:12px 14px;border:1px solid #dbe3f0;border-radius:12px;background:#f8fafc;">
                         <div style="font-size:12px;font-weight:700;color:#334155;">Diagnostico do navegador</div>
                         <div id="browserNotificationDiagnosticsStatus" style="font-size:13px;color:#0f172a;margin-top:6px;">Verificando configuracao do navegador...</div>
                         <div id="browserNotificationDiagnosticsHint" style="font-size:12px;color:#64748b;margin-top:4px;"></div>
                     </div>
                 </div>
-                <button type="submit" class="btn-outline-erpro">
-                    <i class="bi bi-bell"></i> Testar portal
-                </button>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                    <button id="browserNativeNotificationButton" type="button" class="btn-outline-erpro">
+                        <i class="bi bi-app-indicator"></i> Testar popup nativo
+                    </button>
+                    <button type="submit" class="btn-outline-erpro">
+                        <i class="bi bi-bell"></i> Enviar teste no portal
+                    </button>
+                </div>
             </form>
 
             <form method="POST" action="{{ route('settings.whatsapp-instances.test-transfer-notification', $instance) }}" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;min-width:min(100%, 640px);">
@@ -469,6 +474,7 @@
     const browserNotificationDiagnosticsStatus = document.getElementById('browserNotificationDiagnosticsStatus');
     const browserNotificationDiagnosticsHint = document.getElementById('browserNotificationDiagnosticsHint');
     const portalNotificationTestForm = document.getElementById('portalNotificationTestForm');
+    const browserNativeNotificationButton = document.getElementById('browserNativeNotificationButton');
 
     function applyTemplateProfile(profileKey) {
         const profile = templateProfiles?.[profileKey];
@@ -562,6 +568,39 @@
         }
     }
 
+    async function runBrowserNativeNotificationTest() {
+        if (!('Notification' in window)) {
+            browserNotificationDiagnosticsHint.textContent = 'Este navegador nao oferece a API de notificacoes nativas.';
+            return;
+        }
+
+        if (!window.isSecureContext) {
+            browserNotificationDiagnosticsHint.textContent = 'O popup nativo foi bloqueado porque o portal nao esta em contexto seguro.';
+            return;
+        }
+
+        if (Notification.permission === 'default') {
+            const permission = await Notification.requestPermission();
+            updateBrowserNotificationDiagnostics();
+
+            if (permission !== 'granted') {
+                browserNotificationDiagnosticsHint.textContent = 'A permissao nao foi concedida. Libere a notificacao do site e teste novamente.';
+                return;
+            }
+        }
+
+        if (Notification.permission === 'denied') {
+            browserNotificationDiagnosticsHint.textContent = 'A permissao do site esta negada no navegador. Reative e tente de novo.';
+            return;
+        }
+
+        const notificationShown = triggerImmediateBrowserNotificationTest();
+
+        browserNotificationDiagnosticsHint.textContent = notificationShown
+            ? 'Teste local disparado sem recarregar a pagina. Se o popup nao apareceu, confira o Windows, foco assistido e as notificacoes do navegador no sistema.'
+            : 'Nao foi possivel abrir o popup nativo neste momento.';
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
         if (mailTransportField) {
             mailTransportField.addEventListener('change', syncMailTransportFields);
@@ -582,6 +621,12 @@
                 if (notificationShown) {
                     browserNotificationDiagnosticsHint.textContent = 'Teste local disparado. Se o popup nao apareceu, confira o foco assistido do Windows, o modo nao perturbe e as notificacoes do navegador no sistema.';
                 }
+            });
+        }
+
+        if (browserNativeNotificationButton) {
+            browserNativeNotificationButton.addEventListener('click', function () {
+                runBrowserNativeNotificationTest();
             });
         }
     });
