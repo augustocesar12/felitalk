@@ -51,6 +51,18 @@ class MessageVariableService
                 'value' => $conversation->currentDepartment?->name ?: '',
             ],
             [
+                'alias' => 'department',
+                'token' => '{{department}}',
+                'label' => 'Departamento atual',
+                'value' => $conversation->currentDepartment?->name ?: '',
+            ],
+            [
+                'alias' => 'departament',
+                'token' => '{{departament}}',
+                'label' => 'Departamento atual (compatibilidade)',
+                'value' => $conversation->currentDepartment?->name ?: '',
+            ],
+            [
                 'alias' => 'organizacao',
                 'token' => '{{organization_name}}',
                 'label' => 'Nome da organizacao',
@@ -139,10 +151,15 @@ class MessageVariableService
             ->merge(
                 collect($extra)->mapWithKeys(function (mixed $value, string $alias) {
                     $resolvedValue = (string) $value;
+                    $normalizedAlias = $this->normalizeAlias($alias);
+
+                    if ($normalizedAlias === '') {
+                        return [];
+                    }
 
                     return [
-                        '{{' . $alias . '}}' => $resolvedValue,
-                        '{' . $alias . '}' => $resolvedValue,
+                        '{{' . $normalizedAlias . '}}' => $resolvedValue,
+                        '{' . $normalizedAlias . '}' => $resolvedValue,
                     ];
                 })
             )
@@ -200,6 +217,7 @@ class MessageVariableService
     private function normalizeAlias(string $alias): string
     {
         $normalized = Str::of($alias)
+            ->replace(['{{', '}}', '{', '}', '@'], '')
             ->ascii()
             ->lower()
             ->replaceMatches('/[^a-z0-9]+/', '_')

@@ -60,6 +60,10 @@ class Conversation extends Model
         return [
             'waiting' => 'Aguardando',
             'open' => 'Em atendimento',
+            'analysis' => 'Em analise',
+            'paused' => 'Pausado',
+            'resolved' => 'Finalizado',
+            'canceled' => 'Cancelado',
             'closed' => 'Encerrado',
             'pending_contact' => 'Aguardando contato',
             'pending_agent' => 'Aguardando atendente',
@@ -98,6 +102,32 @@ class Conversation extends Model
     public function internalRequestType(): string
     {
         return (string) ($this->metadata['internal_request_type'] ?? 'request');
+    }
+
+    public function isTicket(): bool
+    {
+        return $this->isInternalPortal() && $this->internalRequestType() === 'ticket';
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function ticketStatusOptions(): array
+    {
+        return [
+            'waiting' => 'Aberto',
+            'analysis' => 'Em analise',
+            'open' => 'Em atendimento',
+            'paused' => 'Pausado',
+            'resolved' => 'Finalizado',
+            'canceled' => 'Cancelado',
+            'closed' => 'Encerrado',
+        ];
+    }
+
+    public static function ticketStatusLabel(?string $status): string
+    {
+        return self::ticketStatusOptions()[$status ?? ''] ?? self::statusLabel($status);
     }
 
     public function internalReferenceCode(): string
@@ -160,5 +190,10 @@ class Conversation extends Model
     public function attachments(): HasMany
     {
         return $this->hasMany(ConversationAttachment::class);
+    }
+
+    public function inventoryMovements(): HasMany
+    {
+        return $this->hasMany(InventoryMovement::class);
     }
 }

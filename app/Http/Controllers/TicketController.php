@@ -3,10 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Models\InventoryItem;
+use App\Models\InventoryMovement;
 use App\Models\Organization;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class TicketController extends Controller
@@ -17,11 +22,297 @@ class TicketController extends Controller
         abort_unless($organization, 422, 'Organizacao nao encontrada.');
         abort_unless($request->user()?->canAccessTicketModule(), 403);
 
+        $query = $this->ticketQuery($request, $organization);
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->string('status')->toString());
+        }
+
+        if ($request->filled('department_id')) {
+            $query->where('current_department_id', $request->integer('department_id'));
+        }
+
+        $tickets = $query->get();
+        $statusOptions = Conversation::ticketStatusOptions();
+        $departments = Department::query()
+            ->where('organization_id', $organization->id)
+            ->where('is_active', true)
+            ->where('is_ticket_department', true)
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
+        $summary = [
+            'total' => $tickets->count(),
+            'open' => $tickets->whereIn('status', ['waiting', 'analysis', 'open', 'paused'])->count(),
+            'resolved' => $tickets->where('status', 'resolved')->count(),
+            'canceled' => $tickets->where('status', 'canceled')->count(),
+            'high_priority' => $tickets->whereIn('priority', ['high', 'urgent'])->count(),
+        ];
+
+        return view('tickets.index', compact('tickets', 'statusOptions', 'departments', 'summary'));
+    }
+
+    public function show(Request $request, Conversation $ticket): View|RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+        abort_unless($request->user()?->canAccessTicketModule(), 403);
+        abort_unless($this->canAccessTicket($request, $ticket, $organization), 403);
+
+        $ticket->load([
+            'currentDepartment',
+            'assignedUser',
+            'requesterUser',
+            'messages.senderUser',
+            'events.user',
+            'inventoryMovements.item',
+            'inventoryMovements.user',
+        ]);
+
+        $inventoryItems = InventoryItem::query()
+            ->where('organization_id', $organization->id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+
+        return view('tickets.show', [
+            'ticket' => $ticket,
+            'statusOptions' => Conversation::ticketStatusOptions(),
+            'inventoryItems' => $inventoryItems,
+        ]);
+    }
+
+    public function updateStatus(Request $request, Conversation $ticket): RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+        abort_unless($request->user()?->canAccessTicketModule(), 403);
+        abort_unless($this->canAccessTicket($request, $ticket, $organization), 403);
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::in(array_keys(Conversation::ticketStatusOptions()))],
+            'note' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $oldStatus = $ticket->status;
+        $newStatus = $validated['status'];
+
+        $ticket->forceFill([
+            'status' => $newStatus === 'resolved' ? 'resolved' : $newStatus,
+            'closed_at' => in_array($newStatus, ['resolved', 'canceled', 'closed'], true) ? now() : null,
+            'closed_by' => in_array($newStatus, ['resolved', 'canceled', 'closed'], true) ? $request->user()?->id : null,
+        ])->save();
+
+        $ticket->events()->create([
+            'organization_id' => $ticket->organization_id,
+            'department_id' => $ticket->current_department_id,
+            'user_id' => $request->user()?->id,
+            'event_type' => 'ticket.status_changed',
+            'description' => 'Status do chamado alterado.',
+            'metadata' => [
+                'old_status' => $oldStatus,
+                'new_status' => $newStatus,
+                'note' => $validated['note'] ?? null,
+            ],
+        ]);
+
+        if (filled($validated['note'] ?? null)) {
+            ConversationMessage::query()->create([
+                'organization_id' => $ticket->organization_id,
+                'conversation_id' => $ticket->id,
+                'department_id' => $ticket->current_department_id,
+                'whatsapp_instance_id' => null,
+                'direction' => 'outbound',
+                'sender_type' => 'attendant',
+                'sender_user_id' => $request->user()?->id,
+                'message_type' => 'text',
+                'body' => '[Atualizacao de status] ' . trim((string) $validated['note']),
+                'status' => 'sent_simulated',
+                'payload' => ['source' => 'ticket_module'],
+                'sent_at' => now(),
+            ]);
+        }
+
+        return redirect()
+            ->route('tickets.show', $ticket)
+            ->with('success', 'Status do chamado atualizado.');
+    }
+
+    public function consumeInventory(Request $request, Conversation $ticket): RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+        abort_unless($request->user()?->canAccessTicketModule(), 403);
+        abort_unless($this->canAccessTicket($request, $ticket, $organization), 403);
+
+        $validated = $request->validate([
+            'inventory_item_id' => ['required', Rule::exists('inventory_items', 'id')->where('organization_id', $organization->id)],
+            'quantity' => ['required', 'integer', 'min:1'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        DB::transaction(function () use ($validated, $organization, $request, $ticket) {
+            $item = InventoryItem::query()
+                ->where('organization_id', $organization->id)
+                ->lockForUpdate()
+                ->findOrFail($validated['inventory_item_id']);
+
+            abort_if($item->current_stock < $validated['quantity'], 422, 'Estoque insuficiente para essa baixa.');
+
+            $before = $item->current_stock;
+            $after = $before - (int) $validated['quantity'];
+
+            $item->forceFill([
+                'current_stock' => $after,
+            ])->save();
+
+            InventoryMovement::query()->create([
+                'organization_id' => $organization->id,
+                'inventory_item_id' => $item->id,
+                'conversation_id' => $ticket->id,
+                'user_id' => $request->user()?->id,
+                'type' => InventoryMovement::TYPE_OUT,
+                'quantity' => (int) $validated['quantity'],
+                'stock_before' => $before,
+                'stock_after' => $after,
+                'notes' => $validated['notes'] ?? 'Baixa vinculada ao chamado.',
+                'metadata' => [
+                    'ticket_reference' => $ticket->internalReferenceCode(),
+                ],
+            ]);
+
+            $ticket->events()->create([
+                'organization_id' => $ticket->organization_id,
+                'department_id' => $ticket->current_department_id,
+                'user_id' => $request->user()?->id,
+                'event_type' => 'ticket.inventory_consumed',
+                'description' => 'Item baixado do estoque para atendimento do chamado.',
+                'metadata' => [
+                    'inventory_item_id' => $item->id,
+                    'inventory_item_name' => $item->name,
+                    'quantity' => (int) $validated['quantity'],
+                    'stock_after' => $after,
+                ],
+            ]);
+        });
+
+        return redirect()
+            ->route('tickets.show', $ticket)
+            ->with('success', 'Baixa de estoque registrada no chamado.');
+    }
+
+    public function inventory(Request $request): View|RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+        abort_unless($request->user()?->canAccessTicketModule(), 403);
+
+        $items = InventoryItem::query()
+            ->where('organization_id', $organization->id)
+            ->orderBy('name')
+            ->get();
+
+        $recentMovements = InventoryMovement::query()
+            ->with(['item', 'conversation', 'user'])
+            ->where('organization_id', $organization->id)
+            ->latest('id')
+            ->limit(20)
+            ->get();
+
+        return view('tickets.inventory', compact('items', 'recentMovements'));
+    }
+
+    public function storeInventory(Request $request): RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+        abort_unless($request->user()?->canAccessTicketModule(), 403);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'sku' => ['nullable', 'string', 'max:100'],
+            'unit' => ['required', 'string', 'max:20'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'current_stock' => ['required', 'integer', 'min:0'],
+            'min_stock' => ['required', 'integer', 'min:0'],
+        ]);
+
+        InventoryItem::query()->create([
+            'organization_id' => $organization->id,
+            'name' => $validated['name'],
+            'sku' => $validated['sku'] ?? null,
+            'unit' => $validated['unit'],
+            'description' => $validated['description'] ?? null,
+            'current_stock' => (int) $validated['current_stock'],
+            'min_stock' => (int) $validated['min_stock'],
+            'is_active' => true,
+        ]);
+
+        return redirect()
+            ->route('inventory.index')
+            ->with('success', 'Item de estoque cadastrado.');
+    }
+
+    public function updateInventory(Request $request, InventoryItem $item): RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization, 422, 'Organizacao nao encontrada.');
+        abort_unless($request->user()?->canAccessTicketModule(), 403);
+        abort_unless($item->organization_id === $organization->id, 404);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'sku' => ['nullable', 'string', 'max:100'],
+            'unit' => ['required', 'string', 'max:20'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'current_stock' => ['required', 'integer', 'min:0'],
+            'min_stock' => ['required', 'integer', 'min:0'],
+            'is_active' => ['nullable', 'boolean'],
+        ]);
+
+        $item->update([
+            'name' => $validated['name'],
+            'sku' => $validated['sku'] ?? null,
+            'unit' => $validated['unit'],
+            'description' => $validated['description'] ?? null,
+            'current_stock' => (int) $validated['current_stock'],
+            'min_stock' => (int) $validated['min_stock'],
+            'is_active' => $request->boolean('is_active', true),
+        ]);
+
+        return redirect()
+            ->route('inventory.index')
+            ->with('success', 'Item de estoque atualizado.');
+    }
+
+    private function canAccessTicket(Request $request, Conversation $ticket, Organization $organization): bool
+    {
+        if (! $ticket->isTicket() || $ticket->organization_id !== $organization->id) {
+            return false;
+        }
+
+        if ($request->user()?->hasGlobalManagementAccess()) {
+            return true;
+        }
+
+        $ticketDepartmentIds = $request->user()?->departments()
+            ->wherePivot('is_active', true)
+            ->where('departments.is_ticket_department', true)
+            ->pluck('departments.id')
+            ->all() ?? [];
+
+        return in_array($ticket->current_department_id, $ticketDepartmentIds, true);
+    }
+
+    private function ticketQuery(Request $request, Organization $organization)
+    {
         $query = Conversation::query()
             ->with(['currentDepartment', 'assignedUser', 'requesterUser'])
             ->where('organization_id', $organization->id)
             ->where('origin', 'internal_portal')
             ->where('metadata->internal_request_type', 'ticket')
+            ->orderByRaw("case when status in ('waiting','analysis','open','paused') then 0 else 1 end")
             ->orderByDesc('last_message_at')
             ->orderByDesc('id');
 
@@ -35,9 +326,7 @@ class TicketController extends Controller
             $query->whereIn('current_department_id', $ticketDepartmentIds);
         }
 
-        $tickets = $query->get();
-
-        return view('tickets.index', compact('tickets'));
+        return $query;
     }
 
     private function resolveOrganization(Request $request): ?Organization

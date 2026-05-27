@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Conversation;
 use App\Models\Department;
+use App\Models\InventoryItem;
+use App\Models\InventoryMovement;
 use App\Models\Organization;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -33,7 +35,7 @@ class TicketModuleTest extends TestCase
         $this->actingAs($admin)
             ->get('/tickets')
             ->assertOk()
-            ->assertSee('Chamados e tickets');
+            ->assertSee('Central de chamados');
     }
 
     public function test_user_from_ticket_department_can_access_ticket_module(): void
@@ -61,7 +63,7 @@ class TicketModuleTest extends TestCase
         $this->actingAs($user)
             ->get('/tickets')
             ->assertOk()
-            ->assertSee('Chamados e tickets');
+            ->assertSee('Central de chamados');
     }
 
     public function test_user_outside_ticket_departments_cannot_access_ticket_module(): void
@@ -188,5 +190,149 @@ class TicketModuleTest extends TestCase
             ->assertViewHas('tickets', fn ($tickets) => $tickets->doesntContain(
                 fn ($ticket) => $ticket->subject === 'Declaracao funcional'
             ));
+    }
+
+    public function test_ticket_operator_can_update_ticket_status(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($user->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $ticket = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'current_department_id' => $department->id,
+            'requester_user_id' => $user->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'subject' => 'Monitor sem video',
+            'origin' => 'internal_portal',
+            'metadata' => [
+                'internal_request_type' => 'ticket',
+            ],
+        ]);
+
+        $this->actingAs($user)
+            ->post(route('tickets.status', $ticket), [
+                'status' => 'analysis',
+                'note' => 'Verificando conexoes e adaptadores.',
+            ])
+            ->assertRedirect(route('tickets.show', $ticket));
+
+        $ticket->refresh();
+
+        $this->assertSame('analysis', $ticket->status);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $ticket->id,
+            'event_type' => 'ticket.status_changed',
+        ]);
+    }
+
+    public function test_ticket_operator_can_consume_inventory_from_ticket(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($user->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $ticket = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'current_department_id' => $department->id,
+            'requester_user_id' => $user->id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'subject' => 'Troca de teclado',
+            'origin' => 'internal_portal',
+            'metadata' => [
+                'internal_request_type' => 'ticket',
+            ],
+        ]);
+
+        $item = InventoryItem::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Teclado USB',
+            'unit' => 'un',
+            'current_stock' => 5,
+            'min_stock' => 1,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->post(route('tickets.inventory-consumption', $ticket), [
+                'inventory_item_id' => $item->id,
+                'quantity' => 1,
+                'notes' => 'Troca realizada na sala 8.',
+            ])
+            ->assertRedirect(route('tickets.show', $ticket));
+
+        $item->refresh();
+
+        $this->assertSame(4, $item->current_stock);
+        $this->assertDatabaseHas('inventory_movements', [
+            'inventory_item_id' => $item->id,
+            'conversation_id' => $ticket->id,
+            'type' => InventoryMovement::TYPE_OUT,
+            'quantity' => 1,
+            'stock_before' => 5,
+            'stock_after' => 4,
+        ]);
+    }
+
+    public function test_ticket_department_user_can_access_inventory_module(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($user->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->get(route('inventory.index'))
+            ->assertOk()
+            ->assertSee('Inventario tecnico');
     }
 }

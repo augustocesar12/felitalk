@@ -114,6 +114,12 @@ Route::middleware('auth')->group(function () {
     Route::get('/internal-requests/create', [InternalRequestController::class, 'create'])->name('internal-requests.create');
     Route::post('/internal-requests', [InternalRequestController::class, 'store'])->name('internal-requests.store');
     Route::get('/tickets', [TicketController::class, 'index'])->name('tickets.index');
+    Route::get('/tickets/inventory', [TicketController::class, 'inventory'])->name('inventory.index');
+    Route::post('/tickets/inventory', [TicketController::class, 'storeInventory'])->name('inventory.store');
+    Route::put('/tickets/inventory/{item}', [TicketController::class, 'updateInventory'])->name('inventory.update');
+    Route::get('/tickets/{ticket}', [TicketController::class, 'show'])->name('tickets.show');
+    Route::post('/tickets/{ticket}/status', [TicketController::class, 'updateStatus'])->name('tickets.status');
+    Route::post('/tickets/{ticket}/inventory-consumption', [TicketController::class, 'consumeInventory'])->name('tickets.inventory-consumption');
     Route::get('/conversations/attachments', [ConversationAttachmentController::class, 'index'])->name('conversations.attachments.index');
     Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
     Route::get('/conversations/{conversation}/messages/latest', [ConversationMessageController::class, 'latest'])->name('conversations.messages.latest');

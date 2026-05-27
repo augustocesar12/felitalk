@@ -181,10 +181,6 @@
                                     <option value="0" @selected((string) old('internal_service_enabled', (int) ($automationSettings['internal_service_enabled'] ?? false)) === '0')>Desativado</option>
                                 </select>
                             </div>
-                            <div class="col-12">
-                                <label class="form-label-erpro">Mensagem de triagem interno x externo</label>
-                                <textarea name="internal_service_audience_prompt" rows="3" class="form-control-erpro" maxlength="2000">{{ old('internal_service_audience_prompt', $automationSettings['internal_service_audience_prompt'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT) }}</textarea>
-                            </div>
                             <div class="col-md-6">
                                 <label class="form-label-erpro">Mensagem para solicitar matrícula</label>
                                 <textarea name="internal_service_registration_prompt" rows="3" class="form-control-erpro" maxlength="2000">{{ old('internal_service_registration_prompt', $automationSettings['internal_service_registration_prompt'] ?? \App\Services\WhatsApp\AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT) }}</textarea>
@@ -262,9 +258,9 @@
                             </div>
                             <div class="col-12">
                                 <label class="form-label-erpro">Variáveis personalizadas</label>
-                                <textarea name="custom_message_variables" rows="10" class="form-control-erpro" maxlength="6000" placeholder="pix = Chave Pix da organização&#10;site = https://empresa.exemplo.com.br&#10;portal_cliente = https://portal.exemplo.com">{{ old('custom_message_variables', $automationSettings['custom_message_variables']) }}</textarea>
+                                <textarea name="custom_message_variables" rows="10" class="form-control-erpro" maxlength="6000" placeholder="pix = Chave Pix da organização&#10;{departament} = TI&#10;site = https://empresa.exemplo.com.br&#10;portal_cliente = https://portal.exemplo.com">{{ old('custom_message_variables', $automationSettings['custom_message_variables']) }}</textarea>
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                                    Use uma variável por linha no formato <code>atalho = valor</code>. Depois o atendente pode inserir no chat com <code>/atalho</code>.
+                                    Use uma variável por linha no formato <code>alias = valor</code>. Você pode cadastrar como <code>alias</code>, <code>{alias}</code> ou <code>@{{alias}}</code>. Depois ela pode ser usada no chat com <code>/alias</code> e em mensagens/templates como <code>{alias}</code>.
                                 </div>
                             </div>
                             <div class="col-12">

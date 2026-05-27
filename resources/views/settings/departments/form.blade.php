@@ -105,9 +105,9 @@
             </div>
             <div class="col-12">
                 <label class="form-label-erpro">Variaveis personalizadas do departamento</label>
-                <textarea name="custom_message_variables" rows="6" class="form-control-erpro" placeholder="secretaria_email = secretaria@escola.com&#10;coordenador = Augusto">{{ old('custom_message_variables', $department->custom_message_variables) }}</textarea>
+                <textarea name="custom_message_variables" rows="6" class="form-control-erpro" placeholder="secretaria_email = secretaria@escola.com&#10;{departament} = Coordenação&#10;coordenador = Augusto">{{ old('custom_message_variables', $department->custom_message_variables) }}</textarea>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                    Uma variavel por linha no formato <code>alias = valor</code>. Elas ficam disponiveis em templates e mensagens como <code>@{{secretaria_email}}</code>.
+                    Uma variavel por linha no formato <code>alias = valor</code>. Você pode cadastrar como <code>alias</code>, <code>{alias}</code> ou <code>@{{alias}}</code>. Elas ficam disponiveis em templates e mensagens como <code>{secretaria_email}</code>, <code>@{{secretaria_email}}</code> e no chat como <code>/secretaria_email</code>.
                 </div>
             </div>
 
