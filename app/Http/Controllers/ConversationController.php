@@ -1262,18 +1262,31 @@ class ConversationController extends Controller
     private function appendAiTransferSummaryMessage(Conversation $conversation, string $scope, ?string $targetName = null): void
     {
         $summary = trim((string) ($conversation->ai_summary ?? ''));
+        $sentiment = trim((string) ($conversation->ai_sentiment ?? ''));
 
         if ($summary === '') {
             return;
         }
 
         $headline = $scope === 'department'
-            ? 'Resumo automatico para transferencia ao departamento ' . ($targetName ?: 'de destino')
-            : 'Resumo automatico para transferencia ao atendente ' . ($targetName ?: 'de destino');
+            ? 'Resumo da transferencia para o departamento ' . ($targetName ?: 'de destino')
+            : 'Resumo da transferencia para o atendente ' . ($targetName ?: 'de destino');
+
+        $lines = [
+            $headline . ':',
+            'Resumo: ' . $summary,
+        ];
+
+        if ($sentiment !== '') {
+            $lines[] = 'Humor do responsavel: ' . $sentiment;
+        }
+
+        $lines[] = '';
+        $lines[] = 'Mensagem interna do sistema. Nao enviada ao cliente.';
 
         $message = $this->messageService->createSystemOutboundMessage(
             $conversation,
-            $headline . ":\n" . $summary . "\n\nMensagem interna do sistema. Nao enviada ao cliente.",
+            implode("\n", $lines),
             [
                 'source' => 'ai_transfer_summary',
                 'transfer_scope' => $scope,

@@ -191,7 +191,7 @@ class TransferNotificationService
             $targetUserName
                 ? 'Atendimento transferido para ' . $targetUserName . '.'
                 : 'Atendimento encaminhado para ' . ($departmentName ?: 'o departamento de destino') . '.',
-            'Cliente: ' . $contactName,
+            'Responsavel / aluno(a): ' . $contactName,
             'Telefone: ' . $phone,
             $departmentName ? 'Departamento: ' . $departmentName : null,
             $actor?->name ? 'Encaminhado por: ' . $actor->name : null,
@@ -200,6 +200,7 @@ class TransferNotificationService
             $transferSummary,
             'Ultima mensagem: "' . $lastInboundMessage . '"',
             filled($conversation->ai_summary) ? 'Resumo: ' . trim((string) $conversation->ai_summary) : null,
+            filled($conversation->ai_sentiment) ? 'Humor do responsavel: ' . trim((string) $conversation->ai_sentiment) : null,
             'Abrir atendimento: ' . $portalLink,
         ]);
 
@@ -223,6 +224,7 @@ class TransferNotificationService
                 'contact_name' => $contactName,
                 'contact_phone' => $phone,
                 'ai_summary' => trim((string) ($conversation->ai_summary ?: '')),
+                'ai_sentiment' => trim((string) ($conversation->ai_sentiment ?: '')),
             ],
         );
 
@@ -246,6 +248,10 @@ class TransferNotificationService
             $summaryLines[] = '- Resumo automatico: ' . $this->truncateLine((string) $conversation->ai_summary, 220);
         }
 
+        if (filled($conversation->ai_sentiment)) {
+            $summaryLines[] = '- Humor do responsavel: ' . $this->truncateLine((string) $conversation->ai_sentiment, 80);
+        }
+
         $summaryLines[] = '- Status atual: ' . Conversation::statusLabel($conversation->status);
 
         if ($conversation->currentDepartment?->name) {
@@ -259,6 +265,7 @@ class TransferNotificationService
                     'customer_department_transfer_notification',
                     'conversation_closure',
                     'ticket_status_update',
+                    'ai_transfer_summary',
                 ], true);
             })
             ->sortByDesc('id')
@@ -276,7 +283,7 @@ class TransferNotificationService
     private function messageActorLabel(ConversationMessage $message): string
     {
         return match ($message->sender_type) {
-            'contact' => 'Cliente',
+            'contact' => 'Responsavel',
             'attendant' => $message->senderUser?->name ? 'Atendente ' . $message->senderUser->name : 'Atendente',
             'requester' => $message->senderUser?->name ? 'Solicitante ' . $message->senderUser->name : 'Solicitante',
             default => $message->senderUser?->name ?: 'Sistema',

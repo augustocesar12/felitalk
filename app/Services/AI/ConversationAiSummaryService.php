@@ -86,7 +86,9 @@ class ConversationAiSummaryService
 
         $usage = $response['usage'] ?? [];
         $model = (string) ($response['model'] ?? $settings['model']);
-        $summary = trim((string) ($response['summary'] ?? ''));
+        $structured = $this->parseStructuredSummary((string) ($response['summary'] ?? ''));
+        $summary = $structured['summary'];
+        $sentiment = $structured['sentiment'];
 
         ApiUsageLog::query()->create([
             'organization_id' => $conversation->organization_id,
@@ -109,6 +111,7 @@ class ConversationAiSummaryService
                 'latest_message_id' => $latestMessageId,
                 'response_id' => $response['response_id'] ?? null,
                 'summary_preview' => mb_substr($summary, 0, 180),
+                'sentiment' => $sentiment,
                 'result' => $summary !== '' ? 'success' : 'empty_output',
             ],
         ]);
@@ -132,6 +135,7 @@ class ConversationAiSummaryService
 
         $conversation->forceFill([
             'ai_summary' => $summary,
+            'ai_sentiment' => $sentiment,
             'metadata' => $metadata,
         ])->save();
 
@@ -313,7 +317,7 @@ class ConversationAiSummaryService
                     'content' => [
                         [
                             'type' => 'input_text',
-                            'text' => 'Voce resume atendimentos de help desk em portugues do Brasil. Resuma somente o atendimento atual enviado neste prompt. Nao considere atendimentos anteriores do mesmo cliente, nem invente informacoes ausentes. Entregue um unico paragrafo curto, com no maximo 420 caracteres, contendo: motivo principal, contexto atual, pendencia e proximo passo sugerido para o proximo atendente.',
+                            'text' => 'Voce resume atendimentos escolares em portugues do Brasil, com foco em pais, maes e responsaveis de alunos. Considere somente o atendimento atual enviado neste prompt. Nao use atendimentos anteriores do mesmo responsavel e nao invente informacoes. Responda em exatamente duas linhas simples: "Resumo: ..." com no maximo 240 caracteres, explicando de forma objetiva o que aconteceu e o proximo passo; e "Humor: ..." com um unico termo simples como preocupado, frustrado, irritado, confuso, calmo, ansioso ou satisfeito.',
                         ],
                     ],
                 ],
@@ -402,9 +406,9 @@ class ConversationAiSummaryService
     {
         $lines = [
             'Atendimento atual ID: ' . $conversation->id,
-            'Cliente: ' . ($conversation->contact?->name ?: 'Nao identificado'),
+            'Responsavel / aluno(a): ' . ($conversation->contact?->name ?: 'Nao identificado'),
             'Telefone: ' . ($conversation->contact?->phone ?: '-'),
-            'Departamento atual: ' . ($conversation->currentDepartment?->name ?: '-'),
+            'Setor atual: ' . ($conversation->currentDepartment?->name ?: '-'),
             'Status atual: ' . Conversation::statusLabel($conversation->status),
             'Assunto: ' . ($conversation->subject ?: '-'),
             'Transcricao do atendimento atual:',
@@ -438,10 +442,74 @@ class ConversationAiSummaryService
         return '';
     }
 
+    /**
+     * @return array{summary: string, sentiment: ?string}
+     */
+    private function parseStructuredSummary(string $text): array
+    {
+        $normalized = trim(str_replace("\r", '', $text));
+
+        if ($normalized === '') {
+            return [
+                'summary' => '',
+                'sentiment' => null,
+            ];
+        }
+
+        $summary = '';
+        $sentiment = null;
+
+        foreach (preg_split("/\n+/", $normalized) ?: [] as $line) {
+            $line = trim($line);
+
+            if ($line === '') {
+                continue;
+            }
+
+            if (preg_match('/^resumo\s*:\s*(.+)$/iu', $line, $matches) === 1) {
+                $summary = trim($matches[1]);
+                continue;
+            }
+
+            if (preg_match('/^humor\s*:\s*(.+)$/iu', $line, $matches) === 1) {
+                $sentiment = $this->normalizeSentimentLabel($matches[1]);
+            }
+        }
+
+        if ($summary === '') {
+            $summary = $normalized;
+        }
+
+        return [
+            'summary' => $summary,
+            'sentiment' => $sentiment,
+        ];
+    }
+
+    private function normalizeSentimentLabel(string $sentiment): ?string
+    {
+        $normalized = trim((string) preg_replace('/\s+/', ' ', mb_strtolower($sentiment)));
+
+        if ($normalized === '') {
+            return null;
+        }
+
+        return match ($normalized) {
+            'preocupada', 'preocupado' => 'preocupado',
+            'frustrada', 'frustrado' => 'frustrado',
+            'irritada', 'irritado', 'indignada', 'indignado' => 'irritado',
+            'confusa', 'confuso' => 'confuso',
+            'calma', 'calmo', 'tranquila', 'tranquilo' => 'calmo',
+            'ansiosa', 'ansioso', 'apreensiva', 'apreensivo' => 'ansioso',
+            'satisfeita', 'satisfeito' => 'satisfeito',
+            default => $normalized,
+        };
+    }
+
     private function messageActorLabel(ConversationMessage $message): string
     {
         return match ($message->sender_type) {
-            'contact' => 'Cliente',
+            'contact' => 'Responsavel',
             'attendant' => $message->senderUser?->name ? 'Atendente ' . $message->senderUser->name : 'Atendente',
             'requester' => $message->senderUser?->name ? 'Solicitante ' . $message->senderUser->name : 'Solicitante',
             default => $message->senderUser?->name ?: 'Sistema',
