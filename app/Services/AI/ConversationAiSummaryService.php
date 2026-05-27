@@ -84,24 +84,9 @@ class ConversationAiSummaryService
             return $existingSummary !== '' ? $existingSummary : null;
         }
 
-        $summary = trim((string) ($response['summary'] ?? ''));
-
-        if ($summary === '') {
-            return $existingSummary !== '' ? $existingSummary : null;
-        }
-
         $usage = $response['usage'] ?? [];
         $model = (string) ($response['model'] ?? $settings['model']);
-
-        $metadata['ai_summary_last_message_id'] = $latestMessageId;
-        $metadata['ai_summary_generated_at'] = now()->toIso8601String();
-        $metadata['ai_summary_model'] = $model;
-        $metadata['ai_summary_trigger'] = $trigger;
-
-        $conversation->forceFill([
-            'ai_summary' => $summary,
-            'metadata' => $metadata,
-        ])->save();
+        $summary = trim((string) ($response['summary'] ?? ''));
 
         ApiUsageLog::query()->create([
             'organization_id' => $conversation->organization_id,
@@ -124,8 +109,31 @@ class ConversationAiSummaryService
                 'latest_message_id' => $latestMessageId,
                 'response_id' => $response['response_id'] ?? null,
                 'summary_preview' => mb_substr($summary, 0, 180),
+                'result' => $summary !== '' ? 'success' : 'empty_output',
             ],
         ]);
+
+        if ($summary === '') {
+            Log::warning('OpenAI conversation summary returned no usable text output.', [
+                'conversation_id' => $conversation->id,
+                'organization_id' => $conversation->organization_id,
+                'model' => $model,
+                'usage' => $usage,
+                'response_id' => $response['response_id'] ?? null,
+            ]);
+
+            return $existingSummary !== '' ? $existingSummary : null;
+        }
+
+        $metadata['ai_summary_last_message_id'] = $latestMessageId;
+        $metadata['ai_summary_generated_at'] = now()->toIso8601String();
+        $metadata['ai_summary_model'] = $model;
+        $metadata['ai_summary_trigger'] = $trigger;
+
+        $conversation->forceFill([
+            'ai_summary' => $summary,
+            'metadata' => $metadata,
+        ])->save();
 
         return $summary;
     }
@@ -254,8 +262,10 @@ class ConversationAiSummaryService
     {
         return $conversation->messages
             ->filter(fn (ConversationMessage $message) => filled($message->body))
+            ->reject(fn (ConversationMessage $message) => $message->sender_type === 'system')
             ->reject(function (ConversationMessage $message) {
                 return in_array((string) ($message->payload['source'] ?? ''), [
+                    'auto_reply',
                     'customer_department_transfer_notification',
                     'conversation_closure',
                     'ticket_status_update',
@@ -274,6 +284,9 @@ class ConversationAiSummaryService
     {
         $payload = [
             'model' => (string) $settings['model'],
+            'text' => [
+                'verbosity' => 'low',
+            ],
             'input' => [
                 [
                     'role' => 'system',
@@ -296,6 +309,12 @@ class ConversationAiSummaryService
             ],
             'max_output_tokens' => 180,
         ];
+
+        if (str_starts_with((string) $settings['model'], 'gpt-5')) {
+            $payload['reasoning'] = [
+                'effort' => 'minimal',
+            ];
+        }
 
         try {
             $response = Http::baseUrl((string) $settings['base_url'])
