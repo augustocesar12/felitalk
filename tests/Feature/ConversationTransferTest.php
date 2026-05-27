@@ -402,6 +402,89 @@ class ConversationTransferTest extends TestCase
         ]);
     }
 
+    public function test_transfer_logs_api_consumption_even_when_summary_returns_empty_output(): void
+    {
+        [$conversation, $secretaria, , $admin, $assignedUser, $targetUser] = $this->createTransferScenario();
+        $conversation->whatsappInstance->update([
+            'settings' => array_merge($conversation->whatsappInstance->settings ?? [], [
+                'ai_summary_enabled' => true,
+                'ai_summary_trigger' => 'on_transfer',
+                'ai_summary_model' => 'gpt-5-nano',
+            ]),
+            'ai_base_url' => 'https://instance-openai.example/v1',
+            'ai_api_key' => 'instance-secret-key',
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Meu acesso ao portal falhou novamente.',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(3),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => null,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'message_type' => 'text',
+            'body' => 'Ola! Recebemos sua mensagem.',
+            'status' => 'sent_simulated',
+            'payload' => ['source' => 'auto_reply'],
+            'sent_at' => now()->subMinutes(2),
+        ]);
+
+        Http::fake([
+            'https://instance-openai.example/v1/responses' => Http::response([
+                'id' => 'resp_empty_summary_001',
+                'model' => 'gpt-5-nano',
+                'output' => [
+                    ['type' => 'reasoning', 'summary' => []],
+                ],
+                'usage' => [
+                    'input_tokens' => 700,
+                    'output_tokens' => 80,
+                    'total_tokens' => 780,
+                ],
+            ]),
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'notify-user-003'],
+            ]),
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-user", [
+                'assigned_user_id' => $targetUser->id,
+                'reason' => 'Transferido para continuidade do atendimento.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $conversation->refresh();
+        $this->assertNull($conversation->ai_summary);
+        $this->assertDatabaseHas('api_usage_logs', [
+            'conversation_id' => $conversation->id,
+            'feature' => 'ai_summary',
+            'model' => 'gpt-5-nano',
+            'input_tokens' => 700,
+            'output_tokens' => 80,
+            'total_tokens' => 780,
+        ]);
+
+        $usageLog = ApiUsageLog::query()->where('conversation_id', $conversation->id)->latest('id')->first();
+        $this->assertSame('empty_output', $usageLog->metadata['result'] ?? null);
+        $this->assertDatabaseMissing('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'payload->source' => 'ai_transfer_summary',
+        ]);
+    }
+
     public function test_department_transfer_can_notify_customer_when_enabled_in_instance_settings(): void
     {
         [$conversation, $secretaria, $coordenacao, $admin] = $this->createTransferScenario();
