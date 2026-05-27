@@ -2,13 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\Department;
 use App\Models\InventoryItem;
 use App\Models\InventoryMovement;
 use App\Models\Organization;
 use App\Models\User;
+use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class TicketModuleTest extends TestCase
@@ -276,6 +279,100 @@ class TicketModuleTest extends TestCase
         $this->assertDatabaseHas('conversation_events', [
             'conversation_id' => $ticket->id,
             'event_type' => 'ticket.status_changed',
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $ticket->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'status' => 'sent_simulated',
+        ]);
+    }
+
+    public function test_ticket_status_update_sends_whatsapp_notification_to_customer_when_instance_is_active(): void
+    {
+        $organization = $this->createOrganization();
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'TI',
+            'slug' => 'ti',
+            'is_active' => true,
+            'is_ticket_department' => true,
+        ]);
+
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+
+        $department->users()->attach($user->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Escola Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'school-main',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Augusto Cesar',
+            'phone' => '5511999998888',
+            'contact_type' => 'employee',
+        ]);
+
+        $ticket = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'subject' => 'Monitor sem video',
+            'origin' => 'whatsapp',
+            'metadata' => [
+                'internal_request_type' => 'ticket',
+            ],
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'STATUS-UPDATE-001'],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->post(route('tickets.status', $ticket), [
+                'status' => 'open',
+                'note' => 'Atendimento iniciado pela equipe de TI.',
+            ])
+            ->assertRedirect(route('tickets.show', $ticket));
+
+        Http::assertSent(function ($request) {
+            $data = $request->data();
+
+            return $request->url() === 'https://evolution.example.test/message/sendText/school-main'
+                && ($data['number'] ?? null) === '5511999998888'
+                && str_contains((string) ($data['text'] ?? ''), 'Atualizacao do chamado')
+                && str_contains((string) ($data['text'] ?? ''), 'Atendimento iniciado pela equipe de TI.');
+        });
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $ticket->id,
+            'event_type' => 'ticket.status_customer_notified',
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $ticket->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'status' => 'sent',
         ]);
     }
 

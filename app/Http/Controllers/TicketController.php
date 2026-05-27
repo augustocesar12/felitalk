@@ -8,14 +8,24 @@ use App\Models\Department;
 use App\Models\InventoryItem;
 use App\Models\InventoryMovement;
 use App\Models\Organization;
+use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\MessageService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Throwable;
 
 class TicketController extends Controller
 {
+    public function __construct(
+        private readonly EvolutionGoService $evolutionGoService,
+        private readonly MessageService $messageService,
+    ) {
+    }
+
     public function index(Request $request): View|RedirectResponse
     {
         $organization = $this->resolveOrganization($request);
@@ -89,6 +99,7 @@ class TicketController extends Controller
         abort_unless($organization, 422, 'Organizacao nao encontrada.');
         abort_unless($request->user()?->canAccessTicketModule(), 403);
         abort_unless($this->canAccessTicket($request, $ticket, $organization), 403);
+        $ticket->loadMissing(['contact', 'whatsappInstance']);
 
         $validated = $request->validate([
             'status' => ['required', Rule::in(array_keys(Conversation::ticketStatusOptions()))],
@@ -133,6 +144,8 @@ class TicketController extends Controller
                 'sent_at' => now(),
             ]);
         }
+
+        $this->notifyCustomerAboutStatusChange($ticket, $newStatus, $validated['note'] ?? null);
 
         return redirect()
             ->route('tickets.show', $ticket)
@@ -335,5 +348,116 @@ class TicketController extends Controller
         }
 
         return Organization::query()->orderBy('id')->first();
+    }
+
+    private function notifyCustomerAboutStatusChange(Conversation $ticket, string $newStatus, ?string $note): void
+    {
+        $body = $this->buildStatusNotificationBody($ticket, $newStatus, $note);
+        $message = $this->messageService->createSystemOutboundMessage($ticket, $body, [
+            'source' => 'ticket_status_update',
+        ]);
+
+        if ($this->shouldSendRealMessage($ticket)) {
+            try {
+                $response = $this->evolutionGoService->sendText(
+                    $ticket->whatsappInstance,
+                    (string) $ticket->contact?->phone,
+                    $body
+                );
+
+                if (! $response['ok']) {
+                    $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
+                        'A Evolution Go retornou erro ao enviar a atualizacao de status do chamado.',
+                        $response['status'] ?? null,
+                        $response['body'] ?? null
+                    );
+                    $this->messageService->markAsFailed($message, $errorPayload);
+                    $this->registerTicketNotificationEvent($ticket, 'ticket.status_customer_notification_failed', 'Falha ao enviar atualizacao de status para o cliente.', $message->id);
+
+                    return;
+                }
+
+                $this->messageService->markAsSent($message, $response);
+                $this->updateConversationAfterOutboundMessage($ticket, $message);
+                $this->registerTicketNotificationEvent($ticket, 'ticket.status_customer_notified', 'Atualizacao de status enviada ao cliente.', $message->id);
+
+                return;
+            } catch (Throwable $exception) {
+                Log::warning('Ticket status notification failed.', [
+                    'conversation_id' => $ticket->id,
+                    'message_id' => $message->id,
+                    'whatsapp_instance_id' => $ticket->whatsapp_instance_id,
+                    'exception' => $exception::class,
+                    'error' => $exception->getMessage(),
+                ]);
+
+                $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
+                    'Falha inesperada ao enviar a atualizacao de status do chamado.',
+                    null,
+                    [
+                        'exception' => $exception::class,
+                        'error' => $exception->getMessage(),
+                    ]
+                );
+                $this->messageService->markAsFailed($message, $errorPayload);
+                $this->registerTicketNotificationEvent($ticket, 'ticket.status_customer_notification_failed', 'Falha inesperada ao enviar atualizacao de status para o cliente.', $message->id);
+
+                return;
+            }
+        }
+
+        $this->messageService->markAsSentSimulated($message);
+        $this->updateConversationAfterOutboundMessage($ticket, $message);
+        $this->registerTicketNotificationEvent($ticket, 'ticket.status_customer_notified', 'Atualizacao de status registrada em modo simulado para o cliente.', $message->id);
+    }
+
+    private function buildStatusNotificationBody(Conversation $ticket, string $newStatus, ?string $note): string
+    {
+        $lines = [
+            'Atualizacao do chamado ' . $ticket->internalReferenceCode() . ':',
+            'Novo status: ' . Conversation::ticketStatusLabel($newStatus) . '.',
+        ];
+
+        if (filled($note)) {
+            $lines[] = 'Observacao: ' . trim((string) $note);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    private function shouldSendRealMessage(Conversation $ticket): bool
+    {
+        $instance = $ticket->whatsappInstance;
+
+        if (! $instance || blank($ticket->contact?->phone)) {
+            return false;
+        }
+
+        return $instance->is_active
+            && filled($instance->base_url)
+            && filled($instance->instance_key)
+            && filled($instance->api_key);
+    }
+
+    private function updateConversationAfterOutboundMessage(Conversation $ticket, ConversationMessage $message): void
+    {
+        $ticket->forceFill([
+            'last_message' => $message->body,
+            'last_message_at' => now(),
+            'first_response_at' => $ticket->first_response_at ?: now(),
+        ])->save();
+    }
+
+    private function registerTicketNotificationEvent(Conversation $ticket, string $eventType, string $description, int $messageId): void
+    {
+        $ticket->events()->create([
+            'organization_id' => $ticket->organization_id,
+            'department_id' => $ticket->current_department_id,
+            'event_type' => $eventType,
+            'description' => $description,
+            'metadata' => [
+                'message_id' => $messageId,
+            ],
+        ]);
     }
 }
