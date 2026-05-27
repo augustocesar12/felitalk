@@ -226,7 +226,13 @@ class WhatsappInstanceController extends Controller
             ]
         );
 
-        return back()->with('success', 'Notificacao de teste enviada para seu usuario no portal.');
+        return back()
+            ->with('success', 'Notificacao de teste enviada para seu usuario no portal.')
+            ->with('browser_notification_test', [
+                'title' => 'Teste de notificacao do portal',
+                'message' => 'Se voce recebeu este aviso, as notificacoes internas e do navegador estao funcionando neste usuario.',
+                'url' => route('settings.whatsapp-instances.edit', $instance),
+            ]);
     }
 
     public function testTransferNotification(Request $request, WhatsappInstance $instance): RedirectResponse
