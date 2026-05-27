@@ -1,4 +1,4 @@
-name: Deploy HML via FTP
+name: Deploy via FTP
 
 on:
   push:
@@ -14,12 +14,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deploy FTP
+      - name: Deploy FTP 1
         uses: SamKirkland/FTP-Deploy-Action@v4.3.4
         with:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
+          port: ${{ secrets.FTP_PORT }}
+          local-dir: ./
+          server-dir: /
+          exclude: |
+            .git*
+            node_modules/**
+            vendor/**
+            .env
+
+      - name: Deploy FTP 2
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.4
+        with:
+          server: ${{ secrets.FTP_SERVER_2 }}
+          username: ${{ secrets.FTP_USERNAME_2 }}
+          password: ${{ secrets.FTP_PASSWORD_2 }}
           port: ${{ secrets.FTP_PORT }}
           local-dir: ./
           server-dir: /
