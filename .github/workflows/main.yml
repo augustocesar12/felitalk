@@ -14,6 +14,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify deployed code version
+        run: |
+          echo "Commit atual:"
+          git rev-parse HEAD
+          echo
+          echo "Procurando prompt novo:"
+          grep -n "Voce resume atendimentos escolares" app/Services/AI/ConversationAiSummaryService.php || true
+          grep -n "Responsavel / aluno(a)" app/Services/AI/ConversationAiSummaryService.php || true
+          grep -n "Humor do responsavel" app/Http/Controllers/ConversationController.php || true
+          echo
+          echo "Procurando prompt antigo:"
+          grep -n "Voce resume atendimentos de help desk" app/Services/AI/ConversationAiSummaryService.php || true
+
+      - name: Write deploy marker
+        run: |
+          echo "commit=$(git rev-parse HEAD)" > deploy-version.txt
+          echo "date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> deploy-version.txt
+
       - name: Deploy FTP 1
         uses: SamKirkland/FTP-Deploy-Action@v4.3.4
         with:
@@ -23,6 +41,7 @@ jobs:
           port: ${{ secrets.FTP_PORT }}
           local-dir: ./
           server-dir: /
+          dangerous-clean-slate: false
           exclude: |
             .git*
             node_modules/**
@@ -38,6 +57,7 @@ jobs:
           port: ${{ secrets.FTP_PORT }}
           local-dir: ./
           server-dir: /
+          dangerous-clean-slate: false
           exclude: |
             .git*
             node_modules/**
