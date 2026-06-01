@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ApiUsageLog;
 use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Models\User;
@@ -28,9 +29,18 @@ class ReportController extends Controller
     {
         $organization = $this->resolveAuthorizedOrganization($request);
 
-        $departmentId = $request->integer('department_id') ?: null;
+        $departmentIds = collect($request->input('department_ids', []))
+            ->map(fn ($value) => (int) $value)
+            ->filter()
+            ->unique()
+            ->values();
+        $attendantIds = collect($request->input('attendant_ids', []))
+            ->map(fn ($value) => (int) $value)
+            ->filter()
+            ->unique()
+            ->values();
         $status = $request->string('status', 'all')->toString();
-        $origin = $request->string('origin', 'all')->toString();
+        $conversationType = $request->string('conversation_type', 'all')->toString();
         $dateFrom = $request->string('date_from')->toString();
         $dateTo = $request->string('date_to')->toString();
 
@@ -41,16 +51,29 @@ class ReportController extends Controller
             ->with(['contact', 'currentDepartment.businessHours', 'assignedUser', 'requesterUser', 'messages', 'events'])
             ->where('organization_id', $organization->id)
             ->whereBetween('created_at', [$from, $to])
-            ->when($departmentId, fn ($q) => $q->where('current_department_id', $departmentId))
+            ->when($departmentIds->isNotEmpty(), fn ($q) => $q->whereIn('current_department_id', $departmentIds))
+            ->when($attendantIds->isNotEmpty(), fn ($q) => $q->whereIn('assigned_user_id', $attendantIds))
             ->when($status === 'open', fn ($q) => $q->where('status', '!=', 'closed'))
             ->when($status === 'closed', fn ($q) => $q->where('status', 'closed'))
-            ->when($origin === 'internal', fn ($q) => $q->where('origin', 'internal_portal'))
-            ->when($origin === 'external', fn ($q) => $q->where('origin', '!=', 'internal_portal'))
-            ->when($origin === 'tickets', fn ($q) => $q->where('metadata->internal_request_type', 'ticket'))
+            ->when($conversationType === 'internal', fn ($q) => $q
+                ->where('origin', 'internal_portal')
+                ->where(function ($internalQuery) {
+                    $internalQuery
+                        ->whereNull('metadata->internal_request_type')
+                        ->orWhere('metadata->internal_request_type', '!=', 'ticket');
+                }))
+            ->when($conversationType === 'external', fn ($q) => $q->where('origin', '!=', 'internal_portal'))
+            ->when($conversationType === 'ticket', fn ($q) => $q
+                ->where('origin', 'internal_portal')
+                ->where('metadata->internal_request_type', 'ticket'))
             ->orderByDesc('updated_at')
             ->limit(300);
 
         $conversations = $query->get();
+        $messages = $conversations
+            ->flatMap(fn (Conversation $conversation) => $conversation->messages)
+            ->filter(fn (ConversationMessage $message) => $this->messageOccurredAt($message)?->between($from, $to) ?? false)
+            ->values();
 
         $rows = $conversations->map(function (Conversation $conversation) {
             $sla = $this->slaService->metricsForConversation($conversation);
@@ -161,9 +184,8 @@ class ReportController extends Controller
             ->sortByDesc('total')
             ->values();
 
-        $outboundMessages = $conversations
-            ->flatMap(fn (Conversation $conversation) => $conversation->messages)
-            ->filter(fn ($message) => $message->direction === 'outbound' && $message->sender_user_id);
+        $outboundMessages = $messages
+            ->filter(fn (ConversationMessage $message) => $message->direction === 'outbound' && $message->sender_user_id);
 
         $productivityUserIds = collect()
             ->merge($conversations->pluck('assigned_user_id'))
@@ -260,6 +282,10 @@ class ReportController extends Controller
             ->values();
 
         $summary['outbound_messages'] = $outboundMessages->count();
+        $summary['messages_total'] = $messages->count();
+        $summary['messages_attendants'] = $messages->where('sender_type', 'attendant')->count();
+        $summary['messages_customers'] = $messages->filter(fn (ConversationMessage $message) => in_array($message->sender_type, ['contact', 'requester'], true))->count();
+        $summary['messages_automatic'] = $messages->where('sender_type', 'system')->count();
         $summary['department_transfers'] = $departmentTransferEvents->count();
         $summary['user_transfers'] = $userTransferEvents->count();
 
@@ -323,6 +349,13 @@ class ReportController extends Controller
             ->orderBy('name')
             ->get();
 
+        $attendants = User::query()
+            ->where('organization_id', $organization->id)
+            ->where('is_active', true)
+            ->whereIn('role', [User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_RESPONSIBLE, User::ROLE_ATTENDANT])
+            ->orderBy('name')
+            ->get();
+
         return view('reports.index', compact(
             'rows',
             'summary',
@@ -335,9 +368,11 @@ class ReportController extends Controller
             'maxVolume',
             'criticalRows',
             'departments',
-            'departmentId',
+            'attendants',
+            'departmentIds',
+            'attendantIds',
             'status',
-            'origin',
+            'conversationType',
             'dateFrom',
             'dateTo',
             'apiUsageLogs',
@@ -391,5 +426,12 @@ class ReportController extends Controller
         abort_unless($user && $user->canAccessReports(), 403);
 
         return Organization::query()->findOrFail($user->organization_id);
+    }
+
+    private function messageOccurredAt(ConversationMessage $message): ?Carbon
+    {
+        return $message->received_at
+            ?? $message->sent_at
+            ?? $message->created_at;
     }
 }

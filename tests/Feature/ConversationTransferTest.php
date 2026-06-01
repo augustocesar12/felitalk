@@ -12,8 +12,10 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Mail\RenderedTemplateMail;
+use App\Models\ConversationAttachment;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -264,6 +266,90 @@ class ConversationTransferTest extends TestCase
         $this->assertStringContainsString('Resumo automatico: Cliente precisa de retorno sobre matricula e documentos pendentes.', $request['text']);
         $this->assertStringContainsString('Responsavel: Quais documentos faltam para concluir?', $request['text']);
         $this->assertStringContainsString('Atendimento em andamento com retorno recente.', $request['text']);
+    }
+
+    public function test_user_transfer_forwards_current_conversation_attachments_via_whatsapp(): void
+    {
+        Storage::fake('local');
+
+        [$conversation, $secretaria, , $admin, , $targetUser] = $this->createTransferScenario();
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'document',
+            'body' => 'Segue o laudo solicitado.',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(2),
+        ]);
+
+        Storage::disk('local')->put('whatsapp-attachments/teste/laudo-aluno.pdf', 'conteudo-pdf-transferencia');
+
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => strlen('conteudo-pdf-transferencia'),
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/laudo-aluno.pdf',
+            'stored_name' => 'laudo-aluno-001.pdf',
+            'display_name' => 'Laudo Aluno.pdf',
+            'original_name' => 'Laudo Aluno.pdf',
+            'metadata' => [],
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'notify-user-attachment-001'],
+            ]),
+            'https://evolution.example.test/message/sendMedia/school-main' => Http::response([
+                'key' => ['id' => 'notify-user-attachment-media-001'],
+            ]),
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-user", [
+                'assigned_user_id' => $targetUser->id,
+                'reason' => 'Transferido com anexo para continuidade do atendimento.',
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        Http::assertSentCount(2);
+
+        $recorded = Http::recorded();
+        $textRequest = $recorded[0][0];
+        $mediaRequest = $recorded[1][0];
+
+        $this->assertSame('https://evolution.example.test/message/sendText/school-main', $textRequest->url());
+        $this->assertStringContainsString('Anexos do atendimento: Laudo Aluno.pdf', $textRequest['text']);
+
+        $this->assertSame('https://evolution.example.test/message/sendMedia/school-main', $mediaRequest->url());
+        $this->assertSame($targetUser->phone, $mediaRequest['number']);
+        $this->assertSame('document', $mediaRequest['mediatype']);
+        $this->assertSame('Laudo Aluno.pdf', $mediaRequest['fileName']);
+        $this->assertStringContainsString('Anexo do atendimento: Laudo Aluno.pdf', (string) $mediaRequest['caption']);
+        $this->assertStringContainsString('Segue o laudo solicitado.', (string) $mediaRequest['caption']);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transfer_notification.attachment_sent',
+        ]);
+
+        $this->assertSame(1, ConversationAttachment::query()->where('conversation_id', $conversation->id)->count());
+        $this->assertDatabaseHas('conversation_attachments', [
+            'id' => $attachment->id,
+            'conversation_message_id' => $message->id,
+            'storage_path' => 'whatsapp-attachments/teste/laudo-aluno.pdf',
+        ]);
     }
 
     public function test_transfer_generates_ai_summary_only_from_active_conversation_and_logs_api_usage(): void

@@ -84,15 +84,22 @@
             <input type="date" name="date_to" value="{{ $dateTo }}" class="form-control-erpro">
         </div>
         <div class="col-lg-3">
-            <label class="form-label-erpro">Departamento</label>
-            <select name="department_id" class="form-control-erpro">
-                <option value="">Todos</option>
+            <label class="form-label-erpro">Departamentos</label>
+            <select name="department_ids[]" class="form-control-erpro" multiple size="4">
                 @foreach($departments as $department)
-                    <option value="{{ $department->id }}" @selected((int) $departmentId === $department->id)>{{ $department->name }}</option>
+                    <option value="{{ $department->id }}" @selected($departmentIds->contains($department->id))>{{ $department->name }}</option>
                 @endforeach
             </select>
         </div>
-        <div class="col-sm-6 col-lg-2">
+        <div class="col-lg-2">
+            <label class="form-label-erpro">Atendentes</label>
+            <select name="attendant_ids[]" class="form-control-erpro" multiple size="4">
+                @foreach($attendants as $attendant)
+                    <option value="{{ $attendant->id }}" @selected($attendantIds->contains($attendant->id))>{{ $attendant->name }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="col-sm-6 col-lg-1">
             <label class="form-label-erpro">Situacao</label>
             <select name="status" class="form-control-erpro">
                 <option value="open" @selected($status === 'open')>Abertos</option>
@@ -101,12 +108,12 @@
             </select>
         </div>
         <div class="col-sm-6 col-lg-2">
-            <label class="form-label-erpro">Origem</label>
-            <select name="origin" class="form-control-erpro">
-                <option value="all" @selected($origin === 'all')>Todas</option>
-                <option value="external" @selected($origin === 'external')>Externo</option>
-                <option value="internal" @selected($origin === 'internal')>Portal interno</option>
-                <option value="tickets" @selected($origin === 'tickets')>Tickets</option>
+            <label class="form-label-erpro">Tipo</label>
+            <select name="conversation_type" class="form-control-erpro">
+                <option value="all" @selected($conversationType === 'all')>Todos</option>
+                <option value="external" @selected($conversationType === 'external')>WhatsApp</option>
+                <option value="internal" @selected($conversationType === 'internal')>Interno</option>
+                <option value="ticket" @selected($conversationType === 'ticket')>Chamado</option>
             </select>
         </div>
         <div class="col-lg-1">
@@ -139,7 +146,7 @@
         <div class="reports-kpi-note">Media sem dono: {{ $formatMinutes($summary['avg_unassigned_minutes']) }}.</div>
     </div>
     <div class="reports-kpi">
-        <div class="reports-kpi-label">Volume analisado</div>
+        <div class="reports-kpi-label">Atendimentos</div>
         <div class="reports-kpi-value">{{ $summary['total'] }}</div>
         <div class="reports-kpi-note">{{ $summary['open'] }} abertos / {{ $summary['waiting'] }} aguardando / {{ $summary['closed'] }} encerrados.</div>
     </div>
@@ -164,9 +171,24 @@
         <div class="reports-kpi-note">Media dos atendimentos encerrados.</div>
     </div>
     <div class="reports-kpi">
-        <div class="reports-kpi-label">Respostas enviadas</div>
-        <div class="reports-kpi-value">{{ $summary['outbound_messages'] }}</div>
-        <div class="reports-kpi-note">Mensagens ativas dos atendentes.</div>
+        <div class="reports-kpi-label">Mensagens totais</div>
+        <div class="reports-kpi-value">{{ $summary['messages_total'] }}</div>
+        <div class="reports-kpi-note">Todas as mensagens do recorte.</div>
+    </div>
+    <div class="reports-kpi">
+        <div class="reports-kpi-label">Mensagens de atendentes</div>
+        <div class="reports-kpi-value">{{ $summary['messages_attendants'] }}</div>
+        <div class="reports-kpi-note">Respostas manuais da equipe.</div>
+    </div>
+    <div class="reports-kpi">
+        <div class="reports-kpi-label">Mensagens de clientes</div>
+        <div class="reports-kpi-value">{{ $summary['messages_customers'] }}</div>
+        <div class="reports-kpi-note">Cliente ou solicitante interno.</div>
+    </div>
+    <div class="reports-kpi">
+        <div class="reports-kpi-label">Mensagens automaticas</div>
+        <div class="reports-kpi-value">{{ $summary['messages_automatic'] }}</div>
+        <div class="reports-kpi-note">Mensagens do sistema e automacoes.</div>
     </div>
     <div class="reports-kpi">
         <div class="reports-kpi-label">Transferencias</div>
