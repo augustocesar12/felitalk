@@ -239,6 +239,30 @@ class ConversationTransferTest extends TestCase
             'status' => 'read',
             'received_at' => now()->subMinutes(4),
         ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Tambem preciso confirmar a turma correta.',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(3),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Enviei o comprovante e aguardo retorno.',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(2),
+        ]);
 
         Http::fake([
             'https://evolution.example.test/message/sendText/school-main' => Http::response([
@@ -265,6 +289,8 @@ class ConversationTransferTest extends TestCase
         $this->assertStringContainsString('Resumo do atendimento:', $request['text']);
         $this->assertStringContainsString('Resumo automatico: Cliente precisa de retorno sobre matricula e documentos pendentes.', $request['text']);
         $this->assertStringContainsString('Responsavel: Quais documentos faltam para concluir?', $request['text']);
+        $this->assertStringContainsString('Responsavel: Tambem preciso confirmar a turma correta.', $request['text']);
+        $this->assertStringContainsString('Responsavel: Enviei o comprovante e aguardo retorno.', $request['text']);
         $this->assertStringContainsString('Atendimento em andamento com retorno recente.', $request['text']);
     }
 
@@ -402,6 +428,35 @@ class ConversationTransferTest extends TestCase
             'body' => 'Meu login do portal nao entra.',
             'status' => 'read',
             'received_at' => now()->subMinutes(6),
+        ]);
+        $attachmentMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'document',
+            'body' => '',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(5),
+        ]);
+        ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $attachmentMessage->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => 100,
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/comprovante-portal.pdf',
+            'stored_name' => 'comprovante-portal.pdf',
+            'display_name' => 'Comprovante Portal.pdf',
+            'original_name' => 'Comprovante Portal.pdf',
+            'metadata' => [],
         ]);
         ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,

@@ -47,6 +47,7 @@ class ConversationAiSummaryService
             'requesterUser',
             'currentDepartment',
             'messages.senderUser',
+            'messages.attachments',
         ]);
 
         $messages = $this->eligibleMessages($conversation);
@@ -284,8 +285,10 @@ class ConversationAiSummaryService
      */
     private function eligibleMessages(Conversation $conversation): Collection
     {
+        $conversation->messages->each->loadMissing('attachments');
+
         return $conversation->messages
-            ->filter(fn (ConversationMessage $message) => filled($message->body))
+            ->filter(fn (ConversationMessage $message) => filled($message->body) || $message->attachments->isNotEmpty())
             ->reject(fn (ConversationMessage $message) => $message->sender_type === 'system')
             ->reject(function (ConversationMessage $message) {
                 return in_array((string) ($message->payload['source'] ?? ''), [
@@ -296,7 +299,7 @@ class ConversationAiSummaryService
                     'ai_transfer_summary',
                 ], true);
             })
-            ->take(-12)
+            ->take(-18)
             ->values();
     }
 
@@ -317,7 +320,7 @@ class ConversationAiSummaryService
                     'content' => [
                         [
                             'type' => 'input_text',
-                            'text' => 'Voce resume atendimentos escolares em portugues do Brasil, com foco em pais, maes e responsaveis de alunos. Considere somente o atendimento atual enviado neste prompt. Nao use atendimentos anteriores do mesmo responsavel e nao invente informacoes. Responda em exatamente duas linhas simples: "Resumo: ..." com no maximo 240 caracteres, explicando de forma objetiva o que aconteceu e o proximo passo; e "Humor: ..." com um unico termo simples como preocupado, frustrado, irritado, confuso, calmo, ansioso ou satisfeito.',
+                            'text' => 'Voce resume atendimentos escolares em portugues do Brasil, com foco em pais, maes e responsaveis de alunos. Considere somente o atendimento atual enviado neste prompt. Priorize as ultimas 3 mensagens do cliente/solicitante, leve em conta respostas do atendente, status atual e mencoes de anexos. Nao use atendimentos anteriores do mesmo responsavel e nao invente informacoes. Responda em exatamente duas linhas simples: "Resumo: ..." com no maximo 240 caracteres, explicando de forma objetiva o que aconteceu e o proximo passo; e "Humor: ..." com um unico termo simples como preocupado, frustrado, irritado, confuso, calmo, ansioso ou satisfeito.',
                         ],
                     ],
                 ],
@@ -411,11 +414,27 @@ class ConversationAiSummaryService
             'Setor atual: ' . ($conversation->currentDepartment?->name ?: '-'),
             'Status atual: ' . Conversation::statusLabel($conversation->status),
             'Assunto: ' . ($conversation->subject ?: '-'),
-            'Transcricao do atendimento atual:',
+            'Total de mensagens consideradas: ' . $messages->count(),
+            'Ultimas 3 mensagens do cliente/solicitante:',
         ];
 
+        $recentCustomerMessages = $messages
+            ->filter(fn (ConversationMessage $message) => in_array($message->sender_type, ['contact', 'requester'], true))
+            ->take(-3)
+            ->values();
+
+        if ($recentCustomerMessages->isEmpty()) {
+            $lines[] = '- Nenhuma mensagem recente do cliente/solicitante.';
+        } else {
+            foreach ($recentCustomerMessages as $message) {
+                $lines[] = '- ' . $this->messageActorLabel($message) . ': ' . $this->messageContentLabel($message);
+            }
+        }
+
+        $lines[] = 'Transcricao do atendimento atual:';
+
         foreach ($messages as $message) {
-            $lines[] = '- ' . $this->messageActorLabel($message) . ': ' . trim((string) $message->body);
+            $lines[] = '- ' . $this->messageActorLabel($message) . ': ' . $this->messageContentLabel($message);
         }
 
         return implode("\n", $lines);
@@ -514,6 +533,26 @@ class ConversationAiSummaryService
             'requester' => $message->senderUser?->name ? 'Solicitante ' . $message->senderUser->name : 'Solicitante',
             default => $message->senderUser?->name ?: 'Sistema',
         };
+    }
+
+    private function messageContentLabel(ConversationMessage $message): string
+    {
+        $body = trim((string) $message->body);
+        $message->loadMissing('attachments');
+        $attachmentLabels = $message->attachments
+            ->map(fn ($attachment) => $attachment->display_name ?: $attachment->original_name ?: ('Anexo #' . $attachment->id))
+            ->filter()
+            ->values();
+
+        if ($attachmentLabels->isNotEmpty()) {
+            $attachmentText = 'Anexo(s): ' . $attachmentLabels->implode(', ');
+
+            return $body !== ''
+                ? $body . ' [' . $attachmentText . ']'
+                : '[' . $attachmentText . ']';
+        }
+
+        return $body;
     }
 
     private function estimateCostUsd(string $model, int $inputTokens, int $outputTokens): float

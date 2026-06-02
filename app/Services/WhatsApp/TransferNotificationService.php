@@ -120,6 +120,8 @@ class TransferNotificationService
         $attachments = $this->collectTransferAttachments($conversation);
 
         foreach ($recipients as $recipient) {
+            $textSent = false;
+
             try {
                 $response = $this->evolutionGoService->sendText(
                     $conversation->whatsappInstance,
@@ -134,29 +136,28 @@ class TransferNotificationService
                         'phone' => $recipient->phone,
                         'status' => $response['status'] ?? null,
                     ]);
+                } else {
+                    $textSent = true;
 
-                    continue;
-                }
-
-                $this->registerEvent($conversation, $departmentId, 'conversation.transfer_notification.sent', 'Destino notificado por WhatsApp com link do atendimento.', [
-                    'scope' => $scope,
-                    'target_user_id' => $recipient->id,
-                    'phone' => $recipient->phone,
-                    'external_message_id' => $response['external_message_id'] ?? null,
-                ]);
-                $this->messageTemplateService->recordUsage(
-                    template: $rendered['template'],
-                    organizationId: $conversation->organization_id,
-                    channel: MessageTemplate::CHANNEL_WHATSAPP,
-                    purpose: $rendered['system_key'],
-                    recipient: (string) $recipient->phone,
-                    conversation: $conversation,
-                    user: $recipient,
-                    metadata: [
+                    $this->registerEvent($conversation, $departmentId, 'conversation.transfer_notification.sent', 'Destino notificado por WhatsApp com link do atendimento.', [
                         'scope' => $scope,
-                    ],
-                );
-                $this->sendAttachmentNotifications($conversation, $recipient, $attachments, $departmentId, $scope);
+                        'target_user_id' => $recipient->id,
+                        'phone' => $recipient->phone,
+                        'external_message_id' => $response['external_message_id'] ?? null,
+                    ]);
+                    $this->messageTemplateService->recordUsage(
+                        template: $rendered['template'],
+                        organizationId: $conversation->organization_id,
+                        channel: MessageTemplate::CHANNEL_WHATSAPP,
+                        purpose: $rendered['system_key'],
+                        recipient: (string) $recipient->phone,
+                        conversation: $conversation,
+                        user: $recipient,
+                        metadata: [
+                            'scope' => $scope,
+                        ],
+                    );
+                }
             } catch (Throwable $exception) {
                 Log::warning('Transfer WhatsApp notification failed.', [
                     'conversation_id' => $conversation->id,
@@ -174,6 +175,10 @@ class TransferNotificationService
                     'exception' => $exception::class,
                 ]);
             }
+
+            if ($attachments->isNotEmpty()) {
+                $this->sendAttachmentNotifications($conversation, $recipient, $attachments, $departmentId, $scope, $textSent);
+            }
         }
     }
 
@@ -185,7 +190,8 @@ class TransferNotificationService
         User $recipient,
         Collection $attachments,
         int $departmentId,
-        string $scope
+        string $scope,
+        bool $textSent = true
     ): void {
         foreach ($attachments as $attachment) {
             try {
@@ -215,10 +221,11 @@ class TransferNotificationService
                     'scope' => $scope,
                     'target_user_id' => $recipient->id,
                     'attachment_id' => $attachment->id,
-                    'attachment_name' => $attachment->display_name,
-                    'phone' => $recipient->phone,
-                    'external_message_id' => $response['external_message_id'] ?? null,
-                ]);
+                        'attachment_name' => $attachment->display_name,
+                        'phone' => $recipient->phone,
+                        'external_message_id' => $response['external_message_id'] ?? null,
+                        'text_notification_sent' => $textSent,
+                    ]);
             } catch (Throwable $exception) {
                 Log::warning('Transfer WhatsApp attachment notification failed.', [
                     'conversation_id' => $conversation->id,
@@ -254,6 +261,8 @@ class TransferNotificationService
         $phone = $conversation->contact?->phone ?: '-';
         $lastInboundMessage = trim((string) ($conversation->last_message ?: 'Sem mensagem.'));
         $transferSummary = $this->buildTransferSummary($conversation);
+        $recentCustomerMessages = $this->recentCustomerMessages($conversation);
+        $recentCustomerSummary = $this->buildRecentCustomerMessagesSummary($recentCustomerMessages);
         $transferAttachments = $this->collectTransferAttachments($conversation);
         $attachmentSummary = $this->buildAttachmentSummary($transferAttachments);
 
@@ -271,6 +280,7 @@ class TransferNotificationService
             filled($reason) ? 'Motivo: ' . trim((string) $reason) : null,
             'Resumo do atendimento:',
             $transferSummary,
+            $recentCustomerSummary !== null ? 'Ultimas 3 mensagens do cliente/solicitante:' . "\n" . $recentCustomerSummary : null,
             $attachmentSummary !== null ? 'Anexos do atendimento: ' . $attachmentSummary : null,
             'Ultima mensagem: "' . $lastInboundMessage . '"',
             filled($conversation->ai_summary) ? 'Resumo: ' . trim((string) $conversation->ai_summary) : null,
@@ -294,6 +304,7 @@ class TransferNotificationService
                 'reason' => filled($reason) ? trim((string) $reason) : '-',
                 'last_inbound_message' => $lastInboundMessage,
                 'transfer_summary' => $transferSummary,
+                'recent_customer_messages' => $recentCustomerSummary ?? '',
                 'transfer_attachments' => $attachmentSummary ?? '',
                 'portal_url' => $portalLink,
                 'contact_name' => $contactName,
@@ -310,9 +321,14 @@ class TransferNotificationService
             $rendered['body'] .= "\nResumo do atendimento:\n" . $transferSummary;
         }
 
-        if ($attachmentSummary !== null && ! str_contains((string) $rendered['body'], $attachmentSummary)) {
+        if ($attachmentSummary !== null && ! str_contains((string) $rendered['body'], 'Anexos do atendimento:')) {
             $rendered['body'] = rtrim((string) $rendered['body']);
             $rendered['body'] .= "\nAnexos do atendimento: " . $attachmentSummary;
+        }
+
+        if ($recentCustomerSummary !== null && ! str_contains((string) $rendered['body'], 'Ultimas 3 mensagens do cliente/solicitante:')) {
+            $rendered['body'] = rtrim((string) $rendered['body']);
+            $rendered['body'] .= "\nUltimas 3 mensagens do cliente/solicitante:\n" . $recentCustomerSummary;
         }
 
         return $rendered;
@@ -338,26 +354,17 @@ class TransferNotificationService
             $summaryLines[] = '- Departamento atual: ' . $conversation->currentDepartment->name;
         }
 
-        $recentMessages = $conversation->messages
-            ->filter(fn (ConversationMessage $message) => filled($message->body))
-            ->reject(function (ConversationMessage $message) {
-                return in_array((string) ($message->payload['source'] ?? ''), [
-                    'customer_department_transfer_notification',
-                    'conversation_closure',
-                    'ticket_status_update',
-                    'ai_transfer_summary',
-                ], true);
-            })
-            ->sortByDesc('id')
-            ->take(3)
-            ->reverse()
-            ->values();
-
-        foreach ($recentMessages as $message) {
-            $summaryLines[] = '- ' . $this->messageActorLabel($message) . ': ' . $this->truncateLine((string) $message->body, 140);
+        foreach ($this->recentCustomerMessages($conversation) as $message) {
+            $summaryLines[] = '- ' . $this->messageActorLabel($message) . ': ' . $this->truncateLine($this->messageContentLabel($message), 180);
         }
 
-        return implode("\n", array_slice($summaryLines, 0, 5));
+        $latestAttendantMessage = $this->latestOperationalMessage($conversation);
+
+        if ($latestAttendantMessage) {
+            $summaryLines[] = '- ' . $this->messageActorLabel($latestAttendantMessage) . ': ' . $this->truncateLine($this->messageContentLabel($latestAttendantMessage), 180);
+        }
+
+        return implode("\n", array_slice($summaryLines, 0, 7));
     }
 
     /**
@@ -402,13 +409,96 @@ class TransferNotificationService
     private function buildAttachmentCaption(ConversationAttachment $attachment): ?string
     {
         $label = $attachment->display_name ?: $attachment->original_name ?: ('anexo-' . $attachment->id);
-        $messageBody = trim((string) ($attachment->message?->body ?? ''));
+        $messageBody = $this->messageContentLabel($attachment->message);
 
         if ($messageBody !== '') {
             return $this->truncateLine('Anexo do atendimento: ' . $label . ' | ' . $messageBody, 220);
         }
 
         return $this->truncateLine('Anexo do atendimento: ' . $label, 220);
+    }
+
+    /**
+     * @return Collection<int, ConversationMessage>
+     */
+    private function recentCustomerMessages(Conversation $conversation): Collection
+    {
+        $conversation->loadMissing(['messages.senderUser', 'messages.attachments']);
+
+        return $conversation->messages
+            ->filter(function (ConversationMessage $message) {
+                return in_array($message->sender_type, ['contact', 'requester'], true)
+                    && (filled($message->body) || $message->attachments->isNotEmpty());
+            })
+            ->reject(function (ConversationMessage $message) {
+                return in_array((string) ($message->payload['source'] ?? ''), [
+                    'customer_department_transfer_notification',
+                    'conversation_closure',
+                    'ticket_status_update',
+                    'ai_transfer_summary',
+                ], true);
+            })
+            ->sortByDesc('id')
+            ->take(3)
+            ->reverse()
+            ->values();
+    }
+
+    private function buildRecentCustomerMessagesSummary(Collection $messages): ?string
+    {
+        if ($messages->isEmpty()) {
+            return null;
+        }
+
+        return $messages
+            ->map(fn (ConversationMessage $message) => '- ' . $this->messageActorLabel($message) . ': ' . $this->truncateLine($this->messageContentLabel($message), 180))
+            ->implode("\n");
+    }
+
+    private function latestOperationalMessage(Conversation $conversation): ?ConversationMessage
+    {
+        $conversation->loadMissing(['messages.senderUser', 'messages.attachments']);
+
+        return $conversation->messages
+            ->filter(function (ConversationMessage $message) {
+                return $message->sender_type === 'attendant'
+                    && (filled($message->body) || $message->attachments->isNotEmpty());
+            })
+            ->reject(function (ConversationMessage $message) {
+                return in_array((string) ($message->payload['source'] ?? ''), [
+                    'customer_department_transfer_notification',
+                    'conversation_closure',
+                    'ticket_status_update',
+                    'ai_transfer_summary',
+                ], true);
+            })
+            ->sortByDesc('id')
+            ->first();
+    }
+
+    private function messageContentLabel(?ConversationMessage $message): string
+    {
+        if (! $message) {
+            return '';
+        }
+
+        $body = trim((string) $message->body);
+        $message->loadMissing('attachments');
+
+        $attachmentLabels = $message->attachments
+            ->map(fn (ConversationAttachment $attachment) => $attachment->display_name ?: $attachment->original_name ?: ('Anexo #' . $attachment->id))
+            ->filter()
+            ->values();
+
+        if ($attachmentLabels->isNotEmpty()) {
+            $attachmentText = 'Anexo(s): ' . $attachmentLabels->implode(', ');
+
+            return $body !== ''
+                ? $body . ' [' . $attachmentText . ']'
+                : '[' . $attachmentText . ']';
+        }
+
+        return $body;
     }
 
     private function messageActorLabel(ConversationMessage $message): string
