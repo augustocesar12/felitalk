@@ -58,6 +58,24 @@ class PaymentFlowTest extends TestCase
         ]);
     }
 
+    public function test_attendant_cannot_start_payment_flow_without_validated_provider(): void
+    {
+        $conversation = $this->createConversation(true, false, false, false);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Financeiro Evento',
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => '/cobrar',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('feedback', 'Valide a comunicacao com o provider de pagamento antes de usar /cobrar.');
+    }
+
     public function test_payment_flow_can_collect_data_and_create_pix_charge(): void
     {
         Storage::fake('local');
@@ -266,7 +284,21 @@ class PaymentFlowTest extends TestCase
         $this->assertSame('product_selection', $conversation->metadata['payment_flow_step'] ?? null);
     }
 
-    private function createConversation(bool $withPayment, bool $withProducts = false, bool $withSavedContact = false): Conversation
+    public function test_sales_menu_is_not_prompted_without_validated_provider(): void
+    {
+        $conversation = $this->createConversation(true, true, false, false);
+        $salesMenuService = app(SalesMenuService::class);
+
+        $this->assertFalse($salesMenuService->promptMenuIfEligible($conversation, null, true));
+        $this->assertFalse($salesMenuService->departmentSupportsMenu($conversation->currentDepartment));
+    }
+
+    private function createConversation(
+        bool $withPayment,
+        bool $withProducts = false,
+        bool $withSavedContact = false,
+        bool $withValidatedPaymentProvider = true
+    ): Conversation
     {
         $organization = Organization::query()->create([
             'name' => 'Portal Escolar',
@@ -289,6 +321,8 @@ class PaymentFlowTest extends TestCase
                 'expires_in' => 3600,
                 'default_amount' => 15000,
                 'default_description' => 'Inscricao evento ETEC',
+                'last_test_status' => $withValidatedPaymentProvider ? 'success' : null,
+                'validated_at' => $withValidatedPaymentProvider ? now()->subMinute()->toIso8601String() : null,
             ] : null,
             'sort_order' => 1,
         ]);

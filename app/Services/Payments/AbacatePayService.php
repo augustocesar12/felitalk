@@ -6,8 +6,10 @@ use App\Models\Conversation;
 use App\Models\ConversationPayment;
 use App\Models\Department;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Throwable;
 
 class AbacatePayService
 {
@@ -60,17 +62,55 @@ class AbacatePayService
     public function testConnection(Department $department): array
     {
         $settings = $this->settings($department);
-        $response = Http::withToken($settings['api_key'])
-            ->acceptJson()
-            ->connectTimeout(10)
-            ->timeout(20)
-            ->get(rtrim($settings['base_url'], '/') . '/webhooks/list');
+        $endpoint = rtrim($settings['base_url'], '/') . '/webhooks/list';
 
-        return [
-            'ok' => $response->successful(),
-            'status' => $response->status(),
-            'body' => $response->json() ?? $response->body(),
-        ];
+        try {
+            $response = Http::withToken($settings['api_key'])
+                ->acceptJson()
+                ->connectTimeout(10)
+                ->timeout(20)
+                ->get($endpoint);
+
+            $body = $response->json() ?? $response->body();
+
+            if ($response->failed()) {
+                Log::warning('AbacatePay payment provider test failed response.', [
+                    'department_id' => $department->id,
+                    'organization_id' => $department->organization_id,
+                    'provider' => $department->payment_provider,
+                    'status' => $response->status(),
+                    'endpoint' => $endpoint,
+                    'raw_response' => $body,
+                ]);
+            }
+
+            return [
+                'ok' => $response->successful(),
+                'status' => $response->status(),
+                'body' => $body,
+                'endpoint' => $endpoint,
+                'message' => $response->successful()
+                    ? 'Conexao validada com sucesso.'
+                    : 'Provider respondeu com falha ao validar a comunicacao.',
+            ];
+        } catch (Throwable $exception) {
+            Log::warning('AbacatePay payment provider test failed.', [
+                'department_id' => $department->id,
+                'organization_id' => $department->organization_id,
+                'provider' => $department->payment_provider,
+                'endpoint' => $endpoint,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => null,
+                'body' => null,
+                'endpoint' => $endpoint,
+                'message' => 'Nao foi possivel validar a comunicacao com o provider agora.',
+            ];
+        }
     }
 
     public function verifyWebhookSignature(string $rawBody, string $signature): bool
