@@ -21,6 +21,7 @@ class OutboundMessageRetryService
 
     public function __construct(
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
         private readonly ConversationAttachmentService $attachmentService,
     ) {
@@ -88,7 +89,7 @@ class OutboundMessageRetryService
         $conversation = $message->conversation;
         $instance = $conversation?->whatsappInstance;
 
-        if (! $conversation || ! $instance || ! $instance->is_active || blank($instance->base_url) || blank($instance->instance_key) || blank($instance->api_key)) {
+        if (! $conversation || ! $instance || ! $instance->canSendOutboundMessages()) {
             return;
         }
 
@@ -136,6 +137,7 @@ class OutboundMessageRetryService
                 'conversation_id' => $conversation->id,
                 'message_id' => $message->id,
                 'whatsapp_instance_id' => $message->whatsapp_instance_id,
+                'provider' => $instance?->provider,
                 'exception' => $exception::class,
                 'error' => $exception->getMessage(),
             ]);
@@ -215,18 +217,31 @@ class OutboundMessageRetryService
         }
 
         if ($message->message_type === 'text') {
-            return $this->evolutionGoService->sendText(
-                $instance,
-                (string) ($conversation->contact?->phone ?? $message->contact_phone),
-                (string) $message->body
-            );
+            return $instance->isCloudApiProvider()
+                ? $this->whatsAppCloudApiService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                    (string) $message->body
+                )
+                : $this->evolutionGoService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                    (string) $message->body
+                );
         }
 
-        return $this->evolutionGoService->sendAttachment(
-            $instance,
-            (string) ($conversation->contact?->phone ?? $message->contact_phone),
-            $this->attachmentService->resolveAttachmentOrFail($message),
-            $message->body
-        );
+        return $instance->isCloudApiProvider()
+            ? $this->whatsAppCloudApiService->sendAttachment(
+                $instance,
+                (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                $this->attachmentService->resolveAttachmentOrFail($message),
+                $message->body
+            )
+            : $this->evolutionGoService->sendAttachment(
+                $instance,
+                (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                $this->attachmentService->resolveAttachmentOrFail($message),
+                $message->body
+            );
     }
 }

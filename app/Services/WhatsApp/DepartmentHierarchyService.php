@@ -179,16 +179,18 @@ class DepartmentHierarchyService
             return null;
         }
 
+        $relatedConversationIds = $conversation->isInternalPortal()
+            ? [$conversation->id]
+            : $this->relatedExternalConversationIds($conversation);
+
+        if ($relatedConversationIds === []) {
+            return null;
+        }
+
         return ConversationMessage::query()
             ->with(['senderUser', 'department', 'attachments'])
             ->where('organization_id', $conversation->organization_id)
-            ->when(
-                $conversation->isInternalPortal(),
-                fn (Builder $query) => $query->where('conversation_id', $conversation->id),
-                fn (Builder $query) => $query->whereHas('conversation', function (Builder $conversationQuery) use ($conversation) {
-                    $conversationQuery->where('contact_id', $conversation->contact_id);
-                })
-            )
+            ->whereIn('conversation_id', $relatedConversationIds)
             ->when(
                 $canViewInternalOwnConversation,
                 fn (Builder $query) => $query,
@@ -198,5 +200,24 @@ class DepartmentHierarchyService
                     fn (Builder $departmentQuery) => $departmentQuery->whereRaw('1 = 0')
                 )
             );
+    }
+
+    /**
+     * @return array<int>
+     */
+    private function relatedExternalConversationIds(Conversation $conversation): array
+    {
+        $conversation->loadMissing('whatsappInstance');
+
+        return Conversation::query()
+            ->with('whatsappInstance')
+            ->where('organization_id', $conversation->organization_id)
+            ->where('contact_id', $conversation->contact_id)
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Conversation $candidate) => $candidate->sharesChannelWith($conversation))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
     }
 }

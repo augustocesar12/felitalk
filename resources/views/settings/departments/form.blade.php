@@ -2,6 +2,16 @@
 @section('title', $isEdit ? 'Editar Departamento' : 'Novo Departamento')
 
 @section('content')
+@php
+    $paymentProducts = old('payment_products', isset($department) ? $department->paymentProducts->map(fn ($product) => [
+        'name' => $product->name,
+        'description' => $product->description,
+        'amount' => \App\Support\BrazilianMoney::formatInput($product->amount),
+        'requires_student_context' => $product->requires_student_context,
+        'is_active' => $product->is_active,
+        'sort_order' => $product->sort_order,
+    ])->values()->all() : []);
+@endphp
 <div class="page-header">
     <div>
         <h1>{{ $isEdit ? 'Editar departamento' : 'Novo departamento' }}</h1>
@@ -97,6 +107,97 @@
                 </select>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
                     Este e o padrao do setor. Cada atendente pode manter esse padrao ou sobrescrever no proprio cadastro.
+                </div>
+            </div>
+            <div class="col-md-6" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
+                <label class="form-label-erpro">Pagamento habilitado</label>
+                <select name="payment_enabled" id="departmentPaymentEnabled" class="form-control-erpro">
+                    <option value="1" @selected((string) old('payment_enabled', (int) ($department->payment_enabled ?? false)) === '1')>Sim, este departamento pode gerar cobrancas</option>
+                    <option value="0" @selected((string) old('payment_enabled', (int) ($department->payment_enabled ?? false)) === '0')>Nao</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Use para eventos, inscricoes e departamentos que precisam cobrar por PIX.
+                </div>
+            </div>
+            <div class="col-md-6" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
+                <label class="form-label-erpro">Provider de pagamento</label>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <select name="payment_provider" id="departmentPaymentProvider" class="form-control-erpro">
+                        <option value="">Selecione</option>
+                        <option value="abacatepay" @selected(old('payment_provider', $department->payment_provider) === 'abacatepay')>Abacate Pay</option>
+                    </select>
+                    @if($isEdit)
+                        <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#paymentProviderModal">
+                            <i class="bi bi-plug"></i> Configurar / testar
+                        </button>
+                    @endif
+                </div>
+            </div>
+            <div class="col-md-4" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
+                <label class="form-label-erpro">Valor padrao (R$)</label>
+                <input type="text" name="payment_default_amount" class="form-control-erpro js-money-input" inputmode="decimal" value="{{ old('payment_default_amount', \App\Support\BrazilianMoney::formatInput($department->payment_settings['default_amount'] ?? null)) }}" placeholder="Ex.: 150,00">
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">O sistema exibe em reais e salva internamente em centavos.</div>
+            </div>
+            <div class="col-md-8" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
+                <label class="form-label-erpro">Descricao padrao da cobranca</label>
+                <input type="text" name="payment_default_description" class="form-control-erpro" value="{{ old('payment_default_description', $department->payment_settings['default_description'] ?? null) }}" placeholder="Ex.: Inscricao evento ETEC 2026">
+            </div>
+            <div class="col-12" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                    <div>
+                        <label class="form-label-erpro" style="margin-bottom:2px;">Produtos exibidos no submenu</label>
+                        <div style="font-size:12px;color:#6b7280;">Cadastre os produtos que o cliente podera visualizar e selecionar ao entrar neste departamento.</div>
+                    </div>
+                    <button type="button" class="btn-outline-erpro" id="addPaymentProductButton">
+                        <i class="bi bi-plus-lg"></i> Adicionar produto
+                    </button>
+                </div>
+                <div id="paymentProductsContainer" style="display:grid;gap:12px;margin-top:12px;">
+                    @forelse($paymentProducts as $index => $product)
+                        <div class="payment-product-card erpro-card" data-product-index="{{ $index }}" style="padding:16px;">
+                            <div class="row g-3">
+                                <div class="col-md-4">
+                                    <label class="form-label-erpro">Nome do produto</label>
+                                    <input type="text" name="payment_products[{{ $index }}][name]" class="form-control-erpro" value="{{ $product['name'] ?? '' }}" placeholder="Ex.: Ingresso Festa Junina">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label-erpro">Descricao curta</label>
+                                    <input type="text" name="payment_products[{{ $index }}][description]" class="form-control-erpro" value="{{ $product['description'] ?? '' }}" placeholder="Ex.: Entrada individual">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label-erpro">Valor (R$)</label>
+                                    <input type="text" name="payment_products[{{ $index }}][amount]" class="form-control-erpro js-money-input" inputmode="decimal" value="{{ $product['amount'] ?? '' }}" placeholder="25,00">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label-erpro">Ordem</label>
+                                    <input type="number" name="payment_products[{{ $index }}][sort_order]" class="form-control-erpro" min="0" value="{{ $product['sort_order'] ?? 0 }}">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label-erpro">Exige dados de aluno</label>
+                                    <select name="payment_products[{{ $index }}][requires_student_context]" class="form-control-erpro">
+                                        <option value="0" @selected(!($product['requires_student_context'] ?? false))>Nao</option>
+                                        <option value="1" @selected(($product['requires_student_context'] ?? false))>Sim</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label-erpro">Ativo no menu</label>
+                                    <select name="payment_products[{{ $index }}][is_active]" class="form-control-erpro">
+                                        <option value="1" @selected(($product['is_active'] ?? true))>Sim</option>
+                                        <option value="0" @selected(!($product['is_active'] ?? true))>Nao</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-4" style="display:flex;align-items:end;justify-content:flex-end;">
+                                    <button type="button" class="btn-outline-erpro js-remove-payment-product">
+                                        <i class="bi bi-trash"></i> Remover
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    @empty
+                        <div class="payment-product-empty" style="font-size:12px;color:#94a3b8;padding:8px 0;">
+                            Nenhum produto cadastrado ainda.
+                        </div>
+                    @endforelse
                 </div>
             </div>
             <div class="col-12">
@@ -222,10 +323,116 @@
         </div>
     </form>
 </div>
+
+@if($isEdit && ! $limitedDepartmentManagerAccess)
+    <div class="modal fade" id="paymentProviderModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content" style="border-radius:12px;border:1px solid #e9ecf0;">
+                <div class="modal-header">
+                    <h5 class="modal-title" style="font-size:16px;font-weight:700;">Configurar provider de pagamento</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert-erpro alert-info-erpro" style="margin-bottom:16px;">
+                        <i class="bi bi-info-circle"></i> Salve o departamento apos ajustar as credenciais. O teste usa os dados ja salvos.
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label-erpro">Base URL</label>
+                            <input type="url" name="payment_base_url" class="form-control-erpro" value="{{ old('payment_base_url', $department->payment_settings['base_url'] ?? config('services.abacatepay.base_url')) }}" placeholder="https://api.abacatepay.com/v2">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label-erpro">Expiracao do PIX (segundos)</label>
+                            <input type="number" name="payment_expires_in" class="form-control-erpro" min="300" max="86400" value="{{ old('payment_expires_in', $department->payment_settings['expires_in'] ?? 3600) }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label-erpro">API key</label>
+                            <input type="password" name="payment_api_key" class="form-control-erpro" value="{{ old('payment_api_key') }}" placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : 'Informe a API key do provider' }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label-erpro">Webhook secret</label>
+                            <input type="text" name="payment_webhook_secret" class="form-control-erpro" value="{{ old('payment_webhook_secret') }}" placeholder="{{ filled($department->payment_settings['webhook_secret'] ?? null) ? 'Secret salvo. Preencha apenas para trocar.' : 'Segredo configurado no provider' }}">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer" style="border-top:1px solid #e9ecf0;">
+                    <button type="button" class="btn-outline-erpro" data-bs-dismiss="modal">Fechar</button>
+                    <form method="POST" action="{{ route('settings.departments.test-payment-provider', $department) }}" id="payment-provider-test-form">
+                        @csrf
+                        <button type="submit" class="btn-outline-erpro">
+                            <i class="bi bi-broadcast"></i> Testar comunicacao
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+@endif
 @endsection
 
 @push('scripts')
 <script>
+    function refreshPaymentProductEmptyState() {
+        const container = document.getElementById('paymentProductsContainer');
+        if (!container) return;
+
+        const cards = container.querySelectorAll('.payment-product-card');
+        const emptyState = container.querySelector('.payment-product-empty');
+
+        if (cards.length === 0 && !emptyState) {
+            const node = document.createElement('div');
+            node.className = 'payment-product-empty';
+            node.style.cssText = 'font-size:12px;color:#94a3b8;padding:8px 0;';
+            node.textContent = 'Nenhum produto cadastrado ainda.';
+            container.appendChild(node);
+        }
+
+        if (cards.length > 0 && emptyState) {
+            emptyState.remove();
+        }
+    }
+
+    function bindPaymentProductActions(scope = document) {
+        scope.querySelectorAll('.js-remove-payment-product').forEach((button) => {
+            if (button.dataset.bound === '1') return;
+            button.dataset.bound = '1';
+
+            button.addEventListener('click', function () {
+                const card = this.closest('.payment-product-card');
+                card?.remove();
+                refreshPaymentProductEmptyState();
+            });
+        });
+
+        bindMoneyInputs(scope);
+    }
+
+    function normalizeMoneyInput(value) {
+        const digits = String(value || '').replace(/\D/g, '');
+        if (!digits) return '';
+
+        const cents = digits.padStart(3, '0');
+        const integerPart = cents.slice(0, -2).replace(/^0+(?=\d)/, '') || '0';
+        const decimalPart = cents.slice(-2);
+
+        return `${integerPart},${decimalPart}`;
+    }
+
+    function bindMoneyInputs(scope = document) {
+        scope.querySelectorAll('.js-money-input').forEach((input) => {
+            if (input.dataset.boundMoney === '1') return;
+            input.dataset.boundMoney = '1';
+
+            input.addEventListener('input', function () {
+                this.value = normalizeMoneyInput(this.value);
+            });
+
+            input.addEventListener('blur', function () {
+                this.value = normalizeMoneyInput(this.value);
+            });
+        });
+    }
+
     function bindDepartmentIntervalActions() {
         document.querySelectorAll('.js-add-interval').forEach((button) => {
             button.addEventListener('click', function () {
@@ -294,6 +501,83 @@
     document.addEventListener('DOMContentLoaded', function () {
         bindDepartmentIntervalActions();
         bindDepartmentRemoveButtons();
+        bindMoneyInputs();
+        bindPaymentProductActions();
+        refreshPaymentProductEmptyState();
+
+        const paymentEnabled = document.getElementById('departmentPaymentEnabled');
+        const paymentProvider = document.getElementById('departmentPaymentProvider');
+        const paymentModalTrigger = document.querySelector('[data-bs-target="#paymentProviderModal"]');
+        const addPaymentProductButton = document.getElementById('addPaymentProductButton');
+        const paymentProductsContainer = document.getElementById('paymentProductsContainer');
+
+        const refreshPaymentControls = () => {
+            const enabled = paymentEnabled ? paymentEnabled.value === '1' : false;
+
+            if (paymentProvider) {
+                paymentProvider.disabled = !enabled;
+            }
+
+            if (paymentModalTrigger) {
+                paymentModalTrigger.disabled = !enabled || !paymentProvider?.value;
+            }
+        };
+
+        paymentEnabled?.addEventListener('change', refreshPaymentControls);
+        paymentProvider?.addEventListener('change', refreshPaymentControls);
+        refreshPaymentControls();
+
+        addPaymentProductButton?.addEventListener('click', function () {
+            if (!paymentProductsContainer) return;
+
+            const index = paymentProductsContainer.querySelectorAll('.payment-product-card').length;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'payment-product-card erpro-card';
+            wrapper.dataset.productIndex = index;
+            wrapper.style.cssText = 'padding:16px;';
+            wrapper.innerHTML = `
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label-erpro">Nome do produto</label>
+                        <input type="text" name="payment_products[${index}][name]" class="form-control-erpro" placeholder="Ex.: Ingresso Festa Junina">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label-erpro">Descricao curta</label>
+                        <input type="text" name="payment_products[${index}][description]" class="form-control-erpro" placeholder="Ex.: Entrada individual">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label-erpro">Valor (R$)</label>
+                        <input type="text" name="payment_products[${index}][amount]" class="form-control-erpro js-money-input" inputmode="decimal" placeholder="25,00">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label-erpro">Ordem</label>
+                        <input type="number" name="payment_products[${index}][sort_order]" class="form-control-erpro" min="0" value="${index}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label-erpro">Exige dados de aluno</label>
+                        <select name="payment_products[${index}][requires_student_context]" class="form-control-erpro">
+                            <option value="0" selected>Nao</option>
+                            <option value="1">Sim</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label-erpro">Ativo no menu</label>
+                        <select name="payment_products[${index}][is_active]" class="form-control-erpro">
+                            <option value="1" selected>Sim</option>
+                            <option value="0">Nao</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4" style="display:flex;align-items:end;justify-content:flex-end;">
+                        <button type="button" class="btn-outline-erpro js-remove-payment-product">
+                            <i class="bi bi-trash"></i> Remover
+                        </button>
+                    </div>
+                </div>
+            `;
+            paymentProductsContainer.appendChild(wrapper);
+            bindPaymentProductActions(wrapper);
+            refreshPaymentProductEmptyState();
+        });
     });
 </script>
 @endpush

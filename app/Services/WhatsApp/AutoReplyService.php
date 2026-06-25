@@ -11,6 +11,7 @@ class AutoReplyService
 {
     public function __construct(
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
         private readonly AutomationSettingsService $settingsService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
@@ -37,23 +38,30 @@ class AutoReplyService
         $message = $this->messageService->createSystemOutboundMessage($conversation, $messageBody, [
             'trigger_message_id' => $inboundMessage->id,
         ]);
+        $instance = $conversation->whatsappInstance;
 
         try {
-            $response = $this->evolutionGoService->sendText(
-                $conversation->whatsappInstance,
-                (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                $messageBody
-            );
+            $response = $instance?->isCloudApiProvider()
+                ? $this->whatsAppCloudApiService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
+                    $messageBody
+                )
+                : $this->evolutionGoService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
+                    $messageBody
+                );
 
             if (! $response['ok']) {
                 $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'A Evolution Go retornou erro ao enviar a resposta automatica.',
+                    'O provider WhatsApp retornou erro ao enviar a resposta automatica.',
                     $response['status'] ?? null,
                     $response['body'] ?? null
                 );
                 $this->messageService->markAsFailed($message, $errorPayload);
                 $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'auto_reply.auto_retry.scheduled');
-                $this->registerFailedEvent($conversation, $message, 'Falha ao enviar resposta automatica pela Evolution Go.');
+                $this->registerFailedEvent($conversation, $message, 'Falha ao enviar resposta automatica pelo provider WhatsApp.');
 
                 return;
             }
@@ -110,10 +118,7 @@ class AutoReplyService
             && ! (bool) ($conversation->metadata['awaiting_internal_registration'] ?? false)
             && ! (bool) ($conversation->metadata['awaiting_internal_department_selection'] ?? false)
             && $conversation->whatsappInstance
-            && $conversation->whatsappInstance->is_active
-            && filled($conversation->whatsappInstance->base_url)
-            && filled($conversation->whatsappInstance->instance_key)
-            && filled($conversation->whatsappInstance->api_key);
+            && $conversation->whatsappInstance->canSendOutboundMessages();
     }
 
     private function hasRecentAutoReplyAttempt(Conversation $conversation, int $cooldownMinutes): bool

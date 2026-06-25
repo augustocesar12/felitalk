@@ -3,6 +3,7 @@
 namespace App\Services\WhatsApp;
 
 use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Models\User;
 
 class ConversationPermissionService
@@ -88,6 +89,31 @@ class ConversationPermissionService
         }
 
         return true;
+    }
+
+    public function canManageMessage(?User $user, Conversation $conversation, ConversationMessage $message): bool
+    {
+        if (! $user || ! $this->canReply($user, $conversation)) {
+            return false;
+        }
+
+        if (
+            $message->conversation_id !== $conversation->id
+            || $message->organization_id !== $conversation->organization_id
+        ) {
+            return false;
+        }
+
+        if ($message->sender_user_id === $user->id) {
+            return true;
+        }
+
+        return $user->hasGlobalManagementAccess()
+            || $user->departments()
+                ->where('departments.id', $conversation->current_department_id)
+                ->wherePivot('is_active', true)
+                ->wherePivotIn('role', ['responsible', 'manager'])
+                ->exists();
     }
 
     public function canAssign(?User $user, Conversation $conversation): bool

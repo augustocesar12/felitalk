@@ -18,6 +18,7 @@ class TransferNotificationService
 {
     public function __construct(
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly BusinessHoursService $businessHoursService,
         private readonly MessageTemplateService $messageTemplateService,
         private readonly ConversationAttachmentService $attachmentService,
@@ -105,11 +106,7 @@ class TransferNotificationService
     {
         $instance = $conversation->whatsappInstance;
 
-        return (bool) ($instance
-            && $instance->is_active
-            && filled($instance->base_url)
-            && filled($instance->instance_key)
-            && filled($instance->api_key));
+        return (bool) ($instance && $instance->canSendOutboundMessages());
     }
 
     /**
@@ -123,11 +120,17 @@ class TransferNotificationService
             $textSent = false;
 
             try {
-                $response = $this->evolutionGoService->sendText(
-                    $conversation->whatsappInstance,
-                    (string) $recipient->phone,
-                    (string) $rendered['body']
-                );
+                $response = $conversation->whatsappInstance?->isCloudApiProvider()
+                    ? $this->whatsAppCloudApiService->sendText(
+                        $conversation->whatsappInstance,
+                        (string) $recipient->phone,
+                        (string) $rendered['body']
+                    )
+                    : $this->evolutionGoService->sendText(
+                        $conversation->whatsappInstance,
+                        (string) $recipient->phone,
+                        (string) $rendered['body']
+                    );
 
                 if (! ($response['ok'] ?? false)) {
                     $this->registerEvent($conversation, $departmentId, 'conversation.transfer_notification.failed', 'Falha ao notificar destino por WhatsApp.', [
@@ -197,12 +200,19 @@ class TransferNotificationService
             try {
                 $attachment = $this->attachmentService->ensureDecryptedContent($attachment);
                 $caption = $this->buildAttachmentCaption($attachment);
-                $response = $this->evolutionGoService->sendAttachment(
-                    $conversation->whatsappInstance,
-                    (string) $recipient->phone,
-                    $attachment,
-                    $caption
-                );
+                $response = $conversation->whatsappInstance?->isCloudApiProvider()
+                    ? $this->whatsAppCloudApiService->sendAttachment(
+                        $conversation->whatsappInstance,
+                        (string) $recipient->phone,
+                        $attachment,
+                        $caption
+                    )
+                    : $this->evolutionGoService->sendAttachment(
+                        $conversation->whatsappInstance,
+                        (string) $recipient->phone,
+                        $attachment,
+                        $caption
+                    );
 
                 if (! ($response['ok'] ?? false)) {
                     $this->registerEvent($conversation, $departmentId, 'conversation.transfer_notification.attachment_failed', 'Falha ao encaminhar anexo do atendimento por WhatsApp.', [

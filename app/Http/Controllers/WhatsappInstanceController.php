@@ -9,10 +9,12 @@ use App\Services\Notifications\PortalNotificationService;
 use App\Services\Mail\InstanceMailService;
 use App\Services\WhatsApp\AutomationSettingsService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\PhoneNumber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -24,6 +26,7 @@ class WhatsappInstanceController extends Controller
     public function __construct(
         private readonly InstanceMailService $instanceMailService,
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly PortalNotificationService $portalNotificationService,
         private readonly AutomationSettingsService $settingsService,
         private readonly ConversationAiSummaryService $conversationAiSummaryService,
@@ -146,9 +149,22 @@ class WhatsappInstanceController extends Controller
     {
         $this->authorizeOrganization($request, $instance);
 
-        $missing = collect(['name', 'provider', 'instance_key', 'base_url', 'api_key'])
+        $requiredFields = $instance->isCloudApiProvider()
+            ? ['name', 'provider', 'instance_key', 'base_url']
+            : ['name', 'provider', 'instance_key', 'base_url', 'api_key'];
+
+        $missing = collect($requiredFields)
             ->filter(fn (string $field) => blank($instance->{$field}))
             ->values();
+
+        if ($instance->isCloudApiProvider() && ! $instance->hasCloudApiCredentials()) {
+            $missing = $missing
+                ->merge(collect([
+                    $instance->cloudApiAccessToken() ? null : 'cloud_api_access_token',
+                    $instance->cloudApiPhoneNumberId() ? null : 'cloud_api_phone_number_id',
+                ])->filter())
+                ->values();
+        }
 
         if ($missing->isNotEmpty()) {
             return redirect()
@@ -157,7 +173,9 @@ class WhatsappInstanceController extends Controller
         }
 
         try {
-            $result = $this->evolutionGoService->testInstanceConnection($instance);
+            $result = $instance->isCloudApiProvider()
+                ? $this->whatsAppCloudApiService->testInstanceConnection($instance)
+                : $this->evolutionGoService->testInstanceConnection($instance);
         } catch (Throwable $exception) {
             $instance->forceFill([
                 'status' => 'error',
@@ -166,9 +184,15 @@ class WhatsappInstanceController extends Controller
             Log::warning('WhatsApp instance connection test failed.', [
                 'instance_id' => $instance->id,
                 'organization_id' => $instance->organization_id,
+                'provider' => $instance->provider,
                 'exception' => $exception::class,
                 'error' => $exception->getMessage(),
             ]);
+            if ($instance->isCloudApiProvider()) {
+                return redirect()
+                    ->route('settings.whatsapp-instances.index')
+                    ->with('error', 'Nao foi possivel testar a instancia da Cloud API agora. Confira base URL, token e phone number ID.');
+            }
 
             return redirect()
                 ->route('settings.whatsapp-instances.index')
@@ -183,18 +207,41 @@ class WhatsappInstanceController extends Controller
             Log::warning('WhatsApp instance provider test returned failure.', [
                 'instance_id' => $instance->id,
                 'organization_id' => $instance->organization_id,
+                'provider' => $instance->provider,
                 'status' => $result['status'] ?? null,
                 'endpoint' => $result['endpoint'] ?? null,
             ]);
+            if ($instance->isCloudApiProvider()) {
+                return redirect()
+                    ->route('settings.whatsapp-instances.index')
+                    ->with('error', 'Falha no teste real da instancia com a WhatsApp Cloud API. Revise endpoint, token e identificadores configurados.');
+            }
 
             return redirect()
                 ->route('settings.whatsapp-instances.index')
                 ->with('error', 'Falha no teste real da instância com a Evolution Go. Revise endpoint, status da instância e credenciais configuradas.');
         }
 
+        $updatedSettings = $instance->settings ?? [];
+
+        if ($instance->isCloudApiProvider()) {
+            $updatedSettings['cloud_api_last_test_status'] = 'success';
+            $updatedSettings['cloud_api_last_test_message'] = 'Conexao validada com sucesso.';
+            $updatedSettings['cloud_api_last_test_at'] = now()->toIso8601String();
+        }
+
         $instance->forceFill([
             'status' => $result['instance_status'] ?? 'connected',
+            'settings' => $updatedSettings,
         ])->save();
+
+        if ($instance->isCloudApiProvider()) {
+            return redirect()
+                ->route('settings.whatsapp-instances.index')
+                ->with('success', 'Instancia validada com sucesso na WhatsApp Cloud API.'
+                    . (filled($result['endpoint'] ?? null) ? ' Endpoint: ' . $result['endpoint'] . '.' : '')
+                );
+        }
 
         return redirect()
             ->route('settings.whatsapp-instances.index')
@@ -270,11 +317,14 @@ class WhatsappInstanceController extends Controller
         );
 
         try {
-            $response = $this->evolutionGoService->sendText($instance, (string) $phone, $body);
+            $response = $instance->isCloudApiProvider()
+                ? $this->whatsAppCloudApiService->sendText($instance, (string) $phone, $body)
+                : $this->evolutionGoService->sendText($instance, (string) $phone, $body);
         } catch (Throwable $exception) {
             Log::warning('WhatsApp transfer notification test failed.', [
                 'instance_id' => $instance->id,
                 'organization_id' => $instance->organization_id,
+                'provider' => $instance->provider,
                 'phone' => $phone,
                 'exception' => $exception::class,
                 'error' => $exception->getMessage(),
@@ -284,7 +334,9 @@ class WhatsappInstanceController extends Controller
         }
 
         if (! ($response['ok'] ?? false)) {
-            return back()->with('error', 'A Evolution Go retornou erro ao enviar o teste de notificacao via WhatsApp.');
+            return back()->with('error', $instance->isCloudApiProvider()
+                ? 'A WhatsApp Cloud API retornou erro ao enviar o teste de notificacao via WhatsApp.'
+                : 'A Evolution Go retornou erro ao enviar o teste de notificacao via WhatsApp.');
         }
 
         return back()->with('success', 'Teste de notificacao via WhatsApp enviado para ' . $phone . '.');
@@ -326,7 +378,9 @@ class WhatsappInstanceController extends Controller
 
     private function validateInstance(Request $request, Organization $organization, ?WhatsappInstance $instance = null): array
     {
-        return $request->validate([
+        $provider = (string) $request->input('provider', 'evolution_go');
+        $requiresCloudApiAppSecret = $provider === 'whatsapp_cloud_api' && (! $instance || ! $instance->cloudApiAppSecret());
+        $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'provider' => ['required', 'string', 'max:50'],
             'instance_key' => [
@@ -338,7 +392,7 @@ class WhatsappInstanceController extends Controller
                     ->ignore($instance?->id),
             ],
             'base_url' => ['required', 'url', 'max:255'],
-            'api_key' => [$instance ? 'nullable' : 'required', 'string', 'max:4000'],
+            'api_key' => [$provider === 'whatsapp_cloud_api' || $instance ? 'nullable' : 'required', 'string', 'max:4000'],
             'phone_number' => ['nullable', 'string', 'max:50'],
             'status' => ['required', Rule::in(['pending', 'connected', 'disconnected', 'error'])],
             'is_active' => ['nullable', 'boolean'],
@@ -379,11 +433,24 @@ class WhatsappInstanceController extends Controller
             'mail_password' => ['nullable', 'string', 'max:4000'],
             'mail_api_key' => ['nullable', 'string', 'max:4000'],
             'mail_api_url' => ['nullable', 'url', 'max:255'],
-        ]) + [
+            'cloud_api_access_token' => ['nullable', 'string', 'max:4000'],
+            'cloud_api_phone_number_id' => ['nullable', 'string', 'max:255'],
+            'cloud_api_business_account_id' => ['nullable', 'string', 'max:255'],
+            'cloud_api_verify_token' => ['nullable', 'string', 'max:255'],
+            'cloud_api_app_secret' => [$requiresCloudApiAppSecret ? 'required' : 'nullable', 'string', 'max:4000'],
+            'cloud_api_webhook_url' => ['nullable', 'url', 'max:255'],
+            'cloud_api_version' => ['nullable', 'string', 'max:30'],
+        ], $this->cloudApiValidationMessages($provider, $instance)) + [
             'is_active' => false,
             'mail_notifications_enabled' => false,
             'mail_transport' => 'smtp',
         ];
+
+        if ($provider === 'whatsapp_cloud_api' && blank($validated['api_key'] ?? null)) {
+            $validated['api_key'] = '';
+        }
+
+        return $validated;
     }
 
     private function buildSettings(Request $request, ?WhatsappInstance $instance = null): array
@@ -433,6 +500,27 @@ class WhatsappInstanceController extends Controller
         $settings['ai_summary_enabled'] = $request->boolean('ai_summary_enabled');
         $settings['ai_summary_trigger'] = $request->string('ai_summary_trigger', AutomationSettingsService::DEFAULT_AI_SUMMARY_TRIGGER)->toString();
         $settings['ai_summary_model'] = $request->string('ai_summary_model', AutomationSettingsService::DEFAULT_AI_SUMMARY_MODEL)->toString();
+        $settings['cloud_api_access_token'] = $request->filled('cloud_api_access_token')
+            ? $this->encryptCloudApiSecret($request->string('cloud_api_access_token')->toString())
+            : (($instance?->settings['cloud_api_access_token'] ?? null));
+        $settings['cloud_api_phone_number_id'] = $request->filled('cloud_api_phone_number_id')
+            ? $request->string('cloud_api_phone_number_id')->toString()
+            : null;
+        $settings['cloud_api_business_account_id'] = $request->filled('cloud_api_business_account_id')
+            ? $request->string('cloud_api_business_account_id')->toString()
+            : null;
+        $settings['cloud_api_verify_token'] = $request->filled('cloud_api_verify_token')
+            ? $request->string('cloud_api_verify_token')->toString()
+            : (($instance?->settings['cloud_api_verify_token'] ?? null));
+        $settings['cloud_api_app_secret'] = $request->filled('cloud_api_app_secret')
+            ? $this->encryptCloudApiSecret($request->string('cloud_api_app_secret')->toString())
+            : (($instance?->settings['cloud_api_app_secret'] ?? null));
+        $settings['cloud_api_webhook_url'] = $request->filled('cloud_api_webhook_url')
+            ? $request->string('cloud_api_webhook_url')->toString()
+            : route('webhooks.whatsapp-cloud-api');
+        $settings['cloud_api_version'] = $request->filled('cloud_api_version')
+            ? trim($request->string('cloud_api_version')->toString())
+            : (($instance?->settings['cloud_api_version'] ?? 'v23.0'));
         $settings['send_timeout_seconds'] = min(120, max(5, $request->integer('send_timeout_seconds', AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
         $settings['custom_message_variables'] = $request->filled('custom_message_variables')
             ? $request->string('custom_message_variables')->toString()
@@ -466,6 +554,13 @@ class WhatsappInstanceController extends Controller
             $validated['ai_summary_enabled'],
             $validated['ai_summary_trigger'],
             $validated['ai_summary_model'],
+            $validated['cloud_api_access_token'],
+            $validated['cloud_api_phone_number_id'],
+            $validated['cloud_api_business_account_id'],
+            $validated['cloud_api_verify_token'],
+            $validated['cloud_api_app_secret'],
+            $validated['cloud_api_webhook_url'],
+            $validated['cloud_api_version'],
             $validated['send_timeout_seconds'],
             $validated['custom_message_variables'],
             $validated['message_template_profile']
@@ -502,5 +597,27 @@ class WhatsappInstanceController extends Controller
             '{contact_name}' => 'Cliente de teste',
             '{organization_name}' => $instance->organization->name ?? 'nossa organizacao',
         ]);
+    }
+
+    private function cloudApiValidationMessages(string $provider, ?WhatsappInstance $instance): array
+    {
+        if ($provider !== 'whatsapp_cloud_api') {
+            return [];
+        }
+
+        $requiresSecret = ! $instance || ! $instance->cloudApiAppSecret();
+
+        if (! $requiresSecret) {
+            return [];
+        }
+
+        return [
+            'cloud_api_app_secret.required' => 'Informe o app secret da WhatsApp Cloud API para validar a assinatura do webhook.',
+        ];
+    }
+
+    private function encryptCloudApiSecret(string $value): string
+    {
+        return 'enc::' . Crypt::encryptString(trim($value));
     }
 }

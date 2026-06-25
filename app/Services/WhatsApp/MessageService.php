@@ -10,7 +10,7 @@ use Illuminate\Support\Carbon;
 
 class MessageService
 {
-    public function isDuplicate(int $organizationId, ?string $externalMessageId): bool
+    public function isDuplicate(int $organizationId, ?string $externalMessageId, ?int $whatsappInstanceId = null): bool
     {
         if (! $externalMessageId) {
             return false;
@@ -19,6 +19,10 @@ class MessageService
         return ConversationMessage::query()
             ->where('organization_id', $organizationId)
             ->where('external_message_id', $externalMessageId)
+            ->when(
+                $whatsappInstanceId !== null,
+                fn ($query) => $query->where('whatsapp_instance_id', $whatsappInstanceId)
+            )
             ->exists();
     }
 
@@ -112,6 +116,32 @@ class MessageService
             'status' => 'pending',
             'payload' => array_merge([
                 'source' => 'auto_reply',
+            ], $payload),
+            'sent_at' => now(),
+        ]);
+    }
+
+    public function createSystemOutboundMediaMessage(
+        Conversation $conversation,
+        ?string $body,
+        string $messageType,
+        string $mimeType,
+        array $payload = []
+    ): ConversationMessage {
+        return ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'contact_phone' => $conversation->contact?->phone,
+            'message_type' => $messageType,
+            'body' => $body,
+            'media_mime_type' => $mimeType,
+            'status' => 'pending',
+            'payload' => array_merge([
+                'source' => 'system_media',
             ], $payload),
             'sent_at' => now(),
         ]);

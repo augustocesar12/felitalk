@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\PhoneNumber;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -262,5 +263,83 @@ class Conversation extends Model
     public function apiUsageLogs(): HasMany
     {
         return $this->hasMany(ApiUsageLog::class);
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(ConversationPayment::class)->latest('id');
+    }
+
+    public function channelPhoneNumber(): ?string
+    {
+        $this->loadMissing('whatsappInstance');
+
+        return PhoneNumber::normalize(
+            $this->whatsappInstance?->phone_number
+            ?? $this->metadata['channel_phone_number']
+            ?? null
+        );
+    }
+
+    public function usesSameChannelAs(?WhatsappInstance $instance): bool
+    {
+        if (! $instance) {
+            return $this->whatsapp_instance_id === null;
+        }
+
+        $conversationChannelPhone = $this->channelPhoneNumber();
+        $instanceChannelPhone = PhoneNumber::normalize($instance->phone_number);
+
+        if ($conversationChannelPhone && $instanceChannelPhone) {
+            return $conversationChannelPhone === $instanceChannelPhone;
+        }
+
+        return (int) $this->whatsapp_instance_id === (int) $instance->id;
+    }
+
+    public function sharesChannelWith(self $other): bool
+    {
+        $thisPhone = $this->channelPhoneNumber();
+        $otherPhone = $other->channelPhoneNumber();
+
+        if ($thisPhone && $otherPhone) {
+            return $thisPhone === $otherPhone;
+        }
+
+        return $this->whatsapp_instance_id !== null
+            && $other->whatsapp_instance_id !== null
+            && (int) $this->whatsapp_instance_id === (int) $other->whatsapp_instance_id;
+    }
+
+    public function syncWhatsappChannel(?WhatsappInstance $instance): bool
+    {
+        $metadata = $this->metadata ?? [];
+        $channelPhoneNumber = PhoneNumber::normalize($instance?->phone_number);
+
+        if ($channelPhoneNumber !== null) {
+            $metadata['channel_phone_number'] = $channelPhoneNumber;
+        } else {
+            unset($metadata['channel_phone_number']);
+        }
+
+        if ($instance?->provider) {
+            $metadata['channel_provider'] = $instance->provider;
+        } else {
+            unset($metadata['channel_provider']);
+        }
+
+        $attributes = [
+            'whatsapp_instance_id' => $instance?->id,
+            'metadata' => $metadata,
+        ];
+
+        $dirty = (int) $this->whatsapp_instance_id !== (int) ($instance?->id)
+            || ($this->metadata ?? []) !== $metadata;
+
+        if ($dirty) {
+            $this->forceFill($attributes)->save();
+        }
+
+        return $dirty;
     }
 }

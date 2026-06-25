@@ -65,6 +65,48 @@
                     {{ $isEdit ? 'Deixe em branco para manter a chave atual.' : 'A chave sera salva criptografada.' }}
                 </div>
             </div>
+            <div class="col-12">
+                <div style="padding:14px 16px;border:1px solid #dbeafe;border-radius:14px;background:#f8fbff;">
+                    <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">WhatsApp Cloud API</div>
+                    <div style="font-size:12px;color:#475569;line-height:1.6;">
+                        Use os campos abaixo quando o provider for <code>whatsapp_cloud_api</code>. Para Evolution, eles podem ficar em branco.
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Cloud API access token</label>
+                <input type="password" name="cloud_api_access_token" class="form-control-erpro" value="" autocomplete="new-password">
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    {{ $isEdit ? 'Opcional. Deixe em branco para manter o token atual salvo nesta instancia.' : 'Obrigatorio para provider WhatsApp Cloud API.' }}
+                </div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Cloud API phone number ID</label>
+                <input type="text" name="cloud_api_phone_number_id" class="form-control-erpro" value="{{ old('cloud_api_phone_number_id', $instance->settings['cloud_api_phone_number_id'] ?? '') }}" placeholder="123456789012345">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Cloud API business account ID</label>
+                <input type="text" name="cloud_api_business_account_id" class="form-control-erpro" value="{{ old('cloud_api_business_account_id', $instance->settings['cloud_api_business_account_id'] ?? '') }}" placeholder="109876543210987">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Cloud API verify token</label>
+                <input type="text" name="cloud_api_verify_token" class="form-control-erpro" value="{{ old('cloud_api_verify_token', $instance->settings['cloud_api_verify_token'] ?? '') }}" placeholder="token-de-verificacao">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Cloud API app secret</label>
+                <input type="password" name="cloud_api_app_secret" class="form-control-erpro" value="" autocomplete="new-password">
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    {{ $isEdit ? 'Obrigatorio se a instancia ainda nao tiver app secret salvo. Deixe em branco para manter o atual.' : 'Obrigatorio para validar a assinatura do webhook da Cloud API.' }}
+                </div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label-erpro">Cloud API version</label>
+                <input type="text" name="cloud_api_version" class="form-control-erpro" value="{{ old('cloud_api_version', $instance->settings['cloud_api_version'] ?? 'v23.0') }}" placeholder="v23.0">
+            </div>
+            <div class="col-md-9">
+                <label class="form-label-erpro">Cloud API webhook URL</label>
+                <input type="url" name="cloud_api_webhook_url" class="form-control-erpro" value="{{ old('cloud_api_webhook_url', $instance->settings['cloud_api_webhook_url'] ?? route('webhooks.whatsapp-cloud-api')) }}" placeholder="{{ route('webhooks.whatsapp-cloud-api') }}">
+            </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Telefone</label>
                 <input type="text" name="phone_number" class="form-control-erpro" value="{{ old('phone_number', $instance->phone_number) }}" placeholder="5511999999999">

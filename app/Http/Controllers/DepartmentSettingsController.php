@@ -4,8 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Department;
 use App\Models\DepartmentBusinessHour;
+use App\Models\DepartmentPaymentProduct;
 use App\Models\Organization;
+use App\Services\Payments\AbacatePayService;
+use App\Support\BrazilianMoney;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -13,6 +17,11 @@ use Illuminate\View\View;
 
 class DepartmentSettingsController extends Controller
 {
+    public function __construct(
+        private readonly AbacatePayService $abacatePayService,
+    ) {
+    }
+
     public function index(Request $request): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
@@ -68,6 +77,7 @@ class DepartmentSettingsController extends Controller
             'organization_id' => $organization->id,
         ]);
 
+        $this->syncPaymentProducts($department, $request, $organization->id);
         $this->syncBusinessHours($department, $request, $organization->id);
 
         return redirect()->route('settings.departments.index')->with('success', 'Departamento cadastrado com sucesso.');
@@ -84,7 +94,7 @@ class DepartmentSettingsController extends Controller
         );
 
         return view('settings.departments.form', [
-            'department' => $department->load('businessHours'),
+            'department' => $department->load(['businessHours', 'paymentProducts']),
             'parents' => $this->parentOptions($organization->id, $department->id),
             'weekDays' => $this->weekDays(),
             'businessHours' => $this->existingBusinessHours($department),
@@ -111,10 +121,37 @@ class DepartmentSettingsController extends Controller
             ]);
         } else {
             $department->update($validated);
+            $this->syncPaymentProducts($department, $request, $organization->id);
             $this->syncBusinessHours($department, $request, $organization->id);
         }
 
         return redirect()->route('settings.departments.index')->with('success', 'Departamento atualizado com sucesso.');
+    }
+
+    public function testPaymentProvider(Request $request, Department $department): RedirectResponse|JsonResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        $limitedDepartmentManagerAccess = $this->isLimitedDepartmentManager($request, $department, $organization->id);
+        abort_unless(
+            $department->organization_id === $organization->id
+            && ($request->user()?->hasGlobalManagementAccess() || $limitedDepartmentManagerAccess),
+            403
+        );
+
+        $provider = (string) ($department->payment_provider ?? '');
+
+        if ($provider !== 'abacatepay') {
+            return back()->with('error', 'Provider de pagamento nao suportado para teste no momento.');
+        }
+
+        $result = $this->abacatePayService->testConnection($department);
+
+        return back()->with(
+            $result['ok'] ? 'success' : 'error',
+            $result['ok']
+                ? 'Comunicacao com o provider de pagamento validada com sucesso.'
+                : 'Falha ao validar a comunicacao com o provider de pagamento.'
+        );
     }
 
     private function resolveAuthorizedOrganization(Request $request): Organization
@@ -150,6 +187,21 @@ class DepartmentSettingsController extends Controller
             'is_internal_entry' => ['nullable', 'boolean'],
             'is_ticket_department' => ['nullable', 'boolean'],
             'show_attendant_name_on_messages' => ['nullable', 'boolean'],
+            'payment_enabled' => ['nullable', 'boolean'],
+            'payment_provider' => ['nullable', Rule::in(['abacatepay'])],
+            'payment_api_key' => ['nullable', 'string', 'max:4000'],
+            'payment_webhook_secret' => ['nullable', 'string', 'max:255'],
+            'payment_base_url' => ['nullable', 'url', 'max:255'],
+            'payment_expires_in' => ['nullable', 'integer', 'min:300', 'max:86400'],
+            'payment_default_amount' => ['nullable', 'string', 'max:20'],
+            'payment_default_description' => ['nullable', 'string', 'max:255'],
+            'payment_products' => ['nullable', 'array'],
+            'payment_products.*.name' => ['nullable', 'string', 'max:255'],
+            'payment_products.*.description' => ['nullable', 'string', 'max:1000'],
+            'payment_products.*.amount' => ['nullable', 'string', 'max:20'],
+            'payment_products.*.requires_student_context' => ['nullable', 'boolean'],
+            'payment_products.*.is_active' => ['nullable', 'boolean'],
+            'payment_products.*.sort_order' => ['nullable', 'integer', 'min:0', 'max:9999'],
             'custom_message_variables' => ['nullable', 'string', 'max:6000'],
             'sla_department_first_response_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
             'sla_notify_responsible_after_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
@@ -170,6 +222,21 @@ class DepartmentSettingsController extends Controller
         $validated['is_internal_entry'] = $request->boolean('is_internal_entry');
         $validated['is_ticket_department'] = $request->boolean('is_ticket_department');
         $validated['show_attendant_name_on_messages'] = $request->boolean('show_attendant_name_on_messages', true);
+        $validated['payment_enabled'] = $request->boolean('payment_enabled');
+        $validated['payment_provider'] = $validated['payment_enabled']
+            ? ($validated['payment_provider'] ?? null)
+            : null;
+        $defaultAmountInCents = BrazilianMoney::parseToCents($validated['payment_default_amount'] ?? null);
+        $validated['payment_settings'] = $validated['payment_enabled'] && filled($validated['payment_provider'] ?? null)
+            ? array_filter([
+                'api_key' => filled($validated['payment_api_key'] ?? null) ? trim((string) $validated['payment_api_key']) : ($department?->payment_settings['api_key'] ?? null),
+                'webhook_secret' => filled($validated['payment_webhook_secret'] ?? null) ? trim((string) $validated['payment_webhook_secret']) : ($department?->payment_settings['webhook_secret'] ?? null),
+                'base_url' => trim((string) ($validated['payment_base_url'] ?? config('services.abacatepay.base_url'))),
+                'expires_in' => (int) ($validated['payment_expires_in'] ?? 3600),
+                'default_amount' => $defaultAmountInCents,
+                'default_description' => trim((string) ($validated['payment_default_description'] ?? '')),
+            ], fn ($value) => $value !== null && $value !== '')
+            : null;
         $validated['custom_message_variables'] = filled($validated['custom_message_variables'] ?? null)
             ? trim((string) $validated['custom_message_variables'])
             : null;
@@ -183,6 +250,15 @@ class DepartmentSettingsController extends Controller
         $validated['sla_notify_attendant_after_minutes'] = filled($validated['sla_notify_attendant_after_minutes'] ?? null)
             ? (int) $validated['sla_notify_attendant_after_minutes']
             : null;
+
+        unset(
+            $validated['payment_api_key'],
+            $validated['payment_webhook_secret'],
+            $validated['payment_base_url'],
+            $validated['payment_expires_in'],
+            $validated['payment_default_amount'],
+            $validated['payment_default_description']
+        );
 
         return $validated;
     }
@@ -320,4 +396,39 @@ class DepartmentSettingsController extends Controller
             }
         }
     }
+
+    private function syncPaymentProducts(Department $department, Request $request, int $organizationId): void
+    {
+        $products = collect($request->input('payment_products', []))
+            ->map(function ($product) {
+                return [
+                    'name' => trim((string) ($product['name'] ?? '')),
+                    'description' => filled($product['description'] ?? null) ? trim((string) $product['description']) : null,
+                    'amount' => BrazilianMoney::parseToCents($product['amount'] ?? null),
+                    'requires_student_context' => filter_var($product['requires_student_context'] ?? false, FILTER_VALIDATE_BOOL),
+                    'is_active' => filter_var($product['is_active'] ?? true, FILTER_VALIDATE_BOOL),
+                    'sort_order' => (int) ($product['sort_order'] ?? 0),
+                ];
+            })
+            ->filter(fn (array $product) => $product['name'] !== '' && $product['amount'] > 0)
+            ->values();
+
+        DepartmentPaymentProduct::query()
+            ->where('department_id', $department->id)
+            ->delete();
+
+        foreach ($products as $product) {
+            DepartmentPaymentProduct::query()->create([
+                'organization_id' => $organizationId,
+                'department_id' => $department->id,
+                'name' => $product['name'],
+                'description' => $product['description'],
+                'amount' => $product['amount'],
+                'requires_student_context' => $product['requires_student_context'],
+                'is_active' => $product['is_active'],
+                'sort_order' => $product['sort_order'],
+            ]);
+        }
+    }
+
 }

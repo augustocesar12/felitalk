@@ -6,6 +6,7 @@ use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\MessageTemplate;
+use App\Services\Payments\PaymentFlowService;
 use App\Services\Templates\MessageTemplateService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
@@ -14,11 +15,14 @@ use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageVariableService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\OutboundMessageRetryService;
+use App\Services\WhatsApp\WhatsAppCloudApiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 class ConversationMessageController extends Controller
@@ -28,10 +32,12 @@ class ConversationMessageController extends Controller
         private readonly DepartmentHierarchyService $departmentHierarchyService,
         private readonly MessageService $messageService,
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly ConversationAttachmentService $attachmentService,
         private readonly MessageVariableService $messageVariableService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
         private readonly MessageTemplateService $messageTemplateService,
+        private readonly PaymentFlowService $paymentFlowService,
     ) {
     }
 
@@ -66,12 +72,15 @@ class ConversationMessageController extends Controller
         return response()->json([
             'messages' => $messages->map(fn (ConversationMessage $message) => [
                 'id' => $message->id,
-                'html' => view('conversations.partials.message-bubble', compact('message'))->render(),
+                'status' => $message->status,
+                'updated_at' => $message->updated_at?->toISOString(),
+                'html' => $this->renderMessageHtml($request, $conversation, $message),
             ])->values(),
             'watched_messages' => $watchedMessages->map(fn (ConversationMessage $message) => [
                 'id' => $message->id,
                 'status' => $message->status,
-                'html' => view('conversations.partials.message-bubble', compact('message'))->render(),
+                'updated_at' => $message->updated_at?->toISOString(),
+                'html' => $this->renderMessageHtml($request, $conversation, $message),
             ])->values(),
             'last_message_id' => $messages->last()?->id ?? $lastMessageId,
             'conversation' => [
@@ -90,6 +99,11 @@ class ConversationMessageController extends Controller
             'body' => ['required', 'string', 'max:4000'],
             'message_template_id' => ['nullable', 'integer'],
         ]);
+
+        $commandResponse = $this->handleConversationCommand($request, $conversation, (string) $validated['body']);
+        if ($commandResponse) {
+            return $commandResponse;
+        }
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
         if ($conversation->origin === 'internal_portal' && $request->user()) {
@@ -187,6 +201,71 @@ class ConversationMessageController extends Controller
         return $this->attemptSendMessage($request, $conversation, $message, true);
     }
 
+    public function update(Request $request, Conversation $conversation, ConversationMessage $message): JsonResponse|RedirectResponse
+    {
+        abort_unless($this->permissionService->canManageMessage($request->user(), $conversation, $message), 403);
+        abort_unless($message->canBeEditedFromPanel(), 422, 'Apenas mensagens pendentes ou com falha podem ser editadas.');
+
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:4000'],
+        ]);
+
+        $body = trim((string) $validated['body']);
+        abort_if($body === '', 422, 'Informe o texto da mensagem.');
+
+        $message->forceFill([
+            'original_body' => $message->original_body ?: $message->body,
+            'body' => $body,
+            'edited_at' => now(),
+            'edited_by' => $request->user()?->id,
+            'payload' => array_merge($message->payload ?? [], [
+                'panel_edited' => true,
+                'panel_edited_at' => now()->toISOString(),
+            ]),
+        ])->save();
+
+        $this->refreshConversationSummary($conversation);
+
+        $this->registerEvent($conversation, $request, 'message.edited', 'Mensagem ajustada pelo painel antes do envio.', $message);
+
+        return $this->messageResponse(
+            $request,
+            $conversation,
+            $message,
+            true,
+            'Mensagem atualizada no painel.'
+        );
+    }
+
+    public function destroy(Request $request, Conversation $conversation, ConversationMessage $message): JsonResponse|RedirectResponse
+    {
+        abort_unless($this->permissionService->canManageMessage($request->user(), $conversation, $message), 403);
+        abort_unless($message->canBeDeletedFromPanel(), 422, 'Apenas mensagens pendentes ou com falha podem ser removidas.');
+
+        $message->forceFill([
+            'original_body' => $message->original_body ?: $message->body,
+            'body' => null,
+            'deleted_at' => now(),
+            'deleted_by' => $request->user()?->id,
+            'payload' => array_merge($message->payload ?? [], [
+                'panel_deleted' => true,
+                'panel_deleted_at' => now()->toISOString(),
+            ]),
+        ])->save();
+
+        $this->refreshConversationSummary($conversation);
+
+        $this->registerEvent($conversation, $request, 'message.deleted', 'Mensagem removida do painel antes do envio.', $message);
+
+        return $this->messageResponse(
+            $request,
+            $conversation,
+            $message,
+            true,
+            'Mensagem removida do painel.'
+        );
+    }
+
     private function attemptSendMessage(
         Request $request,
         Conversation $conversation,
@@ -195,20 +274,24 @@ class ConversationMessageController extends Controller
         ?ConversationAttachment $attachment = null
     ): JsonResponse|RedirectResponse {
         if ($this->shouldSendRealMessage($conversation)) {
+            $providerLabel = $conversation->whatsappInstance?->isCloudApiProvider()
+                ? 'WhatsApp Cloud API'
+                : 'Evolution Go';
+
             try {
                 $response = $this->sendThroughProvider($conversation, $message, $attachment);
 
                 if (! $response['ok']) {
                     $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
                         $message->message_type === 'text'
-                            ? 'A Evolution Go retornou erro ao enviar a mensagem.'
-                            : 'A Evolution Go retornou erro ao enviar o anexo.',
+                            ? 'O provider WhatsApp retornou erro ao enviar a mensagem.'
+                            : 'O provider WhatsApp retornou erro ao enviar o anexo.',
                         $response['status'] ?? null,
                         $response['body'] ?? null
                     );
                     $this->messageService->markAsFailed($message, $errorPayload);
                     $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload);
-                    $this->registerEvent($conversation, $request, 'message.failed', 'Falha no envio da mensagem pela Evolution Go.', $message);
+                    $this->registerEvent($conversation, $request, 'message.failed', 'Falha no envio da mensagem pelo provider ' . $providerLabel . '.', $message);
 
                     return $this->messageResponse(
                         $request,
@@ -220,7 +303,7 @@ class ConversationMessageController extends Controller
                 }
 
                 $this->messageService->markAsSent($message, $response);
-                $this->registerEvent($conversation, $request, 'message.sent', 'Mensagem enviada pela Evolution Go.', $message);
+                $this->registerEvent($conversation, $request, 'message.sent', 'Mensagem enviada pelo provider ' . $providerLabel . '.', $message);
                 $this->updateConversationAfterOutboundMessage($conversation, $message);
 
                 return $this->messageResponse(
@@ -231,10 +314,11 @@ class ConversationMessageController extends Controller
                         $this->providerSuccessFeedback($message, $isRetry)
                 );
             } catch (Throwable $exception) {
-                Log::warning('Evolution Go outbound send failed.', [
+                Log::warning('WhatsApp outbound send failed.', [
                     'conversation_id' => $conversation->id,
                     'message_id' => $message->id,
                     'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                    'provider' => $conversation->whatsappInstance?->provider,
                     'message_type' => $message->message_type,
                     'exception' => $exception::class,
                     'error' => $exception->getMessage(),
@@ -242,12 +326,12 @@ class ConversationMessageController extends Controller
 
                 $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
                     $message->message_type === 'text'
-                        ? 'Falha inesperada ao chamar a Evolution Go.'
-                        : 'Falha inesperada ao enviar o anexo pela Evolution Go.'
+                        ? 'Falha inesperada ao chamar o provider WhatsApp.'
+                        : 'Falha inesperada ao enviar o anexo pelo provider WhatsApp.'
                 );
                 $this->messageService->markAsFailed($message, $errorPayload);
                 $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload);
-                $this->registerEvent($conversation, $request, 'message.failed', 'Falha inesperada no envio pela Evolution Go.', $message);
+                $this->registerEvent($conversation, $request, 'message.failed', 'Falha inesperada no envio pelo provider ' . $providerLabel . '.', $message);
 
                 return $this->messageResponse(
                         $request,
@@ -359,10 +443,7 @@ class ConversationMessageController extends Controller
             return false;
         }
 
-        return $instance->is_active
-            && filled($instance->base_url)
-            && filled($instance->instance_key)
-            && filled($instance->api_key);
+        return $instance->canSendOutboundMessages();
     }
 
     private function canFallbackToSimulatedSend(): bool
@@ -482,7 +563,8 @@ class ConversationMessageController extends Controller
                 'message' => [
                     'id' => $message->id,
                     'status' => $message->status,
-                    'html' => view('conversations.partials.message-bubble', compact('message'))->render(),
+                    'updated_at' => $message->updated_at?->toISOString(),
+                    'html' => $this->renderMessageHtml($request, $conversation, $message),
                 ],
                 'conversation' => [
                     'status' => $conversation->status,
@@ -496,27 +578,127 @@ class ConversationMessageController extends Controller
             ->with($success ? 'success' : 'error', $feedback);
     }
 
+    private function renderMessageHtml(Request $request, Conversation $conversation, ConversationMessage $message): string
+    {
+        $canManageMessage = $this->permissionService->canManageMessage($request->user(), $conversation, $message);
+
+        return view('conversations.partials.message-bubble', [
+            'message' => $message,
+            'canEditMessage' => $canManageMessage && $message->canBeEditedFromPanel(),
+            'canDeleteMessage' => $canManageMessage && $message->canBeDeletedFromPanel(),
+        ])->render();
+    }
+
+    private function handleConversationCommand(
+        Request $request,
+        Conversation $conversation,
+        string $body
+    ): JsonResponse|RedirectResponse|null {
+        $normalized = Str::lower(Str::ascii(trim($body)));
+
+        try {
+            if ($normalized === '/cobrar') {
+                $feedback = $this->paymentFlowService->startFlow($conversation, $request->user());
+                $message = $conversation->messages()->latest('id')->firstOrFail();
+
+                return $this->messageResponse($request, $conversation, $message, true, $feedback);
+            }
+
+            if ($normalized === '/cancelarcobranca') {
+                $feedback = $this->paymentFlowService->cancelFlow($conversation);
+                $message = $conversation->messages()->latest('id')->firstOrFail();
+
+                return $this->messageResponse($request, $conversation, $message, true, $feedback);
+            }
+        } catch (RuntimeException $exception) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'feedback' => $exception->getMessage(),
+                ], 422);
+            }
+
+            return redirect()
+                ->route('conversations.show', $conversation)
+                ->with('error', $exception->getMessage());
+        }
+
+        return null;
+    }
+
+    private function refreshConversationSummary(Conversation $conversation): void
+    {
+        $lastVisibleMessage = ConversationMessage::query()
+            ->with('attachments')
+            ->where('conversation_id', $conversation->id)
+            ->whereNull('deleted_at')
+            ->latest('id')
+            ->first();
+
+        if (! $lastVisibleMessage) {
+            $conversation->forceFill([
+                'last_message' => null,
+                'last_message_at' => null,
+            ])->save();
+
+            return;
+        }
+
+        $attachmentLabel = $lastVisibleMessage->attachments->first()?->display_name;
+        $lastMessage = $lastVisibleMessage->body;
+
+        if (blank($lastMessage) && $attachmentLabel) {
+            $lastMessage = sprintf('[%s] %s', $lastVisibleMessage->message_type, $attachmentLabel);
+        }
+
+        $conversation->forceFill([
+            'last_message' => $lastMessage,
+            'last_message_at' => $lastVisibleMessage->received_at
+                ?? $lastVisibleMessage->sent_at
+                ?? $lastVisibleMessage->created_at,
+        ])->save();
+    }
+
     private function sendThroughProvider(
         Conversation $conversation,
         ConversationMessage $message,
         ?ConversationAttachment $attachment = null
     ): array {
+        $instance = $conversation->whatsappInstance;
+
+        if (! $instance) {
+            throw new \RuntimeException('Conversa sem instancia WhatsApp associada.');
+        }
+
         if ($message->message_type === 'text') {
-            return $this->evolutionGoService->sendText(
-                $conversation->whatsappInstance,
-                (string) ($conversation->contact?->phone ?? $message->contact_phone),
-                (string) $message->body
-            );
+            return $instance->isCloudApiProvider()
+                ? $this->whatsAppCloudApiService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                    (string) $message->body
+                )
+                : $this->evolutionGoService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                    (string) $message->body
+                );
         }
 
         $attachment ??= $this->attachmentService->resolveAttachmentOrFail($message);
 
-        return $this->evolutionGoService->sendAttachment(
-            $conversation->whatsappInstance,
-            (string) ($conversation->contact?->phone ?? $message->contact_phone),
-            $attachment,
-            $message->body
-        );
+        return $instance->isCloudApiProvider()
+            ? $this->whatsAppCloudApiService->sendAttachment(
+                $instance,
+                (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                $attachment,
+                $message->body
+            )
+            : $this->evolutionGoService->sendAttachment(
+                $instance,
+                (string) ($conversation->contact?->phone ?? $message->contact_phone),
+                $attachment,
+                $message->body
+            );
     }
 
     private function unexpectedFailureFeedback(ConversationMessage $message, bool $isRetry): string

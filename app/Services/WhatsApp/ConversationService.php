@@ -19,12 +19,16 @@ class ConversationService
         array $messageData
     ): Conversation {
         $openConversations = Conversation::query()
+            ->with('whatsappInstance')
             ->where('organization_id', $instance->organization_id)
             ->where('contact_id', $contact->id)
             ->whereIn('status', ['waiting', 'open', 'pending_contact', 'pending_agent', 'transferred'])
             ->latest('last_message_at')
             ->latest('id')
             ->get();
+        $openConversations = $openConversations
+            ->filter(fn (Conversation $conversation) => $conversation->usesSameChannelAs($instance))
+            ->values();
 
         $shortcutCommand = $this->normalizeShortcutCommand((string) ($messageData['body'] ?? ''));
 
@@ -32,7 +36,7 @@ class ConversationService
             $activeInternalFlow = $openConversations->first(fn (Conversation $conversation) => $this->isAwaitingInternalFlow($conversation));
 
             if ($activeInternalFlow) {
-                return $activeInternalFlow;
+                return $this->syncConversationInstance($activeInternalFlow, $instance);
             }
 
             return $this->createIncomingConversation($contact, $instance, $messageData);
@@ -41,23 +45,25 @@ class ConversationService
         $activeInternalFlow = $openConversations->first(fn (Conversation $conversation) => $this->isAwaitingInternalFlow($conversation));
 
         if ($activeInternalFlow) {
-            return $activeInternalFlow;
+            return $this->syncConversationInstance($activeInternalFlow, $instance);
         }
 
         $externalConversation = $openConversations->first(fn (Conversation $conversation) => $this->isExternalConversation($conversation));
 
         if ($externalConversation) {
-            return $externalConversation;
+            return $this->syncConversationInstance($externalConversation, $instance);
         }
 
         $recentClosedConversation = Conversation::query()
+            ->with('whatsappInstance')
             ->where('organization_id', $instance->organization_id)
             ->where('contact_id', $contact->id)
             ->where('status', 'closed')
             ->where('closed_at', '>=', now()->subHours(24))
             ->latest('closed_at')
             ->latest('id')
-            ->first();
+            ->get()
+            ->first(fn (Conversation $conversation) => $conversation->usesSameChannelAs($instance));
 
         if ($recentClosedConversation) {
             $defaultDepartment = $this->getDefaultDepartment($instance->organization);
@@ -66,6 +72,7 @@ class ConversationService
             $metadata = array_merge(
                 $baseMetadata,
                 DepartmentSelectionService::awaitingMetadata(),
+                $this->channelMetadata($instance),
                 [
                     'service_audience' => 'external',
                     'reopened_after_close_at' => now()->toISOString(),
@@ -74,6 +81,7 @@ class ConversationService
             );
 
             $recentClosedConversation->forceFill([
+                'whatsapp_instance_id' => $instance->id,
                 'current_department_id' => $defaultDepartment->id,
                 'status' => 'waiting',
                 'assigned_user_id' => null,
@@ -134,6 +142,7 @@ class ConversationService
         array $visibleDepartmentIds = []
     ): Conversation {
         $openConversation = Conversation::query()
+            ->with('whatsappInstance')
             ->where('organization_id', $instance->organization_id)
             ->where('contact_id', $contact->id)
             ->whereIn('status', ['waiting', 'open', 'pending_contact', 'pending_agent', 'transferred'])
@@ -147,13 +156,15 @@ class ConversationService
             )
             ->latest('last_message_at')
             ->latest('id')
-            ->first();
+            ->get()
+            ->first(fn (Conversation $conversation) => $conversation->usesSameChannelAs($instance));
 
         if ($openConversation) {
-            return $openConversation;
+            return $this->syncConversationInstance($openConversation, $instance);
         }
 
         $recentClosedConversation = Conversation::query()
+            ->with('whatsappInstance')
             ->where('organization_id', $instance->organization_id)
             ->where('contact_id', $contact->id)
             ->where('status', 'closed')
@@ -168,7 +179,8 @@ class ConversationService
             )
             ->latest('closed_at')
             ->latest('id')
-            ->first();
+            ->get()
+            ->first(fn (Conversation $conversation) => $conversation->usesSameChannelAs($instance));
 
         if ($recentClosedConversation) {
             $previousDepartmentId = $recentClosedConversation->current_department_id;
@@ -181,7 +193,7 @@ class ConversationService
                 'assigned_at' => null,
                 'closed_by' => null,
                 'closed_at' => null,
-                'metadata' => array_merge($recentClosedConversation->metadata ?? [], [
+                'metadata' => array_merge($recentClosedConversation->metadata ?? [], $this->channelMetadata($instance), [
                     'reopened_after_outbound_at' => now()->toISOString(),
                     'previous_closed_department_id' => $previousDepartmentId,
                 ]),
@@ -216,6 +228,7 @@ class ConversationService
             'last_message' => null,
             'last_message_at' => null,
             'unread_count' => 0,
+            'metadata' => $this->channelMetadata($instance),
         ]);
 
         $conversation->events()->create([
@@ -273,6 +286,7 @@ class ConversationService
             'last_message' => $messageData['body'],
             'last_message_at' => $messageData['received_at'],
             'unread_count' => 0,
+            'metadata' => $this->channelMetadata($instance),
         ]);
 
         $conversation->events()->create([
@@ -348,5 +362,23 @@ class ConversationService
         );
 
         return $metadata;
+    }
+
+    private function syncConversationInstance(Conversation $conversation, WhatsappInstance $instance): Conversation
+    {
+        $conversation->syncWhatsappChannel($instance);
+
+        return $conversation->refresh();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function channelMetadata(WhatsappInstance $instance): array
+    {
+        return array_filter([
+            'channel_phone_number' => $instance->phone_number,
+            'channel_provider' => $instance->provider,
+        ], fn ($value) => $value !== null && $value !== '');
     }
 }

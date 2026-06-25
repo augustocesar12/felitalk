@@ -9,6 +9,7 @@ use App\Models\ApiUsageLog;
 use App\Notifications\PortalAlertNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class WhatsappInstanceSettingsTest extends TestCase
@@ -310,6 +311,138 @@ class WhatsappInstanceSettingsTest extends TestCase
             ->assertSessionHas('error');
 
         $this->assertSame('error', $instance->refresh()->status);
+    }
+
+    public function test_it_stores_cloud_api_settings_in_instance_configuration(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->post('/settings/whatsapp-instances', [
+                'name' => 'WhatsApp Cloud',
+                'provider' => 'whatsapp_cloud_api',
+                'instance_key' => 'cloud-main',
+                'base_url' => 'https://graph.facebook.com',
+                'api_key' => '',
+                'phone_number' => '5511999999999',
+                'status' => 'pending',
+                'is_active' => '1',
+                'cloud_api_access_token' => 'cloud-access-token',
+                'cloud_api_phone_number_id' => '1234567890',
+                'cloud_api_business_account_id' => '987654321',
+                'cloud_api_verify_token' => 'verify-token',
+                'cloud_api_app_secret' => 'cloud-app-secret',
+                'cloud_api_webhook_url' => 'https://etec.test/webhooks/whatsapp-cloud-api',
+                'cloud_api_version' => 'v23.0',
+            ])->assertRedirect('/settings/whatsapp-instances');
+
+        $instance = WhatsappInstance::query()->firstOrFail();
+
+        $this->assertSame('whatsapp_cloud_api', $instance->provider);
+        $this->assertSame('cloud-access-token', $instance->cloudApiAccessToken());
+        $this->assertSame('1234567890', $instance->cloudApiPhoneNumberId());
+        $this->assertSame('987654321', $instance->cloudApiBusinessAccountId());
+        $this->assertSame('verify-token', $instance->cloudApiVerifyToken());
+        $this->assertSame('cloud-app-secret', $instance->cloudApiAppSecret());
+        $this->assertSame('https://etec.test/webhooks/whatsapp-cloud-api', $instance->cloudApiWebhookUrl());
+        $this->assertSame('v23.0', $instance->cloudApiVersion());
+
+        $rawSettings = DB::table('whatsapp_instances')->where('id', $instance->id)->value('settings');
+        $this->assertIsString($rawSettings);
+        $this->assertStringNotContainsString('cloud-access-token', $rawSettings);
+        $this->assertStringNotContainsString('cloud-app-secret', $rawSettings);
+    }
+
+    public function test_it_requires_cloud_api_app_secret_when_creating_a_cloud_instance(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user)
+            ->from('/settings/whatsapp-instances/create')
+            ->post('/settings/whatsapp-instances', [
+                'name' => 'WhatsApp Cloud',
+                'provider' => 'whatsapp_cloud_api',
+                'instance_key' => 'cloud-main',
+                'base_url' => 'https://graph.facebook.com',
+                'api_key' => '',
+                'phone_number' => '5511999999999',
+                'status' => 'pending',
+                'is_active' => '1',
+                'cloud_api_access_token' => 'cloud-access-token',
+                'cloud_api_phone_number_id' => '1234567890',
+                'cloud_api_business_account_id' => '987654321',
+                'cloud_api_verify_token' => 'verify-token',
+                'cloud_api_app_secret' => '',
+                'cloud_api_webhook_url' => 'https://etec.test/webhooks/whatsapp-cloud-api',
+                'cloud_api_version' => 'v23.0',
+            ])
+            ->assertRedirect('/settings/whatsapp-instances/create')
+            ->assertSessionHasErrors('cloud_api_app_secret');
+    }
+
+    public function test_it_runs_a_real_cloud_api_instance_test_and_marks_it_connected(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'WhatsApp Cloud',
+            'provider' => 'whatsapp_cloud_api',
+            'instance_key' => 'cloud-main',
+            'base_url' => 'https://graph.facebook.com',
+            'api_key' => '',
+            'status' => 'pending',
+            'is_active' => true,
+            'settings' => [
+                'cloud_api_access_token' => 'cloud-access-token',
+                'cloud_api_phone_number_id' => '1234567890',
+                'cloud_api_version' => 'v23.0',
+            ],
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://graph.facebook.com/v23.0/1234567890*' => Http::response([
+                'id' => '1234567890',
+                'display_phone_number' => '5511999999999',
+                'verified_name' => 'Portal Escolar',
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/settings/whatsapp-instances/{$instance->id}/test")
+            ->assertRedirect('/settings/whatsapp-instances')
+            ->assertSessionHas('success');
+
+        $instance->refresh();
+        $this->assertSame('connected', $instance->status);
+        $this->assertSame('success', $instance->settings['cloud_api_last_test_status'] ?? null);
     }
 
     public function test_manager_can_access_whatsapp_instance_settings(): void

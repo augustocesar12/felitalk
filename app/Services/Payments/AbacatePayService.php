@@ -1,0 +1,135 @@
+<?php
+
+namespace App\Services\Payments;
+
+use App\Models\Conversation;
+use App\Models\ConversationPayment;
+use App\Models\Department;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+
+class AbacatePayService
+{
+    private const HMAC_PUBLIC_KEY = 't9dXRhHHo3yDEj5pVDYz0frf7q6bMKyMRmxxCPIPp3RCplBfXRxqlC6ZpiWmOqj4L63qEaeUOtrCI8P0VMUgo6iIga2ri9ogaHFs0WIIywSMg0q7RmBfybe1E5XJcfC4IW3alNqym0tXoAKkzvfEjZxV6bE0oG2zJrNNYmUCKZyV0KZ3JS8Votf9EAWWYdiDkMkpbMdPggfh1EqHlVkMiTady6jOR3hyzGEHrIz2Ret0xHKMbiqkr9HS1JhNHDX9';
+
+    public function createPixCharge(
+        Department $department,
+        Conversation $conversation,
+        array $payer,
+        int $amount,
+        string $description,
+        string $externalReference
+    ): array {
+        $settings = $this->settings($department);
+        $response = Http::withToken($settings['api_key'])
+            ->acceptJson()
+            ->asJson()
+            ->connectTimeout(10)
+            ->timeout(30)
+            ->post(rtrim($settings['base_url'], '/') . '/transparents/create', [
+                'method' => 'PIX',
+                'data' => [
+                    'amount' => $amount,
+                    'description' => $description,
+                    'expiresIn' => $settings['expires_in'],
+                    'customer' => [
+                        'name' => $payer['name'],
+                        'email' => $payer['email'],
+                        'taxId' => $payer['tax_id'],
+                        'cellphone' => $payer['cellphone'],
+                    ],
+                    'metadata' => [
+                        'conversationId' => $conversation->id,
+                        'departmentId' => $department->id,
+                        'organizationId' => $conversation->organization_id,
+                        'externalReference' => $externalReference,
+                    ],
+                ],
+            ]);
+
+        $body = $response->json() ?? ['raw' => $response->body()];
+
+        if (! $response->successful() || empty($body['data']['id'])) {
+            throw new RuntimeException('Nao foi possivel criar a cobranca PIX no provider.');
+        }
+
+        return $body;
+    }
+
+    public function testConnection(Department $department): array
+    {
+        $settings = $this->settings($department);
+        $response = Http::withToken($settings['api_key'])
+            ->acceptJson()
+            ->connectTimeout(10)
+            ->timeout(20)
+            ->get(rtrim($settings['base_url'], '/') . '/webhooks/list');
+
+        return [
+            'ok' => $response->successful(),
+            'status' => $response->status(),
+            'body' => $response->json() ?? $response->body(),
+        ];
+    }
+
+    public function verifyWebhookSignature(string $rawBody, string $signature): bool
+    {
+        if ($signature === '') {
+            return false;
+        }
+
+        $expected = base64_encode(hash_hmac('sha256', $rawBody, self::HMAC_PUBLIC_KEY, true));
+
+        return hash_equals($expected, $signature);
+    }
+
+    public function settings(Department $department): array
+    {
+        $settings = $department->payment_settings ?? [];
+
+        return [
+            'base_url' => rtrim((string) ($settings['base_url'] ?? config('services.abacatepay.base_url', 'https://api.abacatepay.com/v2')), '/'),
+            'api_key' => trim((string) ($settings['api_key'] ?? '')),
+            'webhook_secret' => trim((string) ($settings['webhook_secret'] ?? '')),
+            'expires_in' => max(300, (int) ($settings['expires_in'] ?? 3600)),
+            'default_amount' => max(0, (int) ($settings['default_amount'] ?? 0)),
+            'default_description' => trim((string) ($settings['default_description'] ?? '')),
+        ];
+    }
+
+    public function storeQrCodePng(ConversationPayment $payment, string $base64Image): array
+    {
+        $binary = $this->decodeBase64Image($base64Image);
+        $relativePath = sprintf(
+            'payment-qrcodes/org-%d/conversation-%d/payment-%d/qr-code.png',
+            $payment->organization_id,
+            $payment->conversation_id,
+            $payment->id
+        );
+
+        Storage::disk('local')->put($relativePath, $binary);
+
+        return [
+            'storage_disk' => 'local',
+            'storage_path' => $relativePath,
+        ];
+    }
+
+    public function decodeBase64Image(string $base64Image): string
+    {
+        $payload = $base64Image;
+
+        if (str_contains($payload, ',')) {
+            [, $payload] = explode(',', $payload, 2);
+        }
+
+        $binary = base64_decode($payload, true);
+
+        if (! is_string($binary) || $binary === '') {
+            throw new RuntimeException('QR Code retornado pelo provider esta invalido.');
+        }
+
+        return $binary;
+    }
+}

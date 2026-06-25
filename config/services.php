@@ -54,4 +54,8 @@ return [
         'timeout' => (int) env('OPENAI_TIMEOUT', 20),
     ],
 
+    'abacatepay' => [
+        'base_url' => env('ABACATEPAY_BASE_URL', 'https://api.abacatepay.com/v2'),
+    ],
+
 ];

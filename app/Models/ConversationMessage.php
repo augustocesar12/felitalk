@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 class ConversationMessage extends Model
 {
@@ -23,6 +24,7 @@ class ConversationMessage extends Model
         'contact_phone',
         'message_type',
         'body',
+        'original_body',
         'media_url',
         'media_mime_type',
         'status',
@@ -31,6 +33,10 @@ class ConversationMessage extends Model
         'received_at',
         'delivered_at',
         'read_at',
+        'edited_at',
+        'edited_by',
+        'deleted_at',
+        'deleted_by',
         'ai_processed',
         'ai_intent',
         'ai_sentiment',
@@ -44,6 +50,8 @@ class ConversationMessage extends Model
             'received_at' => 'datetime',
             'delivered_at' => 'datetime',
             'read_at' => 'datetime',
+            'edited_at' => 'datetime',
+            'deleted_at' => 'datetime',
             'ai_processed' => 'boolean',
         ];
     }
@@ -122,8 +130,63 @@ class ConversationMessage extends Model
         return $this->belongsTo(User::class, 'sender_user_id');
     }
 
+    public function editedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'edited_by');
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by');
+    }
+
     public function attachments(): HasMany
     {
         return $this->hasMany(ConversationAttachment::class, 'conversation_message_id');
+    }
+
+    public function canBeEditedFromPanel(): bool
+    {
+        return $this->direction === 'outbound'
+            && $this->sender_type === 'attendant'
+            && in_array($this->status, ['pending', 'failed'], true)
+            && $this->deleted_at === null;
+    }
+
+    public function canBeDeletedFromPanel(): bool
+    {
+        return $this->canBeEditedFromPanel();
+    }
+
+    public function isDeletedFromPanel(): bool
+    {
+        return $this->deleted_at !== null;
+    }
+
+    public function displayBody(): string
+    {
+        if ($this->isDeletedFromPanel()) {
+            return 'Mensagem removida pelo painel.';
+        }
+
+        $attachmentLabel = $this->attachments->first()?->display_name;
+
+        return $this->body
+            ?: ($attachmentLabel
+                ? '[' . self::typeLabel($this->message_type) . '] ' . $attachmentLabel
+                : '[' . self::typeLabel($this->message_type) . ']');
+    }
+
+    public function displayEditLabel(): ?string
+    {
+        if ($this->isDeletedFromPanel()) {
+            return null;
+        }
+
+        if (! $this->edited_at) {
+            return null;
+        }
+
+        return 'Editada ' . Str::lower($this->edited_at->format('d/m/Y H:i'));
     }
 }
