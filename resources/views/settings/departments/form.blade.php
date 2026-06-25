@@ -23,7 +23,11 @@
 </div>
 
 <div class="erpro-card">
-    <form method="POST" action="{{ $isEdit ? route('settings.departments.update', $department) : route('settings.departments.store') }}">
+    <form
+        id="department-settings-form"
+        method="POST"
+        action="{{ $isEdit ? route('settings.departments.update', $department) : route('settings.departments.store') }}"
+    >
         @csrf
         @if($isEdit)
             @method('PUT')
@@ -354,19 +358,19 @@
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label class="form-label-erpro">Base URL</label>
-                            <input type="url" name="payment_base_url" class="form-control-erpro" value="{{ old('payment_base_url', $department->payment_settings['base_url'] ?? config('services.abacatepay.base_url')) }}" placeholder="https://api.abacatepay.com/v2">
+                            <input type="url" name="payment_base_url" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_base_url', $department->payment_settings['base_url'] ?? config('services.abacatepay.base_url')) }}" placeholder="https://api.abacatepay.com/v2">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label-erpro">Expiracao do PIX (segundos)</label>
-                            <input type="number" name="payment_expires_in" class="form-control-erpro" min="300" max="86400" value="{{ old('payment_expires_in', $department->payment_settings['expires_in'] ?? 3600) }}">
+                            <input type="number" name="payment_expires_in" form="department-settings-form" class="form-control-erpro" min="300" max="86400" value="{{ old('payment_expires_in', $department->payment_settings['expires_in'] ?? 3600) }}">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label-erpro">API key</label>
-                            <input type="password" name="payment_api_key" class="form-control-erpro" value="{{ old('payment_api_key') }}" placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : 'Informe a API key do provider' }}">
+                            <input type="password" name="payment_api_key" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_api_key') }}" placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : 'Informe a API key do provider' }}">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label-erpro">Webhook secret</label>
-                            <input type="text" name="payment_webhook_secret" class="form-control-erpro" value="{{ old('payment_webhook_secret') }}" placeholder="{{ filled($department->payment_settings['webhook_secret'] ?? null) ? 'Secret salvo. Preencha apenas para trocar.' : 'Segredo configurado no provider' }}">
+                            <input type="text" name="payment_webhook_secret" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_webhook_secret') }}" placeholder="{{ filled($department->payment_settings['webhook_secret'] ?? null) ? 'Secret salvo. Preencha apenas para trocar.' : 'Segredo configurado no provider' }}">
                         </div>
                     </div>
                 </div>

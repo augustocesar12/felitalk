@@ -82,6 +82,44 @@ class DepartmentPaymentSettingsTest extends TestCase
         ]);
     }
 
+    public function test_department_edit_page_binds_payment_modal_fields_to_main_form(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'ETEC',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Evento',
+            'slug' => 'evento',
+            'is_active' => true,
+            'payment_enabled' => true,
+            'payment_provider' => 'abacatepay',
+            'payment_settings' => [
+                'base_url' => 'https://api.abacatepay.com/v2',
+                'api_key' => 'saved-key',
+                'webhook_secret' => 'saved-secret',
+                'expires_in' => 3600,
+            ],
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('settings.departments.edit', $department))
+            ->assertOk()
+            ->assertSee('id="department-settings-form"', false)
+            ->assertSee('name="payment_base_url" form="department-settings-form"', false)
+            ->assertSee('name="payment_expires_in" form="department-settings-form"', false)
+            ->assertSee('name="payment_api_key" form="department-settings-form"', false)
+            ->assertSee('name="payment_webhook_secret" form="department-settings-form"', false);
+    }
+
     public function test_admin_can_test_department_payment_provider(): void
     {
         Http::fake([
@@ -223,7 +261,10 @@ class DepartmentPaymentSettingsTest extends TestCase
         $this->actingAs($admin)
             ->post(route('settings.departments.test-payment-provider', $department))
             ->assertRedirect()
-            ->assertSessionHas('error');
+            ->assertSessionHas('error', function (string $message) {
+                return str_contains($message, 'HTTP 401')
+                    && str_contains($message, 'Unauthorized');
+            });
 
         Log::shouldHaveReceived('warning')->withArgs(function ($message, array $context) use ($department) {
             return $message === 'AbacatePay payment provider test failed response.'

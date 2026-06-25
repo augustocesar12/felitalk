@@ -179,7 +179,7 @@ class DepartmentSettingsController extends Controller
             $result['ok'] ? 'success' : 'error',
             $result['ok']
                 ? 'Comunicacao com o provider de pagamento validada com sucesso.'
-                : 'Falha ao validar a comunicacao com o provider de pagamento.'
+                : 'Falha ao validar a comunicacao com o provider de pagamento. ' . ($result['message'] ?? '')
         );
     }
 

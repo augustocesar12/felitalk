@@ -8,6 +8,7 @@ use App\Models\Department;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -91,7 +92,7 @@ class AbacatePayService
                 'endpoint' => $endpoint,
                 'message' => $response->successful()
                     ? 'Conexao validada com sucesso.'
-                    : 'Provider respondeu com falha ao validar a comunicacao.',
+                    : $this->summarizeFailedTestResponse($response->status(), $body),
             ];
         } catch (Throwable $exception) {
             Log::warning('AbacatePay payment provider test failed.', [
@@ -108,9 +109,60 @@ class AbacatePayService
                 'status' => null,
                 'body' => null,
                 'endpoint' => $endpoint,
-                'message' => 'Nao foi possivel validar a comunicacao com o provider agora.',
+                'message' => $this->summarizeFailedTestException($exception),
             ];
         }
+    }
+
+    private function summarizeFailedTestResponse(int $status, mixed $body): string
+    {
+        $providerMessage = $this->extractProviderErrorMessage($body);
+
+        return match ($status) {
+            401, 403 => 'API key invalida, sem permissao ou bloqueada no provider (HTTP ' . $status . ').'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+            404 => 'Endpoint de teste nao encontrado. Revise a Base URL configurada (HTTP 404).'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+            422 => 'Provider recusou a validacao por dados invalidos (HTTP 422).'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+            429 => 'Provider recusou o teste por limite de requisicoes (HTTP 429). Tente novamente em instantes.'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+            default => 'Provider respondeu com falha ao validar a comunicacao (HTTP ' . $status . ').'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+        };
+    }
+
+    private function summarizeFailedTestException(Throwable $exception): string
+    {
+        $message = $exception->getMessage();
+
+        if (str_contains(Str::lower($message), 'timed out')) {
+            return 'Tempo limite excedido ao tentar validar a comunicacao com o provider.';
+        }
+
+        return 'Nao foi possivel validar a comunicacao com o provider agora. Verifique rede, firewall, DNS e a Base URL configurada.';
+    }
+
+    private function extractProviderErrorMessage(mixed $body): ?string
+    {
+        if (! is_array($body)) {
+            return null;
+        }
+
+        $candidates = [
+            $body['message'] ?? null,
+            $body['error']['message'] ?? null,
+            $body['error']['description'] ?? null,
+            $body['errors'][0]['message'] ?? null,
+        ];
+
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && trim($candidate) !== '') {
+                return 'Detalhe do provider: ' . trim($candidate);
+            }
+        }
+
+        return null;
     }
 
     public function verifyWebhookSignature(string $rawBody, string $signature): bool
