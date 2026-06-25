@@ -5,6 +5,7 @@ namespace App\Services\WhatsApp;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Services\Payments\SalesMenuService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -14,9 +15,11 @@ class DepartmentSelectionService
 {
     public function __construct(
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
         private readonly AutomationSettingsService $settingsService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
+        private readonly SalesMenuService $salesMenuService,
     ) {
     }
 
@@ -135,6 +138,8 @@ class DepartmentSelectionService
             'Confirmacao de departamento enviada ao cliente.'
         );
 
+        $this->salesMenuService->promptMenuIfEligible($conversation->fresh(['currentDepartment.paymentProducts', 'contact', 'whatsappInstance']), $inboundMessage, true);
+
         return true;
     }
 
@@ -229,17 +234,24 @@ class DepartmentSelectionService
             'trigger_message_id' => $inboundMessage->id,
             'event_type' => $eventType,
         ]);
+        $instance = $conversation->whatsappInstance;
 
         try {
-            $response = $this->evolutionGoService->sendText(
-                $conversation->whatsappInstance,
-                (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                $body
-            );
+            $response = $instance?->isCloudApiProvider()
+                ? $this->whatsAppCloudApiService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
+                    $body
+                )
+                : $this->evolutionGoService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
+                    $body
+                );
 
             if (! $response['ok']) {
                 $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'A Evolution Go retornou erro ao enviar a mensagem de selecao de departamento.',
+                    'O provider WhatsApp retornou erro ao enviar a mensagem de selecao de departamento.',
                     $response['status'] ?? null,
                     $response['body'] ?? null
                 );

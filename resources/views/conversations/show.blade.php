@@ -315,7 +315,10 @@
             if (data.watched_messages?.length) {
                 data.watched_messages.forEach((message) => {
                     const current = thread.querySelector(`[data-message-id="${message.id}"]`);
-                    if (current && current.dataset.messageStatus !== message.status) {
+                    if (current && (
+                        current.dataset.messageStatus !== message.status
+                        || current.dataset.messageUpdatedAt !== message.updated_at
+                    )) {
                         replaceMessage(message);
                     }
                 });

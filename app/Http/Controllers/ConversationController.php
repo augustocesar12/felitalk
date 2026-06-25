@@ -23,10 +23,12 @@ use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageVariableService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\OutboundMessageRetryService;
+use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Services\WhatsApp\ConversationSlaService;
 use App\Services\WhatsApp\TransferNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Notifications\DepartmentMailNotificationService;
+use App\Services\Payments\SalesMenuService;
 use App\Services\AI\ConversationAiSummaryService;
 use App\Support\PhoneNumber;
 use App\Services\Templates\MessageTemplateService;
@@ -52,6 +54,7 @@ class ConversationController extends Controller
         private readonly ConversationService $conversationService,
         private readonly MessageService $messageService,
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly AutomationSettingsService $settingsService,
         private readonly MessageVariableService $messageVariableService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
@@ -61,6 +64,7 @@ class ConversationController extends Controller
         private readonly DepartmentMailNotificationService $departmentMailNotificationService,
         private readonly MessageTemplateService $messageTemplateService,
         private readonly ConversationAiSummaryService $conversationAiSummaryService,
+        private readonly SalesMenuService $salesMenuService,
     ) {
     }
 
@@ -175,6 +179,11 @@ class ConversationController extends Controller
 
         $lastViewedInboundMessageId = $this->markInboundMessagesAsViewed($conversation);
         $visibleMessages = $this->departmentHierarchyService->visibleMessagesForConversation($conversation, $request->user());
+        $visibleMessages->each(function (ConversationMessage $message) use ($request, $conversation) {
+            $canManageMessage = $this->permissionService->canManageMessage($request->user(), $conversation, $message);
+            $message->setAttribute('can_edit_from_panel', $canManageMessage && $message->canBeEditedFromPanel());
+            $message->setAttribute('can_delete_from_panel', $canManageMessage && $message->canBeDeletedFromPanel());
+        });
         $conversation->setRelation(
             'events',
             $conversation->events
@@ -403,6 +412,12 @@ class ConversationController extends Controller
             $conversation->fresh(['contact', 'whatsappInstance', 'organization', 'currentDepartment']),
             $targetDepartment,
             $validated['reason'] ?? null
+        );
+
+        $this->salesMenuService->promptMenuIfEligible(
+            $conversation->fresh(['currentDepartment.paymentProducts', 'contact', 'whatsappInstance']),
+            null,
+            true
         );
 
         $this->portalNotificationService->notifyUsers(
@@ -849,7 +864,7 @@ class ConversationController extends Controller
     ): RedirectResponse {
         if ($this->shouldSendRealMessage($conversation)) {
             try {
-                $response = $this->evolutionGoService->sendText(
+                $response = $this->sendTextThroughProvider(
                     $conversation->whatsappInstance,
                     (string) ($conversation->contact?->phone ?? $message->contact_phone),
                     (string) $message->body
@@ -981,6 +996,7 @@ class ConversationController extends Controller
     {
         return $conversations->map(function (Conversation $conversation) use ($request) {
             $conversation->setAttribute('can_assign', $this->permissionService->canAssign($request->user(), $conversation));
+            $conversation->setAttribute('can_close', $this->permissionService->canClose($request->user(), $conversation));
 
             return $conversation;
         });
@@ -1048,7 +1064,7 @@ class ConversationController extends Controller
         }
 
         try {
-            $response = $this->evolutionGoService->sendText(
+            $response = $this->sendTextThroughProvider(
                 $conversation->whatsappInstance,
                 (string) ($conversation->contact?->phone ?? $message->contact_phone),
                 $body
@@ -1126,10 +1142,7 @@ class ConversationController extends Controller
             return false;
         }
 
-        return $instance->is_active
-            && filled($instance->base_url)
-            && filled($instance->instance_key)
-            && filled($instance->api_key);
+        return $instance->canSendOutboundMessages();
     }
 
     private function sanitizeMetadataForClosure(array $metadata): array
@@ -1181,7 +1194,7 @@ class ConversationController extends Controller
 
         if ($this->shouldSendRealAutomatedMessage($conversation)) {
             try {
-                $response = $this->evolutionGoService->sendText(
+                $response = $this->sendTextThroughProvider(
                     $conversation->whatsappInstance,
                     (string) $conversation->contact?->phone,
                     $body
@@ -1305,10 +1318,18 @@ class ConversationController extends Controller
             return false;
         }
 
-        return $instance->is_active
-            && filled($instance->base_url)
-            && filled($instance->instance_key)
-            && filled($instance->api_key);
+        return $instance->canSendOutboundMessages();
+    }
+
+    private function sendTextThroughProvider(?WhatsappInstance $instance, string $phone, string $body): array
+    {
+        if (! $instance) {
+            throw new \RuntimeException('Instancia WhatsApp nao encontrada.');
+        }
+
+        return $instance->isCloudApiProvider()
+            ? $this->whatsAppCloudApiService->sendText($instance, $phone, $body)
+            : $this->evolutionGoService->sendText($instance, $phone, $body);
     }
 
     private function updateConversationAfterAutomatedOutboundMessage(Conversation $conversation, ConversationMessage $message): void
@@ -1423,6 +1444,8 @@ class ConversationController extends Controller
             'conversation.auto_routed_department' => 'Encaminhamento automatico',
             'message.received' => 'Mensagem recebida',
             'message.sent' => 'Mensagem enviada',
+            'message.edited' => 'Mensagem ajustada no painel',
+            'message.deleted' => 'Mensagem removida do painel',
             'message.failed' => 'Falha no envio',
             'auto_reply.sent' => 'Saudacao automatica enviada',
             'auto_reply.failed' => 'Falha na saudacao automatica',

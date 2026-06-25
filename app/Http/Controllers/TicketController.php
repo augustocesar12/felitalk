@@ -10,6 +10,7 @@ use App\Models\InventoryMovement;
 use App\Models\Organization;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageService;
+use App\Services\WhatsApp\WhatsAppCloudApiService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +24,7 @@ class TicketController extends Controller
 {
     public function __construct(
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
     ) {
     }
@@ -401,11 +403,17 @@ class TicketController extends Controller
 
         if ($this->shouldSendRealMessage($ticket)) {
             try {
-                $response = $this->evolutionGoService->sendText(
-                    $ticket->whatsappInstance,
-                    (string) $ticket->contact?->phone,
-                    $body
-                );
+                $response = $ticket->whatsappInstance?->isCloudApiProvider()
+                    ? $this->whatsAppCloudApiService->sendText(
+                        $ticket->whatsappInstance,
+                        (string) $ticket->contact?->phone,
+                        $body
+                    )
+                    : $this->evolutionGoService->sendText(
+                        $ticket->whatsappInstance,
+                        (string) $ticket->contact?->phone,
+                        $body
+                    );
 
                 if (! $response['ok']) {
                     $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
@@ -475,10 +483,7 @@ class TicketController extends Controller
             return false;
         }
 
-        return $instance->is_active
-            && filled($instance->base_url)
-            && filled($instance->instance_key)
-            && filled($instance->api_key);
+        return $instance->canSendOutboundMessages();
     }
 
     private function updateConversationAfterOutboundMessage(Conversation $ticket, ConversationMessage $message): void

@@ -7,6 +7,7 @@ use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\TicketController;
 use App\Http\Controllers\AdminServerMetricsController;
+use App\Http\Controllers\AbacatePayWebhookController;
 use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\StudentSettingsController;
@@ -20,6 +21,7 @@ use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PrivacyRequestController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\AttendantSettingsController;
+use App\Http\Controllers\WhatsAppCloudApiWebhookController;
 use App\Http\Controllers\WhatsappInstanceController;
 use App\Http\Controllers\HelpController;
 use App\Http\Controllers\ReportController;
@@ -41,6 +43,11 @@ Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->n
 
 Route::post('/webhooks/evolution-go', [EvolutionGoWebhookController::class, 'handle'])
     ->name('webhooks.evolution-go');
+Route::post('/webhooks/abacatepay', [AbacatePayWebhookController::class, 'handle'])
+    ->name('webhooks.abacatepay');
+Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'verify'])
+    ->name('webhooks.whatsapp-cloud-api');
+Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle']);
 
 Route::middleware('auth')->group(function () {
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
@@ -63,6 +70,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [DepartmentSettingsController::class, 'store'])->name('store');
         Route::get('/{department}/edit', [DepartmentSettingsController::class, 'edit'])->name('edit');
         Route::put('/{department}', [DepartmentSettingsController::class, 'update'])->name('update');
+        Route::post('/{department}/test-payment-provider', [DepartmentSettingsController::class, 'testPaymentProvider'])->name('test-payment-provider');
     });
     Route::prefix('settings/students')->name('settings.students.')->group(function () {
         Route::get('/', [StudentSettingsController::class, 'index'])->name('index');
@@ -131,6 +139,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close'])->name('conversations.close');
     Route::post('/conversations/{conversation}/reopen', [ConversationController::class, 'reopen'])->name('conversations.reopen');
     Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store'])->name('conversations.messages.store');
+    Route::put('/conversations/{conversation}/messages/{message}', [ConversationMessageController::class, 'update'])->name('conversations.messages.update');
+    Route::delete('/conversations/{conversation}/messages/{message}', [ConversationMessageController::class, 'destroy'])->name('conversations.messages.destroy');
     Route::post('/conversations/{conversation}/attachments', [ConversationMessageController::class, 'storeAttachment'])->name('conversations.attachments.store');
     Route::post('/conversations/{conversation}/messages/{message}/retry', [ConversationMessageController::class, 'retry'])->name('conversations.messages.retry');
     Route::post('/conversations/{conversation}/messages/{message}/shared-contact', [ConversationContactController::class, 'createFromSharedMessage'])->name('conversations.messages.shared-contact.store');

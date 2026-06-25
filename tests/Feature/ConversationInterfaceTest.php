@@ -1886,6 +1886,157 @@ class ConversationInterfaceTest extends TestCase
         ]);
     }
 
+    public function test_failed_outbound_message_can_be_edited_from_panel(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $user->id,
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'Texto antigo',
+            'status' => 'failed',
+            'payload' => [
+                'source' => 'panel',
+            ],
+            'sent_at' => now(),
+        ]);
+
+        $this->actingAs($user)
+            ->putJson("/conversations/{$conversation->id}/messages/{$message->id}", [
+                'body' => 'Texto corrigido',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message.status', 'failed')
+            ->assertSee('Texto corrigido');
+
+        $message->refresh();
+        $conversation->refresh();
+
+        $this->assertSame('Texto corrigido', $message->body);
+        $this->assertSame('Texto antigo', $message->original_body);
+        $this->assertNotNull($message->edited_at);
+        $this->assertSame('Texto corrigido', $conversation->last_message);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'message.edited',
+        ]);
+    }
+
+    public function test_failed_outbound_message_can_be_removed_from_panel(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $user->id,
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'Mensagem anterior',
+            'status' => 'sent_simulated',
+            'payload' => [
+                'source' => 'panel',
+            ],
+            'sent_at' => now()->subMinute(),
+            'created_at' => now()->subMinute(),
+            'updated_at' => now()->subMinute(),
+        ]);
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $user->id,
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'Mensagem com falha',
+            'status' => 'failed',
+            'payload' => [
+                'source' => 'panel',
+            ],
+            'sent_at' => now(),
+        ]);
+
+        $conversation->forceFill([
+            'last_message' => 'Mensagem com falha',
+            'last_message_at' => now(),
+        ])->save();
+
+        $this->actingAs($user)
+            ->deleteJson("/conversations/{$conversation->id}/messages/{$message->id}")
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertSee('Mensagem removida pelo painel.');
+
+        $message->refresh();
+        $conversation->refresh();
+
+        $this->assertNull($message->body);
+        $this->assertSame('Mensagem com falha', $message->original_body);
+        $this->assertNotNull($message->deleted_at);
+        $this->assertSame('Mensagem anterior', $conversation->last_message);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'message.deleted',
+        ]);
+    }
+
+    public function test_sent_message_cannot_be_edited_from_panel(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'sender_user_id' => $user->id,
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'Mensagem enviada',
+            'status' => 'sent',
+            'payload' => [
+                'source' => 'panel',
+            ],
+            'sent_at' => now(),
+        ]);
+
+        $this->actingAs($user)
+            ->putJson("/conversations/{$conversation->id}/messages/{$message->id}", [
+                'body' => 'Tentativa invalida',
+            ])
+            ->assertStatus(422);
+    }
+
     public function test_conversation_can_be_closed_and_reopened_in_local_mode(): void
     {
         $conversation = $this->createConversation();

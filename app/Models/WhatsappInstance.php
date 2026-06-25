@@ -2,10 +2,12 @@
 
 namespace App\Models;
 
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Crypt;
 
 class WhatsappInstance extends Model
 {
@@ -69,5 +71,113 @@ class WhatsappInstance extends Model
     public function conversationMessages(): HasMany
     {
         return $this->hasMany(ConversationMessage::class);
+    }
+
+    public function isEvolutionProvider(): bool
+    {
+        return $this->provider === 'evolution_go';
+    }
+
+    public function isCloudApiProvider(): bool
+    {
+        return $this->provider === 'whatsapp_cloud_api';
+    }
+
+    public function cloudApiAccessToken(): ?string
+    {
+        $settings = $this->settings ?? [];
+        $token = $this->decryptCloudApiSecret($settings['cloud_api_access_token'] ?? null);
+
+        return $token !== '' ? $token : null;
+    }
+
+    public function cloudApiPhoneNumberId(): ?string
+    {
+        $settings = $this->settings ?? [];
+        $phoneNumberId = trim((string) ($settings['cloud_api_phone_number_id'] ?? ''));
+
+        return $phoneNumberId !== '' ? $phoneNumberId : null;
+    }
+
+    public function cloudApiBusinessAccountId(): ?string
+    {
+        $settings = $this->settings ?? [];
+        $businessAccountId = trim((string) ($settings['cloud_api_business_account_id'] ?? ''));
+
+        return $businessAccountId !== '' ? $businessAccountId : null;
+    }
+
+    public function cloudApiVerifyToken(): ?string
+    {
+        $settings = $this->settings ?? [];
+        $verifyToken = trim((string) ($settings['cloud_api_verify_token'] ?? ''));
+
+        return $verifyToken !== '' ? $verifyToken : null;
+    }
+
+    public function cloudApiAppSecret(): ?string
+    {
+        $settings = $this->settings ?? [];
+        $appSecret = $this->decryptCloudApiSecret($settings['cloud_api_app_secret'] ?? null);
+
+        return $appSecret !== '' ? $appSecret : null;
+    }
+
+    public function cloudApiWebhookUrl(): ?string
+    {
+        $settings = $this->settings ?? [];
+        $webhookUrl = trim((string) ($settings['cloud_api_webhook_url'] ?? ''));
+
+        return $webhookUrl !== '' ? $webhookUrl : null;
+    }
+
+    public function cloudApiVersion(): string
+    {
+        $settings = $this->settings ?? [];
+        $version = trim((string) ($settings['cloud_api_version'] ?? ''));
+
+        return $version !== '' ? $version : 'v23.0';
+    }
+
+    public function hasCloudApiCredentials(): bool
+    {
+        return $this->cloudApiAccessToken() !== null
+            && $this->cloudApiPhoneNumberId() !== null;
+    }
+
+    public function canSendOutboundMessages(): bool
+    {
+        if (! $this->is_active) {
+            return false;
+        }
+
+        if ($this->isCloudApiProvider()) {
+            return filled($this->base_url)
+                && filled($this->instance_key)
+                && $this->hasCloudApiCredentials();
+        }
+
+        return filled($this->base_url)
+            && filled($this->instance_key)
+            && filled($this->api_key);
+    }
+
+    private function decryptCloudApiSecret(mixed $value): string
+    {
+        $secret = trim((string) $value);
+
+        if ($secret === '') {
+            return '';
+        }
+
+        if (! str_starts_with($secret, 'enc::')) {
+            return $secret;
+        }
+
+        try {
+            return trim(Crypt::decryptString(substr($secret, 5)));
+        } catch (DecryptException) {
+            return '';
+        }
     }
 }

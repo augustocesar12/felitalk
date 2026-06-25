@@ -102,6 +102,21 @@
                                         </button>
                                     </form>
                                 @endif
+                                @if($conversation->status !== 'closed' && ($conversation->can_close ?? false))
+                                    <form method="POST"
+                                          action="{{ route('conversations.close', $conversation) }}"
+                                          data-swal-confirm="true"
+                                          data-swal-icon="warning"
+                                          data-swal-title="Encerrar atendimento?"
+                                          data-swal-text="O atendimento serÃ¡ encerrado e o cliente precisarÃ¡ enviar nova mensagem para reabrir o fluxo."
+                                          data-swal-confirm-button="Sim, encerrar"
+                                          data-swal-confirm-color="#dc2626">
+                                        @csrf
+                                        <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;width:100%;">
+                                            <i class="bi bi-check2-circle"></i> Encerrar
+                                        </button>
+                                    </form>
+                                @endif
                             </div>
                         </td>
                     </tr>

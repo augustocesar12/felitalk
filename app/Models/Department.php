@@ -27,6 +27,9 @@ class Department extends Model
         'is_internal_entry',
         'is_ticket_department',
         'show_attendant_name_on_messages',
+        'payment_enabled',
+        'payment_provider',
+        'payment_settings',
         'custom_message_variables',
         'sla_department_first_response_minutes',
         'sla_attendant_first_response_minutes',
@@ -44,6 +47,8 @@ class Department extends Model
             'is_internal_entry' => 'boolean',
             'is_ticket_department' => 'boolean',
             'show_attendant_name_on_messages' => 'boolean',
+            'payment_enabled' => 'boolean',
+            'payment_settings' => 'array',
             'sla_department_first_response_minutes' => 'integer',
             'sla_attendant_first_response_minutes' => 'integer',
             'sla_notify_responsible_after_minutes' => 'integer',
@@ -104,5 +109,17 @@ class Department extends Model
     public function suggestedConversations(): HasMany
     {
         return $this->hasMany(Conversation::class, 'ai_suggested_department_id');
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(ConversationPayment::class);
+    }
+
+    public function paymentProducts(): HasMany
+    {
+        return $this->hasMany(DepartmentPaymentProduct::class)
+            ->orderBy('sort_order')
+            ->orderBy('name');
     }
 }

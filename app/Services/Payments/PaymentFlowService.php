@@ -1,0 +1,1085 @@
+<?php
+
+namespace App\Services\Payments;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationAttachment;
+use App\Models\ConversationMessage;
+use App\Models\ConversationPayment;
+use App\Models\DepartmentPaymentProduct;
+use App\Models\Department;
+use App\Models\User;
+use App\Support\BrazilianMoney;
+use App\Services\WhatsApp\ConversationAttachmentService;
+use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\MessageService;
+use App\Services\WhatsApp\WhatsAppCloudApiService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+class PaymentFlowService
+{
+    private const FLOW_FLAG = 'payment_flow_active';
+
+    public function __construct(
+        private readonly MessageService $messageService,
+        private readonly ConversationAttachmentService $attachmentService,
+        private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
+        private readonly AbacatePayService $abacatePayService,
+    ) {
+    }
+
+    public function startFlow(Conversation $conversation, ?User $actor): string
+    {
+        $conversation->loadMissing(['contact', 'currentDepartment.paymentProducts']);
+        $department = $conversation->currentDepartment;
+
+        if (! $department || ! $department->payment_enabled || blank($department->payment_provider)) {
+            throw new RuntimeException('O departamento atual nao possui cobranca habilitada.');
+        }
+
+        if ($this->isFlowActive($conversation)) {
+            throw new RuntimeException('Ja existe uma cobranca em andamento nesta conversa.');
+        }
+
+        $phone = trim((string) ($conversation->contact?->phone ?? ''));
+
+        if ($phone === '') {
+            throw new RuntimeException('Este atendimento nao possui telefone valido para cobranca.');
+        }
+
+        $products = $department->paymentProducts
+            ->where('is_active', true)
+            ->values();
+        $savedCustomer = $this->extractSavedCustomerData($conversation->contact);
+
+        $metadata = $conversation->metadata ?? [];
+        $metadata[self::FLOW_FLAG] = true;
+        $metadata['payment_flow_step'] = $products->isNotEmpty()
+            ? 'product_selection'
+            : ($savedCustomer ? 'existing_contact_confirmation' : 'payer_name');
+        $metadata['payment_flow_started_by_user_id'] = $actor?->id;
+        $metadata['payment_flow_started_at'] = now()->toISOString();
+        $metadata['payment_flow_department_id'] = $department->id;
+        $metadata['payment_flow_data'] = [
+            'phone' => $phone,
+            'cart_items' => [],
+            'saved_customer' => $savedCustomer,
+        ];
+
+        $conversation->forceFill([
+            'metadata' => $metadata,
+        ])->save();
+
+        $message = $products->isNotEmpty()
+            ? "Vamos montar sua cobranca PIX.\n\n" . $this->buildProductSelectionMessage($department)
+            : ($savedCustomer
+                ? $this->buildExistingContactMessage($savedCustomer)
+                : 'Vamos gerar sua cobranca PIX.' . "\n\n" . 'Informe o nome completo do solicitante.');
+
+        $this->sendTextToCustomer(
+            $conversation,
+            $message,
+            $products->isNotEmpty()
+                ? 'payment.flow.product_selection'
+                : ($savedCustomer ? 'payment.flow.existing_contact_confirmation' : 'payment.flow.started')
+        );
+
+        return 'Fluxo de cobranca iniciado com sucesso.';
+    }
+
+    public function cancelFlow(Conversation $conversation): string
+    {
+        if (! $this->isFlowActive($conversation)) {
+            throw new RuntimeException('Nao ha cobranca em andamento nesta conversa.');
+        }
+
+        $conversation->forceFill([
+            'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
+        ])->save();
+
+        $this->sendTextToCustomer(
+            $conversation,
+            'Fluxo de cobranca cancelado. Se precisar, poderemos iniciar novamente depois.',
+            'payment.flow.canceled'
+        );
+
+        return 'Fluxo de cobranca cancelado.';
+    }
+
+    public function handleIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage): bool
+    {
+        if (! $this->isFlowActive($conversation)) {
+            return false;
+        }
+
+        $step = (string) (($conversation->metadata ?? [])['payment_flow_step'] ?? '');
+        $body = trim((string) ($inboundMessage->body ?? ''));
+
+        if ($body === '') {
+            $this->sendTextToCustomer(
+                $conversation,
+                'Preciso dessa informacao para continuar a cobranca. Envie a resposta da etapa atual.',
+                'payment.flow.empty_reply'
+            );
+
+            return true;
+        }
+
+        return match ($step) {
+            'product_selection' => $this->storeProductSelection($conversation, $body),
+            'product_quantity' => $this->storeProductQuantity($conversation, $body),
+            'cart_action' => $this->handleCartAction($conversation, $body),
+            'existing_contact_confirmation' => $this->handleExistingContactConfirmation($conversation, $body),
+            'payer_name' => $this->storePayerName($conversation, $body),
+            'related_to_student' => $this->storeRelatedToStudent($conversation, $body),
+            'student_name' => $this->storeStudentName($conversation, $body),
+            'student_classroom' => $this->storeStudentClassroom($conversation, $body),
+            'email' => $this->storeEmail($conversation, $body),
+            'cpf' => $this->storeCpf($conversation, $body),
+            'review' => $this->handleReview($conversation, $body),
+            default => false,
+        };
+    }
+
+    public function markPaymentAsPaid(ConversationPayment $payment, array $payload): void
+    {
+        if ($payment->status === 'paid') {
+            return;
+        }
+
+        $payment->forceFill([
+            'status' => 'paid',
+            'paid_at' => now(),
+            'provider_payload' => array_merge($payment->provider_payload ?? [], [
+                'last_webhook' => $payload,
+            ]),
+        ])->save();
+
+        $this->sendTextToCustomer(
+            $payment->conversation()->firstOrFail(),
+            'Pagamento confirmado com sucesso. Obrigado!',
+            'payment.confirmed'
+        );
+    }
+
+    public function isFlowActive(Conversation $conversation): bool
+    {
+        return (bool) (($conversation->metadata ?? [])[self::FLOW_FLAG] ?? false);
+    }
+
+    private function storeProductSelection(Conversation $conversation, string $body): bool
+    {
+        $product = $this->resolveSelectedProduct($conversation, $body);
+
+        if (! $product) {
+            $this->sendTextToCustomer(
+                $conversation,
+                "Produto invalido.\n\n" . $this->buildProductSelectionMessage($conversation->currentDepartment),
+                'payment.flow.invalid_product'
+            );
+
+            return true;
+        }
+
+        $this->updateFlowData($conversation, [
+            'pending_product' => [
+                'id' => $product->id,
+                'name' => $product->name,
+                'description' => $product->description,
+                'amount' => (int) $product->amount,
+                'requires_student_context' => (bool) $product->requires_student_context,
+            ],
+        ], 'product_quantity');
+
+        $this->sendTextToCustomer(
+            $conversation,
+            'Quantas unidades de "' . $product->name . '" voce deseja comprar? Responda apenas com numeros.',
+            'payment.flow.ask_product_quantity'
+        );
+
+        return true;
+    }
+
+    private function storeProductQuantity(Conversation $conversation, string $body): bool
+    {
+        if (! ctype_digit($body) || (int) $body <= 0 || (int) $body > 999) {
+            $this->sendTextToCustomer(
+                $conversation,
+                'Quantidade invalida. Informe um numero inteiro entre 1 e 999.',
+                'payment.flow.invalid_product_quantity'
+            );
+
+            return true;
+        }
+
+        $data = $this->flowData($conversation);
+        $pendingProduct = $data['pending_product'] ?? null;
+
+        if (! is_array($pendingProduct) || blank($pendingProduct['id'] ?? null)) {
+            $this->updateFlowData($conversation, [], 'product_selection');
+
+            $this->sendTextToCustomer(
+                $conversation,
+                $this->buildProductSelectionMessage($conversation->currentDepartment),
+                'payment.flow.product_selection_retry'
+            );
+
+            return true;
+        }
+
+        $quantity = (int) $body;
+        $cartItems = $data['cart_items'] ?? [];
+        $cartItems[] = [
+            'product_id' => (int) $pendingProduct['id'],
+            'name' => (string) $pendingProduct['name'],
+            'description' => (string) ($pendingProduct['description'] ?? ''),
+            'unit_amount' => (int) $pendingProduct['amount'],
+            'quantity' => $quantity,
+            'amount' => (int) $pendingProduct['amount'] * $quantity,
+            'requires_student_context' => (bool) ($pendingProduct['requires_student_context'] ?? false),
+        ];
+
+        $this->updateFlowData($conversation, [
+            'cart_items' => array_values($cartItems),
+            'pending_product' => null,
+        ], 'cart_action');
+
+        $lines = [
+            'Item adicionado ao carrinho:',
+            '- ' . $pendingProduct['name'] . ' x' . $quantity . ' = ' . BrazilianMoney::format((int) $pendingProduct['amount'] * $quantity),
+            '',
+            $this->buildCartSummary($cartItems),
+            '',
+            'Responda MAIS para incluir outro produto, FINALIZAR para continuar ou CANCELAR para encerrar.',
+        ];
+
+        $this->sendTextToCustomer(
+            $conversation,
+            implode("\n", $lines),
+            'payment.flow.cart_updated'
+        );
+
+        return true;
+    }
+
+    private function handleCartAction(Conversation $conversation, string $body): bool
+    {
+        $normalized = Str::lower(Str::ascii($body));
+
+        if (in_array($normalized, ['cancelar', 'cancela'], true)) {
+            $conversation->forceFill([
+                'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
+            ])->save();
+
+            $this->sendTextToCustomer(
+                $conversation,
+                'Fluxo de cobranca cancelado.',
+                'payment.flow.canceled_by_customer'
+            );
+
+            return true;
+        }
+
+        if (in_array($normalized, ['mais', 'adicionar', 'add'], true)) {
+            $this->updateFlowData($conversation, [], 'product_selection');
+
+            $this->sendTextToCustomer(
+                $conversation,
+                $this->buildProductSelectionMessage($conversation->currentDepartment),
+                'payment.flow.product_selection_repeat'
+            );
+
+            return true;
+        }
+
+        if (! in_array($normalized, ['finalizar', 'continuar', 'seguir'], true)) {
+            $this->sendTextToCustomer(
+                $conversation,
+                'Responda MAIS para incluir outro produto, FINALIZAR para continuar ou CANCELAR para encerrar.',
+                'payment.flow.cart_action_invalid'
+            );
+
+            return true;
+        }
+
+        $this->continueAfterCart($conversation);
+
+        return true;
+    }
+
+    private function handleExistingContactConfirmation(Conversation $conversation, string $body): bool
+    {
+        $normalized = Str::lower(Str::ascii($body));
+        $savedCustomer = $this->flowData($conversation)['saved_customer'] ?? [];
+
+        if (in_array($normalized, ['sim', 's'], true)) {
+            $this->updateFlowData($conversation, [
+                'payer_name' => $savedCustomer['payer_name'] ?? null,
+                'email' => $savedCustomer['email'] ?? null,
+                'cpf' => $savedCustomer['cpf'] ?? null,
+                'related_to_student' => $savedCustomer['related_to_student'] ?? null,
+                'student_name' => $savedCustomer['student_name'] ?? null,
+                'student_classroom' => $savedCustomer['student_classroom'] ?? null,
+            ], 'review');
+
+            $this->advanceToNextDataStep($conversation);
+
+            return true;
+        }
+
+        if (in_array($normalized, ['nao', 'n'], true)) {
+            $this->updateFlowData($conversation, [
+                'payer_name' => null,
+                'email' => null,
+                'cpf' => null,
+                'related_to_student' => null,
+                'student_name' => null,
+                'student_classroom' => null,
+            ], 'payer_name');
+
+            $this->sendTextToCustomer(
+                $conversation,
+                'Informe o nome completo do solicitante.',
+                'payment.flow.ask_payer_name'
+            );
+
+            return true;
+        }
+
+        $this->sendTextToCustomer(
+            $conversation,
+            'Responda SIM para reaproveitar os dados anteriores ou NAO para informar um novo cadastro.',
+            'payment.flow.invalid_existing_contact_confirmation'
+        );
+
+        return true;
+    }
+
+    private function storePayerName(Conversation $conversation, string $body): bool
+    {
+        if (str_word_count($body) < 2) {
+            $this->sendTextToCustomer(
+                $conversation,
+                'Informe o nome completo do solicitante.',
+                'payment.flow.invalid_name'
+            );
+
+            return true;
+        }
+
+        $this->updateFlowData($conversation, [
+            'payer_name' => $body,
+        ], 'review');
+
+        $this->advanceToNextDataStep($conversation);
+
+        return true;
+    }
+
+    private function storeRelatedToStudent(Conversation $conversation, string $body): bool
+    {
+        $normalized = Str::lower(Str::ascii($body));
+
+        if (in_array($normalized, ['sim', 's'], true)) {
+            $this->updateFlowData($conversation, [
+                'related_to_student' => true,
+            ], 'student_name');
+
+            $this->sendTextToCustomer(
+                $conversation,
+                'Informe o nome completo do aluno.',
+                'payment.flow.ask_student_name'
+            );
+
+            return true;
+        }
+
+        if (in_array($normalized, ['nao', 'n'], true)) {
+            $this->updateFlowData($conversation, [
+                'related_to_student' => false,
+                'student_name' => null,
+                'student_classroom' => null,
+            ], 'review');
+
+            $this->advanceToNextDataStep($conversation);
+
+            return true;
+        }
+
+        $this->sendTextToCustomer(
+            $conversation,
+            'Resposta invalida. Voce e responsavel por alguma aluna da ETEC? Responda: SIM ou NAO.',
+            'payment.flow.invalid_related_to_student'
+        );
+
+        return true;
+    }
+
+    private function storeStudentName(Conversation $conversation, string $body): bool
+    {
+        $this->updateFlowData($conversation, [
+            'student_name' => $body,
+        ], 'student_classroom');
+
+        $this->sendTextToCustomer(
+            $conversation,
+            'Informe a turma do aluno. Ex.: 2A, 3B, Enfermagem Modulo 2.',
+            'payment.flow.ask_student_classroom'
+        );
+
+        return true;
+    }
+
+    private function storeStudentClassroom(Conversation $conversation, string $body): bool
+    {
+        $this->updateFlowData($conversation, [
+            'student_classroom' => $body,
+        ], 'review');
+
+        $this->advanceToNextDataStep($conversation);
+
+        return true;
+    }
+
+    private function storeEmail(Conversation $conversation, string $body): bool
+    {
+        if (! filter_var($body, FILTER_VALIDATE_EMAIL)) {
+            $this->sendTextToCustomer(
+                $conversation,
+                'E-mail invalido. Envie novamente no formato nome@dominio.com.',
+                'payment.flow.invalid_email'
+            );
+
+            return true;
+        }
+
+        $this->updateFlowData($conversation, [
+            'email' => Str::lower($body),
+        ], 'review');
+
+        $this->advanceToNextDataStep($conversation);
+
+        return true;
+    }
+
+    private function storeCpf(Conversation $conversation, string $body): bool
+    {
+        $cpf = preg_replace('/\D+/', '', $body) ?? '';
+
+        if (! $this->isValidCpf($cpf)) {
+            $this->sendTextToCustomer(
+                $conversation,
+                'CPF invalido. Envie novamente apenas com numeros ou no formato 000.000.000-00.',
+                'payment.flow.invalid_cpf'
+            );
+
+            return true;
+        }
+
+        $this->updateFlowData($conversation, [
+            'cpf' => $cpf,
+        ], 'review');
+
+        $this->advanceToNextDataStep($conversation);
+
+        return true;
+    }
+
+    private function handleReview(Conversation $conversation, string $body): bool
+    {
+        $normalized = Str::lower(Str::ascii($body));
+
+        if (in_array($normalized, ['cancelar', 'cancela'], true)) {
+            $conversation->forceFill([
+                'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
+            ])->save();
+
+            $this->sendTextToCustomer(
+                $conversation,
+                'Fluxo de cobranca cancelado.',
+                'payment.flow.canceled_by_customer'
+            );
+
+            return true;
+        }
+
+        if (! in_array($normalized, ['confirmar', 'confirma'], true)) {
+            $this->sendTextToCustomer(
+                $conversation,
+                'Responda CONFIRMAR para gerar o PIX ou CANCELAR para encerrar.',
+                'payment.flow.review_invalid'
+            );
+
+            return true;
+        }
+
+        $this->createChargeAndSendPix($conversation);
+
+        return true;
+    }
+
+    private function continueAfterCart(Conversation $conversation): void
+    {
+        $savedCustomer = $this->extractSavedCustomerData($conversation->contact);
+
+        if ($savedCustomer !== null) {
+            $this->updateFlowData($conversation, [
+                'saved_customer' => $savedCustomer,
+            ], 'existing_contact_confirmation');
+
+            $this->sendTextToCustomer(
+                $conversation,
+                $this->buildExistingContactMessage($savedCustomer),
+                'payment.flow.existing_contact_confirmation'
+            );
+
+            return;
+        }
+
+        $this->updateFlowData($conversation, [], 'payer_name');
+
+        $this->sendTextToCustomer(
+            $conversation,
+            'Informe o nome completo do solicitante.',
+            'payment.flow.ask_payer_name'
+        );
+    }
+
+    private function advanceToNextDataStep(Conversation $conversation): void
+    {
+        $data = $this->flowData($conversation);
+        $cartItems = $this->normalizedCartItems($data['cart_items'] ?? []);
+        $needsStudentContext = $this->cartNeedsStudentContext($data);
+        $shouldAskStudentRelationship = $needsStudentContext || $cartItems === [];
+
+        if (blank($data['payer_name'] ?? null)) {
+            $this->updateFlowData($conversation, [], 'payer_name');
+            $this->sendTextToCustomer($conversation, 'Informe o nome completo do solicitante.', 'payment.flow.ask_payer_name');
+
+            return;
+        }
+
+        if ($shouldAskStudentRelationship && ! array_key_exists('related_to_student', $data)) {
+            $this->updateFlowData($conversation, [], 'related_to_student');
+            $this->sendTextToCustomer(
+                $conversation,
+                'Voce e responsavel por alguma aluna da ETEC? Responda: SIM ou NAO.',
+                'payment.flow.ask_related_to_student'
+            );
+
+            return;
+        }
+
+        if ($needsStudentContext && (bool) ($data['related_to_student'] ?? false) && blank($data['student_name'] ?? null)) {
+            $this->updateFlowData($conversation, [], 'student_name');
+            $this->sendTextToCustomer($conversation, 'Informe o nome completo do aluno.', 'payment.flow.ask_student_name');
+
+            return;
+        }
+
+        if ($needsStudentContext && (bool) ($data['related_to_student'] ?? false) && blank($data['student_classroom'] ?? null)) {
+            $this->updateFlowData($conversation, [], 'student_classroom');
+            $this->sendTextToCustomer(
+                $conversation,
+                'Informe a turma do aluno. Ex.: 2A, 3B, Enfermagem Modulo 2.',
+                'payment.flow.ask_student_classroom'
+            );
+
+            return;
+        }
+
+        if (blank($data['email'] ?? null)) {
+            $this->updateFlowData($conversation, [], 'email');
+            $this->sendTextToCustomer($conversation, 'Informe o e-mail do solicitante.', 'payment.flow.ask_email');
+
+            return;
+        }
+
+        if (blank($data['cpf'] ?? null)) {
+            $this->updateFlowData($conversation, [], 'cpf');
+            $this->sendTextToCustomer($conversation, 'Informe o CPF do solicitante.', 'payment.flow.ask_cpf');
+
+            return;
+        }
+
+        $this->updateFlowData($conversation, [], 'review');
+
+        $this->sendTextToCustomer(
+            $conversation,
+            $this->buildReviewMessage($conversation),
+            'payment.flow.review'
+        );
+    }
+
+    private function createChargeAndSendPix(Conversation $conversation): void
+    {
+        $conversation->loadMissing(['contact', 'currentDepartment', 'whatsappInstance']);
+        $department = $conversation->currentDepartment;
+        $data = $this->flowData($conversation);
+
+        if (! $department) {
+            throw new RuntimeException('Departamento da conversa nao encontrado.');
+        }
+
+        $cartItems = $this->normalizedCartItems($data['cart_items'] ?? []);
+        $amount = $cartItems !== [] ? $this->cartTotal($cartItems) : (int) (($department->payment_settings ?? [])['default_amount'] ?? 0);
+        $description = $cartItems !== []
+            ? $this->buildChargeDescription($cartItems)
+            : trim((string) (($department->payment_settings ?? [])['default_description'] ?? ''));
+
+        if ($amount <= 0 || $description === '') {
+            throw new RuntimeException('Configure os produtos do departamento ou defina valor padrao e descricao da cobranca antes de usar /cobrar.');
+        }
+
+        $externalReference = sprintf('conv-%d-dept-%d-%s', $conversation->id, $department->id, Str::lower(Str::random(8)));
+        $providerResponse = $this->abacatePayService->createPixCharge(
+            $department,
+            $conversation,
+            [
+                'name' => (string) $data['payer_name'],
+                'email' => (string) $data['email'],
+                'tax_id' => $this->formatCpf((string) $data['cpf']),
+                'cellphone' => (string) $data['phone'],
+            ],
+            $amount,
+            $description,
+            $externalReference
+        );
+
+        DB::transaction(function () use ($conversation, $department, $data, $amount, $description, $externalReference, $providerResponse, $cartItems) {
+            $contact = $conversation->contact ?: Contact::query()->findOrFail($conversation->contact_id);
+            $this->syncContactFromFlow($contact, $data);
+
+            $primaryItem = count($cartItems) === 1 ? $cartItems[0] : null;
+            $itemCount = collect($cartItems)->sum('quantity');
+
+            $payment = ConversationPayment::query()->create([
+                'organization_id' => $conversation->organization_id,
+                'conversation_id' => $conversation->id,
+                'department_id' => $department->id,
+                'contact_id' => $contact->id,
+                'created_by' => ($conversation->metadata ?? [])['payment_flow_started_by_user_id'] ?? null,
+                'product_id' => $primaryItem['product_id'] ?? null,
+                'provider' => (string) $department->payment_provider,
+                'status' => 'pending',
+                'amount' => $amount,
+                'currency' => 'BRL',
+                'product_name' => $primaryItem['name'] ?? ($cartItems !== [] ? 'Carrinho com ' . $itemCount . ' item(ns)' : null),
+                'unit_amount' => $primaryItem['unit_amount'] ?? $amount,
+                'quantity' => $primaryItem['quantity'] ?? 1,
+                'provider_payment_id' => $providerResponse['data']['id'] ?? null,
+                'provider_customer_id' => $providerResponse['data']['customer']['id'] ?? null,
+                'external_reference' => $externalReference,
+                'description' => $description,
+                'pix_copy_paste' => $providerResponse['data']['brCode'] ?? null,
+                'qr_code_base64' => $providerResponse['data']['brCodeBase64'] ?? null,
+                'expires_at' => $providerResponse['data']['expiresAt'] ?? null,
+                'payer_snapshot' => [
+                    'payer_name' => $data['payer_name'] ?? null,
+                    'related_to_student' => $data['related_to_student'] ?? false,
+                    'student_name' => $data['student_name'] ?? null,
+                    'student_classroom' => $data['student_classroom'] ?? null,
+                    'email' => $data['email'] ?? null,
+                    'cpf' => $data['cpf'] ?? null,
+                    'phone' => $data['phone'] ?? null,
+                    'items' => $cartItems,
+                ],
+                'items_snapshot' => $cartItems !== [] ? $cartItems : null,
+                'provider_payload' => $providerResponse,
+            ]);
+
+            if (filled($payment->qr_code_base64)) {
+                $storedQr = $this->abacatePayService->storeQrCodePng($payment, (string) $payment->qr_code_base64);
+                $payment->forceFill([
+                    'qr_code_storage_disk' => $storedQr['storage_disk'],
+                    'qr_code_storage_path' => $storedQr['storage_path'],
+                ])->save();
+            }
+
+            $this->sendPixMessages($conversation, $payment);
+            $conversation->forceFill([
+                'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
+            ])->save();
+        });
+    }
+
+    private function sendPixMessages(Conversation $conversation, ConversationPayment $payment): void
+    {
+        $textBody = "Pagamento gerado com sucesso.\n\n"
+            . "Copia e cola PIX:\n"
+            . trim((string) $payment->pix_copy_paste)
+            . "\n\nTambem enviei o QR Code nesta conversa.";
+
+        $this->sendTextToCustomer($conversation, $textBody, 'payment.pix_text_sent');
+
+        if (! $payment->qr_code_storage_disk || ! $payment->qr_code_storage_path) {
+            return;
+        }
+
+        $message = $this->messageService->createSystemOutboundMediaMessage(
+            $conversation,
+            'QR Code PIX',
+            'image',
+            'image/png',
+            [
+                'source' => 'payment_qr',
+                'payment_id' => $payment->id,
+            ]
+        );
+
+        $attachment = $this->createQrAttachment($message, $payment);
+        $response = $this->sendAttachmentThroughProvider($conversation, $attachment, 'QR Code PIX');
+
+        if (! ($response['ok'] ?? false)) {
+            $this->messageService->markAsFailed($message, $response);
+
+            return;
+        }
+
+        $this->messageService->markAsSent($message, $response);
+    }
+
+    private function createQrAttachment(ConversationMessage $message, ConversationPayment $payment): ConversationAttachment
+    {
+        $disk = Storage::disk((string) $payment->qr_code_storage_disk);
+        $binary = $disk->get((string) $payment->qr_code_storage_path);
+
+        return $this->attachmentService->createAttachmentRecord($message, [
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => strlen($binary),
+            'display_name' => 'qr-code-pix.png',
+            'original_name' => 'qr-code-pix.png',
+            'stored_name' => basename((string) $payment->qr_code_storage_path),
+            'storage_path' => (string) $payment->qr_code_storage_path,
+            'storage_disk' => (string) $payment->qr_code_storage_disk,
+            'metadata' => [
+                'source' => 'payment_qr',
+                'payment_id' => $payment->id,
+            ],
+        ]);
+    }
+
+    private function syncContactFromFlow(Contact $contact, array $data): void
+    {
+        $contact->forceFill([
+            'name' => $data['payer_name'] ?? $contact->name,
+            'email' => $data['email'] ?? $contact->email,
+            'document' => $this->formatCpf((string) ($data['cpf'] ?? $contact->document)),
+            'student_name' => $data['student_name'] ?? $contact->student_name,
+            'metadata' => array_merge($contact->metadata ?? [], [
+                'payment_student_classroom' => $data['student_classroom'] ?? null,
+                'payment_related_to_student' => (bool) ($data['related_to_student'] ?? false),
+            ]),
+        ])->save();
+    }
+
+    private function buildReviewMessage(Conversation $conversation): string
+    {
+        $data = $this->flowData($conversation);
+        $related = (bool) ($data['related_to_student'] ?? false);
+        $cartItems = $this->normalizedCartItems($data['cart_items'] ?? []);
+
+        $lines = [
+            'Confira os dados da cobranca:',
+            '',
+        ];
+
+        if ($cartItems !== []) {
+            $lines[] = 'Itens selecionados:';
+
+            foreach ($cartItems as $item) {
+                $lines[] = '- ' . $item['name'] . ' x' . $item['quantity'] . ' = ' . BrazilianMoney::format($item['amount']);
+            }
+
+            $lines[] = 'Total: ' . BrazilianMoney::format($this->cartTotal($cartItems));
+            $lines[] = '';
+        }
+
+        $lines[] = 'Solicitante: ' . ($data['payer_name'] ?? '-');
+        $lines[] = 'Telefone: ' . ($data['phone'] ?? '-');
+        $lines[] = 'E-mail: ' . ($data['email'] ?? '-');
+        $lines[] = 'CPF: ' . $this->formatCpf((string) ($data['cpf'] ?? ''));
+        $lines[] = 'Relacionado a aluno: ' . ($related ? 'Sim' : 'Nao');
+
+        if ($related) {
+            $lines[] = 'Aluno: ' . ($data['student_name'] ?? '-');
+            $lines[] = 'Turma: ' . ($data['student_classroom'] ?? '-');
+        }
+
+        $lines[] = '';
+        $lines[] = 'Responda CONFIRMAR para gerar o PIX ou CANCELAR para encerrar.';
+
+        return implode("\n", $lines);
+    }
+
+    private function updateFlowData(Conversation $conversation, array $data, string $nextStep): void
+    {
+        $metadata = $conversation->metadata ?? [];
+        $currentData = $metadata['payment_flow_data'] ?? [];
+        $metadata['payment_flow_data'] = array_merge($currentData, $data);
+        $metadata['payment_flow_step'] = $nextStep;
+
+        $conversation->forceFill([
+            'metadata' => $metadata,
+        ])->save();
+    }
+
+    private function clearFlowMetadata(array $metadata): array
+    {
+        unset(
+            $metadata[self::FLOW_FLAG],
+            $metadata['payment_flow_step'],
+            $metadata['payment_flow_started_by_user_id'],
+            $metadata['payment_flow_started_at'],
+            $metadata['payment_flow_department_id'],
+            $metadata['payment_flow_data']
+        );
+
+        return $metadata;
+    }
+
+    private function sendTextToCustomer(Conversation $conversation, string $body, string $eventType): void
+    {
+        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, [
+            'source' => 'payment_flow',
+            'event_type' => $eventType,
+        ]);
+
+        try {
+            $response = $this->sendTextThroughProvider($conversation, $body);
+            if (! ($response['ok'] ?? false)) {
+                $this->messageService->markAsFailed($message, $response);
+
+                return;
+            }
+
+            $this->messageService->markAsSent($message, $response);
+        } catch (Throwable $exception) {
+            Log::warning('Payment flow outbound message failed.', [
+                'conversation_id' => $conversation->id,
+                'event_type' => $eventType,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            $this->messageService->markAsFailed($message, [
+                'message' => 'Falha inesperada ao enviar mensagem do fluxo de cobranca.',
+            ]);
+        }
+    }
+
+    private function sendTextThroughProvider(Conversation $conversation, string $body): array
+    {
+        $instance = $conversation->whatsappInstance;
+
+        if (! $instance) {
+            throw new RuntimeException('Conversa sem instancia WhatsApp associada.');
+        }
+
+        return $instance->isCloudApiProvider()
+            ? $this->whatsAppCloudApiService->sendText($instance, (string) $conversation->contact?->phone, $body)
+            : $this->evolutionGoService->sendText($instance, (string) $conversation->contact?->phone, $body);
+    }
+
+    private function sendAttachmentThroughProvider(Conversation $conversation, ConversationAttachment $attachment, ?string $caption = null): array
+    {
+        $instance = $conversation->whatsappInstance;
+
+        if (! $instance) {
+            throw new RuntimeException('Conversa sem instancia WhatsApp associada.');
+        }
+
+        return $instance->isCloudApiProvider()
+            ? $this->whatsAppCloudApiService->sendAttachment($instance, (string) $conversation->contact?->phone, $attachment, $caption)
+            : $this->evolutionGoService->sendAttachment($instance, (string) $conversation->contact?->phone, $attachment, $caption);
+    }
+
+    private function flowData(Conversation $conversation): array
+    {
+        return ($conversation->metadata ?? [])['payment_flow_data'] ?? [];
+    }
+
+    private function resolveSelectedProduct(Conversation $conversation, string $body): ?DepartmentPaymentProduct
+    {
+        $conversation->loadMissing(['currentDepartment.paymentProducts']);
+        $products = $conversation->currentDepartment?->paymentProducts
+            ?->where('is_active', true)
+            ->values();
+
+        if (! $products || $products->isEmpty()) {
+            return null;
+        }
+
+        if (ctype_digit($body)) {
+            return $products->get(((int) $body) - 1);
+        }
+
+        $normalized = Str::lower(Str::ascii($body));
+
+        return $products->first(function (DepartmentPaymentProduct $product) use ($normalized) {
+            return in_array($normalized, [
+                Str::lower(Str::ascii($product->name)),
+                (string) $product->id,
+            ], true);
+        });
+    }
+
+    private function buildProductSelectionMessage(?Department $department): string
+    {
+        $products = $department?->paymentProducts()
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get() ?? collect();
+
+        $lines = [
+            'Produtos disponiveis:',
+            '',
+        ];
+
+        foreach ($products->values() as $index => $product) {
+            $line = sprintf('%d. %s - %s', $index + 1, $product->name, BrazilianMoney::format((int) $product->amount));
+
+            if (filled($product->description)) {
+                $line .= ' | ' . trim((string) $product->description);
+            }
+
+            $lines[] = $line;
+        }
+
+        $lines[] = '';
+        $lines[] = 'Responda com o numero do produto desejado.';
+
+        return implode("\n", $lines);
+    }
+
+    private function extractSavedCustomerData(?Contact $contact): ?array
+    {
+        if (! $contact || blank($contact->name) || blank($contact->email) || blank($contact->document)) {
+            return null;
+        }
+
+        $cpf = preg_replace('/\D+/', '', (string) $contact->document) ?? '';
+
+        if (! $this->isValidCpf($cpf)) {
+            return null;
+        }
+
+        return [
+            'payer_name' => $contact->name,
+            'email' => Str::lower((string) $contact->email),
+            'cpf' => $cpf,
+            'related_to_student' => (bool) (($contact->metadata ?? [])['payment_related_to_student'] ?? false),
+            'student_name' => $contact->student_name,
+            'student_classroom' => ($contact->metadata ?? [])['payment_student_classroom'] ?? null,
+        ];
+    }
+
+    private function normalizedCartItems(array $items): array
+    {
+        return collect($items)
+            ->filter(fn ($item) => is_array($item) && (int) ($item['quantity'] ?? 0) > 0 && (int) ($item['unit_amount'] ?? 0) > 0)
+            ->map(fn (array $item) => [
+                'product_id' => $item['product_id'] ?? null,
+                'name' => (string) ($item['name'] ?? 'Produto'),
+                'description' => (string) ($item['description'] ?? ''),
+                'unit_amount' => (int) $item['unit_amount'],
+                'quantity' => (int) $item['quantity'],
+                'amount' => (int) ($item['amount'] ?? ((int) $item['unit_amount'] * (int) $item['quantity'])),
+                'requires_student_context' => (bool) ($item['requires_student_context'] ?? false),
+            ])
+            ->values()
+            ->all();
+    }
+
+    private function cartNeedsStudentContext(array $data): bool
+    {
+        return collect($this->normalizedCartItems($data['cart_items'] ?? []))
+            ->contains(fn (array $item) => (bool) ($item['requires_student_context'] ?? false));
+    }
+
+    private function cartTotal(array $items): int
+    {
+        return (int) collect($items)->sum('amount');
+    }
+
+    private function buildCartSummary(array $items): string
+    {
+        $lines = ['Carrinho atual:'];
+
+        foreach ($items as $item) {
+            $lines[] = '- ' . $item['name'] . ' x' . $item['quantity'] . ' = ' . BrazilianMoney::format((int) $item['amount']);
+        }
+
+        $lines[] = 'Total: ' . BrazilianMoney::format($this->cartTotal($items));
+
+        return implode("\n", $lines);
+    }
+
+    private function buildChargeDescription(array $items): string
+    {
+        return collect($items)
+            ->map(fn (array $item) => $item['name'] . ' x' . $item['quantity'])
+            ->implode(', ');
+    }
+
+    private function buildExistingContactMessage(array $savedCustomer): string
+    {
+        $lines = [
+            'Encontrei um cadastro anterior para este numero:',
+            'Nome: ' . ($savedCustomer['payer_name'] ?? '-'),
+        ];
+
+        if (filled($savedCustomer['email'] ?? null)) {
+            $lines[] = 'E-mail: ' . $savedCustomer['email'];
+        }
+
+        $lines[] = '';
+        $lines[] = 'Se voce for a mesma pessoa, responda SIM.';
+        $lines[] = 'Se deseja informar outro nome, responda NAO.';
+
+        return implode("\n", $lines);
+    }
+
+    private function isValidCpf(string $cpf): bool
+    {
+        if (strlen($cpf) !== 11 || preg_match('/^(\d)\1{10}$/', $cpf)) {
+            return false;
+        }
+
+        for ($t = 9; $t < 11; $t++) {
+            $sum = 0;
+            for ($c = 0; $c < $t; $c++) {
+                $sum += ((int) $cpf[$c]) * (($t + 1) - $c);
+            }
+
+            $digit = ((10 * $sum) % 11) % 10;
+
+            if ((int) $cpf[$t] !== $digit) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function formatCpf(string $cpf): string
+    {
+        $digits = preg_replace('/\D+/', '', $cpf) ?? '';
+
+        if (strlen($digits) !== 11) {
+            return $cpf;
+        }
+
+        return preg_replace('/(\d{3})(\d{3})(\d{3})(\d{2})/', '$1.$2.$3-$4', $digits) ?: $cpf;
+    }
+
+}

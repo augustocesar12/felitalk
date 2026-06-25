@@ -1,4 +1,8 @@
-<div class="message-row {{ $message->direction }}" data-message-id="{{ $message->id }}" data-message-status="{{ $message->status }}">
+@php
+    $canEditMessage = $canEditMessage ?? (bool) ($message->can_edit_from_panel ?? false);
+    $canDeleteMessage = $canDeleteMessage ?? (bool) ($message->can_delete_from_panel ?? false);
+@endphp
+<div class="message-row {{ $message->direction }}" data-message-id="{{ $message->id }}" data-message-status="{{ $message->status }}" data-message-updated-at="{{ $message->updated_at?->toISOString() }}">
     <div class="message-bubble">
         @php
             $attachment = $message->attachments->first();
@@ -22,7 +26,22 @@
                 {{ $message->department->name }}
             </div>
         @endif
-        <div style="white-space:pre-wrap;">{{ $message->body ?: ($attachmentLabel ? '[' . \App\Models\ConversationMessage::typeLabel($message->message_type) . '] ' . $attachmentLabel : '[' . \App\Models\ConversationMessage::typeLabel($message->message_type) . ']') }}</div>
+        <div class="message-body-text" style="white-space:pre-wrap;">{{ $message->displayBody() }}</div>
+        @if($message->displayEditLabel())
+            <div style="margin-top:6px;font-size:11px;color:#64748b;">{{ $message->displayEditLabel() }}</div>
+        @endif
+        @if($canEditMessage)
+            <form method="POST" action="{{ route('conversations.messages.update', [$message->conversation_id, $message]) }}" class="message-edit-form" style="margin-top:10px;">
+                @csrf
+                @method('PUT')
+                <textarea name="body" rows="3" class="form-control-erpro" style="font-size:13px;">{{ $message->body }}</textarea>
+                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;">
+                    <button type="submit" class="btn-primary-erpro" style="padding:5px 9px;font-size:12px;">
+                        Salvar ajuste
+                    </button>
+                </div>
+            </form>
+        @endif
         @if($messageType === 'contact' && $sharedContacts->isNotEmpty())
             <div style="margin-top:10px;padding:10px 12px;border:1px solid rgba(37,99,235,.18);border-radius:10px;background:#f8fbff;">
                 @foreach($sharedContacts as $sharedContact)
@@ -79,7 +98,20 @@
                 <span>{{ $message->displayStatusLabel() }}</span>
             @endif
         </div>
-        @if($message->direction === 'outbound' && $message->status === 'failed')
+        @if($canEditMessage || $canDeleteMessage)
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                @if($canDeleteMessage)
+                    <form method="POST" action="{{ route('conversations.messages.destroy', [$message->conversation_id, $message]) }}" class="message-delete-form">
+                        @csrf
+                        @method('DELETE')
+                        <button type="submit" class="btn-outline-erpro" style="padding:5px 9px;font-size:12px;">
+                            <i class="bi bi-trash"></i> Remover
+                        </button>
+                    </form>
+                @endif
+            </div>
+        @endif
+        @if($message->direction === 'outbound' && $message->status === 'failed' && ! $message->isDeletedFromPanel())
             <form method="POST" action="{{ route('conversations.messages.retry', [$message->conversation_id, $message]) }}" class="message-retry-form" style="margin-top:8px;">
                 @csrf
                 <button type="submit" class="btn-outline-erpro" style="padding:5px 9px;font-size:12px;">

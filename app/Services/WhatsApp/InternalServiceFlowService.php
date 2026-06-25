@@ -17,6 +17,7 @@ class InternalServiceFlowService
     public function __construct(
         private readonly AutomationSettingsService $settingsService,
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
     ) {
@@ -626,17 +627,24 @@ class InternalServiceFlowService
             'trigger_message_id' => $inboundMessage->id,
             'event_type' => $eventType,
         ], $payload));
+        $instance = $conversation->whatsappInstance;
 
         try {
-            $response = $this->evolutionGoService->sendText(
-                $conversation->whatsappInstance,
-                (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                $body
-            );
+            $response = $instance?->isCloudApiProvider()
+                ? $this->whatsAppCloudApiService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
+                    $body
+                )
+                : $this->evolutionGoService->sendText(
+                    $instance,
+                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
+                    $body
+                );
 
             if (! $response['ok']) {
                 $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'A Evolution Go retornou erro ao enviar mensagem do modulo interno.',
+                    'O provider WhatsApp retornou erro ao enviar mensagem do modulo interno.',
                     $response['status'] ?? null,
                     $response['body'] ?? null
                 );

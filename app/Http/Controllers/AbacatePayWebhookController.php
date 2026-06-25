@@ -1,0 +1,110 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\ConversationPayment;
+use App\Services\Payments\AbacatePayService;
+use App\Services\Payments\PaymentFlowService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+
+class AbacatePayWebhookController extends Controller
+{
+    public function __construct(
+        private readonly AbacatePayService $abacatePayService,
+        private readonly PaymentFlowService $paymentFlowService,
+    ) {
+    }
+
+    public function handle(Request $request): JsonResponse
+    {
+        $payload = $request->json()->all();
+        $event = (string) ($payload['event'] ?? '');
+
+        if ($event === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Evento nao informado.',
+            ], 422);
+        }
+
+        $payment = $this->resolvePayment($payload);
+
+        if (! $payment) {
+            Log::warning('AbacatePay webhook received for unknown payment.', [
+                'event' => $event,
+                'transparent_id' => $payload['data']['transparent']['id'] ?? null,
+                'external_reference' => $payload['data']['transparent']['externalId'] ?? null,
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'ignored' => true,
+                'reason' => 'payment_not_found',
+            ]);
+        }
+
+        $department = $payment->department;
+        $settings = $this->abacatePayService->settings($department);
+        $signature = (string) $request->header('X-Webhook-Signature', '');
+        $webhookSecret = (string) $request->query('webhookSecret', '');
+
+        if ($settings['webhook_secret'] === '' || ! hash_equals($settings['webhook_secret'], $webhookSecret)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Webhook secret invalido.',
+            ], 401);
+        }
+
+        if (! $this->abacatePayService->verifyWebhookSignature($request->getContent(), $signature)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Assinatura do webhook invalida.',
+            ], 401);
+        }
+
+        match ($event) {
+            'transparent.completed' => $this->paymentFlowService->markPaymentAsPaid($payment, $payload),
+            'transparent.refunded' => $payment->update([
+                'status' => 'refunded',
+                'provider_payload' => array_merge($payment->provider_payload ?? [], ['last_webhook' => $payload]),
+            ]),
+            'transparent.disputed' => $payment->update([
+                'status' => 'failed',
+                'provider_payload' => array_merge($payment->provider_payload ?? [], ['last_webhook' => $payload]),
+            ]),
+            default => null,
+        };
+
+        return response()->json([
+            'success' => true,
+            'payment_id' => $payment->id,
+        ]);
+    }
+
+    private function resolvePayment(array $payload): ?ConversationPayment
+    {
+        $transparent = $payload['data']['transparent'] ?? [];
+        $providerPaymentId = $transparent['id'] ?? null;
+        $externalReference = $transparent['externalId'] ?? null;
+
+        if (! filled($providerPaymentId) && ! filled($externalReference)) {
+            return null;
+        }
+
+        return ConversationPayment::query()
+            ->where(function ($query) use ($providerPaymentId, $externalReference) {
+                if (filled($providerPaymentId)) {
+                    $query->where('provider_payment_id', $providerPaymentId);
+                }
+
+                if (filled($externalReference)) {
+                    $query->orWhere('external_reference', $externalReference);
+                }
+            })
+            ->with('department')
+            ->latest('id')
+            ->first();
+    }
+}

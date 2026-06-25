@@ -1,0 +1,124 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Department;
+use App\Models\Organization;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class DepartmentPaymentSettingsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_admin_can_update_department_payment_settings(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'ETEC',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Evento',
+            'slug' => 'evento',
+            'is_active' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->put(route('settings.departments.update', $department), [
+                'name' => 'Evento',
+                'slug' => 'evento',
+                'sort_order' => 1,
+                'is_active' => 1,
+                'is_public_entry' => 1,
+                'is_internal_entry' => 0,
+                'is_ticket_department' => 0,
+                'show_attendant_name_on_messages' => 1,
+                'payment_enabled' => 1,
+                'payment_provider' => 'abacatepay',
+                'payment_base_url' => 'https://api.abacatepay.com/v2',
+                'payment_api_key' => 'new-api-key',
+                'payment_webhook_secret' => 'new-secret',
+                'payment_expires_in' => 7200,
+                'payment_default_amount' => '250,00',
+                'payment_default_description' => 'Inscricao feira tecnica',
+                'payment_products' => [
+                    [
+                        'name' => 'Ingresso',
+                        'description' => 'Entrada individual',
+                        'amount' => '35,90',
+                        'requires_student_context' => '0',
+                        'is_active' => '1',
+                        'sort_order' => '1',
+                    ],
+                ],
+            ])
+            ->assertRedirect(route('settings.departments.index'));
+
+        $department->refresh();
+
+        $this->assertTrue($department->payment_enabled);
+        $this->assertSame('abacatepay', $department->payment_provider);
+        $this->assertSame('https://api.abacatepay.com/v2', $department->payment_settings['base_url'] ?? null);
+        $this->assertSame('new-api-key', $department->payment_settings['api_key'] ?? null);
+        $this->assertSame('new-secret', $department->payment_settings['webhook_secret'] ?? null);
+        $this->assertSame(7200, $department->payment_settings['expires_in'] ?? null);
+        $this->assertSame(25000, $department->payment_settings['default_amount'] ?? null);
+        $this->assertSame('Inscricao feira tecnica', $department->payment_settings['default_description'] ?? null);
+        $this->assertDatabaseHas('department_payment_products', [
+            'department_id' => $department->id,
+            'name' => 'Ingresso',
+            'amount' => 3590,
+        ]);
+    }
+
+    public function test_admin_can_test_department_payment_provider(): void
+    {
+        Http::fake([
+            'https://api.abacatepay.com/v2/webhooks/list' => Http::response([
+                'data' => [],
+                'success' => true,
+                'error' => null,
+            ], 200),
+        ]);
+
+        $organization = Organization::query()->create([
+            'name' => 'ETEC',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Evento',
+            'slug' => 'evento',
+            'is_active' => true,
+            'payment_enabled' => true,
+            'payment_provider' => 'abacatepay',
+            'payment_settings' => [
+                'base_url' => 'https://api.abacatepay.com/v2',
+                'api_key' => 'saved-key',
+                'webhook_secret' => 'saved-secret',
+            ],
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('settings.departments.test-payment-provider', $department))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+    }
+}

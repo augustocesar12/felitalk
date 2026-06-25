@@ -1,0 +1,369 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationMessage;
+use App\Models\Department;
+use App\Models\DepartmentBusinessHour;
+use App\Models\DepartmentPaymentProduct;
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use App\Services\Payments\PaymentFlowService;
+use App\Services\Payments\SalesMenuService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class PaymentFlowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_attendant_can_start_payment_flow_with_cobrar_command(): void
+    {
+        $conversation = $this->createConversation(true);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Financeiro Evento',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'payment-flow-start-1'],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => '/cobrar',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message.status', 'sent');
+
+        $conversation->refresh();
+
+        $this->assertTrue((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertSame('payer_name', $conversation->metadata['payment_flow_step'] ?? null);
+        $this->assertSame('5511999999999', $conversation->metadata['payment_flow_data']['phone'] ?? null);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'body' => "Vamos gerar sua cobranca PIX.\n\nInforme o nome completo do solicitante.",
+            'status' => 'sent',
+        ]);
+    }
+
+    public function test_payment_flow_can_collect_data_and_create_pix_charge(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation(true);
+        $flowService = app(PaymentFlowService::class);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Financeiro Evento',
+        ]);
+
+        $textMessageCounter = 0;
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => function () use (&$textMessageCounter) {
+                $textMessageCounter++;
+
+                return Http::response([
+                    'key' => ['id' => 'payment-flow-msg-' . $textMessageCounter],
+                ], 200);
+            },
+            'https://api.abacatepay.com/v2/transparents/create' => Http::response([
+                'data' => [
+                    'id' => 'pix_char_abc123',
+                    'status' => 'PENDING',
+                    'brCode' => '000201PIXTESTE123',
+                    'brCodeBase64' => 'data:image/png;base64,' . base64_encode("\x89PNG\r\n\x1a\nPIX"),
+                    'expiresAt' => now()->addHour()->toIso8601String(),
+                    'customer' => ['id' => 'cust_123'],
+                ],
+                'success' => ['message' => 'Checkout transparente criado com sucesso'],
+                'error' => null,
+            ], 200),
+            'https://evolution.example.test/message/sendMedia/school-main' => Http::response([
+                'key' => ['id' => 'payment-flow-media-1'],
+            ], 200),
+        ]);
+
+        $flowService->startFlow($conversation, $user);
+
+        foreach ([
+            'Maria da Silva',
+            'SIM',
+            'Ana Clara',
+            '2A',
+            'maria@example.test',
+            '52998224725',
+            'CONFIRMAR',
+        ] as $body) {
+            $message = ConversationMessage::query()->create([
+                'organization_id' => $conversation->organization_id,
+                'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id,
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'direction' => 'inbound',
+                'sender_type' => 'contact',
+                'contact_phone' => $conversation->contact->phone,
+                'message_type' => 'text',
+                'body' => $body,
+                'status' => 'received',
+                'received_at' => now(),
+            ]);
+
+            $flowService->handleIncomingMessage($conversation->fresh(), $message);
+        }
+
+        $conversation->refresh();
+        $payment = $conversation->payments()->first();
+
+        $this->assertNotNull($payment);
+        $this->assertSame('pending', $payment->status);
+        $this->assertSame('000201PIXTESTE123', $payment->pix_copy_paste);
+        $this->assertSame('pix_char_abc123', $payment->provider_payment_id);
+        $this->assertSame('Maria da Silva', $payment->payer_snapshot['payer_name'] ?? null);
+        $this->assertSame('Ana Clara', $payment->payer_snapshot['student_name'] ?? null);
+        $this->assertSame('2A', $payment->payer_snapshot['student_classroom'] ?? null);
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertDatabaseHas('contacts', [
+            'id' => $conversation->contact_id,
+            'name' => 'Maria da Silva',
+            'email' => 'maria@example.test',
+            'document' => '529.982.247-25',
+            'student_name' => 'Ana Clara',
+        ]);
+        Storage::disk('local')->assertExists((string) $payment->qr_code_storage_path);
+    }
+
+    public function test_payment_flow_can_build_cart_and_reuse_customer_data(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation(true, true, true);
+        $flowService = app(PaymentFlowService::class);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Financeiro Evento',
+        ]);
+
+        $textMessageCounter = 0;
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => function () use (&$textMessageCounter) {
+                $textMessageCounter++;
+
+                return Http::response([
+                    'key' => ['id' => 'payment-flow-cart-msg-' . $textMessageCounter],
+                ], 200);
+            },
+            'https://api.abacatepay.com/v2/transparents/create' => Http::response([
+                'data' => [
+                    'id' => 'pix_cart_123',
+                    'status' => 'PENDING',
+                    'brCode' => '000201PIXCARRINHO123',
+                    'brCodeBase64' => 'data:image/png;base64,' . base64_encode("\x89PNG\r\n\x1a\nPIX"),
+                    'expiresAt' => now()->addHour()->toIso8601String(),
+                    'customer' => ['id' => 'cust_cart_123'],
+                ],
+                'success' => ['message' => 'Checkout transparente criado com sucesso'],
+                'error' => null,
+            ], 200),
+            'https://evolution.example.test/message/sendMedia/school-main' => Http::response([
+                'key' => ['id' => 'payment-flow-cart-media'],
+            ], 200),
+        ]);
+
+        $flowService->startFlow($conversation, $user);
+
+        foreach ([
+            '1',
+            '2',
+            'MAIS',
+            '2',
+            '1',
+            'FINALIZAR',
+            'SIM',
+            'CONFIRMAR',
+        ] as $body) {
+            $message = ConversationMessage::query()->create([
+                'organization_id' => $conversation->organization_id,
+                'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id,
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'direction' => 'inbound',
+                'sender_type' => 'contact',
+                'contact_phone' => $conversation->contact->phone,
+                'message_type' => 'text',
+                'body' => $body,
+                'status' => 'received',
+                'received_at' => now(),
+            ]);
+
+            $flowService->handleIncomingMessage($conversation->fresh(), $message);
+        }
+
+        $payment = $conversation->fresh()->payments()->first();
+
+        $this->assertNotNull($payment);
+        $this->assertSame(35000, $payment->amount);
+        $this->assertSame('Carrinho com 3 item(ns)', $payment->product_name);
+        $this->assertCount(2, $payment->items_snapshot ?? []);
+        $this->assertSame('Maria da Silva', $payment->payer_snapshot['payer_name'] ?? null);
+        $this->assertSame('Ana Clara', $payment->payer_snapshot['student_name'] ?? null);
+        $this->assertSame('2A', $payment->payer_snapshot['student_classroom'] ?? null);
+        $this->assertSame('maria@example.test', $payment->payer_snapshot['email'] ?? null);
+    }
+
+    public function test_sales_menu_can_prompt_and_start_cart_flow(): void
+    {
+        $conversation = $this->createConversation(true, true, false);
+        $salesMenuService = app(SalesMenuService::class);
+
+        $textMessageCounter = 0;
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => function () use (&$textMessageCounter) {
+                $textMessageCounter++;
+
+                return Http::response([
+                    'key' => ['id' => 'sales-menu-msg-' . $textMessageCounter],
+                ], 200);
+            },
+        ]);
+
+        $this->assertTrue($salesMenuService->promptMenuIfEligible($conversation, null, true));
+
+        $conversation->refresh();
+        $this->assertTrue((bool) ($conversation->metadata['awaiting_sales_menu_choice'] ?? false));
+
+        $choiceMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => '1',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->assertTrue($salesMenuService->handleIncomingMessage($conversation->fresh(), $choiceMessage));
+
+        $conversation->refresh();
+        $this->assertTrue((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertSame('product_selection', $conversation->metadata['payment_flow_step'] ?? null);
+    }
+
+    private function createConversation(bool $withPayment, bool $withProducts = false, bool $withSavedContact = false): Conversation
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Evento',
+            'slug' => 'evento',
+            'is_default' => true,
+            'is_active' => true,
+            'payment_enabled' => $withPayment,
+            'payment_provider' => $withPayment ? 'abacatepay' : null,
+            'payment_settings' => $withPayment ? [
+                'base_url' => 'https://api.abacatepay.com/v2',
+                'api_key' => 'abacate-secret',
+                'webhook_secret' => 'webhook-secret',
+                'expires_in' => 3600,
+                'default_amount' => 15000,
+                'default_description' => 'Inscricao evento ETEC',
+            ] : null,
+            'sort_order' => 1,
+        ]);
+
+        foreach (range(0, 6) as $day) {
+            DepartmentBusinessHour::query()->create([
+                'organization_id' => $organization->id,
+                'department_id' => $department->id,
+                'day_of_week' => $day,
+                'opens_at' => in_array($day, [0, 6], true) ? null : '08:00',
+                'closes_at' => in_array($day, [0, 6], true) ? null : '18:00',
+                'is_closed' => in_array($day, [0, 6], true),
+            ]);
+        }
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Escola Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'school-main',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'secret',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => $withSavedContact ? 'Maria da Silva' : 'Maria Silva',
+            'phone' => '5511999999999',
+            'email' => $withSavedContact ? 'maria@example.test' : null,
+            'document' => $withSavedContact ? '529.982.247-25' : null,
+            'contact_type' => 'parent',
+            'student_name' => $withSavedContact ? 'Ana Clara' : null,
+            'metadata' => $withSavedContact ? [
+                'payment_student_classroom' => '2A',
+                'payment_related_to_student' => true,
+            ] : null,
+        ]);
+
+        if ($withProducts) {
+            DepartmentPaymentProduct::query()->create([
+                'organization_id' => $organization->id,
+                'department_id' => $department->id,
+                'name' => 'Camiseta do Evento',
+                'description' => 'Camiseta oficial',
+                'amount' => 15000,
+                'requires_student_context' => true,
+                'is_active' => true,
+                'sort_order' => 1,
+            ]);
+
+            DepartmentPaymentProduct::query()->create([
+                'organization_id' => $organization->id,
+                'department_id' => $department->id,
+                'name' => 'Ingresso',
+                'description' => 'Entrada para o evento',
+                'amount' => 5000,
+                'requires_student_context' => false,
+                'is_active' => true,
+                'sort_order' => 2,
+            ]);
+        }
+
+        return Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => 'Oi',
+            'last_message_at' => now(),
+            'unread_count' => 1,
+        ]);
+    }
+}

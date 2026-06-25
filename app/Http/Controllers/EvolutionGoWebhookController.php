@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
+use App\Services\Payments\PaymentFlowService;
+use App\Services\Payments\SalesMenuService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\AutoReplyService;
 use App\Services\WhatsApp\ContactService;
@@ -35,6 +37,8 @@ class EvolutionGoWebhookController extends Controller
         private readonly KeywordRoutingService $keywordRoutingService,
         private readonly AutoReplyService $autoReplyService,
         private readonly PortalNotificationService $portalNotificationService,
+        private readonly PaymentFlowService $paymentFlowService,
+        private readonly SalesMenuService $salesMenuService,
     ) {
     }
 
@@ -85,7 +89,7 @@ class EvolutionGoWebhookController extends Controller
                 ], 404);
             }
 
-            if ($this->messageService->isDuplicate($instance->organization_id, $messageData['external_message_id'])) {
+            if ($this->messageService->isDuplicate($instance->organization_id, $messageData['external_message_id'], $instance->id)) {
                 return response()->json([
                     'success' => true,
                     'duplicate' => true,
@@ -110,6 +114,17 @@ class EvolutionGoWebhookController extends Controller
                 return compact('contact', 'conversation', 'message');
             });
 
+            if ($this->paymentFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
             if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
@@ -122,6 +137,28 @@ class EvolutionGoWebhookController extends Controller
             }
 
             if ($this->departmentSelectionService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
+            if ($this->salesMenuService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
+            if ($this->salesMenuService->promptMenuIfEligible($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
                 return response()->json([

@@ -60,6 +60,7 @@ class ConversationAttachmentService
 
     public function __construct(
         private readonly EvolutionGoService $evolutionGoService,
+        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
     ) {
     }
 
@@ -479,7 +480,9 @@ class ConversationAttachmentService
         $instance = $message->whatsappInstance;
 
         if ($instance && filled($message->external_message_id)) {
-            $binary = $this->evolutionGoService->fetchInboundMediaBinary($instance, $message);
+            $binary = $instance->isCloudApiProvider()
+                ? $this->whatsAppCloudApiService->fetchInboundMediaBinary($instance, $message)
+                : $this->evolutionGoService->fetchInboundMediaBinary($instance, $message);
 
             if (is_string($binary) && $binary !== '') {
                 return $binary;
