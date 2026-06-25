@@ -11,6 +11,7 @@ use App\Support\BrazilianMoney;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -146,6 +147,34 @@ class DepartmentSettingsController extends Controller
 
         $result = $this->abacatePayService->testConnection($department);
 
+        $settings = $department->payment_settings ?? [];
+        $settings['last_test_status'] = $result['ok'] ? 'success' : 'error';
+        $settings['last_test_at'] = now()->toIso8601String();
+        $settings['last_test_http_status'] = $result['status'] ?? null;
+        $settings['last_test_message'] = (string) ($result['message'] ?? ($result['ok']
+            ? 'Conexao validada com sucesso.'
+            : 'Falha ao validar a comunicacao com o provider.'));
+
+        if ($result['ok']) {
+            $settings['validated_at'] = now()->toIso8601String();
+        } else {
+            $settings['validated_at'] = null;
+
+            Log::warning('Department payment provider validation failed.', [
+                'department_id' => $department->id,
+                'organization_id' => $department->organization_id,
+                'provider' => $department->payment_provider,
+                'status' => $result['status'] ?? null,
+                'endpoint' => $result['endpoint'] ?? null,
+                'response' => $result['body'] ?? null,
+                'message' => $result['message'] ?? null,
+            ]);
+        }
+
+        $department->forceFill([
+            'payment_settings' => $settings,
+        ])->save();
+
         return back()->with(
             $result['ok'] ? 'success' : 'error',
             $result['ok']
@@ -227,15 +256,27 @@ class DepartmentSettingsController extends Controller
             ? ($validated['payment_provider'] ?? null)
             : null;
         $defaultAmountInCents = BrazilianMoney::parseToCents($validated['payment_default_amount'] ?? null);
+        $existingPaymentSettings = $department?->payment_settings ?? [];
+        $apiKey = filled($validated['payment_api_key'] ?? null) ? trim((string) $validated['payment_api_key']) : ($existingPaymentSettings['api_key'] ?? null);
+        $webhookSecret = filled($validated['payment_webhook_secret'] ?? null) ? trim((string) $validated['payment_webhook_secret']) : ($existingPaymentSettings['webhook_secret'] ?? null);
+        $baseUrl = trim((string) ($validated['payment_base_url'] ?? config('services.abacatepay.base_url')));
+        $expiresIn = (int) ($validated['payment_expires_in'] ?? 3600);
+        $defaultDescription = trim((string) ($validated['payment_default_description'] ?? ''));
+
         $validated['payment_settings'] = $validated['payment_enabled'] && filled($validated['payment_provider'] ?? null)
-            ? array_filter([
-                'api_key' => filled($validated['payment_api_key'] ?? null) ? trim((string) $validated['payment_api_key']) : ($department?->payment_settings['api_key'] ?? null),
-                'webhook_secret' => filled($validated['payment_webhook_secret'] ?? null) ? trim((string) $validated['payment_webhook_secret']) : ($department?->payment_settings['webhook_secret'] ?? null),
-                'base_url' => trim((string) ($validated['payment_base_url'] ?? config('services.abacatepay.base_url'))),
-                'expires_in' => (int) ($validated['payment_expires_in'] ?? 3600),
-                'default_amount' => $defaultAmountInCents,
-                'default_description' => trim((string) ($validated['payment_default_description'] ?? '')),
-            ], fn ($value) => $value !== null && $value !== '')
+            ? $this->buildPaymentSettings(
+                $validated['payment_provider'],
+                [
+                    'api_key' => $apiKey,
+                    'webhook_secret' => $webhookSecret,
+                    'base_url' => $baseUrl,
+                    'expires_in' => $expiresIn,
+                    'default_amount' => $defaultAmountInCents,
+                    'default_description' => $defaultDescription,
+                ],
+                $existingPaymentSettings,
+                $department?->payment_provider
+            )
             : null;
         $validated['custom_message_variables'] = filled($validated['custom_message_variables'] ?? null)
             ? trim((string) $validated['custom_message_variables'])
@@ -261,6 +302,46 @@ class DepartmentSettingsController extends Controller
         );
 
         return $validated;
+    }
+
+    private function buildPaymentSettings(
+        ?string $provider,
+        array $settings,
+        array $existingSettings,
+        ?string $existingProvider
+    ): array {
+        $mergedSettings = array_filter(array_merge($existingSettings, $settings), fn ($value) => $value !== null && $value !== '');
+
+        if ($this->paymentConnectionSettingsChanged($provider, $settings, $existingSettings, $existingProvider)) {
+            unset(
+                $mergedSettings['validated_at'],
+                $mergedSettings['last_test_status'],
+                $mergedSettings['last_test_at'],
+                $mergedSettings['last_test_http_status'],
+                $mergedSettings['last_test_message']
+            );
+        }
+
+        return $mergedSettings;
+    }
+
+    private function paymentConnectionSettingsChanged(
+        ?string $provider,
+        array $settings,
+        array $existingSettings,
+        ?string $existingProvider
+    ): bool {
+        if (($provider ?? null) !== ($existingProvider ?? null)) {
+            return true;
+        }
+
+        foreach (['api_key', 'webhook_secret', 'base_url'] as $key) {
+            if (($settings[$key] ?? null) !== ($existingSettings[$key] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isLimitedDepartmentManager(Request $request, Department $department, int $organizationId): bool

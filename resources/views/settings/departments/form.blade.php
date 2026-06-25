@@ -132,6 +132,21 @@
                         </button>
                     @endif
                 </div>
+                @if($isEdit && filled($department->payment_provider))
+                    <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                        Status da integracao:
+                        @if($department->paymentProviderIsValidated())
+                            <strong style="color:#166534;">validada</strong>
+                            @if(filled($department->payment_settings['validated_at'] ?? null))
+                                em {{ \Illuminate\Support\Carbon::parse($department->payment_settings['validated_at'])->format('d/m/Y H:i') }}
+                            @endif
+                        @elseif(($department->payment_settings['last_test_status'] ?? null) === 'error')
+                            <strong style="color:#991b1b;">falhou no ultimo teste</strong>
+                        @else
+                            <strong style="color:#92400e;">pendente de validacao</strong>
+                        @endif
+                    </div>
+                @endif
             </div>
             <div class="col-md-4" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <label class="form-label-erpro">Valor padrao (R$)</label>

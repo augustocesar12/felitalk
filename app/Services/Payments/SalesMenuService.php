@@ -121,6 +121,7 @@ class SalesMenuService
     {
         return (bool) $department->payment_enabled
             && filled($department->payment_provider)
+            && $department->paymentProviderIsValidated()
             && $department->paymentProducts()->where('is_active', true)->exists();
     }
 

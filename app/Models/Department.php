@@ -122,4 +122,14 @@ class Department extends Model
             ->orderBy('sort_order')
             ->orderBy('name');
     }
+
+    public function paymentProviderIsValidated(): bool
+    {
+        $settings = $this->payment_settings ?? [];
+
+        return (bool) $this->payment_enabled
+            && filled($this->payment_provider)
+            && ($settings['last_test_status'] ?? null) === 'success'
+            && filled($settings['validated_at'] ?? null);
+    }
 }
