@@ -23,7 +23,7 @@ class TutorialCatalogService
                     [
                         'selector' => '#sidebar',
                         'title' => 'Mapa principal da plataforma',
-                        'body' => 'O menu lateral organiza Atendimento, Cadastros, Configuracoes, Conta e Ajuda. Esse e o ponto de partida para navegar por toda a operacao.',
+                        'body' => 'O menu lateral organiza Atendimento, Cadastros, Configuracoes, Conta e Ajuda. Agora o cadastro de departamento tambem fica em Cadastros para facilitar o acesso operacional.',
                         'placement' => 'right',
                     ],
                     [

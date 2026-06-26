@@ -27,9 +27,9 @@ class DepartmentSettingsController extends Controller
     {
         $organization = $this->resolveAuthorizedOrganization($request);
         $user = $request->user();
-        $limitedDepartmentManagerAccess = (bool) ($user?->hasRestrictedDepartmentManagerScope());
-        $manageableDepartmentIds = $limitedDepartmentManagerAccess
-            ? $user->managedDepartmentIdsAsManager($organization->id)
+        $scopedDepartmentEditorAccess = (bool) ($user && ! $user->hasGlobalManagementAccess() && $user->managesAnyDepartment());
+        $manageableDepartmentIds = $scopedDepartmentEditorAccess
+            ? $user->managedDepartmentIds($organization->id)
             : [];
 
         return view('settings.departments.index', [
@@ -43,7 +43,7 @@ class DepartmentSettingsController extends Controller
                 ->orderBy('sort_order')
                 ->orderBy('name')
                 ->get(),
-            'limitedDepartmentManagerAccess' => $limitedDepartmentManagerAccess,
+            'scopedDepartmentEditorAccess' => $scopedDepartmentEditorAccess,
         ]);
     }
 
@@ -64,7 +64,7 @@ class DepartmentSettingsController extends Controller
             'weekDays' => $this->weekDays(),
             'businessHours' => $this->defaultBusinessHours(),
             'isEdit' => false,
-            'limitedDepartmentManagerAccess' => false,
+            'scopedDepartmentEditorAccess' => false,
         ]);
     }
 
@@ -87,10 +87,10 @@ class DepartmentSettingsController extends Controller
     public function edit(Request $request, Department $department): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
-        $limitedDepartmentManagerAccess = $this->isLimitedDepartmentManager($request, $department, $organization->id);
+        $scopedDepartmentEditorAccess = $this->hasScopedDepartmentEditorAccess($request, $department, $organization->id);
         abort_unless(
             $department->organization_id === $organization->id
-            && ($request->user()?->hasGlobalManagementAccess() || $limitedDepartmentManagerAccess),
+            && ($request->user()?->hasGlobalManagementAccess() || $scopedDepartmentEditorAccess),
             403
         );
 
@@ -100,26 +100,25 @@ class DepartmentSettingsController extends Controller
             'weekDays' => $this->weekDays(),
             'businessHours' => $this->existingBusinessHours($department),
             'isEdit' => true,
-            'limitedDepartmentManagerAccess' => $limitedDepartmentManagerAccess,
+            'scopedDepartmentEditorAccess' => $scopedDepartmentEditorAccess,
         ]);
     }
 
     public function update(Request $request, Department $department): RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
-        $limitedDepartmentManagerAccess = $this->isLimitedDepartmentManager($request, $department, $organization->id);
+        $scopedDepartmentEditorAccess = $this->hasScopedDepartmentEditorAccess($request, $department, $organization->id);
         abort_unless(
             $department->organization_id === $organization->id
-            && ($request->user()?->hasGlobalManagementAccess() || $limitedDepartmentManagerAccess),
+            && ($request->user()?->hasGlobalManagementAccess() || $scopedDepartmentEditorAccess),
             403
         );
 
         $validated = $this->validateDepartment($request, $organization, $department);
 
-        if ($limitedDepartmentManagerAccess) {
-            $department->update([
-                'custom_message_variables' => $validated['custom_message_variables'] ?? null,
-            ]);
+        if ($scopedDepartmentEditorAccess) {
+            $department->update($this->scopedDepartmentEditableAttributes($validated));
+            $this->syncBusinessHours($department, $request, $organization->id);
         } else {
             $department->update($validated);
             $this->syncPaymentProducts($department, $request, $organization->id);
@@ -132,12 +131,14 @@ class DepartmentSettingsController extends Controller
     public function testPaymentProvider(Request $request, Department $department): RedirectResponse|JsonResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
-        $limitedDepartmentManagerAccess = $this->isLimitedDepartmentManager($request, $department, $organization->id);
+        $scopedDepartmentEditorAccess = $this->hasScopedDepartmentEditorAccess($request, $department, $organization->id);
         abort_unless(
             $department->organization_id === $organization->id
-            && ($request->user()?->hasGlobalManagementAccess() || $limitedDepartmentManagerAccess),
+            && ($request->user()?->hasGlobalManagementAccess() || $scopedDepartmentEditorAccess),
             403
         );
+
+        abort_unless($request->user()?->hasGlobalManagementAccess(), 403);
 
         $provider = (string) ($department->payment_provider ?? '');
 
@@ -356,15 +357,34 @@ class DepartmentSettingsController extends Controller
         return false;
     }
 
-    private function isLimitedDepartmentManager(Request $request, Department $department, int $organizationId): bool
+    private function hasScopedDepartmentEditorAccess(Request $request, Department $department, int $organizationId): bool
     {
         $user = $request->user();
 
-        if (! $user || ! $user->hasRestrictedDepartmentManagerScope()) {
+        if (! $user || $user->hasGlobalManagementAccess()) {
             return false;
         }
 
-        return in_array($department->id, $user->managedDepartmentIdsAsManager($organizationId), true);
+        return in_array($department->id, $user->managedDepartmentIds($organizationId), true);
+    }
+
+    /**
+     * @param array<string, mixed> $validated
+     * @return array<string, mixed>
+     */
+    private function scopedDepartmentEditableAttributes(array $validated): array
+    {
+        return [
+            'description' => $validated['description'] ?? null,
+            'is_public_entry' => $validated['is_public_entry'] ?? false,
+            'is_internal_entry' => $validated['is_internal_entry'] ?? false,
+            'is_ticket_department' => $validated['is_ticket_department'] ?? false,
+            'custom_message_variables' => $validated['custom_message_variables'] ?? null,
+            'sla_department_first_response_minutes' => $validated['sla_department_first_response_minutes'] ?? null,
+            'sla_attendant_first_response_minutes' => $validated['sla_attendant_first_response_minutes'] ?? null,
+            'sla_notify_responsible_after_minutes' => $validated['sla_notify_responsible_after_minutes'] ?? null,
+            'sla_notify_attendant_after_minutes' => $validated['sla_notify_attendant_after_minutes'] ?? null,
+        ];
     }
 
     /**

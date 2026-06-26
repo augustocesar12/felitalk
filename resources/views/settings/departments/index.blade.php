@@ -1,19 +1,19 @@
 @extends('layouts.painel')
-@section('title', $limitedDepartmentManagerAccess ? 'Variaveis do departamento' : 'Departamentos')
+@section('title', $scopedDepartmentEditorAccess ? 'Departamento' : 'Departamentos')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>{{ $limitedDepartmentManagerAccess ? 'Variaveis do departamento' : 'Departamentos' }}</h1>
+        <h1>{{ $scopedDepartmentEditorAccess ? 'Departamento' : 'Departamentos' }}</h1>
         <p>
-            @if($limitedDepartmentManagerAccess)
-                Edite as variaveis personalizadas dos departamentos que estao sob sua gestao.
+            @if($scopedDepartmentEditorAccess)
+                Edite parametros operacionais dos departamentos sob sua responsabilidade, como horarios, SLA, descricao e exibicao nos menus.
             @else
                 Organize a estrutura entre departamentos e ajuste a hierarquia operacional.
             @endif
         </p>
     </div>
-    @unless($limitedDepartmentManagerAccess)
+    @unless($scopedDepartmentEditorAccess)
         <a href="{{ route('settings.departments.create') }}" class="btn-primary-erpro">
             <i class="bi bi-plus-lg"></i> Novo departamento
         </a>
@@ -49,14 +49,14 @@
                     <td>{{ $department->is_active ? 'Ativo' : 'Inativo' }}</td>
                     <td>
                         <a href="{{ route('settings.departments.edit', $department) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
-                            <i class="bi bi-pencil"></i> {{ $limitedDepartmentManagerAccess ? 'Editar variaveis' : 'Editar' }}
+                            <i class="bi bi-pencil"></i> {{ $scopedDepartmentEditorAccess ? 'Editar parametros' : 'Editar' }}
                         </a>
                     </td>
                 </tr>
             @empty
                 <tr>
                     <td colspan="7" style="text-align:center;color:#9ca3af;">
-                        {{ $limitedDepartmentManagerAccess ? 'Nenhum departamento gerenciado disponivel.' : 'Nenhum departamento cadastrado.' }}
+                        {{ $scopedDepartmentEditorAccess ? 'Nenhum departamento vinculado ao seu perfil.' : 'Nenhum departamento cadastrado.' }}
                     </td>
                 </tr>
             @endforelse
