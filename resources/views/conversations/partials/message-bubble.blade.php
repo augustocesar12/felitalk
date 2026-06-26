@@ -8,6 +8,7 @@
             $attachment = $message->attachments->first();
             $mimeType = strtolower((string) ($attachment?->mime_type ?? $message->media_mime_type ?? ''));
             $messageType = strtolower((string) ($message->message_type ?? ''));
+            $displayBody = $message->displayBody();
             $mediaUrl = $attachment
                 ? route('conversations.attachments.show', [$message->conversation_id, $attachment])
                 : $message->media_url;
@@ -20,13 +21,56 @@
             $isDocument = $mediaUrl && ! $isImage && ! $isAudio && ! $isVideo;
             $attachmentLabel = $attachment?->display_name;
             $sharedContacts = collect($message->payload['parsed_shared_contacts'] ?? [])->filter(fn ($item) => is_array($item));
+            $pixCopyPaste = null;
+            $pixBodyText = $displayBody;
+
+            $eventType = $message->payload['event_type'] ?? null;
+
+            if ($eventType === 'payment.pix_copy_paste_sent') {
+                $pixCopyPaste = trim($displayBody);
+                $pixBodyText = '';
+            } elseif ($eventType === 'payment.pix_text_sent') {
+                $matches = [];
+
+                if (preg_match('/^(?P<intro>.*?)(?:\r?\n){1,2}Copia e cola PIX:\r?\n(?P<pix>[^\r\n]+)(?P<outro>.*)$/s', $displayBody, $matches)) {
+                    $pixCopyPaste = trim((string) ($matches['pix'] ?? ''));
+                    $pixSections = array_filter([
+                        trim((string) ($matches['intro'] ?? '')),
+                        trim((string) ($matches['outro'] ?? '')),
+                    ], fn ($value) => $value !== '');
+                    $pixBodyText = implode("\n\n", $pixSections);
+                }
+            }
         @endphp
         @if($message->department?->name)
             <div style="font-size:11px;font-weight:700;color:#6b7280;margin-bottom:4px;">
                 {{ $message->department->name }}
             </div>
         @endif
-        <div class="message-body-text" style="white-space:pre-wrap;">{{ $message->displayBody() }}</div>
+        @if($pixBodyText !== '')
+            <div class="message-body-text" style="white-space:pre-wrap;">{{ $pixBodyText }}</div>
+        @endif
+        @if($pixCopyPaste)
+            <div style="margin-top:10px;padding:10px 12px;border:1px solid rgba(37,99,235,.18);border-radius:10px;background:#f8fbff;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <strong style="font-size:12px;color:#1e3a8a;">Copia e cola PIX</strong>
+                    <button
+                        type="button"
+                        class="btn-outline-erpro"
+                        data-copy-pix="1"
+                        data-copy-text="{{ $pixCopyPaste }}"
+                        style="padding:5px 9px;font-size:12px;"
+                    >
+                        Copiar PIX
+                    </button>
+                </div>
+                <textarea
+                    readonly
+                    rows="4"
+                    style="margin-top:8px;width:100%;font-size:12px;line-height:1.45;border:1px solid #bfdbfe;border-radius:8px;padding:10px;background:#fff;color:#0f172a;resize:vertical;"
+                >{{ $pixCopyPaste }}</textarea>
+            </div>
+        @endif
         @if($message->displayEditLabel())
             <div style="margin-top:6px;font-size:11px;color:#64748b;">{{ $message->displayEditLabel() }}</div>
         @endif
