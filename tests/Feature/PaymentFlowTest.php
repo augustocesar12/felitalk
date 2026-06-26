@@ -242,7 +242,81 @@ class PaymentFlowTest extends TestCase
         $this->assertSame('maria@example.test', $payment->payer_snapshot['email'] ?? null);
     }
 
-    public function test_sales_menu_can_prompt_and_start_cart_flow(): void
+    public function test_payment_flow_clears_active_state_when_provider_charge_creation_fails(): void
+    {
+        $conversation = $this->createConversation(true);
+        $flowService = app(PaymentFlowService::class);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Financeiro Evento',
+        ]);
+
+        $textMessageCounter = 0;
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => function () use (&$textMessageCounter) {
+                $textMessageCounter++;
+
+                return Http::response([
+                    'key' => ['id' => 'payment-flow-failed-msg-' . $textMessageCounter],
+                ], 200);
+            },
+            'https://api.abacatepay.com/v2/transparents/create' => Http::response([
+                'success' => false,
+                'data' => null,
+                'error' => [
+                    'message' => 'Customer taxId is invalid.',
+                ],
+            ], 422),
+        ]);
+
+        $flowService->startFlow($conversation, $user);
+
+        foreach ([
+            'Maria da Silva',
+            'SIM',
+            'Ana Clara',
+            '2A',
+            'maria@example.test',
+            '11111111111',
+            'CONFIRMAR',
+        ] as $body) {
+            $message = ConversationMessage::query()->create([
+                'organization_id' => $conversation->organization_id,
+                'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id,
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'direction' => 'inbound',
+                'sender_type' => 'contact',
+                'contact_phone' => $conversation->contact->phone,
+                'message_type' => 'text',
+                'body' => $body,
+                'status' => 'received',
+                'received_at' => now(),
+            ]);
+
+            $flowService->handleIncomingMessage($conversation->fresh(), $message);
+        }
+
+        $conversation->refresh();
+
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertSame(
+            'Nao foi possivel criar a cobranca PIX no provider. Detalhe do provider: Customer taxId is invalid.',
+            $conversation->metadata['payment_flow_last_error']['message'] ?? null
+        );
+        $this->assertDatabaseMissing('conversation_payments', [
+            'conversation_id' => $conversation->id,
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'body' => 'Nao foi possivel gerar o PIX agora. Revise a configuracao do provider ou os dados informados e inicie uma nova cobranca com /cobrar.',
+            'status' => 'sent',
+        ]);
+    }
+
+    public function test_sales_menu_can_prompt_and_show_products_without_starting_charge_flow(): void
     {
         $conversation = $this->createConversation(true, true, false);
         $salesMenuService = app(SalesMenuService::class);
@@ -280,8 +354,14 @@ class PaymentFlowTest extends TestCase
         $this->assertTrue($salesMenuService->handleIncomingMessage($conversation->fresh(), $choiceMessage));
 
         $conversation->refresh();
-        $this->assertTrue((bool) ($conversation->metadata['payment_flow_active'] ?? false));
-        $this->assertSame('product_selection', $conversation->metadata['payment_flow_step'] ?? null);
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_sales_menu_choice'] ?? false));
+        $this->assertTrue((bool) ($conversation->metadata['sales_menu_handoff_to_human'] ?? false));
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'body' => "Produtos disponiveis:\n\n1. Camiseta do Evento - R$ 150,00 | Camiseta oficial\n2. Ingresso - R$ 50,00 | Entrada para o evento\n\nSe quiser seguir com a compra, um atendente ira continuar o atendimento e gerar o PIX por aqui.",
+        ]);
     }
 
     public function test_sales_menu_is_not_prompted_without_validated_provider(): void

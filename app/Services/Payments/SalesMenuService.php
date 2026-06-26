@@ -19,7 +19,6 @@ class SalesMenuService
         private readonly MessageService $messageService,
         private readonly EvolutionGoService $evolutionGoService,
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
-        private readonly PaymentFlowService $paymentFlowService,
     ) {
     }
 
@@ -32,8 +31,21 @@ class SalesMenuService
         $choice = trim((string) ($inboundMessage->body ?? ''));
 
         if (in_array(Str::lower(Str::ascii($choice)), ['1', 'ver produtos', 'produtos'], true)) {
-            $this->clearMenuState($conversation);
-            $this->paymentFlowService->startFlow($conversation, null);
+            $metadata = $conversation->metadata ?? [];
+            $metadata = $this->clearMenuMetadata($metadata);
+            $metadata['sales_menu_handoff_to_human'] = true;
+            $metadata['sales_menu_completed_at'] = now()->toISOString();
+
+            $conversation->forceFill([
+                'metadata' => $metadata,
+            ])->save();
+
+            $this->sendText(
+                $conversation,
+                $this->buildProductCatalogMessage($conversation->currentDepartment),
+                'sales_menu.products_catalog',
+                $inboundMessage
+            );
 
             return true;
         }
@@ -244,6 +256,31 @@ class SalesMenuService
             $lines[] = '';
             $lines[] = 'Se precisar, podemos reenviar o PIX nesta conversa.';
         }
+
+        return implode("\n", $lines);
+    }
+
+    private function buildProductCatalogMessage(?Department $department): string
+    {
+        $products = $department?->paymentProducts()->where('is_active', true)->orderBy('sort_order')->orderBy('name')->get() ?? collect();
+
+        $lines = [
+            'Produtos disponiveis:',
+            '',
+        ];
+
+        foreach ($products as $index => $product) {
+            $line = sprintf('%d. %s - %s', $index + 1, $product->name, BrazilianMoney::format((int) $product->amount));
+
+            if (filled($product->description)) {
+                $line .= ' | ' . trim((string) $product->description);
+            }
+
+            $lines[] = $line;
+        }
+
+        $lines[] = '';
+        $lines[] = 'Se quiser seguir com a compra, um atendente ira continuar o atendimento e gerar o PIX por aqui.';
 
         return implode("\n", $lines);
     }

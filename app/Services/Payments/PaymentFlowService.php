@@ -524,7 +524,11 @@ class PaymentFlowService
             return true;
         }
 
-        $this->createChargeAndSendPix($conversation);
+        try {
+            $this->createChargeAndSendPix($conversation);
+        } catch (Throwable $exception) {
+            $this->handleChargeCreationFailure($conversation, $exception);
+        }
 
         return true;
     }
@@ -712,6 +716,32 @@ class PaymentFlowService
                 'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
             ])->save();
         });
+    }
+
+    private function handleChargeCreationFailure(Conversation $conversation, Throwable $exception): void
+    {
+        Log::warning('Payment flow charge creation failed.', [
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'exception' => $exception::class,
+            'error' => $exception->getMessage(),
+        ]);
+
+        $metadata = $this->clearFlowMetadata($conversation->metadata ?? []);
+        $metadata['payment_flow_last_error'] = [
+            'message' => $exception->getMessage(),
+            'at' => now()->toISOString(),
+        ];
+
+        $conversation->forceFill([
+            'metadata' => $metadata,
+        ])->save();
+
+        $this->sendTextToCustomer(
+            $conversation,
+            'Nao foi possivel gerar o PIX agora. Revise a configuracao do provider ou os dados informados e inicie uma nova cobranca com /cobrar.',
+            'payment.flow.charge_failed'
+        );
     }
 
     private function sendPixMessages(Conversation $conversation, ConversationPayment $payment): void

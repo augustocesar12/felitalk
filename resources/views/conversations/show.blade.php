@@ -200,6 +200,11 @@
                     <button id="replyAttachButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
                         <i class="bi bi-paperclip"></i> Anexar
                     </button>
+                    @if($conversation->currentDepartment?->payment_enabled)
+                        <button id="quickChargeButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
+                            <i class="bi bi-qr-code"></i> Gerar PIX
+                        </button>
+                    @endif
                     <button id="replySubmitButton" type="submit" class="btn-primary-erpro" @disabled(! $canReply)>
                         <i class="bi bi-send"></i> Enviar
                     </button>
@@ -245,6 +250,7 @@
     const replyTemplateInfo = document.getElementById('replyTemplateInfo');
     const replyTemplateName = document.getElementById('replyTemplateName');
     const clearReplyTemplate = document.getElementById('clearReplyTemplate');
+    const quickChargeButton = document.getElementById('quickChargeButton');
     const attachmentStoreUrl = @json(route('conversations.attachments.store', $conversation));
     let activeVariableIndex = 0;
     let filteredVariables = [];
@@ -690,6 +696,46 @@
 
     clearReplyTemplate?.addEventListener('click', function () {
         clearManualTemplateLink();
+    });
+
+    quickChargeButton?.addEventListener('click', async function () {
+        quickChargeButton.setAttribute('disabled', 'disabled');
+        replySubmitButton?.setAttribute('disabled', 'disabled');
+        replyAttachButton?.setAttribute('disabled', 'disabled');
+
+        try {
+            const response = await fetch(replyForm.action, {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({
+                    body: '/cobrar',
+                    message_template_id: null,
+                }),
+            });
+            const data = await response.json();
+
+            if (data.message) {
+                replaceMessage(data.message);
+            }
+
+            if (statusBadge && data.conversation?.status) {
+                statusBadge.textContent = window.erproLabels?.conversationStatuses?.[data.conversation.status] || data.conversation.status;
+            }
+
+            showChatFeedback(response.ok && data.success ? 'success' : 'error', data.feedback || 'Comando de cobranca processado.');
+        } catch (error) {
+            showChatFeedback('error', 'Nao foi possivel iniciar a cobranca agora.');
+        } finally {
+            quickChargeButton.removeAttribute('disabled');
+            replySubmitButton?.removeAttribute('disabled');
+            replyAttachButton?.removeAttribute('disabled');
+            replyBody?.focus();
+        }
     });
 
     async function copyPixCode(text) {
