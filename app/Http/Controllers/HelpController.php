@@ -2,15 +2,25 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Tutorial\TutorialTrailService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class HelpController extends Controller
 {
+    public function __construct(
+        private readonly TutorialTrailService $tutorialTrailService,
+    ) {
+    }
+
     public function index(Request $request): View
     {
-        return view('help.index');
+        return view('help.index', [
+            'tutorialTrails' => $request->user()
+                ? $this->tutorialTrailService->trailsForUser($request->user())
+                : [],
+        ]);
     }
 
     public function reportsRoadmap(Request $request): View

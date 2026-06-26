@@ -32,6 +32,7 @@ class User extends Authenticatable
         'role',
         'is_active',
         'show_attendant_name_on_messages',
+        'tutorials_enabled',
     ];
 
     protected $hidden = [
@@ -51,6 +52,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_active' => 'boolean',
             'show_attendant_name_on_messages' => 'boolean',
+            'tutorials_enabled' => 'boolean',
         ];
     }
 
@@ -96,6 +98,11 @@ class User extends Authenticatable
     public function conversationEvents(): HasMany
     {
         return $this->hasMany(ConversationEvent::class);
+    }
+
+    public function tutorialProgress(): HasMany
+    {
+        return $this->hasMany(UserTutorialProgress::class);
     }
 
     public function isAdmin(): bool

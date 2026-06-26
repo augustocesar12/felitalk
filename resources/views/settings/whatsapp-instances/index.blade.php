@@ -12,7 +12,7 @@
     </a>
 </div>
 
-<div class="erpro-card table-responsive-erpro">
+<div id="whatsappInstancesTableBlock" class="erpro-card table-responsive-erpro">
     @if($instances->isEmpty())
         <div style="text-align:center;padding:48px 0;color:#9ca3af;">
             <i class="bi bi-phone" style="font-size:34px;display:block;margin-bottom:12px;opacity:.5;"></i>

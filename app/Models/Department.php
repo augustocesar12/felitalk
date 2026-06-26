@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 class Department extends Model
 {
@@ -131,5 +132,39 @@ class Department extends Model
             && filled($this->payment_provider)
             && ($settings['last_test_status'] ?? null) === 'success'
             && filled($settings['validated_at'] ?? null);
+    }
+
+    public function paymentEnabledAt(): ?Carbon
+    {
+        $value = $this->payment_settings['enabled_at'] ?? null;
+
+        if (! filled($value)) {
+            return null;
+        }
+
+        return Carbon::parse((string) $value);
+    }
+
+    public function paymentInitialMessage(): ?string
+    {
+        $message = trim((string) ($this->payment_settings['initial_message'] ?? ''));
+
+        return $message !== '' ? $message : null;
+    }
+
+    public function paymentFlowAvailableForConversation(?Conversation $conversation): bool
+    {
+        if (! $conversation) {
+            return false;
+        }
+
+        $enabledAt = $this->paymentEnabledAt();
+
+        if (! $enabledAt) {
+            return true;
+        }
+
+        return $conversation->created_at !== null
+            && $conversation->created_at->greaterThanOrEqualTo($enabledAt);
     }
 }

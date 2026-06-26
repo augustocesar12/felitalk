@@ -36,12 +36,18 @@ class ProfileController extends Controller
             ],
             'phone' => ['nullable', 'string', 'max:50'],
             'password' => ['nullable', 'string', 'min:6', 'max:255', 'confirmed'],
+            'tutorials_enabled' => ['nullable', 'boolean'],
             'business_hours' => ['nullable', 'array'],
             'business_hours.*.is_unavailable' => ['nullable', 'boolean'],
             'business_hours.*.intervals' => ['nullable', 'array'],
             'business_hours.*.intervals.*.starts_at' => ['nullable', 'date_format:H:i'],
             'business_hours.*.intervals.*.ends_at' => ['nullable', 'date_format:H:i'],
         ]);
+
+        $validated['tutorials_enabled'] = filter_var(
+            $request->input('tutorials_enabled', true),
+            FILTER_VALIDATE_BOOL
+        );
 
         if (blank($validated['password'] ?? null)) {
             unset($validated['password']);

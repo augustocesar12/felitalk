@@ -13,12 +13,15 @@
 </div>
 
 <div class="chat-shell" style="grid-template-columns:minmax(240px,280px) minmax(0,1fr);">
-    <aside class="erpro-card">
+    <aside id="helpSummaryBlock" class="erpro-card">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#374151;margin-bottom:12px;">
             <i class="bi bi-journal-text"></i> Sumario
         </div>
         <div class="conversation-mini-list">
             <a href="#visao-geral" class="conversation-mini-item active">Visao geral</a>
+            @if(!empty($tutorialTrails))
+                <a href="#trilhas-perfil" class="conversation-mini-item">Trilhas por perfil</a>
+            @endif
             <a href="#mapa-telas" class="conversation-mini-item">Mapa de telas</a>
             <a href="#central-whatsapp" class="conversation-mini-item">Central WhatsApp</a>
             <a href="#conversa" class="conversation-mini-item">Tela da conversa</a>
@@ -38,12 +41,80 @@
         </div>
     </aside>
 
-    <section class="erpro-card">
+    <section id="helpContentBlock" class="erpro-card">
         <section id="visao-geral" style="margin-bottom:26px;">
             <h2 style="font-size:20px;font-weight:700;margin-bottom:8px;">Visao geral</h2>
             <p style="color:#475569;line-height:1.75;">O sistema centraliza atendimentos recebidos pelo WhatsApp, distribuindo as conversas por departamentos, atendentes, horarios e regras operacionais. Alem do atendimento externo, ele tambem cobre solicitacoes internas entre setores, chamados tecnicos, inventario, anexos, notificacoes internas e relatorios de SLA.</p>
             <p style="color:#475569;line-height:1.75;">As ultimas revisoes passaram a cobrir: fluxo interno via atalhos no WhatsApp, abertura separada de chamados, notificacoes do portal e do navegador, mensagem automatica ao cliente quando um chamado muda de status, opcao de aviso ao cliente em transferencia de departamento, tratamento de contato compartilhado no WhatsApp e criacao de contato a partir desse compartilhamento.</p>
         </section>
+
+        @if(!empty($tutorialTrails))
+            <section id="trilhas-perfil" style="margin-bottom:26px;">
+                <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Trilhas guiadas por perfil</h2>
+                <p style="color:#475569;line-height:1.75;">Essas trilhas agrupam os tutoriais mais relevantes para o seu perfil atual. O progresso e individual por usuario e voce pode continuar de onde parou.</p>
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:14px;">
+                    @foreach($tutorialTrails as $trail)
+                        <div style="border:1px solid #dbe3f0;border-radius:18px;padding:18px;background:linear-gradient(180deg,#ffffff 0%,#f8fbff 100%);box-shadow:0 12px 30px rgba(15,23,42,.06);">
+                            <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;">
+                                <div>
+                                    <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2563eb;">{{ $trail['audience_label'] }}</div>
+                                    <h3 style="font-size:17px;font-weight:800;margin:6px 0 4px;color:#0f172a;">{{ $trail['title'] }}</h3>
+                                </div>
+                                <span class="badge-erpro badge-blue">{{ $trail['completed_count'] }}/{{ $trail['total_count'] }}</span>
+                            </div>
+
+                            <p style="font-size:13px;color:#475569;line-height:1.65;margin:0 0 14px;">{{ $trail['description'] }}</p>
+
+                            <div style="height:10px;border-radius:999px;background:#dbeafe;overflow:hidden;margin-bottom:10px;">
+                                <div style="height:100%;width:{{ $trail['progress_percent'] }}%;background:linear-gradient(90deg,#2563eb 0%,#0f766e 100%);"></div>
+                            </div>
+
+                            <div style="font-size:12px;color:#64748b;margin-bottom:14px;">
+                                Progresso da trilha: <strong>{{ $trail['progress_percent'] }}%</strong>
+                            </div>
+
+                            <div style="display:grid;gap:8px;margin-bottom:16px;">
+                                @foreach($trail['tutorials'] as $tutorial)
+                                    <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 12px;border:1px solid #e5e7eb;border-radius:12px;background:#fff;">
+                                        <div style="min-width:0;">
+                                            <div style="font-size:13px;font-weight:700;color:#0f172a;">{{ $tutorial['title'] }}</div>
+                                            <div style="font-size:12px;color:#64748b;">{{ $tutorial['steps_count'] }} passo(s)</div>
+                                        </div>
+                                        @php
+                                            $statusLabel = match ($tutorial['status']) {
+                                                'completed' => 'Concluido',
+                                                'in_progress' => 'Em andamento',
+                                                'dismissed' => 'Fechado',
+                                                default => 'Pendente',
+                                            };
+                                            $statusClass = match ($tutorial['status']) {
+                                                'completed' => 'badge-green',
+                                                'in_progress' => 'badge-blue',
+                                                'dismissed' => 'badge-gray',
+                                                default => 'badge-yellow',
+                                            };
+                                        @endphp
+                                        <span class="badge-erpro {{ $statusClass }}">{{ $statusLabel }}</span>
+                                    </div>
+                                @endforeach
+                            </div>
+
+                            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                                @if($trail['next_tutorial_url'])
+                                    <a href="{{ $trail['next_tutorial_url'] }}" class="btn-primary-erpro">
+                                        <i class="bi bi-play-circle"></i> Continuar trilha
+                                    </a>
+                                @endif
+                                <a href="#mapa-telas" class="btn-outline-erpro">
+                                    <i class="bi bi-journal-text"></i> Ver mapa
+                                </a>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </section>
+        @endif
 
         <section id="mapa-telas" style="margin-bottom:26px;">
             <h2 style="font-size:18px;font-weight:700;margin-bottom:8px;">Mapa de telas</h2>

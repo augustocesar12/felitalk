@@ -14,6 +14,11 @@
     <link href="{{ asset('css/painel.css') }}" rel="stylesheet">
     @stack('styles')
 </head>
+@php
+    $activeTutorialPayload = auth()->check()
+        ? app(\App\Services\Tutorial\TutorialProgressService::class)->currentPayload(auth()->user(), request()->route()?->getName())
+        : null;
+@endphp
 <body>
     @include('layouts.partials.sidebar')
     <div id="sidebar-overlay" onclick="closeSidebar()"></div>
@@ -58,6 +63,127 @@
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="{{ asset('js/datatable-ptbr.js') }}"></script>
+    <style>
+        .tutorial-highlight-target {
+            position: relative;
+            z-index: 1061 !important;
+            border-radius: 14px;
+            box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.92), 0 0 0 9999px rgba(15, 23, 42, 0.58);
+            transition: box-shadow 0.18s ease;
+        }
+
+        .tutorial-popover {
+            position: fixed;
+            z-index: 1062;
+            width: min(360px, calc(100vw - 24px));
+            background: #ffffff;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            border-radius: 18px;
+            box-shadow: 0 24px 80px rgba(15, 23, 42, 0.25);
+            padding: 20px;
+        }
+
+        .tutorial-popover-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 10px;
+        }
+
+        .tutorial-popover-title {
+            margin: 0;
+            font-size: 1rem;
+            font-weight: 700;
+            color: #0f172a;
+        }
+
+        .tutorial-popover-close {
+            border: 0;
+            background: transparent;
+            color: #64748b;
+            font-size: 1rem;
+            line-height: 1;
+            padding: 4px;
+        }
+
+        .tutorial-popover-description {
+            color: #475569;
+            font-size: 0.95rem;
+            line-height: 1.55;
+            margin-bottom: 16px;
+        }
+
+        .tutorial-popover-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .tutorial-popover-progress {
+            color: #64748b;
+            font-size: 0.85rem;
+            font-weight: 600;
+        }
+
+        .tutorial-popover-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .tutorial-popover-actions-start {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .tutorial-launcher-btn {
+            position: fixed;
+            right: 22px;
+            bottom: 22px;
+            z-index: 1058;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            border: 0;
+            border-radius: 999px;
+            background: linear-gradient(135deg, #2563eb, #1d4ed8);
+            color: #ffffff;
+            font-weight: 700;
+            padding: 12px 18px;
+            box-shadow: 0 18px 42px rgba(37, 99, 235, 0.32);
+        }
+
+        .tutorial-launcher-btn:hover {
+            background: linear-gradient(135deg, #1d4ed8, #1e40af);
+            color: #ffffff;
+        }
+
+        .tutorial-launcher-btn[data-tutorial-completed="1"] {
+            background: linear-gradient(135deg, #0f766e, #0f766e);
+            box-shadow: 0 18px 42px rgba(15, 118, 110, 0.25);
+        }
+
+        @media (max-width: 768px) {
+            .tutorial-popover {
+                width: calc(100vw - 20px);
+                left: 10px !important;
+                right: 10px !important;
+            }
+
+            .tutorial-launcher-btn {
+                right: 14px;
+                left: 14px;
+                bottom: 14px;
+                justify-content: center;
+            }
+        }
+    </style>
     <script>
         window.erproLabels = {
             conversationStatuses: @json(\App\Models\Conversation::statusOptions()),
@@ -67,6 +193,11 @@
             warning: @json(session('warning')),
             error: @json(session('error')),
             errors: @json($errors->all()),
+        };
+        window.erproTutorial = {
+            enabled: @json((bool) ((auth()->user()?->tutorials_enabled ?? true) && (auth()->user()?->organization?->tutorialsEnabled() ?? true))),
+            payload: @json($activeTutorialPayload),
+            progressUrlTemplate: @json(route('tutorials.progress.update', ['tutorialKey' => '__TUTORIAL__'])),
         };
 
         function initializeErproSelect2(scope = document) {
@@ -393,6 +524,286 @@
 
         window.initializeErproDatatables = initializeErproDatatables;
 
+        function initializeTutorialGuide() {
+            const config = window.erproTutorial || {};
+            if (config.enabled === false) {
+                return;
+            }
+
+            const payload = config.payload;
+
+            if (!payload || !payload.tutorial || !Array.isArray(payload.tutorial.steps) || payload.tutorial.steps.length === 0) {
+                return;
+            }
+
+            const tutorial = payload.tutorial;
+            const progress = payload.progress || {};
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+            const progressUrl = String(config.progressUrlTemplate || '').replace('__TUTORIAL__', tutorial.key);
+
+            let currentStepIndex = Number.isInteger(progress.current_step_index)
+                ? progress.current_step_index
+                : parseInt(progress.current_step_index || 0, 10) || 0;
+            let currentStatus = progress.status || 'not_started';
+            let activeTarget = null;
+            let launcherButton = null;
+            let popoverElement = null;
+
+            function clampStepIndex(index) {
+                return Math.max(0, Math.min(index, tutorial.steps.length - 1));
+            }
+
+            function resolveTarget(step) {
+                if (!step || !step.selector) {
+                    return null;
+                }
+
+                return document.querySelector(step.selector);
+            }
+
+            function removeHighlight() {
+                if (activeTarget) {
+                    activeTarget.classList.remove('tutorial-highlight-target');
+                    activeTarget = null;
+                }
+            }
+
+            function closeTutorial() {
+                removeHighlight();
+
+                if (popoverElement) {
+                    popoverElement.remove();
+                    popoverElement = null;
+                }
+            }
+
+            async function tutorialRequest(action, stepIndex = null) {
+                if (!progressUrl || !csrfToken) {
+                    return null;
+                }
+
+                const response = await fetch(progressUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                        'Accept': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        action,
+                        step_index: stepIndex,
+                    }),
+                });
+
+                if (!response.ok) {
+                    throw new Error('Falha ao atualizar progresso do tutorial.');
+                }
+
+                return response.json();
+            }
+
+            function refreshLauncherState() {
+                if (!launcherButton) {
+                    return;
+                }
+
+                const isCompleted = currentStatus === 'completed';
+                launcherButton.dataset.tutorialCompleted = isCompleted ? '1' : '0';
+                launcherButton.innerHTML = isCompleted
+                    ? '<i class="bi bi-arrow-repeat"></i> Rever tutorial'
+                    : '<i class="bi bi-mortarboard"></i> Tutorial guiado';
+            }
+
+            function placePopover(target, element, placement) {
+                if (!target) {
+                    element.style.top = '50%';
+                    element.style.left = '50%';
+                    element.style.transform = 'translate(-50%, -50%)';
+                    return;
+                }
+
+                element.style.removeProperty('transform');
+                const rect = target.getBoundingClientRect();
+                const popoverRect = element.getBoundingClientRect();
+                const gutter = 14;
+                const viewportWidth = window.innerWidth;
+                const viewportHeight = window.innerHeight;
+
+                let top = rect.bottom + gutter;
+                let left = rect.left;
+
+                if (placement === 'top') {
+                    top = rect.top - popoverRect.height - gutter;
+                } else if (placement === 'right') {
+                    top = rect.top;
+                    left = rect.right + gutter;
+                } else if (placement === 'left') {
+                    top = rect.top;
+                    left = rect.left - popoverRect.width - gutter;
+                }
+
+                if (left + popoverRect.width > viewportWidth - 10) {
+                    left = viewportWidth - popoverRect.width - 10;
+                }
+
+                if (left < 10) {
+                    left = 10;
+                }
+
+                if (top + popoverRect.height > viewportHeight - 10) {
+                    top = viewportHeight - popoverRect.height - 10;
+                }
+
+                if (top < 10) {
+                    top = 10;
+                }
+
+                element.style.top = `${top}px`;
+                element.style.left = `${left}px`;
+            }
+
+            function renderStep() {
+                closeTutorial();
+
+                const step = tutorial.steps[clampStepIndex(currentStepIndex)];
+                const target = resolveTarget(step);
+
+                if (target) {
+                    activeTarget = target;
+                    activeTarget.classList.add('tutorial-highlight-target');
+                    activeTarget.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'center',
+                        inline: 'center',
+                    });
+                }
+
+                popoverElement = document.createElement('div');
+                popoverElement.className = 'tutorial-popover';
+                popoverElement.innerHTML = `
+                    <div class="tutorial-popover-header">
+                        <div>
+                            <h3 class="tutorial-popover-title">${step.title || tutorial.title}</h3>
+                        </div>
+                        <button type="button" class="tutorial-popover-close" data-tutorial-action="dismiss" aria-label="Fechar tutorial">
+                            <i class="bi bi-x-lg"></i>
+                        </button>
+                    </div>
+                    <div class="tutorial-popover-description">${step.body || ''}${target ? '' : '<br><br><strong>Observacao:</strong> este passo nao encontrou o bloco esperado na tela atual, mas voce pode concluir ou seguir normalmente.'}</div>
+                    <div class="tutorial-popover-footer">
+                        <div class="tutorial-popover-actions-start">
+                            <button type="button" class="btn btn-light btn-sm" data-tutorial-action="dismiss">Fechar</button>
+                            <button type="button" class="btn btn-success btn-sm" data-tutorial-action="complete">Concluir</button>
+                        </div>
+                        <div class="tutorial-popover-progress">Passo ${clampStepIndex(currentStepIndex) + 1} de ${tutorial.steps.length}</div>
+                        <div class="tutorial-popover-actions">
+                            <button type="button" class="btn btn-light btn-sm" data-tutorial-action="prev" ${currentStepIndex === 0 ? 'disabled' : ''}>Anterior</button>
+                            <button type="button" class="btn btn-primary btn-sm" data-tutorial-action="next">${currentStepIndex >= tutorial.steps.length - 1 ? 'Concluir' : 'Proximo'}</button>
+                        </div>
+                    </div>
+                `;
+
+                document.body.appendChild(popoverElement);
+                placePopover(target, popoverElement, step.placement || 'bottom');
+            }
+
+            async function openTutorial(fromLauncher = false) {
+                try {
+                    if (fromLauncher && ['completed', 'dismissed'].includes(currentStatus)) {
+                        await tutorialRequest('reset', 0);
+                        currentStatus = 'not_started';
+                        currentStepIndex = 0;
+                    }
+
+                    if (currentStatus === 'not_started') {
+                        await tutorialRequest('start', currentStepIndex);
+                        currentStatus = 'in_progress';
+                    }
+
+                    refreshLauncherState();
+                    renderStep();
+                } catch (error) {
+                    console.error(error);
+                }
+            }
+
+            launcherButton = document.createElement('button');
+            launcherButton.type = 'button';
+            launcherButton.className = 'tutorial-launcher-btn';
+            launcherButton.addEventListener('click', function () {
+                openTutorial(true);
+            });
+            document.body.appendChild(launcherButton);
+            refreshLauncherState();
+
+            document.addEventListener('click', async function (event) {
+                const actionTrigger = event.target.closest('[data-tutorial-action]');
+
+                if (!actionTrigger) {
+                    return;
+                }
+
+                const action = actionTrigger.dataset.tutorialAction;
+
+                try {
+                    if (action === 'dismiss') {
+                        await tutorialRequest('dismiss', currentStepIndex);
+                        currentStatus = 'dismissed';
+                        closeTutorial();
+                        refreshLauncherState();
+                        return;
+                    }
+
+                    if (action === 'complete') {
+                        await tutorialRequest('complete', currentStepIndex);
+                        currentStatus = 'completed';
+                        closeTutorial();
+                        refreshLauncherState();
+                        return;
+                    }
+
+                    if (action === 'prev') {
+                        currentStepIndex = clampStepIndex(currentStepIndex - 1);
+                        await tutorialRequest('step', currentStepIndex);
+                        currentStatus = 'in_progress';
+                        renderStep();
+                        refreshLauncherState();
+                        return;
+                    }
+
+                    if (action === 'next') {
+                        if (currentStepIndex >= tutorial.steps.length - 1) {
+                            await tutorialRequest('complete', currentStepIndex);
+                            currentStatus = 'completed';
+                            closeTutorial();
+                            refreshLauncherState();
+                            return;
+                        }
+
+                        currentStepIndex = clampStepIndex(currentStepIndex + 1);
+                        await tutorialRequest('step', currentStepIndex);
+                        currentStatus = 'in_progress';
+                        renderStep();
+                        refreshLauncherState();
+                    }
+                } catch (error) {
+                    console.error(error);
+                }
+            });
+
+            window.addEventListener('resize', function () {
+                if (!popoverElement || !activeTarget) {
+                    return;
+                }
+
+                placePopover(activeTarget, popoverElement, tutorial.steps[clampStepIndex(currentStepIndex)]?.placement || 'bottom');
+            });
+
+            if (tutorial.auto_launch && ['not_started', 'in_progress'].includes(currentStatus)) {
+                setTimeout(() => openTutorial(false), 350);
+            }
+        }
+
         document.addEventListener('DOMContentLoaded', function () {
             applySidebarPreference();
             window.addEventListener('resize', applySidebarPreference);
@@ -426,6 +837,7 @@
 
             observeBackdropLeaks();
             cleanupOrphanedModalBackdrops();
+            initializeTutorialGuide();
         });
     </script>
     @stack('scripts')

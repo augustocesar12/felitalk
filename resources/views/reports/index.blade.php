@@ -73,7 +73,7 @@
     </div>
 </div>
 
-<div class="erpro-card reports-filter-card">
+<div id="reportsFilterCard" class="erpro-card reports-filter-card">
     <form method="GET" action="{{ route('reports.index') }}" class="row g-3 align-items-end">
         <div class="col-sm-6 col-lg-2">
             <label class="form-label-erpro">De</label>
@@ -124,7 +124,7 @@
     </form>
 </div>
 
-<div class="reports-kpi-grid">
+<div id="reportsKpiGrid" class="reports-kpi-grid">
     <div class="reports-kpi reports-kpi-primary">
         <div class="reports-kpi-label">Saude do SLA</div>
         <div class="reports-kpi-value">{{ $summary['sla_health_percent'] !== null ? $summary['sla_health_percent'] . '%' : '-' }}</div>
@@ -224,7 +224,7 @@
                 <span>Os SLAs do recorte estao sob controle.</span>
             </div>
         @else
-            <div class="reports-critical-list">
+            <div id="reportsCriticalList" class="reports-critical-list">
                 @foreach($criticalRows as $row)
                     @php
                         $conversation = $row['conversation'];

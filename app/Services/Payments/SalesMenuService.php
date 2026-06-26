@@ -98,7 +98,7 @@ class SalesMenuService
         $conversation->loadMissing(['currentDepartment.paymentProducts', 'contact', 'whatsappInstance']);
         $department = $conversation->currentDepartment;
 
-        if (! $department || ! $this->departmentSupportsMenu($department)) {
+        if (! $department || ! $this->departmentSupportsMenu($department, $conversation)) {
             return false;
         }
 
@@ -149,11 +149,12 @@ class SalesMenuService
         ])->save();
     }
 
-    public function departmentSupportsMenu(Department $department): bool
+    public function departmentSupportsMenu(Department $department, ?Conversation $conversation = null): bool
     {
         return (bool) $department->payment_enabled
             && filled($department->payment_provider)
             && $department->paymentProviderIsValidated()
+            && ($conversation === null || $department->paymentFlowAvailableForConversation($conversation))
             && $department->paymentProducts()->where('is_active', true)->exists();
     }
 
@@ -198,13 +199,18 @@ class SalesMenuService
     private function buildMenuMessage(?Department $department): string
     {
         $products = $department?->paymentProducts()->where('is_active', true)->orderBy('sort_order')->orderBy('name')->get() ?? collect();
-        $lines = [
-            'Ola! Escolha uma opcao:',
-            '',
-            '1. Ver produtos',
-            '2. Falar com atendente',
-            '3. Ver status do pedido',
-        ];
+        $lines = [];
+
+        if (filled($department?->paymentInitialMessage())) {
+            $lines[] = trim((string) $department->paymentInitialMessage());
+            $lines[] = '';
+        }
+
+        $lines[] = 'Ola! Escolha uma opcao:';
+        $lines[] = '';
+        $lines[] = '1. Ver produtos';
+        $lines[] = '2. Falar com atendente';
+        $lines[] = '3. Ver status do pedido';
 
         if ($products->isNotEmpty()) {
             $lines[] = '';

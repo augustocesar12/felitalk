@@ -20,7 +20,7 @@
     @endunless
 </div>
 
-<div class="erpro-card table-responsive-erpro">
+<div id="departmentsTableBlock" class="erpro-card table-responsive-erpro">
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
         <thead>
             <tr>

@@ -162,6 +162,13 @@
                 <input type="text" name="payment_default_description" class="form-control-erpro" value="{{ old('payment_default_description', $department->payment_settings['default_description'] ?? null) }}" placeholder="Ex.: Inscricao evento ETEC 2026">
             </div>
             <div class="col-12" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
+                <label class="form-label-erpro">Mensagem inicial da cobranca</label>
+                <textarea name="payment_initial_message" rows="3" class="form-control-erpro" placeholder="Ex.: Bem-vindo ao setor de inscricoes. Confira abaixo os produtos disponiveis.">{{ old('payment_initial_message', $department->payment_settings['initial_message'] ?? null) }}</textarea>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Se preenchida, essa mensagem aparece antes das opcoes e dos produtos quando um novo atendimento entrar no departamento. Se ficar em branco, nao sera enviada.
+                </div>
+            </div>
+            <div class="col-12" @if($limitedDepartmentManagerAccess) style="display:none;" @endif>
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
                     <div>
                         <label class="form-label-erpro" style="margin-bottom:2px;">Produtos exibidos no submenu</label>
@@ -225,9 +232,9 @@
             </div>
             <div class="col-12">
                 <label class="form-label-erpro">Variaveis personalizadas do departamento</label>
-                <textarea name="custom_message_variables" rows="6" class="form-control-erpro" placeholder="secretaria_email = secretaria@escola.com&#10;{departament} = Coordenação&#10;coordenador = Augusto">{{ old('custom_message_variables', $department->custom_message_variables) }}</textarea>
+                <textarea name="custom_message_variables" rows="6" class="form-control-erpro" placeholder="secretaria_email = secretaria@escola.com&#10;mensagem_curta = Linha 1\nLinha 2&#10;mensagem_longa = &quot;&quot;&quot;&#10;Linha 1&#10;Linha 2&#10;Linha 3&#10;&quot;&quot;&quot;">{{ old('custom_message_variables', $department->custom_message_variables) }}</textarea>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                    Uma variavel por linha no formato <code>alias = valor</code>. Você pode cadastrar como <code>alias</code>, <code>{alias}</code> ou <code>@{{alias}}</code>. Elas ficam disponiveis em templates e mensagens como <code>{secretaria_email}</code>, <code>@{{secretaria_email}}</code> e no chat como <code>/secretaria_email</code>.
+                    Uma variavel por linha no formato <code>alias = valor</code>. Para quebrar linha dentro do valor, use <code>\n</code> ou um bloco multilinha com <code>"""</code>. Voce pode cadastrar como <code>alias</code>, <code>{alias}</code> ou <code>@{{alias}}</code>. Elas ficam disponiveis em templates e mensagens como <code>{secretaria_email}</code>, <code>@{{secretaria_email}}</code> e no chat como <code>/secretaria_email</code>.
                 </div>
             </div>
 

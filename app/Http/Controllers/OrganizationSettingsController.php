@@ -23,6 +23,7 @@ class OrganizationSettingsController extends Controller
             'organization' => $organization,
             'organizationSettings' => array_merge([
                 'website' => '',
+                'tutorials_enabled' => true,
             ], $organization->settings ?? []),
         ]);
     }
@@ -42,13 +43,16 @@ class OrganizationSettingsController extends Controller
             'phone' => ['nullable', 'string', 'max:255'],
             'timezone' => ['required', 'string', 'max:255'],
             'website' => ['nullable', 'url', 'max:255'],
+            'tutorials_enabled' => ['nullable', 'boolean'],
         ]);
 
         $settings = array_merge($organization->settings ?? [], [
             'website' => $validated['website'] ?? '',
+            'tutorials_enabled' => filter_var($request->input('tutorials_enabled', true), FILTER_VALIDATE_BOOL),
         ]);
 
         unset($validated['website']);
+        unset($validated['tutorials_enabled']);
 
         $organization->update($validated + [
             'settings' => $settings,

@@ -61,6 +61,16 @@
                 <label class="form-label-erpro">Timezone</label>
                 <input type="text" name="timezone" class="form-control-erpro" value="{{ old('timezone', $organization->timezone) }}" required placeholder="America/Sao_Paulo">
             </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro">Tutoriais guiados da plataforma</label>
+                <select name="tutorials_enabled" class="form-control-erpro">
+                    <option value="1" @selected((string) old('tutorials_enabled', (int) ($organizationSettings['tutorials_enabled'] ?? true)) === '1')>Ativados para a empresa</option>
+                    <option value="0" @selected((string) old('tutorials_enabled', (int) ($organizationSettings['tutorials_enabled'] ?? true)) === '0')>Desativados para todos os usuarios</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Quando esta opcao estiver desligada, nenhum usuario da empresa vera os tutoriais, mesmo que tenha ativado no proprio perfil.
+                </div>
+            </div>
             <div class="col-12">
                 <div style="padding:14px 16px;border:1px dashed #cbd5e1;border-radius:14px;background:#f8fafc;font-size:12px;color:#475569;">
                     Variaveis dinamicas desta tela: <code>/organizacao</code>, <code>/documento_organizacao</code>, <code>/telefone_organizacao</code>, <code>/email_organizacao</code> e <code>/site</code>.

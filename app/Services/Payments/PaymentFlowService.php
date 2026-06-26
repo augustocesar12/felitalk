@@ -44,6 +44,10 @@ class PaymentFlowService
             throw new RuntimeException('O departamento atual nao possui cobranca habilitada.');
         }
 
+        if (! $department->paymentFlowAvailableForConversation($conversation)) {
+            throw new RuntimeException('A cobranca deste departamento esta disponivel apenas para atendimentos iniciados apos a habilitacao.');
+        }
+
         if (! $department->paymentProviderIsValidated()) {
             throw new RuntimeException('Valide a comunicacao com o provider de pagamento antes de usar /cobrar.');
         }

@@ -336,9 +336,9 @@
                             </div>
                             <div class="col-12">
                                 <label class="form-label-erpro">Variáveis personalizadas</label>
-                                <textarea name="custom_message_variables" rows="10" class="form-control-erpro" maxlength="6000" placeholder="pix = Chave Pix da organização&#10;{departament} = TI&#10;site = https://empresa.exemplo.com.br&#10;portal_cliente = https://portal.exemplo.com">{{ old('custom_message_variables', $automationSettings['custom_message_variables']) }}</textarea>
+                                <textarea name="custom_message_variables" rows="10" class="form-control-erpro" maxlength="6000" placeholder="pix = Chave Pix da organização&#10;mensagem_curta = Linha 1\nLinha 2&#10;mensagem_longa = &quot;&quot;&quot;&#10;Linha 1&#10;Linha 2&#10;Linha 3&#10;&quot;&quot;&quot;&#10;portal_cliente = https://portal.exemplo.com">{{ old('custom_message_variables', $automationSettings['custom_message_variables']) }}</textarea>
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                                    Use uma variável por linha no formato <code>alias = valor</code>. Você pode cadastrar como <code>alias</code>, <code>{alias}</code> ou <code>@{{alias}}</code>. Depois ela pode ser usada no chat com <code>/alias</code> e em mensagens/templates como <code>{alias}</code>.
+                                    Use uma variavel por linha no formato <code>alias = valor</code>. Para quebrar linha dentro do valor, use <code>\n</code> ou um bloco multilinha com <code>"""</code>. Voce pode cadastrar como <code>alias</code>, <code>{alias}</code> ou <code>@{{alias}}</code>. Depois ela pode ser usada no chat com <code>/alias</code> e em mensagens/templates como <code>{alias}</code>.
                                 </div>
                             </div>
                             <div class="col-12">

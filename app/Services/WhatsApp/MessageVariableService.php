@@ -191,8 +191,11 @@ class MessageVariableService
         }
 
         $variables = [];
+        $lines = preg_split('/\r\n|\r|\n/', $raw) ?: [];
+        $totalLines = count($lines);
 
-        foreach (preg_split('/\r\n|\r|\n/', $raw) ?: [] as $line) {
+        for ($index = 0; $index < $totalLines; $index++) {
+            $line = $lines[$index];
             $line = trim($line);
 
             if ($line === '' || Str::startsWith($line, '#')) {
@@ -208,10 +211,68 @@ class MessageVariableService
                 continue;
             }
 
+            [$value, $index] = $this->resolveVariableValue($value, $lines, $index);
+
+            if ($value === '') {
+                continue;
+            }
+
             $variables[$alias] = $value;
         }
 
         return $variables;
+    }
+
+    /**
+     * @param array<int, string> $lines
+     * @return array{0: string, 1: int}
+     */
+    private function resolveVariableValue(string $value, array $lines, int $currentIndex): array
+    {
+        foreach (['"""', "'''"] as $delimiter) {
+            if (! Str::startsWith($value, $delimiter)) {
+                continue;
+            }
+
+            $withoutOpening = substr($value, strlen($delimiter));
+            $closingPosition = strpos($withoutOpening, $delimiter);
+
+            if ($closingPosition !== false) {
+                $inlineValue = substr($withoutOpening, 0, $closingPosition);
+
+                return [$this->decodeEscapedValue(trim($inlineValue)), $currentIndex];
+            }
+
+            $buffer = [$withoutOpening];
+            $lineCount = count($lines);
+
+            for ($index = $currentIndex + 1; $index < $lineCount; $index++) {
+                $candidate = $lines[$index];
+                $closingPosition = strpos($candidate, $delimiter);
+
+                if ($closingPosition === false) {
+                    $buffer[] = $candidate;
+                    continue;
+                }
+
+                $buffer[] = substr($candidate, 0, $closingPosition);
+
+                return [$this->decodeEscapedValue(trim(implode("\n", $buffer))), $index];
+            }
+
+            return [$this->decodeEscapedValue(trim(implode("\n", $buffer))), $lineCount - 1];
+        }
+
+        return [$this->decodeEscapedValue($value), $currentIndex];
+    }
+
+    private function decodeEscapedValue(string $value): string
+    {
+        return str_replace(
+            ['\\r\\n', '\\n', '\\r', '\\t'],
+            ["\n", "\n", "\n", "\t"],
+            $value
+        );
     }
 
     private function normalizeAlias(string $alias): string
