@@ -293,6 +293,48 @@ class PaymentFlowTest extends TestCase
         $this->assertFalse($salesMenuService->departmentSupportsMenu($conversation->currentDepartment));
     }
 
+    public function test_closing_conversation_clears_payment_flow_and_sales_menu_state(): void
+    {
+        $conversation = $this->createConversation(true, true);
+        $conversation->forceFill([
+            'metadata' => [
+                'payment_flow_active' => true,
+                'payment_flow_step' => 'payer_name',
+                'payment_flow_started_by_user_id' => 99,
+                'payment_flow_started_at' => now()->subMinute()->toIso8601String(),
+                'payment_flow_department_id' => $conversation->current_department_id,
+                'payment_flow_data' => ['phone' => '5511999999999'],
+                'awaiting_sales_menu_choice' => true,
+                'sales_menu_prompted_at' => now()->subMinute()->toIso8601String(),
+                'sales_menu_handoff_to_human' => true,
+            ],
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'conversation-close-1'],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->post("/conversations/{$conversation->id}/close")
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $conversation->refresh();
+
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertNull($conversation->metadata['payment_flow_step'] ?? null);
+        $this->assertNull($conversation->metadata['payment_flow_data'] ?? null);
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_sales_menu_choice'] ?? false));
+        $this->assertNull($conversation->metadata['sales_menu_prompted_at'] ?? null);
+        $this->assertNull($conversation->metadata['sales_menu_handoff_to_human'] ?? null);
+    }
+
     private function createConversation(
         bool $withPayment,
         bool $withProducts = false,

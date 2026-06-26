@@ -116,17 +116,6 @@ class WhatsAppCloudApiWebhookController extends Controller
                 return compact('contact', 'conversation', 'message');
             });
 
-            if ($this->paymentFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
             if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
@@ -150,6 +139,17 @@ class WhatsAppCloudApiWebhookController extends Controller
             }
 
             if ($this->salesMenuService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
+            if ($this->paymentFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
                 return response()->json([

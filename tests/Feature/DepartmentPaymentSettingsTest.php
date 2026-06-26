@@ -14,6 +14,8 @@ class DepartmentPaymentSettingsTest extends TestCase
 {
     use RefreshDatabase;
 
+    private const TEST_ABACATEPAY_API_KEY = 'abc_dev_WmFwDFLcZzguQy202N2h22fH';
+
     public function test_admin_can_update_department_payment_settings(): void
     {
         $organization = Organization::query()->create([
@@ -47,7 +49,7 @@ class DepartmentPaymentSettingsTest extends TestCase
                 'payment_enabled' => 1,
                 'payment_provider' => 'abacatepay',
                 'payment_base_url' => 'https://api.abacatepay.com/v2',
-                'payment_api_key' => 'new-api-key',
+                'payment_api_key' => self::TEST_ABACATEPAY_API_KEY,
                 'payment_webhook_secret' => 'new-secret',
                 'payment_expires_in' => 7200,
                 'payment_default_amount' => '250,00',
@@ -70,7 +72,7 @@ class DepartmentPaymentSettingsTest extends TestCase
         $this->assertTrue($department->payment_enabled);
         $this->assertSame('abacatepay', $department->payment_provider);
         $this->assertSame('https://api.abacatepay.com/v2', $department->payment_settings['base_url'] ?? null);
-        $this->assertSame('new-api-key', $department->payment_settings['api_key'] ?? null);
+        $this->assertSame(self::TEST_ABACATEPAY_API_KEY, $department->payment_settings['api_key'] ?? null);
         $this->assertSame('new-secret', $department->payment_settings['webhook_secret'] ?? null);
         $this->assertSame(7200, $department->payment_settings['expires_in'] ?? null);
         $this->assertSame(25000, $department->payment_settings['default_amount'] ?? null);
@@ -99,7 +101,7 @@ class DepartmentPaymentSettingsTest extends TestCase
             'payment_provider' => 'abacatepay',
             'payment_settings' => [
                 'base_url' => 'https://api.abacatepay.com/v2',
-                'api_key' => 'saved-key',
+                'api_key' => self::TEST_ABACATEPAY_API_KEY,
                 'webhook_secret' => 'saved-secret',
                 'expires_in' => 3600,
             ],
@@ -117,7 +119,8 @@ class DepartmentPaymentSettingsTest extends TestCase
             ->assertSee('name="payment_base_url" form="department-settings-form"', false)
             ->assertSee('name="payment_expires_in" form="department-settings-form"', false)
             ->assertSee('name="payment_api_key" form="department-settings-form"', false)
-            ->assertSee('name="payment_webhook_secret" form="department-settings-form"', false);
+            ->assertSee('name="payment_webhook_secret" form="department-settings-form"', false)
+            ->assertSee('Salvar integracao');
     }
 
     public function test_admin_can_test_department_payment_provider(): void
@@ -145,7 +148,7 @@ class DepartmentPaymentSettingsTest extends TestCase
             'payment_provider' => 'abacatepay',
             'payment_settings' => [
                 'base_url' => 'https://api.abacatepay.com/v2',
-                'api_key' => 'saved-key',
+                'api_key' => self::TEST_ABACATEPAY_API_KEY,
                 'webhook_secret' => 'saved-secret',
             ],
         ]);
@@ -183,7 +186,7 @@ class DepartmentPaymentSettingsTest extends TestCase
             'payment_provider' => 'abacatepay',
             'payment_settings' => [
                 'base_url' => 'https://api.abacatepay.com/v2',
-                'api_key' => 'saved-key',
+                'api_key' => self::TEST_ABACATEPAY_API_KEY,
                 'webhook_secret' => 'saved-secret',
                 'last_test_status' => 'success',
                 'validated_at' => now()->subMinute()->toIso8601String(),
@@ -208,7 +211,7 @@ class DepartmentPaymentSettingsTest extends TestCase
                 'payment_enabled' => 1,
                 'payment_provider' => 'abacatepay',
                 'payment_base_url' => 'https://sandbox.abacatepay.com/v2',
-                'payment_api_key' => 'new-api-key',
+                'payment_api_key' => self::TEST_ABACATEPAY_API_KEY,
                 'payment_webhook_secret' => 'saved-secret',
                 'payment_expires_in' => 7200,
                 'payment_default_amount' => '250,00',
@@ -248,7 +251,7 @@ class DepartmentPaymentSettingsTest extends TestCase
             'payment_provider' => 'abacatepay',
             'payment_settings' => [
                 'base_url' => 'https://api.abacatepay.com/v2',
-                'api_key' => 'saved-key',
+                'api_key' => self::TEST_ABACATEPAY_API_KEY,
                 'webhook_secret' => 'saved-secret',
             ],
         ]);

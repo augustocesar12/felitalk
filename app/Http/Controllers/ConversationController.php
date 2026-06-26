@@ -585,6 +585,7 @@ class ConversationController extends Controller
             'status' => $conversation->assigned_user_id ? 'open' : 'waiting',
             'closed_by' => null,
             'closed_at' => null,
+            'metadata' => $this->sanitizeMetadataForClosure($conversation->metadata ?? []),
         ])->save();
 
         $conversation->events()->create([
@@ -1157,7 +1158,17 @@ class ConversationController extends Controller
             $metadata['internal_ticket_department_id'],
             $metadata['awaiting_department_selection'],
             $metadata['department_selection_prompted_at'],
-            $metadata['internal_shortcut_triggered_at']
+            $metadata['reopened_after_close_at'],
+            $metadata['internal_shortcut_triggered_at'],
+            $metadata['awaiting_sales_menu_choice'],
+            $metadata['sales_menu_prompted_at'],
+            $metadata['sales_menu_handoff_to_human'],
+            $metadata['payment_flow_active'],
+            $metadata['payment_flow_step'],
+            $metadata['payment_flow_started_by_user_id'],
+            $metadata['payment_flow_started_at'],
+            $metadata['payment_flow_department_id'],
+            $metadata['payment_flow_data']
         );
 
         return $metadata;

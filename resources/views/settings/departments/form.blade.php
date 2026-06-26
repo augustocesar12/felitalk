@@ -376,6 +376,9 @@
                 </div>
                 <div class="modal-footer" style="border-top:1px solid #e9ecf0;">
                     <button type="button" class="btn-outline-erpro" data-bs-dismiss="modal">Fechar</button>
+                    <button type="submit" form="department-settings-form" class="btn-primary-erpro">
+                        <i class="bi bi-check2"></i> Salvar integracao
+                    </button>
                     <form method="POST" action="{{ route('settings.departments.test-payment-provider', $department) }}" id="payment-provider-test-form">
                         @csrf
                         <button type="submit" class="btn-outline-erpro">

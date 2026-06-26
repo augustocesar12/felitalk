@@ -9,6 +9,7 @@ use App\Models\ConversationAttachment;
 use App\Models\ConversationEvent;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Models\DepartmentPaymentProduct;
 use App\Models\Organization;
 use App\Models\StaffMember;
 use App\Models\User;
@@ -842,6 +843,180 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertSame(2, ConversationMessage::query()->where('sender_type', 'system')->count());
         $this->assertSame(0, ConversationEvent::query()->where('event_type', 'auto_reply.sent')->count());
         Http::assertSentCount(2);
+    }
+
+    public function test_reopened_conversation_clears_old_payment_flow_and_prompts_sales_menu_after_department_selection(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $secretaria = Department::query()
+            ->where('organization_id', $instance->organization_id)
+            ->where('slug', 'secretaria')
+            ->firstOrFail();
+        $financeiro = Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Departamento de Teste',
+            'slug' => 'departamento-de-teste',
+            'is_active' => true,
+            'is_public_entry' => true,
+            'payment_enabled' => true,
+            'payment_provider' => 'abacatepay',
+            'payment_settings' => [
+                'api_key' => 'abc_dev_WmFwDFLcZzguQy202N2h22fH',
+                'webhook_secret' => 'etec',
+                'base_url' => 'https://api.abacatepay.com/v2',
+                'expires_in' => 3600,
+                'default_amount' => 15000,
+                'default_description' => 'Inscricao evento ETEC',
+                'last_test_status' => 'success',
+                'validated_at' => now()->subMinute()->toIso8601String(),
+            ],
+            'sort_order' => 2,
+        ]);
+
+        DepartmentPaymentProduct::query()->create([
+            'organization_id' => $instance->organization_id,
+            'department_id' => $financeiro->id,
+            'name' => 'Ingresso',
+            'description' => 'Entrada individual',
+            'amount' => 3500,
+            'requires_student_context' => false,
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::sequence()
+                ->push(['key' => ['id' => 'MENU-REOPEN-CLEAR-001']])
+                ->push(['key' => ['id' => 'MENU-REOPEN-CLEAR-002']])
+                ->push(['key' => ['id' => 'MENU-REOPEN-CLEAR-003']]),
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511770001111',
+            'contact_type' => 'unknown',
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $financeiro->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'closed_at' => now()->subHour(),
+            'metadata' => [
+                'payment_flow_active' => true,
+                'payment_flow_step' => 'payer_name',
+                'payment_flow_data' => ['phone' => $contact->phone],
+                'awaiting_sales_menu_choice' => true,
+                'sales_menu_prompted_at' => now()->subMinute()->toIso8601String(),
+            ],
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-CLEAR-1',
+            'phone' => $contact->phone,
+            'body' => 'Oi',
+        ]), $this->headers())->assertOk();
+
+        $conversation->refresh();
+
+        $this->assertSame($secretaria->id, $conversation->current_department_id);
+        $this->assertTrue((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_sales_menu_choice'] ?? false));
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-REOPEN-CLEAR-2',
+            'phone' => $contact->phone,
+            'body' => '2',
+        ]), $this->headers())->assertOk();
+
+        $conversation->refresh();
+
+        $this->assertSame($financeiro->id, $conversation->current_department_id);
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertTrue((bool) ($conversation->metadata['awaiting_sales_menu_choice'] ?? false));
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'body' => "Ola! Escolha uma opcao:\n\n1. Ver produtos\n2. Falar com atendente\n3. Ver status do pedido\n\nProdutos em destaque:\n- Ingresso - R$ 35,00\n\nResponda com o numero da opcao desejada.",
+        ]);
+        $this->assertDatabaseMissing('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => 'Informe o nome completo do solicitante.',
+        ]);
+    }
+
+    public function test_department_selection_has_priority_over_stale_payment_flow_state(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $secretaria = Department::query()
+            ->where('organization_id', $instance->organization_id)
+            ->where('slug', 'secretaria')
+            ->firstOrFail();
+        $financeiro = Department::query()->create([
+            'organization_id' => $instance->organization_id,
+            'name' => 'Departamento de Teste',
+            'slug' => 'departamento-de-teste',
+            'is_active' => true,
+            'is_public_entry' => true,
+            'sort_order' => 2,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'DEPT-FIRST-001'],
+            ]),
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511770002222',
+            'contact_type' => 'unknown',
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $secretaria->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'metadata' => [
+                'awaiting_department_selection' => true,
+                'department_selection_prompted_at' => now()->subMinute()->toIso8601String(),
+                'payment_flow_active' => true,
+                'payment_flow_step' => 'related_to_student',
+                'payment_flow_data' => ['phone' => $contact->phone],
+            ],
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-DEPT-FIRST-1',
+            'phone' => $contact->phone,
+            'body' => '2',
+        ]), $this->headers())->assertOk();
+
+        $conversation->refresh();
+
+        $this->assertSame($financeiro->id, $conversation->current_department_id);
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.department_selected',
+        ]);
+        $this->assertDatabaseMissing('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => 'Resposta invalida. Voce e responsavel por alguma aluna da ETEC? Responda: SIM ou NAO.',
+        ]);
     }
 
     public function test_reopened_flow_does_not_send_generic_auto_reply_when_department_menu_is_disabled(): void
