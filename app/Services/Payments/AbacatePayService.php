@@ -25,12 +25,13 @@ class AbacatePayService
         string $externalReference
     ): array {
         $settings = $this->settings($department);
+        $endpoint = rtrim($settings['base_url'], '/') . '/transparents/create';
         $response = Http::withToken($settings['api_key'])
             ->acceptJson()
             ->asJson()
             ->connectTimeout(10)
             ->timeout(30)
-            ->post(rtrim($settings['base_url'], '/') . '/transparents/create', [
+            ->post($endpoint, [
                 'method' => 'PIX',
                 'data' => [
                     'amount' => $amount,
@@ -54,7 +55,26 @@ class AbacatePayService
         $body = $response->json() ?? ['raw' => $response->body()];
 
         if (! $response->successful() || empty($body['data']['id'])) {
-            throw new RuntimeException('Nao foi possivel criar a cobranca PIX no provider.');
+            Log::warning('AbacatePay PIX charge creation failed.', [
+                'department_id' => $department->id,
+                'organization_id' => $conversation->organization_id,
+                'conversation_id' => $conversation->id,
+                'provider' => $department->payment_provider,
+                'endpoint' => $endpoint,
+                'status' => $response->status(),
+                'amount' => $amount,
+                'description' => $description,
+                'payer_email' => $payer['email'] ?? null,
+                'payer_tax_id' => $payer['tax_id'] ?? null,
+                'response' => $body,
+            ]);
+
+            $providerMessage = $this->extractProviderErrorMessage($body);
+
+            throw new RuntimeException(
+                'Nao foi possivel criar a cobranca PIX no provider.'
+                . ($providerMessage ? ' ' . $providerMessage : '')
+            );
         }
 
         return $body;
