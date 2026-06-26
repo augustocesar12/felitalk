@@ -138,6 +138,8 @@ class DepartmentSelectionService
             'Confirmacao de departamento enviada ao cliente.'
         );
 
+        $this->sendDepartmentInitialMessageIfConfigured($conversation, $inboundMessage, $selectedDepartment);
+
         $freshConversation = $conversation->fresh(['currentDepartment.paymentProducts', 'contact', 'whatsappInstance']);
         $promptedSalesMenu = $this->salesMenuService->promptMenuIfEligible($freshConversation, $inboundMessage, true);
 
@@ -306,6 +308,28 @@ class DepartmentSelectionService
 
             $this->registerFailedEvent($conversation, $message, $eventType . '.failed');
         }
+    }
+
+    private function sendDepartmentInitialMessageIfConfigured(
+        Conversation $conversation,
+        ConversationMessage $inboundMessage,
+        Department $department
+    ): void {
+        if (! filled($department->initialMessage())) {
+            return;
+        }
+
+        $this->sendDepartmentMenu(
+            $conversation,
+            $inboundMessage,
+            $this->settingsService->renderTemplate(
+                (string) $department->initialMessage(),
+                $conversation,
+                ['department' => $department->name]
+            ),
+            'department.initial_message',
+            'Mensagem inicial do departamento enviada ao cliente.'
+        );
     }
 
     private function registerFailedEvent(Conversation $conversation, ConversationMessage $message, string $eventType): void

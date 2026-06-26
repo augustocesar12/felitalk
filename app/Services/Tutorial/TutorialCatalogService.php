@@ -245,6 +245,12 @@ class TutorialCatalogService
                         'placement' => 'top',
                     ],
                     [
+                        'selector' => 'textarea[name="initial_message"]',
+                        'title' => 'Mensagem inicial do departamento',
+                        'body' => 'Use este campo para enviar uma mensagem geral quando o atendimento entrar no setor, sem depender da cobranca ou da mensagem da instancia.',
+                        'placement' => 'top',
+                    ],
+                    [
                         'selector' => 'input[name="sla_department_first_response_minutes"]',
                         'title' => 'SLA e horario operacional',
                         'body' => 'Os prazos de primeira resposta e a configuracao de horarios alimentam relatorios, alertas e a leitura da saude do atendimento.',
