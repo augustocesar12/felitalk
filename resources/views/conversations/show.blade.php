@@ -692,7 +692,48 @@
         clearManualTemplateLink();
     });
 
+    async function copyPixCode(text) {
+        const value = (text || '').trim();
+
+        if (!value) {
+            showChatFeedback('error', 'Nao foi possivel localizar o codigo PIX.');
+            return;
+        }
+
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(value);
+            showChatFeedback('success', 'Codigo PIX copiado.');
+            return;
+        }
+
+        const helper = document.createElement('textarea');
+        helper.value = value;
+        helper.setAttribute('readonly', 'readonly');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        helper.style.pointerEvents = 'none';
+        document.body.appendChild(helper);
+        helper.focus();
+        helper.select();
+        document.execCommand('copy');
+        document.body.removeChild(helper);
+        showChatFeedback('success', 'Codigo PIX copiado.');
+    }
+
     if (thread) {
+        thread.addEventListener('click', async function (event) {
+            const button = event.target.closest('[data-copy-pix]');
+            if (!button) return;
+
+            event.preventDefault();
+
+            try {
+                await copyPixCode(button.dataset.copyText || '');
+            } catch (error) {
+                showChatFeedback('error', 'Nao foi possivel copiar o codigo PIX agora.');
+            }
+        });
+
         thread.addEventListener('submit', async function (event) {
             const form = event.target.closest('.message-retry-form');
             if (!form) return;

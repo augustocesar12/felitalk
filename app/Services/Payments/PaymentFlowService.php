@@ -716,12 +716,17 @@ class PaymentFlowService
 
     private function sendPixMessages(Conversation $conversation, ConversationPayment $payment): void
     {
-        $textBody = "Pagamento gerado com sucesso.\n\n"
-            . "Copia e cola PIX:\n"
-            . trim((string) $payment->pix_copy_paste)
-            . "\n\nTambem enviei o QR Code nesta conversa.";
+        $this->sendTextToCustomer(
+            $conversation,
+            "Pagamento gerado com sucesso.\n\nEnviei o codigo PIX em uma mensagem separada para facilitar a copia.\n\nTambem enviei o QR Code nesta conversa.",
+            'payment.pix_info_sent'
+        );
 
-        $this->sendTextToCustomer($conversation, $textBody, 'payment.pix_text_sent');
+        $this->sendTextToCustomer(
+            $conversation,
+            trim((string) $payment->pix_copy_paste),
+            'payment.pix_copy_paste_sent'
+        );
 
         if (! $payment->qr_code_storage_disk || ! $payment->qr_code_storage_path) {
             return;
