@@ -124,8 +124,8 @@
                 <li><strong>Atendimento &gt; Inventario</strong>: itens tecnicos e movimentacoes ligadas aos chamados.</li>
                 <li><strong>Atendimento &gt; Anexos</strong>: busca e auditoria de arquivos enviados/recebidos.</li>
                 <li><strong>Atendimento &gt; Relatorios e SLA</strong>: indicadores operacionais e atrasos.</li>
-                <li><strong>Cadastros</strong>: alunos, contatos, pessoas internas e atendentes.</li>
-                <li><strong>Configuracoes</strong>: empresa, instancias WhatsApp, departamentos, templates, LGPD e metricas do servidor.</li>
+                <li><strong>Cadastros</strong>: alunos, contatos, pessoas internas, atendentes e departamento.</li>
+                <li><strong>Configuracoes</strong>: empresa, instancias WhatsApp, templates, LGPD e metricas do servidor.</li>
                 <li><strong>Conta e Ajuda</strong>: perfil, notificacoes e documentacao.</li>
             </ul>
         </section>

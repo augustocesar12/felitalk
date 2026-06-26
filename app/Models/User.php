@@ -171,7 +171,7 @@ class User extends Authenticatable
 
     public function canManageDepartmentVariables(): bool
     {
-        return $this->hasGlobalManagementAccess() || $this->managesAnyDepartmentAsManager();
+        return $this->hasGlobalManagementAccess() || $this->managesAnyDepartment();
     }
 
     public function canManageStudents(): bool

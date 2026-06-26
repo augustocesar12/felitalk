@@ -36,9 +36,9 @@
     $catalogsActive = request()->is('settings/students*')
         || request()->is('settings/contacts*')
         || request()->is('settings/staff-members*')
-        || request()->is('settings/attendants*');
-    $settingsActive = request()->is('settings/departments*')
-        || request()->is('settings/organization*')
+        || request()->is('settings/attendants*')
+        || request()->is('settings/departments*');
+    $settingsActive = request()->is('settings/organization*')
         || request()->is('settings/whatsapp-instances*')
         || request()->is('settings/message-templates*')
         || request()->is('settings/privacy-requests*')
@@ -82,7 +82,7 @@
             </div>
         </details>
 
-        @if($canManageStudents || $canManageContacts || $canManageStaffMembers || $canManageAttendants)
+        @if($canManageStudents || $canManageContacts || $canManageStaffMembers || $canManageAttendants || $canManageDepartmentVariables)
             <details class="sidebar-group" @if($catalogsActive) open @endif>
                 <summary class="sidebar-group-summary">
                     <span class="nav-section-label">Cadastros</span>
@@ -109,6 +109,11 @@
                             <i class="bi bi-people"></i><span>Atendentes</span>
                         </a>
                     @endif
+                    @if($canManageDepartmentVariables)
+                        <a href="{{ route('settings.departments.index') }}" class="sidebar-link {{ request()->is('settings/departments*') ? 'active' : '' }}">
+                            <i class="bi bi-diagram-3"></i><span>Departamento</span>
+                        </a>
+                    @endif
                 </div>
             </details>
         @endif
@@ -128,11 +133,6 @@
                     @if($canManageInstances)
                         <a href="{{ route('settings.whatsapp-instances.index') }}" class="sidebar-link {{ request()->is('settings/whatsapp-instances*') ? 'active' : '' }}">
                             <i class="bi bi-phone"></i><span>Instancias WhatsApp</span>
-                        </a>
-                    @endif
-                    @if($canManageDepartmentVariables)
-                        <a href="{{ route('settings.departments.index') }}" class="sidebar-link {{ request()->is('settings/departments*') ? 'active' : '' }}">
-                            <i class="bi bi-braces-asterisk"></i><span>Variaveis do departamento</span>
                         </a>
                     @endif
                     @if($canManageTemplates)
