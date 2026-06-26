@@ -58,6 +58,59 @@ class PaymentFlowTest extends TestCase
         ]);
     }
 
+    public function test_attendant_can_restart_stale_payment_flow_with_cobrar_command(): void
+    {
+        $conversation = $this->createConversation(true);
+        $conversation->forceFill([
+            'metadata' => [
+                'payment_flow_active' => true,
+                'payment_flow_step' => 'review',
+                'payment_flow_started_by_user_id' => 99,
+                'payment_flow_started_at' => now()->subMinutes(10)->toIso8601String(),
+                'payment_flow_department_id' => $conversation->current_department_id,
+                'payment_flow_data' => [
+                    'phone' => '5511999999999',
+                    'payer_name' => 'Fluxo Antigo',
+                    'email' => 'antigo@example.test',
+                ],
+            ],
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Financeiro Evento',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'payment-flow-restart-1'],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => '/cobrar',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('feedback', 'Fluxo de cobranca reiniciado com sucesso.')
+            ->assertJsonPath('message.status', 'sent');
+
+        $conversation->refresh();
+
+        $this->assertTrue((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertSame('payer_name', $conversation->metadata['payment_flow_step'] ?? null);
+        $this->assertSame('5511999999999', $conversation->metadata['payment_flow_data']['phone'] ?? null);
+        $this->assertSame([], $conversation->metadata['payment_flow_data']['cart_items'] ?? null);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'body' => "Vamos gerar sua cobranca PIX.\n\nInforme o nome completo do solicitante.",
+            'status' => 'sent',
+        ]);
+    }
+
     public function test_attendant_cannot_start_payment_flow_without_validated_provider(): void
     {
         $conversation = $this->createConversation(true, false, false, false);
