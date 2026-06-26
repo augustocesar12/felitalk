@@ -138,7 +138,17 @@ class DepartmentSelectionService
             'Confirmacao de departamento enviada ao cliente.'
         );
 
-        $this->salesMenuService->promptMenuIfEligible($conversation->fresh(['currentDepartment.paymentProducts', 'contact', 'whatsappInstance']), $inboundMessage, true);
+        $freshConversation = $conversation->fresh(['currentDepartment.paymentProducts', 'contact', 'whatsappInstance']);
+        $promptedSalesMenu = $this->salesMenuService->promptMenuIfEligible($freshConversation, $inboundMessage, true);
+
+        if (! $promptedSalesMenu) {
+            Log::info('Sales menu was not prompted after department selection.', [
+                'conversation_id' => $freshConversation?->id,
+                'department_id' => $freshConversation?->current_department_id,
+                'department_name' => $freshConversation?->currentDepartment?->name,
+                'eligibility' => $this->salesMenuService->menuEligibilitySnapshot($freshConversation?->currentDepartment),
+            ]);
+        }
 
         return true;
     }

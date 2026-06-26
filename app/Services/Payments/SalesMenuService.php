@@ -110,6 +110,26 @@ class SalesMenuService
         return true;
     }
 
+    /**
+     * @return array{
+     *   department_exists:bool,
+     *   payment_enabled:bool,
+     *   payment_provider:?string,
+     *   provider_validated:bool,
+     *   active_product_count:int
+     * }
+     */
+    public function menuEligibilitySnapshot(?Department $department): array
+    {
+        return [
+            'department_exists' => $department !== null,
+            'payment_enabled' => (bool) ($department?->payment_enabled ?? false),
+            'payment_provider' => $department?->payment_provider,
+            'provider_validated' => (bool) ($department?->paymentProviderIsValidated() ?? false),
+            'active_product_count' => $department?->paymentProducts()->where('is_active', true)->count() ?? 0,
+        ];
+    }
+
     public function clearMenuState(Conversation $conversation): void
     {
         $conversation->forceFill([
