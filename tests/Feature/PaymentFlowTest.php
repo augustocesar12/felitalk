@@ -129,6 +129,33 @@ class PaymentFlowTest extends TestCase
             ->assertJsonPath('feedback', 'Valide a comunicacao com o provider de pagamento antes de usar /cobrar.');
     }
 
+    public function test_attendant_cannot_start_payment_flow_for_conversation_created_before_payment_enablement(): void
+    {
+        $conversation = $this->createConversation(true);
+        $conversation->forceFill([
+            'created_at' => now()->subDays(2),
+        ])->save();
+        $conversation->currentDepartment->forceFill([
+            'payment_settings' => array_merge($conversation->currentDepartment->payment_settings ?? [], [
+                'enabled_at' => now()->subDay()->toIso8601String(),
+            ]),
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Financeiro Evento',
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => '/cobrar',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('feedback', 'A cobranca deste departamento esta disponivel apenas para atendimentos iniciados apos a habilitacao.');
+    }
+
     public function test_payment_flow_can_collect_data_and_create_pix_charge(): void
     {
         Storage::fake('local');
@@ -523,6 +550,11 @@ class PaymentFlowTest extends TestCase
     public function test_sales_menu_can_prompt_and_show_products_without_starting_charge_flow(): void
     {
         $conversation = $this->createConversation(true, true, false);
+        $conversation->currentDepartment->forceFill([
+            'payment_settings' => array_merge($conversation->currentDepartment->payment_settings ?? [], [
+                'initial_message' => 'Bem-vindo ao setor do evento. Confira os produtos abaixo.',
+            ]),
+        ])->save();
         $salesMenuService = app(SalesMenuService::class);
 
         $textMessageCounter = 0;
@@ -565,6 +597,11 @@ class PaymentFlowTest extends TestCase
             'conversation_id' => $conversation->id,
             'sender_type' => 'system',
             'body' => "Produtos disponiveis:\n\n1. Camiseta do Evento - R$ 150,00 | Camiseta oficial\n2. Ingresso - R$ 50,00 | Entrada para o evento\n\nSe quiser seguir com a compra, um atendente ira continuar o atendimento e gerar o PIX por aqui.",
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'body' => "Bem-vindo ao setor do evento. Confira os produtos abaixo.\n\nOla! Escolha uma opcao:\n\n1. Ver produtos\n2. Falar com atendente\n3. Ver status do pedido\n\nProdutos em destaque:\n- Camiseta do Evento - R$ 150,00\n- Ingresso - R$ 50,00\n\nResponda com o numero da opcao desejada.",
         ]);
     }
 
@@ -647,6 +684,7 @@ class PaymentFlowTest extends TestCase
                 'expires_in' => 3600,
                 'default_amount' => 15000,
                 'default_description' => 'Inscricao evento ETEC',
+                'enabled_at' => now()->subMinute()->toIso8601String(),
                 'last_test_status' => $withValidatedPaymentProvider ? 'success' : null,
                 'validated_at' => $withValidatedPaymentProvider ? now()->subMinute()->toIso8601String() : null,
             ] : null,

@@ -13,7 +13,7 @@
 </div>
 
 <div class="erpro-card">
-    <form method="POST" action="{{ route('profile.update') }}">
+    <form id="profileSettingsForm" method="POST" action="{{ route('profile.update') }}">
         @csrf
         @method('PUT')
 
@@ -37,6 +37,28 @@
             <div class="col-md-3">
                 <label class="form-label-erpro">Confirmar nova senha</label>
                 <input type="password" name="password_confirmation" class="form-control-erpro" autocomplete="new-password">
+            </div>
+
+            <div class="col-12">
+                <hr style="margin:8px 0 2px;">
+            </div>
+
+            <div class="col-12">
+                <h3 style="font-size:16px;margin:4px 0 0;">Preferencias da experiencia</h3>
+                <div style="font-size:12px;color:#6b7280;">
+                    Controle o comportamento dos guias interativos exibidos na plataforma.
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <label class="form-label-erpro">Tutoriais guiados</label>
+                <select name="tutorials_enabled" class="form-control-erpro">
+                    <option value="1" @selected((string) old('tutorials_enabled', (int) ($user->tutorials_enabled ?? true)) === '1')>Ativados</option>
+                    <option value="0" @selected((string) old('tutorials_enabled', (int) ($user->tutorials_enabled ?? true)) === '0')>Desativados</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Quando desativado, o sistema nao exibe o botao flutuante nem abre os tutoriais automaticamente.
+                </div>
             </div>
 
             <div class="col-12">

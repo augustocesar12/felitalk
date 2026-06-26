@@ -224,6 +224,7 @@ class DepartmentSettingsController extends Controller
             'payment_expires_in' => ['nullable', 'integer', 'min:300', 'max:86400'],
             'payment_default_amount' => ['nullable', 'string', 'max:20'],
             'payment_default_description' => ['nullable', 'string', 'max:255'],
+            'payment_initial_message' => ['nullable', 'string', 'max:2000'],
             'payment_products' => ['nullable', 'array'],
             'payment_products.*.name' => ['nullable', 'string', 'max:255'],
             'payment_products.*.description' => ['nullable', 'string', 'max:1000'],
@@ -262,6 +263,7 @@ class DepartmentSettingsController extends Controller
         $baseUrl = trim((string) ($validated['payment_base_url'] ?? config('services.abacatepay.base_url')));
         $expiresIn = (int) ($validated['payment_expires_in'] ?? 3600);
         $defaultDescription = trim((string) ($validated['payment_default_description'] ?? ''));
+        $initialMessage = trim((string) ($validated['payment_initial_message'] ?? ''));
 
         $validated['payment_settings'] = $validated['payment_enabled'] && filled($validated['payment_provider'] ?? null)
             ? $this->buildPaymentSettings(
@@ -273,9 +275,12 @@ class DepartmentSettingsController extends Controller
                     'expires_in' => $expiresIn,
                     'default_amount' => $defaultAmountInCents,
                     'default_description' => $defaultDescription,
+                    'initial_message' => $initialMessage !== '' ? $initialMessage : null,
                 ],
                 $existingPaymentSettings,
-                $department?->payment_provider
+                $department?->payment_provider,
+                $validated['payment_enabled'],
+                (bool) ($department?->payment_enabled ?? false)
             )
             : null;
         $validated['custom_message_variables'] = filled($validated['custom_message_variables'] ?? null)
@@ -298,7 +303,8 @@ class DepartmentSettingsController extends Controller
             $validated['payment_base_url'],
             $validated['payment_expires_in'],
             $validated['payment_default_amount'],
-            $validated['payment_default_description']
+            $validated['payment_default_description'],
+            $validated['payment_initial_message']
         );
 
         return $validated;
@@ -308,9 +314,15 @@ class DepartmentSettingsController extends Controller
         ?string $provider,
         array $settings,
         array $existingSettings,
-        ?string $existingProvider
+        ?string $existingProvider,
+        bool $paymentEnabled,
+        bool $wasPaymentEnabled
     ): array {
         $mergedSettings = array_filter(array_merge($existingSettings, $settings), fn ($value) => $value !== null && $value !== '');
+
+        if ($paymentEnabled && ! $wasPaymentEnabled) {
+            $mergedSettings['enabled_at'] = now()->toIso8601String();
+        }
 
         if ($this->paymentConnectionSettingsChanged($provider, $settings, $existingSettings, $existingProvider)) {
             unset(

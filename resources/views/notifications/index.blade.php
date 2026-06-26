@@ -21,7 +21,7 @@
     </form>
 </div>
 
-<div class="erpro-card" style="padding:0;">
+<div id="notificationsListBlock" class="erpro-card" style="padding:0;">
     @forelse($notifications as $notification)
         @php
             $tone = $notification->data['tone'] ?? 'blue';

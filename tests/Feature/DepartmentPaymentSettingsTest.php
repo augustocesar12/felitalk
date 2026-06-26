@@ -54,6 +54,7 @@ class DepartmentPaymentSettingsTest extends TestCase
                 'payment_expires_in' => 7200,
                 'payment_default_amount' => '250,00',
                 'payment_default_description' => 'Inscricao feira tecnica',
+                'payment_initial_message' => 'Bem-vindo ao setor do evento.',
                 'payment_products' => [
                     [
                         'name' => 'Ingresso',
@@ -77,6 +78,8 @@ class DepartmentPaymentSettingsTest extends TestCase
         $this->assertSame(7200, $department->payment_settings['expires_in'] ?? null);
         $this->assertSame(25000, $department->payment_settings['default_amount'] ?? null);
         $this->assertSame('Inscricao feira tecnica', $department->payment_settings['default_description'] ?? null);
+        $this->assertSame('Bem-vindo ao setor do evento.', $department->payment_settings['initial_message'] ?? null);
+        $this->assertNotEmpty($department->payment_settings['enabled_at'] ?? null);
         $this->assertDatabaseHas('department_payment_products', [
             'department_id' => $department->id,
             'name' => 'Ingresso',

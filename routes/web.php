@@ -21,6 +21,7 @@ use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PrivacyRequestController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\AttendantSettingsController;
+use App\Http\Controllers\TutorialProgressController;
 use App\Http\Controllers\WhatsAppCloudApiWebhookController;
 use App\Http\Controllers\WhatsappInstanceController;
 use App\Http\Controllers\HelpController;
@@ -57,6 +58,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/help', [HelpController::class, 'index'])->name('help.index');
     Route::get('/help/reports-roadmap', [HelpController::class, 'reportsRoadmap'])->name('help.reports-roadmap');
     Route::get('/help/producao-diagnostico', [HelpController::class, 'productionReadiness'])->name('help.production-readiness');
+    Route::post('/tutorials/{tutorialKey}/progress', [TutorialProgressController::class, 'update'])->name('tutorials.progress.update');
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/admin/server-metrics', [AdminServerMetricsController::class, 'index'])->name('admin.server-metrics.index');
     Route::get('/admin/server-metrics/snapshot', [AdminServerMetricsController::class, 'snapshotJson'])->name('admin.server-metrics.snapshot');

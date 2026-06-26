@@ -34,7 +34,7 @@
     @include('conversations.partials.my-conversations')
 </div>
 
-<div class="erpro-card mb-3">
+<div id="conversationFiltersBlock" class="erpro-card mb-3">
     <form method="GET" action="{{ route('conversations.index') }}" class="row g-3 align-items-end">
         <div class="col-md-4">
             <label class="form-label-erpro">Buscar</label>

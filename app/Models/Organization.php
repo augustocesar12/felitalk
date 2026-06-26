@@ -83,4 +83,9 @@ class Organization extends Model
     {
         return $this->hasMany(ApiUsageLog::class);
     }
+
+    public function tutorialsEnabled(): bool
+    {
+        return (bool) (($this->settings ?? [])['tutorials_enabled'] ?? true);
+    }
 }
