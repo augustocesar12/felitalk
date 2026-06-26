@@ -169,6 +169,8 @@ class PaymentFlowService
             return;
         }
 
+        $payment->loadMissing(['conversation.contact', 'department']);
+
         $payment->forceFill([
             'status' => 'paid',
             'paid_at' => now(),
@@ -182,6 +184,8 @@ class PaymentFlowService
             'Pagamento confirmado com sucesso. Obrigado!',
             'payment.confirmed'
         );
+
+        $this->sendPaymentReceipt($payment);
     }
 
     public function isFlowActive(Conversation $conversation): bool
@@ -1078,6 +1082,164 @@ class PaymentFlowService
                 default => 'payment.flow.provider_invalid_data',
             }
         );
+    }
+
+    private function sendPaymentReceipt(ConversationPayment $payment): void
+    {
+        $conversation = $payment->conversation;
+
+        if (! $conversation) {
+            return;
+        }
+
+        $message = $this->messageService->createSystemOutboundMediaMessage(
+            $conversation,
+            'Comprovante de pagamento',
+            'document',
+            'application/pdf',
+            [
+                'source' => 'payment_receipt',
+                'payment_id' => $payment->id,
+            ]
+        );
+
+        $attachment = $this->createReceiptAttachment($message, $payment);
+        $response = $this->sendAttachmentThroughProvider($conversation, $attachment, 'Comprovante de pagamento');
+
+        if (! ($response['ok'] ?? false)) {
+            $this->messageService->markAsFailed($message, $response);
+
+            return;
+        }
+
+        $this->messageService->markAsSent($message, $response);
+    }
+
+    private function createReceiptAttachment(ConversationMessage $message, ConversationPayment $payment): ConversationAttachment
+    {
+        $binary = $this->buildReceiptPdfBinary($payment);
+        $relativePath = sprintf(
+            'payment-receipts/org-%d/conversation-%d/payment-%d/comprovante-pagamento.pdf',
+            $payment->organization_id,
+            $payment->conversation_id,
+            $payment->id
+        );
+
+        Storage::disk('local')->put($relativePath, $binary);
+
+        return $this->attachmentService->createAttachmentRecord($message, [
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => strlen($binary),
+            'display_name' => 'Comprovante de Pagamento.pdf',
+            'original_name' => 'Comprovante de Pagamento.pdf',
+            'stored_name' => basename($relativePath),
+            'storage_path' => $relativePath,
+            'storage_disk' => 'local',
+            'metadata' => [
+                'source' => 'payment_receipt',
+                'payment_id' => $payment->id,
+            ],
+        ]);
+    }
+
+    private function buildReceiptPdfBinary(ConversationPayment $payment): string
+    {
+        $payment->loadMissing(['conversation.contact', 'department']);
+
+        $lines = [
+            'COMPROVANTE DE PAGAMENTO',
+            '',
+            'Status: Pago',
+            'Departamento: ' . $this->asciiReceiptValue($payment->department?->name),
+            'Pedido: ' . $this->asciiReceiptValue($payment->product_name ?: $payment->description),
+            'Valor: ' . BrazilianMoney::format((int) $payment->amount),
+            'Data da confirmacao: ' . ($payment->paid_at?->format('d/m/Y H:i:s') ?? now()->format('d/m/Y H:i:s')),
+            'Solicitante: ' . $this->asciiReceiptValue($payment->payer_snapshot['payer_name'] ?? $payment->conversation?->contact?->name),
+            'Telefone: ' . $this->asciiReceiptValue($payment->payer_snapshot['phone'] ?? $payment->conversation?->contact?->phone),
+            'E-mail: ' . $this->asciiReceiptValue($payment->payer_snapshot['email'] ?? $payment->conversation?->contact?->email),
+            'CPF: ' . $this->asciiReceiptValue($payment->payer_snapshot['cpf'] ?? null),
+            'Referencia: ' . $this->asciiReceiptValue($payment->external_reference ?: $payment->provider_payment_id),
+        ];
+
+        if (! empty($payment->payer_snapshot['student_name'] ?? null)) {
+            $lines[] = 'Aluno: ' . $this->asciiReceiptValue($payment->payer_snapshot['student_name']);
+        }
+
+        if (! empty($payment->payer_snapshot['student_classroom'] ?? null)) {
+            $lines[] = 'Turma: ' . $this->asciiReceiptValue($payment->payer_snapshot['student_classroom']);
+        }
+
+        $wrappedLines = collect($lines)
+            ->flatMap(fn (string $line) => $this->wrapReceiptLine($line))
+            ->values()
+            ->all();
+
+        return $this->buildSimplePdfDocument($wrappedLines);
+    }
+
+    private function wrapReceiptLine(string $line, int $limit = 82): array
+    {
+        $normalized = $this->asciiReceiptValue($line);
+
+        if ($normalized === '') {
+            return [''];
+        }
+
+        return explode("\n", wordwrap($normalized, $limit, "\n", true));
+    }
+
+    private function asciiReceiptValue(?string $value): string
+    {
+        $normalized = trim((string) ($value ?? '-'));
+        $ascii = Str::ascii($normalized);
+
+        return $ascii !== '' ? $ascii : '-';
+    }
+
+    private function buildSimplePdfDocument(array $lines): string
+    {
+        $content = ["BT", "/F1 12 Tf", "50 790 Td"];
+
+        foreach ($lines as $index => $line) {
+            if ($index > 0) {
+                $content[] = "0 -16 Td";
+            }
+
+            $escaped = str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $line);
+            $content[] = '(' . $escaped . ') Tj';
+        }
+
+        $content[] = 'ET';
+        $stream = implode("\n", $content) . "\n";
+
+        $objects = [];
+        $objects[] = '<< /Type /Catalog /Pages 2 0 R >>';
+        $objects[] = '<< /Type /Pages /Count 1 /Kids [3 0 R] >>';
+        $objects[] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>';
+        $objects[] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+        $objects[] = "<< /Length " . strlen($stream) . " >>\nstream\n" . $stream . "endstream";
+
+        $pdf = "%PDF-1.4\n";
+        $offsets = [0];
+
+        foreach ($objects as $index => $object) {
+            $offsets[] = strlen($pdf);
+            $pdf .= ($index + 1) . " 0 obj\n" . $object . "\nendobj\n";
+        }
+
+        $xrefOffset = strlen($pdf);
+        $pdf .= "xref\n0 " . (count($objects) + 1) . "\n";
+        $pdf .= "0000000000 65535 f \n";
+
+        for ($i = 1; $i <= count($objects); $i++) {
+            $pdf .= sprintf("%010d 00000 n \n", $offsets[$i]);
+        }
+
+        $pdf .= "trailer\n<< /Size " . (count($objects) + 1) . " /Root 1 0 R >>\n";
+        $pdf .= "startxref\n" . $xrefOffset . "\n%%EOF";
+
+        return $pdf;
     }
 
     private function resolveSelectedProduct(Conversation $conversation, string $body): ?DepartmentPaymentProduct

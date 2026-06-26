@@ -445,6 +445,81 @@ class PaymentFlowTest extends TestCase
         ]);
     }
 
+    public function test_paid_payment_sends_receipt_document_in_conversation(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation(true);
+        $flowService = app(PaymentFlowService::class);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'payment-confirmed-1'],
+            ], 200),
+            'https://evolution.example.test/message/sendMedia/school-main' => Http::response([
+                'key' => ['id' => 'payment-receipt-1'],
+            ], 200),
+        ]);
+
+        $payment = $conversation->payments()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'provider' => 'abacatepay',
+            'status' => 'pending',
+            'amount' => 15000,
+            'currency' => 'BRL',
+            'product_name' => 'Inscricao evento ETEC',
+            'unit_amount' => 15000,
+            'quantity' => 1,
+            'provider_payment_id' => 'pix_paid_123',
+            'external_reference' => 'conv-1-paid-123',
+            'description' => 'Inscricao evento ETEC',
+            'payer_snapshot' => [
+                'payer_name' => 'Maria da Silva',
+                'email' => 'maria@example.test',
+                'cpf' => '52998224725',
+                'phone' => '5511999999999',
+            ],
+            'provider_payload' => [],
+        ]);
+
+        $flowService->markPaymentAsPaid($payment->fresh(), [
+            'event' => 'transparent.completed',
+        ]);
+
+        $payment->refresh();
+
+        $this->assertSame('paid', $payment->status);
+        $this->assertNotNull($payment->paid_at);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'message_type' => 'text',
+            'body' => 'Pagamento confirmado com sucesso. Obrigado!',
+            'status' => 'sent',
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'message_type' => 'document',
+            'body' => 'Comprovante de pagamento',
+            'status' => 'sent',
+        ]);
+
+        $receiptMessage = ConversationMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('message_type', 'document')
+            ->latest('id')
+            ->firstOrFail();
+
+        $attachment = $receiptMessage->attachments()->firstOrFail();
+
+        $this->assertSame('application/pdf', $attachment->mime_type);
+        $this->assertSame('Comprovante de Pagamento.pdf', $attachment->display_name);
+        Storage::disk('local')->assertExists($attachment->storage_path);
+    }
+
     public function test_sales_menu_can_prompt_and_show_products_without_starting_charge_flow(): void
     {
         $conversation = $this->createConversation(true, true, false);
