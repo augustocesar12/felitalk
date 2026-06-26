@@ -295,7 +295,81 @@ class PaymentFlowTest extends TestCase
         $this->assertSame('maria@example.test', $payment->payer_snapshot['email'] ?? null);
     }
 
-    public function test_payment_flow_clears_active_state_when_provider_charge_creation_fails(): void
+    public function test_payment_flow_retries_charge_creation_automatically_after_generic_provider_failure(): void
+    {
+        Storage::fake('local');
+
+        $conversation = $this->createConversation(true);
+        $flowService = app(PaymentFlowService::class);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Financeiro Evento',
+        ]);
+
+        $textMessageCounter = 0;
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => function () use (&$textMessageCounter) {
+                $textMessageCounter++;
+
+                return Http::response([
+                    'key' => ['id' => 'payment-flow-retry-msg-' . $textMessageCounter],
+                ], 200);
+            },
+            'https://api.abacatepay.com/v2/transparents/create' => Http::sequence()
+                ->push(['success' => false, 'data' => null], 500)
+                ->push([
+                    'data' => [
+                        'id' => 'pix_retry_123',
+                        'status' => 'PENDING',
+                        'brCode' => '000201PIXRETRY123',
+                        'brCodeBase64' => 'data:image/png;base64,' . base64_encode("\x89PNG\r\n\x1a\nPIX"),
+                        'expiresAt' => now()->addHour()->toIso8601String(),
+                        'customer' => ['id' => 'cust_retry_123'],
+                    ],
+                ], 200),
+            'https://evolution.example.test/message/sendMedia/school-main' => Http::response([
+                'key' => ['id' => 'payment-flow-retry-media-1'],
+            ], 200),
+        ]);
+
+        $flowService->startFlow($conversation, $user);
+
+        foreach ([
+            'Maria da Silva',
+            'SIM',
+            'Ana Clara',
+            '2A',
+            'maria@example.test',
+            '52998224725',
+            'CONFIRMAR',
+        ] as $body) {
+            $message = ConversationMessage::query()->create([
+                'organization_id' => $conversation->organization_id,
+                'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id,
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'direction' => 'inbound',
+                'sender_type' => 'contact',
+                'contact_phone' => $conversation->contact->phone,
+                'message_type' => 'text',
+                'body' => $body,
+                'status' => 'received',
+                'received_at' => now(),
+            ]);
+
+            $flowService->handleIncomingMessage($conversation->fresh(), $message);
+        }
+
+        $conversation->refresh();
+        $payment = $conversation->payments()->first();
+
+        $this->assertNotNull($payment);
+        $this->assertSame('pix_retry_123', $payment->provider_payment_id);
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+    }
+
+    public function test_payment_flow_returns_to_cpf_step_when_provider_rejects_customer_tax_id(): void
     {
         $conversation = $this->createConversation(true);
         $flowService = app(PaymentFlowService::class);
@@ -353,18 +427,20 @@ class PaymentFlowTest extends TestCase
 
         $conversation->refresh();
 
-        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertTrue((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertSame('cpf', $conversation->metadata['payment_flow_step'] ?? null);
         $this->assertSame(
             'Nao foi possivel criar a cobranca PIX no provider. Detalhe do provider: Customer taxId is invalid.',
             $conversation->metadata['payment_flow_last_error']['message'] ?? null
         );
+        $this->assertSame('cpf', $conversation->metadata['payment_flow_last_error']['field'] ?? null);
         $this->assertDatabaseMissing('conversation_payments', [
             'conversation_id' => $conversation->id,
         ]);
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'sender_type' => 'system',
-            'body' => 'Nao foi possivel gerar o PIX agora. Revise a configuracao do provider ou os dados informados e inicie uma nova cobranca com /cobrar.',
+            'body' => 'O provider recusou o CPF do solicitante. Informe novamente o CPF.',
             'status' => 'sent',
         ]);
     }

@@ -13,6 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->validateCsrfTokens(except: [
             'webhooks/evolution-go',
+            'webhooks/abacatepay',
             'webhooks/whatsapp-cloud-api',
         ]);
     })

@@ -80,7 +80,7 @@ class PaymentFlowService
         $metadata['payment_flow_started_at'] = now()->toISOString();
         $metadata['payment_flow_department_id'] = $department->id;
         $metadata['payment_flow_data'] = [
-            'phone' => $phone,
+            'phone' => $this->normalizePhoneForPayment($phone) ?? $phone,
             'cart_items' => [],
             'saved_customer' => $savedCustomer,
         ];
@@ -155,6 +155,7 @@ class PaymentFlowService
             'related_to_student' => $this->storeRelatedToStudent($conversation, $body),
             'student_name' => $this->storeStudentName($conversation, $body),
             'student_classroom' => $this->storeStudentClassroom($conversation, $body),
+            'phone' => $this->storePhone($conversation, $body),
             'email' => $this->storeEmail($conversation, $body),
             'cpf' => $this->storeCpf($conversation, $body),
             'review' => $this->handleReview($conversation, $body),
@@ -462,6 +463,29 @@ class PaymentFlowService
         return true;
     }
 
+    private function storePhone(Conversation $conversation, string $body): bool
+    {
+        $phone = $this->normalizePhoneForPayment($body);
+
+        if ($phone === null) {
+            $this->sendTextToCustomer(
+                $conversation,
+                'Telefone invalido. Envie com DDD, apenas numeros, como no exemplo: 11999998888.',
+                'payment.flow.invalid_phone'
+            );
+
+            return true;
+        }
+
+        $this->updateFlowData($conversation, [
+            'phone' => $phone,
+        ], 'review');
+
+        $this->advanceToNextDataStep($conversation);
+
+        return true;
+    }
+
     private function storeEmail(Conversation $conversation, string $body): bool
     {
         if (! filter_var($body, FILTER_VALIDATE_EMAIL)) {
@@ -534,11 +558,7 @@ class PaymentFlowService
             return true;
         }
 
-        try {
-            $this->createChargeAndSendPix($conversation);
-        } catch (Throwable $exception) {
-            $this->handleChargeCreationFailure($conversation, $exception);
-        }
+        $this->createChargeAndSendPixWithRecovery($conversation);
 
         return true;
     }
@@ -609,6 +629,13 @@ class PaymentFlowService
                 'Informe a turma do aluno. Ex.: 2A, 3B, Enfermagem Modulo 2.',
                 'payment.flow.ask_student_classroom'
             );
+
+            return;
+        }
+
+        if (blank($data['phone'] ?? null)) {
+            $this->updateFlowData($conversation, [], 'phone');
+            $this->sendTextToCustomer($conversation, 'Informe o telefone do solicitante com DDD. Ex.: 11999998888.', 'payment.flow.ask_phone');
 
             return;
         }
@@ -728,20 +755,63 @@ class PaymentFlowService
         });
     }
 
-    private function handleChargeCreationFailure(Conversation $conversation, Throwable $exception): void
+    private function createChargeAndSendPixWithRecovery(Conversation $conversation): void
+    {
+        $attempt = 0;
+
+        while ($attempt < 2) {
+            try {
+                $this->createChargeAndSendPix($conversation);
+
+                return;
+            } catch (Throwable $exception) {
+                $attempt++;
+
+                if ($attempt === 1 && $this->shouldRetryChargeCreation($exception)) {
+                    Log::info('Payment flow charge creation will retry automatically.', [
+                        'conversation_id' => $conversation->id,
+                        'department_id' => $conversation->current_department_id,
+                        'exception' => $exception::class,
+                        'error' => $exception->getMessage(),
+                    ]);
+
+                    continue;
+                }
+
+                $this->handleChargeCreationFailure($conversation, $exception, $attempt);
+
+                return;
+            }
+        }
+    }
+
+    private function handleChargeCreationFailure(Conversation $conversation, Throwable $exception, int $attempt): void
     {
         Log::warning('Payment flow charge creation failed.', [
             'conversation_id' => $conversation->id,
             'department_id' => $conversation->current_department_id,
+            'attempt' => $attempt,
             'exception' => $exception::class,
             'error' => $exception->getMessage(),
         ]);
 
-        $metadata = $this->clearFlowMetadata($conversation->metadata ?? []);
+        if ($exception instanceof PaymentProviderChargeException) {
+            $field = $exception->invalidCustomerField();
+
+            if ($field !== null) {
+                $this->returnFlowToInvalidField($conversation, $field, $exception);
+
+                return;
+            }
+        }
+
+        $metadata = $conversation->metadata ?? [];
         $metadata['payment_flow_last_error'] = [
             'message' => $exception->getMessage(),
             'at' => now()->toISOString(),
+            'attempt' => $attempt,
         ];
+        $metadata['payment_flow_step'] = 'review';
 
         $conversation->forceFill([
             'metadata' => $metadata,
@@ -749,9 +819,18 @@ class PaymentFlowService
 
         $this->sendTextToCustomer(
             $conversation,
-            'Nao foi possivel gerar o PIX agora. Revise a configuracao do provider ou os dados informados e inicie uma nova cobranca com /cobrar.',
+            'Nao foi possivel gerar o PIX agora. Fiz uma nova tentativa automatica, mas a cobranca ainda nao foi concluida. Responda CONFIRMAR para tentar novamente.',
             'payment.flow.charge_failed'
         );
+    }
+
+    private function shouldRetryChargeCreation(Throwable $exception): bool
+    {
+        if ($exception instanceof PaymentProviderChargeException) {
+            return $exception->shouldRetryAutomatically();
+        }
+
+        return true;
     }
 
     private function sendPixMessages(Conversation $conversation, ConversationPayment $payment): void
@@ -820,6 +899,7 @@ class PaymentFlowService
     {
         $contact->forceFill([
             'name' => $data['payer_name'] ?? $contact->name,
+            'phone' => $data['phone'] ?? $contact->phone,
             'email' => $data['email'] ?? $contact->email,
             'document' => $this->formatCpf((string) ($data['cpf'] ?? $contact->document)),
             'student_name' => $data['student_name'] ?? $contact->student_name,
@@ -889,7 +969,8 @@ class PaymentFlowService
             $metadata['payment_flow_started_by_user_id'],
             $metadata['payment_flow_started_at'],
             $metadata['payment_flow_department_id'],
-            $metadata['payment_flow_data']
+            $metadata['payment_flow_data'],
+            $metadata['payment_flow_last_error']
         );
 
         return $metadata;
@@ -954,6 +1035,49 @@ class PaymentFlowService
     private function flowData(Conversation $conversation): array
     {
         return ($conversation->metadata ?? [])['payment_flow_data'] ?? [];
+    }
+
+    private function returnFlowToInvalidField(
+        Conversation $conversation,
+        string $field,
+        PaymentProviderChargeException $exception
+    ): void {
+        $metadata = $conversation->metadata ?? [];
+        $metadata['payment_flow_last_error'] = [
+            'message' => $exception->getMessage(),
+            'at' => now()->toISOString(),
+            'field' => $field,
+        ];
+
+        $conversation->forceFill([
+            'metadata' => $metadata,
+        ])->save();
+
+        $this->updateFlowData($conversation, [], match ($field) {
+            'payer_name' => 'payer_name',
+            'phone' => 'phone',
+            'email' => 'email',
+            'cpf' => 'cpf',
+            default => 'review',
+        });
+
+        $this->sendTextToCustomer(
+            $conversation,
+            match ($field) {
+                'payer_name' => 'O provider recusou o nome do solicitante. Informe novamente o nome completo.',
+                'phone' => 'O provider recusou o telefone do solicitante. Informe novamente o telefone com DDD. Ex.: 11999998888.',
+                'email' => 'O provider recusou o e-mail do solicitante. Informe novamente o e-mail.',
+                'cpf' => 'O provider recusou o CPF do solicitante. Informe novamente o CPF.',
+                default => 'Nao foi possivel validar os dados enviados ao provider. Revise e confirme novamente.',
+            },
+            match ($field) {
+                'payer_name' => 'payment.flow.provider_invalid_name',
+                'phone' => 'payment.flow.provider_invalid_phone',
+                'email' => 'payment.flow.provider_invalid_email',
+                'cpf' => 'payment.flow.provider_invalid_cpf',
+                default => 'payment.flow.provider_invalid_data',
+            }
+        );
     }
 
     private function resolveSelectedProduct(Conversation $conversation, string $body): ?DepartmentPaymentProduct
@@ -1024,12 +1148,32 @@ class PaymentFlowService
 
         return [
             'payer_name' => $contact->name,
+            'phone' => $contact->phone,
             'email' => Str::lower((string) $contact->email),
             'cpf' => $cpf,
             'related_to_student' => (bool) (($contact->metadata ?? [])['payment_related_to_student'] ?? false),
             'student_name' => $contact->student_name,
             'student_classroom' => ($contact->metadata ?? [])['payment_student_classroom'] ?? null,
         ];
+    }
+
+    private function normalizePhoneForPayment(string $value): ?string
+    {
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+
+        if (strlen($digits) === 10 || strlen($digits) === 11) {
+            $digits = '55' . $digits;
+        }
+
+        if (strlen($digits) < 12 || strlen($digits) > 13) {
+            return null;
+        }
+
+        if (! str_starts_with($digits, '55')) {
+            return null;
+        }
+
+        return $digits;
     }
 
     private function normalizedCartItems(array $items): array
@@ -1089,6 +1233,10 @@ class PaymentFlowService
 
         if (filled($savedCustomer['email'] ?? null)) {
             $lines[] = 'E-mail: ' . $savedCustomer['email'];
+        }
+
+        if (filled($savedCustomer['phone'] ?? null)) {
+            $lines[] = 'Telefone: ' . $savedCustomer['phone'];
         }
 
         $lines[] = '';
