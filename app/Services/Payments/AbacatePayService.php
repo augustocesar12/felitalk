@@ -26,31 +26,41 @@ class AbacatePayService
     ): array {
         $settings = $this->settings($department);
         $endpoint = rtrim($settings['base_url'], '/') . '/transparents/create';
-        $response = Http::withToken($settings['api_key'])
-            ->acceptJson()
-            ->asJson()
-            ->connectTimeout(10)
-            ->timeout(30)
-            ->post($endpoint, [
-                'method' => 'PIX',
-                'data' => [
-                    'amount' => $amount,
-                    'description' => $description,
-                    'expiresIn' => $settings['expires_in'],
-                    'customer' => [
-                        'name' => $payer['name'],
-                        'email' => $payer['email'],
-                        'taxId' => $payer['tax_id'],
-                        'cellphone' => $payer['cellphone'],
+        try {
+            $response = Http::withToken($settings['api_key'])
+                ->acceptJson()
+                ->asJson()
+                ->connectTimeout(10)
+                ->timeout(30)
+                ->post($endpoint, [
+                    'method' => 'PIX',
+                    'data' => [
+                        'amount' => $amount,
+                        'description' => $description,
+                        'expiresIn' => $settings['expires_in'],
+                        'customer' => [
+                            'name' => $payer['name'],
+                            'email' => $payer['email'],
+                            'taxId' => $payer['tax_id'],
+                            'cellphone' => $payer['cellphone'],
+                        ],
+                        'metadata' => [
+                            'conversationId' => $conversation->id,
+                            'departmentId' => $department->id,
+                            'organizationId' => $conversation->organization_id,
+                            'externalReference' => $externalReference,
+                        ],
                     ],
-                    'metadata' => [
-                        'conversationId' => $conversation->id,
-                        'departmentId' => $department->id,
-                        'organizationId' => $conversation->organization_id,
-                        'externalReference' => $externalReference,
-                    ],
-                ],
-            ]);
+                ]);
+        } catch (Throwable $exception) {
+            throw new PaymentProviderChargeException(
+                'Nao foi possivel criar a cobranca PIX no provider.',
+                null,
+                null,
+                $endpoint,
+                null,
+            );
+        }
 
         $body = $response->json() ?? ['raw' => $response->body()];
 
@@ -71,9 +81,13 @@ class AbacatePayService
 
             $providerMessage = $this->extractProviderErrorMessage($body);
 
-            throw new RuntimeException(
+            throw new PaymentProviderChargeException(
                 'Nao foi possivel criar a cobranca PIX no provider.'
-                . ($providerMessage ? ' ' . $providerMessage : '')
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+                $response->status(),
+                $body,
+                $endpoint,
+                $providerMessage,
             );
         }
 
@@ -163,7 +177,7 @@ class AbacatePayService
         return 'Nao foi possivel validar a comunicacao com o provider agora. Verifique rede, firewall, DNS e a Base URL configurada.';
     }
 
-    private function extractProviderErrorMessage(mixed $body): ?string
+    public function extractProviderErrorMessage(mixed $body): ?string
     {
         if (! is_array($body)) {
             return null;
