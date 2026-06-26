@@ -35,7 +35,7 @@ class PaymentFlowService
     ) {
     }
 
-    public function startFlow(Conversation $conversation, ?User $actor): string
+    public function startFlow(Conversation $conversation, ?User $actor, bool $forceRestart = false): string
     {
         $conversation->loadMissing(['contact', 'currentDepartment.paymentProducts']);
         $department = $conversation->currentDepartment;
@@ -48,8 +48,16 @@ class PaymentFlowService
             throw new RuntimeException('Valide a comunicacao com o provider de pagamento antes de usar /cobrar.');
         }
 
-        if ($this->isFlowActive($conversation)) {
+        if ($this->isFlowActive($conversation) && ! $forceRestart) {
             throw new RuntimeException('Ja existe uma cobranca em andamento nesta conversa.');
+        }
+
+        if ($forceRestart && $this->isFlowActive($conversation)) {
+            $conversation->forceFill([
+                'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
+            ])->save();
+
+            $conversation->refresh();
         }
 
         $phone = trim((string) ($conversation->contact?->phone ?? ''));
@@ -95,7 +103,9 @@ class PaymentFlowService
                 : ($savedCustomer ? 'payment.flow.existing_contact_confirmation' : 'payment.flow.started')
         );
 
-        return 'Fluxo de cobranca iniciado com sucesso.';
+        return $forceRestart
+            ? 'Fluxo de cobranca reiniciado com sucesso.'
+            : 'Fluxo de cobranca iniciado com sucesso.';
     }
 
     public function cancelFlow(Conversation $conversation): string

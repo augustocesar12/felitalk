@@ -598,7 +598,11 @@ class ConversationMessageController extends Controller
 
         try {
             if ($normalized === '/cobrar') {
-                $feedback = $this->paymentFlowService->startFlow($conversation, $request->user());
+                $feedback = $this->paymentFlowService->startFlow(
+                    $conversation,
+                    $request->user(),
+                    $this->paymentFlowService->isFlowActive($conversation)
+                );
                 $message = $conversation->messages()->latest('id')->firstOrFail();
 
                 return $this->messageResponse($request, $conversation, $message, true, $feedback);
