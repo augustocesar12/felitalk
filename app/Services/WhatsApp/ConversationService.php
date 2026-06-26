@@ -184,6 +184,7 @@ class ConversationService
 
         if ($recentClosedConversation) {
             $previousDepartmentId = $recentClosedConversation->current_department_id;
+            $baseMetadata = $this->sanitizeMetadataForExternalReopen($recentClosedConversation->metadata ?? []);
 
             $recentClosedConversation->forceFill([
                 'whatsapp_instance_id' => $instance->id,
@@ -193,7 +194,7 @@ class ConversationService
                 'assigned_at' => null,
                 'closed_by' => null,
                 'closed_at' => null,
-                'metadata' => array_merge($recentClosedConversation->metadata ?? [], $this->channelMetadata($instance), [
+                'metadata' => array_merge($baseMetadata, $this->channelMetadata($instance), [
                     'reopened_after_outbound_at' => now()->toISOString(),
                     'previous_closed_department_id' => $previousDepartmentId,
                 ]),
@@ -358,7 +359,16 @@ class ConversationService
             $metadata['internal_ticket_details'],
             $metadata['internal_ticket_equipment'],
             $metadata['internal_ticket_opened_at'],
-            $metadata['internal_ticket_opened_via']
+            $metadata['internal_ticket_opened_via'],
+            $metadata['awaiting_sales_menu_choice'],
+            $metadata['sales_menu_prompted_at'],
+            $metadata['sales_menu_handoff_to_human'],
+            $metadata['payment_flow_active'],
+            $metadata['payment_flow_step'],
+            $metadata['payment_flow_started_by_user_id'],
+            $metadata['payment_flow_started_at'],
+            $metadata['payment_flow_department_id'],
+            $metadata['payment_flow_data']
         );
 
         return $metadata;
