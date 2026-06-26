@@ -205,6 +205,7 @@ class DepartmentSettingsController extends Controller
                     ->ignore($department?->id),
             ],
             'description' => ['nullable', 'string', 'max:1000'],
+            'initial_message' => ['nullable', 'string', 'max:2000'],
             'notification_email' => ['nullable', 'email', 'max:255'],
             'hierarchy_name' => ['nullable', 'string', 'max:255'],
             'parent_department_id' => [
@@ -286,6 +287,9 @@ class DepartmentSettingsController extends Controller
             : null;
         $validated['custom_message_variables'] = filled($validated['custom_message_variables'] ?? null)
             ? trim((string) $validated['custom_message_variables'])
+            : null;
+        $validated['initial_message'] = filled($validated['initial_message'] ?? null)
+            ? trim((string) $validated['initial_message'])
             : null;
         $validated['sla_department_first_response_minutes'] = filled($validated['sla_department_first_response_minutes'] ?? null)
             ? (int) $validated['sla_department_first_response_minutes']
@@ -376,6 +380,7 @@ class DepartmentSettingsController extends Controller
     {
         return [
             'description' => $validated['description'] ?? null,
+            'initial_message' => $validated['initial_message'] ?? null,
             'is_public_entry' => $validated['is_public_entry'] ?? false,
             'is_internal_entry' => $validated['is_internal_entry'] ?? false,
             'is_ticket_department' => $validated['is_ticket_department'] ?? false,

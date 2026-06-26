@@ -226,6 +226,8 @@ class InternalServiceFlowService
             ['source' => 'internal_service']
         );
 
+        $this->sendDepartmentInitialMessageIfConfigured($conversation, $inboundMessage, $selectedDepartment);
+
         return true;
     }
 
@@ -392,6 +394,8 @@ class InternalServiceFlowService
             'Confirmacao de abertura de chamado enviada ao contato.',
             ['source' => 'internal_service']
         );
+
+        $this->sendDepartmentInitialMessageIfConfigured($conversation, $inboundMessage, $department);
 
         return true;
     }
@@ -687,6 +691,29 @@ class InternalServiceFlowService
             $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'internal_service.auto_retry.scheduled');
             $this->registerFailedEvent($conversation, $message, $eventType . '.failed');
         }
+    }
+
+    private function sendDepartmentInitialMessageIfConfigured(
+        Conversation $conversation,
+        ConversationMessage $inboundMessage,
+        Department $department
+    ): void {
+        if (! filled($department->initialMessage())) {
+            return;
+        }
+
+        $this->sendSystemMessage(
+            $conversation,
+            $inboundMessage,
+            $this->settingsService->renderTemplate(
+                (string) $department->initialMessage(),
+                $conversation,
+                ['department' => $department->name]
+            ),
+            'department.initial_message',
+            'Mensagem inicial do departamento enviada ao contato.',
+            ['source' => 'department_initial_message']
+        );
     }
 
     private function registerFailedEvent(Conversation $conversation, ConversationMessage $message, string $eventType): void

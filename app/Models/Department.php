@@ -19,6 +19,7 @@ class Department extends Model
         'name',
         'slug',
         'description',
+        'initial_message',
         'notification_email',
         'hierarchy_name',
         'color',
@@ -148,6 +149,13 @@ class Department extends Model
     public function paymentInitialMessage(): ?string
     {
         $message = trim((string) ($this->payment_settings['initial_message'] ?? ''));
+
+        return $message !== '' ? $message : null;
+    }
+
+    public function initialMessage(): ?string
+    {
+        $message = trim((string) ($this->initial_message ?? ''));
 
         return $message !== '' ? $message : null;
     }

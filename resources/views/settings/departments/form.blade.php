@@ -136,7 +136,7 @@
             <div class="col-12">
                 <h3 style="font-size:16px;margin:4px 0 0;">Parametros operacionais</h3>
                 <div style="font-size:12px;color:#6b7280;">
-                    Esses campos controlam o comportamento do setor no atendimento e podem ser ajustados por gestor ou responsavel do departamento.
+                    Esses campos controlam o comportamento do setor no atendimento, incluindo mensagem inicial do departamento, descricao, horarios, SLA, exibicao nos menus e variaveis personalizadas. Eles podem ser ajustados por gestor ou responsavel do departamento.
                 </div>
             </div>
 
@@ -256,6 +256,13 @@
             <div class="col-12">
                 <label class="form-label-erpro">Descricao</label>
                 <textarea name="description" rows="3" class="form-control-erpro">{{ old('description', $department->description) }}</textarea>
+            </div>
+            <div class="col-12">
+                <label class="form-label-erpro">Mensagem inicial do departamento</label>
+                <textarea name="initial_message" rows="3" class="form-control-erpro" placeholder="Ex.: Bem-vindo ao departamento. Confira abaixo as orientacoes e opcoes disponiveis.">{{ old('initial_message', $department->initial_message) }}</textarea>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Se preenchida, essa mensagem sera enviada quando o atendimento entrar neste departamento. Ela e independente da mensagem inicial da cobranca.
+                </div>
             </div>
             <div class="col-12">
                 <label class="form-label-erpro">Variaveis personalizadas do departamento</label>
