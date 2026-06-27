@@ -200,7 +200,7 @@
                     <button id="replyAttachButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
                         <i class="bi bi-paperclip"></i> Anexar
                     </button>
-                    @if($conversation->currentDepartment?->payment_enabled)
+                    @if($conversation->currentDepartment?->paymentMethodEnabled('pix'))
                         <button id="quickChargeButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
                             <i class="bi bi-qr-code"></i> Gerar PIX
                         </button>

@@ -1,0 +1,579 @@
+<?php
+
+namespace App\Services\Payments;
+
+use App\Models\Conversation;
+use App\Models\ConversationPayment;
+use App\Models\Department;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+class PagBankService
+{
+    public function createPixCharge(
+        Department $department,
+        Conversation $conversation,
+        array $payer,
+        int $amount,
+        string $description,
+        string $externalReference,
+        array $cartItems = []
+    ): array {
+        $settings = $this->settings($department);
+        $endpoint = rtrim($settings['base_url'], '/') . '/orders';
+        $phone = $this->normalizePhone($payer['cellphone'] ?? '');
+
+        if ($phone === null) {
+            throw new PaymentProviderChargeException(
+                'Nao foi possivel criar a cobranca PIX no provider. Telefone do solicitante invalido para o PagBank.',
+                422,
+                null,
+                $endpoint,
+                'telefone invalido'
+            );
+        }
+
+        $payload = [
+            'reference_id' => $externalReference,
+            'customer' => [
+                'name' => trim((string) ($payer['name'] ?? '')),
+                'email' => trim((string) ($payer['email'] ?? '')),
+                'tax_id' => preg_replace('/\D+/', '', (string) ($payer['tax_id'] ?? '')) ?: '',
+                'phones' => [[
+                    'country' => $phone['country'],
+                    'area' => $phone['area'],
+                    'number' => $phone['number'],
+                    'type' => 'MOBILE',
+                ]],
+            ],
+            'items' => $this->buildItemsPayload($description, $amount, $cartItems),
+            'qr_codes' => [[
+                'amount' => [
+                    'value' => $amount,
+                ],
+                'expiration_date' => Carbon::now()->addSeconds($settings['expires_in'])->toIso8601String(),
+            ]],
+            'notification_urls' => [$this->webhookUrl($department)],
+        ];
+
+        $body = $this->postOrder($department, $endpoint, $payload, $conversation->organization_id, [
+            'department_id' => $department->id,
+            'conversation_id' => $conversation->id,
+            'provider' => $department->payment_provider,
+            'amount' => $amount,
+            'description' => $description,
+            'payer_email' => $payer['email'] ?? null,
+            'payer_tax_id' => $payer['tax_id'] ?? null,
+            'flow' => 'pix',
+        ]);
+
+        $qrCode = $body['qr_codes'][0] ?? null;
+
+        if (! is_array($qrCode) || blank($qrCode['text'] ?? null)) {
+            throw new PaymentProviderChargeException(
+                'O PagBank criou o pedido, mas nao retornou os dados do QR Code PIX.',
+                200,
+                $body,
+                $endpoint,
+                'qr code ausente'
+            );
+        }
+
+        $pngBinary = $this->fetchQrCodeBinary($settings['api_key'], $this->extractQrLink($qrCode, 'QRCODE.PNG'));
+        $body['local_qr_code_base64'] = base64_encode($pngBinary);
+
+        return $body;
+    }
+
+    public function createCreditCardCharge(
+        Department $department,
+        Conversation $conversation,
+        array $payer,
+        int $amount,
+        string $description,
+        string $externalReference,
+        string $encryptedCard,
+        int $installments = 1,
+        bool $capture = true,
+        array $cartItems = [],
+        ?array $holder = null
+    ): array {
+        $settings = $this->settings($department);
+        $endpoint = rtrim($settings['base_url'], '/') . '/orders';
+        $phone = $this->normalizePhone($payer['cellphone'] ?? '');
+
+        if ($phone === null) {
+            throw new PaymentProviderChargeException(
+                'Nao foi possivel criar a cobranca em cartao. Telefone do solicitante invalido para o PagBank.',
+                422,
+                null,
+                $endpoint,
+                'telefone invalido'
+            );
+        }
+
+        $holderName = trim((string) ($holder['name'] ?? $payer['name'] ?? ''));
+        $holderTaxId = preg_replace('/\D+/', '', (string) ($holder['tax_id'] ?? $payer['tax_id'] ?? '')) ?: '';
+        $softDescriptor = trim((string) ($settings['credit_card_soft_descriptor'] ?? ''));
+
+        $payload = [
+            'reference_id' => $externalReference,
+            'customer' => [
+                'name' => trim((string) ($payer['name'] ?? '')),
+                'email' => trim((string) ($payer['email'] ?? '')),
+                'tax_id' => preg_replace('/\D+/', '', (string) ($payer['tax_id'] ?? '')) ?: '',
+                'phones' => [[
+                    'country' => $phone['country'],
+                    'area' => $phone['area'],
+                    'number' => $phone['number'],
+                    'type' => 'MOBILE',
+                ]],
+            ],
+            'items' => $this->buildItemsPayload($description, $amount, $cartItems),
+            'charges' => [[
+                'reference_id' => $externalReference . '-card',
+                'description' => Str::limit($description, 140, ''),
+                'amount' => [
+                    'value' => $amount,
+                    'currency' => 'BRL',
+                ],
+                'payment_method' => [
+                    'type' => 'CREDIT_CARD',
+                    'installments' => max(1, $installments),
+                    'capture' => $capture,
+                    'card' => [
+                        'encrypted' => trim($encryptedCard),
+                        'store' => false,
+                        'holder' => array_filter([
+                            'name' => $holderName !== '' ? $holderName : null,
+                            'tax_id' => $holderTaxId !== '' ? $holderTaxId : null,
+                        ], fn ($value) => $value !== null && $value !== ''),
+                    ],
+                ],
+                'notification_urls' => [$this->webhookUrl($department)],
+            ]],
+        ];
+
+        if ($softDescriptor !== '') {
+            $payload['charges'][0]['soft_descriptor'] = Str::upper(Str::limit(Str::ascii($softDescriptor), 13, ''));
+        }
+
+        return $this->postOrder($department, $endpoint, $payload, $conversation->organization_id, [
+            'department_id' => $department->id,
+            'conversation_id' => $conversation->id,
+            'provider' => $department->payment_provider,
+            'amount' => $amount,
+            'description' => $description,
+            'payer_email' => $payer['email'] ?? null,
+            'payer_tax_id' => $payer['tax_id'] ?? null,
+            'flow' => 'credit_card',
+        ]);
+    }
+
+    public function testCreditCardCharge(Department $department, array $payload): array
+    {
+        $endpoint = rtrim($this->settings($department)['base_url'], '/') . '/orders';
+        $response = $this->createCreditCardCharge(
+            $department,
+            new Conversation([
+                'organization_id' => $department->organization_id,
+            ]),
+            [
+                'name' => (string) $payload['payer_name'],
+                'email' => (string) $payload['payer_email'],
+                'tax_id' => (string) $payload['payer_tax_id'],
+                'cellphone' => (string) $payload['payer_phone'],
+            ],
+            (int) $payload['amount'],
+            (string) $payload['description'],
+            'card-test-dept-' . $department->id . '-' . Str::lower(Str::random(10)),
+            (string) $payload['encrypted_card'],
+            (int) ($payload['installments'] ?? 1),
+            (bool) ($payload['capture'] ?? true),
+            [],
+            [
+                'name' => (string) $payload['holder_name'],
+                'tax_id' => (string) $payload['holder_tax_id'],
+            ]
+        );
+
+        $charge = $response['charges'][0] ?? [];
+        $status = strtoupper((string) ($charge['status'] ?? 'UNKNOWN'));
+
+        return [
+            'ok' => in_array($status, ['PAID', 'AUTHORIZED', 'WAITING', 'IN_ANALYSIS'], true),
+            'status' => 200,
+            'endpoint' => $endpoint,
+            'body' => $response,
+            'message' => 'Teste de cartao executado. Status retornado pelo PagBank: ' . $status . '.',
+            'charge_status' => $status,
+        ];
+    }
+
+    public function testConnection(Department $department): array
+    {
+        $settings = $this->settings($department);
+        $testingCreditCard = (bool) ($settings['credit_card_enabled'] ?? false);
+        $endpoint = $testingCreditCard
+            ? rtrim($settings['base_url'], '/') . '/public-keys/card'
+            : rtrim($settings['base_url'], '/') . '/orders';
+
+        try {
+            $response = $testingCreditCard
+                ? Http::withToken($settings['api_key'])
+                    ->acceptJson()
+                    ->connectTimeout(10)
+                    ->timeout(20)
+                    ->get($endpoint)
+                : Http::withToken($settings['api_key'])
+                    ->acceptJson()
+                    ->asJson()
+                    ->connectTimeout(10)
+                    ->timeout(20)
+                    ->post($endpoint, []);
+
+            $body = $response->json() ?? ['raw' => $response->body()];
+            $ok = $testingCreditCard
+                ? ($response->successful() && filled($body['public_key'] ?? null))
+                : in_array($response->status(), [400, 422], true);
+            $message = $ok
+                ? ($testingCreditCard
+                    ? 'Token aceito pelo PagBank e comunicacao validada com sucesso.'
+                    : 'Token aceito pelo PagBank e comunicacao PIX validada com sucesso.')
+                : $this->summarizeFailedTestResponse($response->status(), $body);
+
+            $result = [
+                'ok' => $ok,
+                'status' => $response->status(),
+                'body' => $body,
+                'endpoint' => $endpoint,
+                'message' => $message,
+            ];
+
+            if (! $ok) {
+                Log::warning('PagBank payment provider test failed response.', [
+                    'department_id' => $department->id,
+                    'organization_id' => $department->organization_id,
+                    'provider' => $department->payment_provider,
+                    'status' => $response->status(),
+                    'endpoint' => $endpoint,
+                    'raw_response' => $body,
+                ]);
+
+                return $result;
+            }
+
+            if ($testingCreditCard) {
+                $result['card_public_key'] = (string) ($body['public_key'] ?? '');
+                $result['card_public_key_created_at'] = $body['created_at'] ?? null;
+                $result['message'] .= ' Chave publica de cartao consultada com sucesso.';
+            }
+
+            return $result;
+        } catch (Throwable $exception) {
+            Log::warning('PagBank payment provider test failed.', [
+                'department_id' => $department->id,
+                'organization_id' => $department->organization_id,
+                'provider' => $department->payment_provider,
+                'endpoint' => $endpoint,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => null,
+                'body' => null,
+                'endpoint' => $endpoint,
+                'message' => $this->summarizeFailedTestException($exception),
+            ];
+        }
+    }
+
+    public function getCardPublicKey(Department $department): array
+    {
+        $settings = $this->settings($department);
+        $endpoint = rtrim($settings['base_url'], '/') . '/public-keys/card';
+
+        try {
+            $response = Http::withToken($settings['api_key'])
+                ->acceptJson()
+                ->connectTimeout(10)
+                ->timeout(20)
+                ->get($endpoint);
+        } catch (Throwable $exception) {
+            throw new RuntimeException('Nao foi possivel consultar a chave publica de cartao do PagBank.');
+        }
+
+        $body = $response->json() ?? ['raw' => $response->body()];
+
+        if (! $response->successful() || blank($body['public_key'] ?? null)) {
+            $providerMessage = $this->extractProviderErrorMessage($body);
+
+            throw new PaymentProviderChargeException(
+                'Nao foi possivel consultar a chave publica de cartao do PagBank.'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+                $response->status(),
+                $body,
+                $endpoint,
+                $providerMessage,
+            );
+        }
+
+        return [
+            'public_key' => (string) $body['public_key'],
+            'created_at' => $body['created_at'] ?? null,
+        ];
+    }
+
+    public function settings(Department $department): array
+    {
+        $settings = $department->payment_settings ?? [];
+        $environment = strtolower(trim((string) ($settings['environment'] ?? 'production')));
+        $environment = in_array($environment, ['sandbox', 'production'], true)
+            ? $environment
+            : 'production';
+        $defaultBaseUrl = $environment === 'sandbox'
+            ? (string) config('services.pagbank.sandbox_base_url', 'https://sandbox.api.pagseguro.com')
+            : (string) config('services.pagbank.base_url', 'https://api.pagseguro.com');
+
+        return [
+            'environment' => $environment,
+            'base_url' => rtrim((string) ($settings['base_url'] ?? $defaultBaseUrl), '/'),
+            'api_key' => trim((string) ($settings['api_key'] ?? '')),
+            'webhook_secret' => trim((string) ($settings['webhook_secret'] ?? '')),
+            'expires_in' => max(300, (int) ($settings['expires_in'] ?? 3600)),
+            'default_amount' => max(0, (int) ($settings['default_amount'] ?? 0)),
+            'default_description' => trim((string) ($settings['default_description'] ?? '')),
+            'pix_enabled' => (bool) ($settings['pix_enabled'] ?? true),
+            'credit_card_enabled' => (bool) ($settings['credit_card_enabled'] ?? false),
+            'credit_card_capture' => (bool) ($settings['credit_card_capture'] ?? true),
+            'credit_card_installments_max' => max(1, (int) ($settings['credit_card_installments_max'] ?? 1)),
+            'credit_card_soft_descriptor' => trim((string) ($settings['credit_card_soft_descriptor'] ?? '')),
+            'card_public_key' => filled($settings['card_public_key'] ?? null) ? (string) $settings['card_public_key'] : null,
+            'card_public_key_created_at' => $settings['card_public_key_created_at'] ?? null,
+        ];
+    }
+
+    public function storeQrCodePng(ConversationPayment $payment, string $base64Image): array
+    {
+        $binary = base64_decode($base64Image, true);
+
+        if (! is_string($binary) || $binary === '') {
+            throw new RuntimeException('QR Code retornado pelo provider esta invalido.');
+        }
+
+        $relativePath = sprintf(
+            'payment-qrcodes/org-%d/conversation-%d/payment-%d/qr-code.png',
+            $payment->organization_id,
+            $payment->conversation_id,
+            $payment->id
+        );
+
+        Storage::disk('local')->put($relativePath, $binary);
+
+        return [
+            'storage_disk' => 'local',
+            'storage_path' => $relativePath,
+        ];
+    }
+
+    public function extractProviderErrorMessage(mixed $body): ?string
+    {
+        if (! is_array($body)) {
+            return null;
+        }
+
+        $candidates = [
+            $body['error_messages'][0]['description'] ?? null,
+            $body['error_messages'][0]['message'] ?? null,
+            $body['message'] ?? null,
+            $body['error'] ?? null,
+            $body['details'][0]['description'] ?? null,
+        ];
+
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && trim($candidate) !== '') {
+                return 'Detalhe do provider: ' . trim($candidate);
+            }
+        }
+
+        return null;
+    }
+
+    private function webhookUrl(Department $department): string
+    {
+        $baseUrl = route('webhooks.pagbank');
+        $secret = trim((string) (($department->payment_settings ?? [])['webhook_secret'] ?? ''));
+
+        if ($secret === '') {
+            return $baseUrl;
+        }
+
+        return $baseUrl . '?secret=' . urlencode($secret);
+    }
+
+    private function buildItemsPayload(string $description, int $amount, array $cartItems): array
+    {
+        if ($cartItems !== []) {
+            return collect($cartItems)
+                ->map(function (array $item, int $index) {
+                    return [
+                        'reference_id' => 'item-' . ($index + 1),
+                        'name' => Str::limit((string) ($item['name'] ?? 'Produto'), 120, ''),
+                        'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
+                        'unit_amount' => max(1, (int) ($item['unit_amount'] ?? 0)),
+                    ];
+                })
+                ->values()
+                ->all();
+        }
+
+        return [[
+            'reference_id' => 'item-1',
+            'name' => Str::limit($description, 120, ''),
+            'quantity' => 1,
+            'unit_amount' => $amount,
+        ]];
+    }
+
+    private function normalizePhone(string $value): ?array
+    {
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+
+        if (strlen($digits) === 10 || strlen($digits) === 11) {
+            $digits = '55' . $digits;
+        }
+
+        if ((strlen($digits) !== 12 && strlen($digits) !== 13) || ! str_starts_with($digits, '55')) {
+            return null;
+        }
+
+        return [
+            'country' => '55',
+            'area' => substr($digits, 2, 2),
+            'number' => substr($digits, 4),
+        ];
+    }
+
+    private function extractQrLink(array $qrCode, string $rel): ?string
+    {
+        $link = collect($qrCode['links'] ?? [])
+            ->first(fn ($item) => is_array($item) && strtoupper((string) ($item['rel'] ?? '')) === $rel);
+
+        return is_array($link) ? ($link['href'] ?? null) : null;
+    }
+
+    private function fetchQrCodeBinary(string $apiKey, ?string $href): string
+    {
+        if (blank($href)) {
+            throw new RuntimeException('Link do QR Code nao retornado pelo PagBank.');
+        }
+
+        $response = Http::withToken($apiKey)
+            ->accept('image/png')
+            ->connectTimeout(10)
+            ->timeout(20)
+            ->get((string) $href);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('Nao foi possivel baixar o QR Code do PagBank.');
+        }
+
+        $binary = $response->body();
+
+        if ($binary === '') {
+            throw new RuntimeException('QR Code vazio retornado pelo PagBank.');
+        }
+
+        return $binary;
+    }
+
+    private function postOrder(
+        Department $department,
+        string $endpoint,
+        array $payload,
+        ?int $organizationId,
+        array $context
+    ): array {
+        $settings = $this->settings($department);
+
+        try {
+            $response = Http::withToken($settings['api_key'])
+                ->acceptJson()
+                ->asJson()
+                ->connectTimeout(10)
+                ->timeout(30)
+                ->withHeaders([
+                    'x-idempotency-key' => (string) Str::uuid(),
+                ])
+                ->post($endpoint, $payload);
+        } catch (Throwable $exception) {
+            throw new PaymentProviderChargeException(
+                'Nao foi possivel criar a cobranca no provider.',
+                null,
+                null,
+                $endpoint,
+                null,
+            );
+        }
+
+        $body = $response->json() ?? ['raw' => $response->body()];
+
+        if (! $response->successful() || blank($body['id'] ?? null)) {
+            Log::warning('PagBank order creation failed.', array_merge($context, [
+                'organization_id' => $organizationId,
+                'endpoint' => $endpoint,
+                'status' => $response->status(),
+                'response' => $body,
+            ]));
+
+            $providerMessage = $this->extractProviderErrorMessage($body);
+
+            throw new PaymentProviderChargeException(
+                'Nao foi possivel criar a cobranca no provider.'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+                $response->status(),
+                $body,
+                $endpoint,
+                $providerMessage,
+            );
+        }
+
+        return $body;
+    }
+
+    private function summarizeFailedTestResponse(int $status, mixed $body): string
+    {
+        $providerMessage = $this->extractProviderErrorMessage($body);
+
+        return match ($status) {
+            401, 403 => 'Token invalido, sem permissao ou bloqueado no PagBank (HTTP ' . $status . ').'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+            400, 422 => 'PagBank recusou a validacao por payload invalido (HTTP ' . $status . ').'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+            404 => 'Token aceito, mas o recurso de validacao nao foi encontrado. A comunicacao basica com o PagBank parece estar funcionando.'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+            429 => 'PagBank recusou o teste por limite de requisicoes (HTTP 429). Tente novamente em instantes.'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+            default => 'PagBank respondeu com falha ao validar a comunicacao (HTTP ' . $status . ').'
+                . ($providerMessage ? ' ' . $providerMessage : ''),
+        };
+    }
+
+    private function summarizeFailedTestException(Throwable $exception): string
+    {
+        $message = $exception->getMessage();
+
+        if (str_contains(Str::lower($message), 'timed out')) {
+            return 'Tempo limite excedido ao tentar validar a comunicacao com o PagBank.';
+        }
+
+        return 'Nao foi possivel validar a comunicacao com o PagBank agora. Verifique rede, firewall, DNS e a Base URL configurada.';
+    }
+}

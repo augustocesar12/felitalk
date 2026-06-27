@@ -10,6 +10,7 @@ use App\Http\Controllers\AdminServerMetricsController;
 use App\Http\Controllers\AbacatePayWebhookController;
 use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\DepartmentSettingsController;
+use App\Http\Controllers\PagBankWebhookController;
 use App\Http\Controllers\StudentSettingsController;
 use App\Http\Controllers\StaffMemberSettingsController;
 use App\Http\Controllers\AuthController;
@@ -46,6 +47,8 @@ Route::post('/webhooks/evolution-go', [EvolutionGoWebhookController::class, 'han
     ->name('webhooks.evolution-go');
 Route::post('/webhooks/abacatepay', [AbacatePayWebhookController::class, 'handle'])
     ->name('webhooks.abacatepay');
+Route::post('/webhooks/pagbank', [PagBankWebhookController::class, 'handle'])
+    ->name('webhooks.pagbank');
 Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'verify'])
     ->name('webhooks.whatsapp-cloud-api');
 Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle']);
@@ -73,6 +76,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{department}/edit', [DepartmentSettingsController::class, 'edit'])->name('edit');
         Route::put('/{department}', [DepartmentSettingsController::class, 'update'])->name('update');
         Route::post('/{department}/test-payment-provider', [DepartmentSettingsController::class, 'testPaymentProvider'])->name('test-payment-provider');
+        Route::post('/{department}/test-payment-card', [DepartmentSettingsController::class, 'testPaymentCard'])->name('test-payment-card');
     });
     Route::prefix('settings/students')->name('settings.students.')->group(function () {
         Route::get('/', [StudentSettingsController::class, 'index'])->name('index');

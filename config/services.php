@@ -58,4 +58,10 @@ return [
         'base_url' => env('ABACATEPAY_BASE_URL', 'https://api.abacatepay.com/v2'),
     ],
 
+    'pagbank' => [
+        'base_url' => env('PAGBANK_BASE_URL', 'https://api.pagseguro.com'),
+        'sandbox_base_url' => env('PAGBANK_SANDBOX_BASE_URL', 'https://sandbox.api.pagseguro.com'),
+        'sdk_url' => env('PAGBANK_SDK_URL', 'https://assets.pagseguro.com.br/checkout-sdk-js/rc/dist/browser/pagseguro.min.js'),
+    ],
+
 ];

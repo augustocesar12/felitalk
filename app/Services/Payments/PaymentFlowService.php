@@ -32,6 +32,7 @@ class PaymentFlowService
         private readonly EvolutionGoService $evolutionGoService,
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly AbacatePayService $abacatePayService,
+        private readonly PagBankService $pagBankService,
     ) {
     }
 
@@ -42,6 +43,10 @@ class PaymentFlowService
 
         if (! $department || ! $department->payment_enabled || blank($department->payment_provider)) {
             throw new RuntimeException('O departamento atual nao possui cobranca habilitada.');
+        }
+
+        if (! $department->paymentMethodEnabled('pix')) {
+            throw new RuntimeException('O departamento atual nao possui cobranca PIX habilitada.');
         }
 
         if (! $department->paymentFlowAvailableForConversation($conversation)) {
@@ -692,21 +697,19 @@ class PaymentFlowService
         }
 
         $externalReference = sprintf('conv-%d-dept-%d-%s', $conversation->id, $department->id, Str::lower(Str::random(8)));
-        $providerResponse = $this->abacatePayService->createPixCharge(
+        $providerResponse = $this->createProviderCharge(
             $department,
             $conversation,
-            [
-                'name' => (string) $data['payer_name'],
-                'email' => (string) $data['email'],
-                'tax_id' => $this->formatCpf((string) $data['cpf']),
-                'cellphone' => (string) $data['phone'],
-            ],
+            $data,
             $amount,
             $description,
-            $externalReference
+            $externalReference,
+            $cartItems
         );
 
-        DB::transaction(function () use ($conversation, $department, $data, $amount, $description, $externalReference, $providerResponse, $cartItems) {
+        $normalizedCharge = $this->normalizeProviderChargeResponse($department, $providerResponse);
+
+        DB::transaction(function () use ($conversation, $department, $data, $amount, $description, $externalReference, $providerResponse, $normalizedCharge, $cartItems) {
             $contact = $conversation->contact ?: Contact::query()->findOrFail($conversation->contact_id);
             $this->syncContactFromFlow($contact, $data);
 
@@ -727,13 +730,13 @@ class PaymentFlowService
                 'product_name' => $primaryItem['name'] ?? ($cartItems !== [] ? 'Carrinho com ' . $itemCount . ' item(ns)' : null),
                 'unit_amount' => $primaryItem['unit_amount'] ?? $amount,
                 'quantity' => $primaryItem['quantity'] ?? 1,
-                'provider_payment_id' => $providerResponse['data']['id'] ?? null,
-                'provider_customer_id' => $providerResponse['data']['customer']['id'] ?? null,
+                'provider_payment_id' => $normalizedCharge['provider_payment_id'],
+                'provider_customer_id' => $normalizedCharge['provider_customer_id'],
                 'external_reference' => $externalReference,
                 'description' => $description,
-                'pix_copy_paste' => $providerResponse['data']['brCode'] ?? null,
-                'qr_code_base64' => $providerResponse['data']['brCodeBase64'] ?? null,
-                'expires_at' => $providerResponse['data']['expiresAt'] ?? null,
+                'pix_copy_paste' => $normalizedCharge['pix_copy_paste'],
+                'qr_code_base64' => $normalizedCharge['qr_code_base64'],
+                'expires_at' => $normalizedCharge['expires_at'],
                 'payer_snapshot' => [
                     'payer_name' => $data['payer_name'] ?? null,
                     'related_to_student' => $data['related_to_student'] ?? false,
@@ -749,7 +752,7 @@ class PaymentFlowService
             ]);
 
             if (filled($payment->qr_code_base64)) {
-                $storedQr = $this->abacatePayService->storeQrCodePng($payment, (string) $payment->qr_code_base64);
+                $storedQr = $this->storeProviderQrCode($payment);
                 $payment->forceFill([
                     'qr_code_storage_disk' => $storedQr['storage_disk'],
                     'qr_code_storage_path' => $storedQr['storage_path'],
@@ -761,6 +764,72 @@ class PaymentFlowService
                 'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
             ])->save();
         });
+    }
+
+    private function createProviderCharge(
+        Department $department,
+        Conversation $conversation,
+        array $data,
+        int $amount,
+        string $description,
+        string $externalReference,
+        array $cartItems
+    ): array {
+        $payer = [
+            'name' => (string) $data['payer_name'],
+            'email' => (string) $data['email'],
+            'tax_id' => $this->formatCpf((string) $data['cpf']),
+            'cellphone' => (string) $data['phone'],
+        ];
+
+        return match ((string) $department->payment_provider) {
+            'pagbank' => $this->pagBankService->createPixCharge(
+                $department,
+                $conversation,
+                $payer,
+                $amount,
+                $description,
+                $externalReference,
+                $cartItems
+            ),
+            default => $this->abacatePayService->createPixCharge(
+                $department,
+                $conversation,
+                $payer,
+                $amount,
+                $description,
+                $externalReference,
+                $cartItems
+            ),
+        };
+    }
+
+    private function normalizeProviderChargeResponse(Department $department, array $providerResponse): array
+    {
+        return match ((string) $department->payment_provider) {
+            'pagbank' => [
+                'provider_payment_id' => $providerResponse['id'] ?? null,
+                'provider_customer_id' => $providerResponse['customer']['id'] ?? null,
+                'pix_copy_paste' => $providerResponse['qr_codes'][0]['text'] ?? null,
+                'qr_code_base64' => $providerResponse['local_qr_code_base64'] ?? null,
+                'expires_at' => $providerResponse['qr_codes'][0]['expiration_date'] ?? null,
+            ],
+            default => [
+                'provider_payment_id' => $providerResponse['data']['id'] ?? null,
+                'provider_customer_id' => $providerResponse['data']['customer']['id'] ?? null,
+                'pix_copy_paste' => $providerResponse['data']['brCode'] ?? null,
+                'qr_code_base64' => $providerResponse['data']['brCodeBase64'] ?? null,
+                'expires_at' => $providerResponse['data']['expiresAt'] ?? null,
+            ],
+        };
+    }
+
+    private function storeProviderQrCode(ConversationPayment $payment): array
+    {
+        return match ((string) $payment->provider) {
+            'pagbank' => $this->pagBankService->storeQrCodePng($payment, (string) $payment->qr_code_base64),
+            default => $this->abacatePayService->storeQrCodePng($payment, (string) $payment->qr_code_base64),
+        };
     }
 
     private function createChargeAndSendPixWithRecovery(Conversation $conversation): void
