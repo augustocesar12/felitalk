@@ -434,7 +434,9 @@ class DepartmentSettingsController extends Controller
         bool $paymentEnabled,
         bool $wasPaymentEnabled
     ): array {
-        $mergedSettings = array_filter(array_merge($existingSettings, $settings), fn ($value) => $value !== null && $value !== '');
+        $providerSettings = $this->filterPaymentSettingsForProvider($provider, $existingSettings);
+        $sanitizedSettings = $this->filterPaymentSettingsForProvider($provider, $settings);
+        $mergedSettings = array_filter(array_merge($providerSettings, $sanitizedSettings), fn ($value) => $value !== null && $value !== '');
 
         if ($paymentEnabled && ! $wasPaymentEnabled) {
             $mergedSettings['enabled_at'] = now()->toIso8601String();
@@ -457,6 +459,51 @@ class DepartmentSettingsController extends Controller
         }
 
         return $mergedSettings;
+    }
+
+    private function filterPaymentSettingsForProvider(?string $provider, array $settings): array
+    {
+        $commonKeys = [
+            'api_key',
+            'webhook_secret',
+            'base_url',
+            'expires_in',
+            'default_amount',
+            'default_description',
+            'initial_message',
+            'enabled_at',
+            'validated_at',
+            'last_test_status',
+            'last_test_at',
+            'last_test_http_status',
+            'last_test_message',
+            'payment_started_at',
+        ];
+
+        $providerKeys = match ($provider) {
+            'abacatepay' => [],
+            'pagbank' => [
+                'environment',
+                'pix_enabled',
+                'credit_card_enabled',
+                'credit_card_capture',
+                'credit_card_installments_max',
+                'credit_card_soft_descriptor',
+                'card_public_key',
+                'card_public_key_created_at',
+                'last_card_test_status',
+                'last_card_test_at',
+                'last_card_test_message',
+                'last_card_test_charge_status',
+            ],
+            default => [],
+        };
+
+        return collect(array_merge($commonKeys, $providerKeys))
+            ->unique()
+            ->filter(fn ($key) => array_key_exists($key, $settings))
+            ->mapWithKeys(fn ($key) => [$key => $settings[$key]])
+            ->all();
     }
 
     private function defaultPaymentBaseUrl(?string $provider, ?string $environment = null): string

@@ -218,33 +218,31 @@ class PagBankService
     public function testConnection(Department $department): array
     {
         $settings = $this->settings($department);
-        $testingCreditCard = (bool) ($settings['credit_card_enabled'] ?? false);
-        $endpoint = $testingCreditCard
-            ? rtrim($settings['base_url'], '/') . '/public-keys/card'
-            : rtrim($settings['base_url'], '/') . '/orders';
+        $endpoint = rtrim($settings['base_url'], '/') . '/public-keys/card';
 
         try {
-            $response = $testingCreditCard
-                ? Http::withToken($settings['api_key'])
-                    ->acceptJson()
-                    ->connectTimeout(10)
-                    ->timeout(20)
-                    ->get($endpoint)
-                : Http::withToken($settings['api_key'])
+            $response = Http::withToken($settings['api_key'])
+                ->acceptJson()
+                ->connectTimeout(10)
+                ->timeout(20)
+                ->get($endpoint);
+
+            if ($response->status() === 404) {
+                $endpoint = rtrim($settings['base_url'], '/') . '/public-keys';
+                $response = Http::withToken($settings['api_key'])
                     ->acceptJson()
                     ->asJson()
                     ->connectTimeout(10)
                     ->timeout(20)
-                    ->post($endpoint, []);
+                    ->post($endpoint, [
+                        'type' => 'card',
+                    ]);
+            }
 
             $body = $response->json() ?? ['raw' => $response->body()];
-            $ok = $testingCreditCard
-                ? ($response->successful() && filled($body['public_key'] ?? null))
-                : in_array($response->status(), [400, 422], true);
+            $ok = $response->successful() && filled($body['public_key'] ?? null);
             $message = $ok
-                ? ($testingCreditCard
-                    ? 'Token aceito pelo PagBank e comunicacao validada com sucesso.'
-                    : 'Token aceito pelo PagBank e comunicacao PIX validada com sucesso.')
+                ? 'Token aceito pelo PagBank e comunicacao validada com sucesso.'
                 : $this->summarizeFailedTestResponse($response->status(), $body);
 
             $result = [
@@ -268,11 +266,9 @@ class PagBankService
                 return $result;
             }
 
-            if ($testingCreditCard) {
-                $result['card_public_key'] = (string) ($body['public_key'] ?? '');
-                $result['card_public_key_created_at'] = $body['created_at'] ?? null;
-                $result['message'] .= ' Chave publica de cartao consultada com sucesso.';
-            }
+            $result['card_public_key'] = (string) ($body['public_key'] ?? '');
+            $result['card_public_key_created_at'] = $body['created_at'] ?? null;
+            $result['message'] .= ' Chave publica de cartao validada com sucesso.';
 
             return $result;
         } catch (Throwable $exception) {
