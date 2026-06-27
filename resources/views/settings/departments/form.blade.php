@@ -11,6 +11,9 @@
         'is_active' => $product->is_active,
         'sort_order' => $product->sort_order,
     ])->values()->all() : []);
+    $paymentSettings = $department->payment_settings ?? [];
+    $paymentEnvironment = old('payment_environment', $paymentSettings['environment'] ?? 'production');
+    $pagBankPublicKey = $paymentSettings['card_public_key'] ?? null;
 @endphp
 <div class="page-header">
     <div>
@@ -156,6 +159,7 @@
                     <select name="payment_provider" id="departmentPaymentProvider" class="form-control-erpro">
                         <option value="">Selecione</option>
                         <option value="abacatepay" @selected(old('payment_provider', $department->payment_provider) === 'abacatepay')>Abacate Pay</option>
+                        <option value="pagbank" @selected(old('payment_provider', $department->payment_provider) === 'pagbank')>PagBank</option>
                     </select>
                     @if($isEdit)
                         <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#paymentProviderModal">
@@ -389,21 +393,133 @@
                         <i class="bi bi-info-circle"></i> Salve o departamento apos ajustar as credenciais. O teste usa os dados ja salvos.
                     </div>
                     <div class="row g-3">
-                        <div class="col-md-6">
-                            <label class="form-label-erpro">Base URL</label>
-                            <input type="url" name="payment_base_url" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_base_url', $department->payment_settings['base_url'] ?? config('services.abacatepay.base_url')) }}" placeholder="https://api.abacatepay.com/v2">
+                        <div class="col-md-4">
+                            <label class="form-label-erpro">Ambiente</label>
+                            <select name="payment_environment" id="paymentProviderEnvironment" form="department-settings-form" class="form-control-erpro">
+                                <option value="production" @selected($paymentEnvironment === 'production')>Producao</option>
+                                <option value="sandbox" @selected($paymentEnvironment === 'sandbox')>Sandbox</option>
+                            </select>
                         </div>
                         <div class="col-md-6">
+                            <label class="form-label-erpro">Base URL</label>
+                            <input type="url" name="payment_base_url" id="paymentProviderBaseUrl" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_base_url', $department->payment_settings['base_url'] ?? ($department->payment_provider === 'pagbank' ? config('services.pagbank.base_url') : config('services.abacatepay.base_url'))) }}" placeholder="https://api.abacatepay.com/v2">
+                        </div>
+                        <div class="col-md-2">
                             <label class="form-label-erpro">Expiracao do PIX (segundos)</label>
                             <input type="number" name="payment_expires_in" form="department-settings-form" class="form-control-erpro" min="300" max="86400" value="{{ old('payment_expires_in', $department->payment_settings['expires_in'] ?? 3600) }}">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label-erpro">API key</label>
-                            <input type="password" name="payment_api_key" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_api_key') }}" placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : 'Informe a API key do provider' }}">
+                            <label class="form-label-erpro" id="paymentApiKeyLabel">Token / API key</label>
+                            <input type="password" name="payment_api_key" id="paymentApiKeyInput" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_api_key') }}" data-saved-placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : '' }}" placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : 'Informe o token ou a API key do provider' }}">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label-erpro">Webhook secret</label>
                             <input type="text" name="payment_webhook_secret" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_webhook_secret') }}" placeholder="{{ filled($department->payment_settings['webhook_secret'] ?? null) ? 'Secret salvo. Preencha apenas para trocar.' : 'Segredo configurado no provider' }}">
+                            <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                No PagBank, este secret pode ser usado como parametro de seguranca na URL do webhook.
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label-erpro">PIX habilitado</label>
+                            <select name="payment_pix_enabled" form="department-settings-form" class="form-control-erpro">
+                                <option value="1" @selected((string) old('payment_pix_enabled', (int) ($paymentSettings['pix_enabled'] ?? true)) === '1')>Sim</option>
+                                <option value="0" @selected((string) old('payment_pix_enabled', (int) ($paymentSettings['pix_enabled'] ?? true)) === '0')>Nao</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label-erpro">Cartao habilitado</label>
+                            <select name="payment_credit_card_enabled" id="paymentCreditCardEnabled" form="department-settings-form" class="form-control-erpro">
+                                <option value="1" @selected((string) old('payment_credit_card_enabled', (int) ($paymentSettings['credit_card_enabled'] ?? false)) === '1')>Sim</option>
+                                <option value="0" @selected((string) old('payment_credit_card_enabled', (int) ($paymentSettings['credit_card_enabled'] ?? false)) === '0')>Nao</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label-erpro">Captura automatica do cartao</label>
+                            <select name="payment_credit_card_capture" form="department-settings-form" class="form-control-erpro">
+                                <option value="1" @selected((string) old('payment_credit_card_capture', (int) ($paymentSettings['credit_card_capture'] ?? true)) === '1')>Sim</option>
+                                <option value="0" @selected((string) old('payment_credit_card_capture', (int) ($paymentSettings['credit_card_capture'] ?? true)) === '0')>Nao</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label-erpro">Parcelas maximas</label>
+                            <input type="number" name="payment_credit_card_installments_max" form="department-settings-form" class="form-control-erpro" min="1" max="12" value="{{ old('payment_credit_card_installments_max', $paymentSettings['credit_card_installments_max'] ?? 1) }}">
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label-erpro">Soft descriptor do cartao</label>
+                            <input type="text" name="payment_credit_card_soft_descriptor" form="department-settings-form" class="form-control-erpro" maxlength="22" value="{{ old('payment_credit_card_soft_descriptor', $paymentSettings['credit_card_soft_descriptor'] ?? null) }}" placeholder="Ex.: ETECOLIMPIA">
+                            <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                Usado na fatura quando o PagBank aceitar esse identificador. Recomendado manter entre 5 e 13 caracteres.
+                            </div>
+                        </div>
+                    </div>
+                    <div id="pagbankCardTestBlock" style="margin-top:20px;display:{{ old('payment_provider', $department->payment_provider) === 'pagbank' ? 'block' : 'none' }};">
+                        <hr style="margin:0 0 16px;">
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+                            <div>
+                                <h6 style="margin:0;font-size:15px;font-weight:700;">Teste de cartao de credito</h6>
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                                    O cartao e criptografado no navegador antes do envio. Use preferencialmente no sandbox do PagBank.
+                                </div>
+                            </div>
+                            @if(filled($pagBankPublicKey))
+                                <span style="font-size:12px;color:#166534;">Chave publica carregada</span>
+                            @else
+                                <span style="font-size:12px;color:#92400e;">Teste a comunicacao para carregar a chave publica</span>
+                            @endif
+                        </div>
+                        <div class="row g-3" style="margin-top:4px;">
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Nome do comprador</label>
+                                <input type="text" name="card_test_payer_name" form="payment-provider-card-test-form" class="form-control-erpro" value="{{ old('card_test_payer_name', 'Comprador Teste') }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">E-mail do comprador</label>
+                                <input type="email" name="card_test_payer_email" form="payment-provider-card-test-form" class="form-control-erpro" value="{{ old('card_test_payer_email', 'comprador.teste@exemplo.com') }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Telefone do comprador</label>
+                                <input type="text" name="card_test_payer_phone" form="payment-provider-card-test-form" class="form-control-erpro" value="{{ old('card_test_payer_phone', '17999998888') }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">CPF do comprador</label>
+                                <input type="text" name="card_test_payer_tax_id" form="payment-provider-card-test-form" class="form-control-erpro" value="{{ old('card_test_payer_tax_id', '12345678909') }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Nome do portador</label>
+                                <input type="text" name="card_test_holder_name" id="cardTestHolderName" form="payment-provider-card-test-form" class="form-control-erpro" value="{{ old('card_test_holder_name', 'Comprador Teste') }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">CPF do portador</label>
+                                <input type="text" name="card_test_holder_tax_id" id="cardTestHolderTaxId" form="payment-provider-card-test-form" class="form-control-erpro" value="{{ old('card_test_holder_tax_id', '12345678909') }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Valor do teste (R$)</label>
+                                <input type="text" name="card_test_amount" form="payment-provider-card-test-form" class="form-control-erpro js-money-input" inputmode="decimal" value="{{ old('card_test_amount', \App\Support\BrazilianMoney::formatInput($paymentSettings['default_amount'] ?? 100)) }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Parcelas</label>
+                                <input type="number" name="card_test_installments" form="payment-provider-card-test-form" class="form-control-erpro" min="1" max="12" value="{{ old('card_test_installments', 1) }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label-erpro">Descricao</label>
+                                <input type="text" name="card_test_description" form="payment-provider-card-test-form" class="form-control-erpro" value="{{ old('card_test_description', $paymentSettings['default_description'] ?? 'Teste cartao PagBank') }}">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label-erpro">Numero do cartao</label>
+                                <input type="text" id="cardTestNumber" class="form-control-erpro" placeholder="4111111111111111" autocomplete="off">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label-erpro">Mes</label>
+                                <input type="text" id="cardTestExpMonth" class="form-control-erpro" placeholder="12" autocomplete="off">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label-erpro">Ano</label>
+                                <input type="text" id="cardTestExpYear" class="form-control-erpro" placeholder="2030" autocomplete="off">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label-erpro">CVV</label>
+                                <input type="text" id="cardTestCvv" class="form-control-erpro" placeholder="123" autocomplete="off">
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -418,6 +534,13 @@
                             <i class="bi bi-broadcast"></i> Testar comunicacao
                         </button>
                     </form>
+                    <form method="POST" action="{{ route('settings.departments.test-payment-card', $department) }}" id="payment-provider-card-test-form">
+                        @csrf
+                        <input type="hidden" name="card_test_encrypted" id="cardTestEncryptedInput" value="{{ old('card_test_encrypted') }}">
+                        <button type="submit" class="btn-outline-erpro" id="paymentProviderCardTestButton">
+                            <i class="bi bi-credit-card"></i> Testar cartao
+                        </button>
+                    </form>
                 </div>
             </div>
         </div>
@@ -426,6 +549,9 @@
 @endsection
 
 @push('scripts')
+@if($isEdit && ! $scopedDepartmentEditorAccess)
+    <script src="{{ config('services.pagbank.sdk_url') }}"></script>
+@endif
 <script>
     function refreshPaymentProductEmptyState() {
         const container = document.getElementById('paymentProductsContainer');
@@ -563,11 +689,51 @@
         const paymentEnabled = document.getElementById('departmentPaymentEnabled');
         const paymentProvider = document.getElementById('departmentPaymentProvider');
         const paymentModalTrigger = document.querySelector('[data-bs-target="#paymentProviderModal"]');
+        const paymentProviderEnvironment = document.getElementById('paymentProviderEnvironment');
+        const paymentProviderBaseUrl = document.getElementById('paymentProviderBaseUrl');
+        const paymentApiKeyLabel = document.getElementById('paymentApiKeyLabel');
+        const paymentApiKeyInput = document.getElementById('paymentApiKeyInput');
+        const paymentCreditCardEnabled = document.getElementById('paymentCreditCardEnabled');
+        const pagbankCardTestBlock = document.getElementById('pagbankCardTestBlock');
+        const paymentProviderCardTestForm = document.getElementById('payment-provider-card-test-form');
+        const paymentProviderCardTestButton = document.getElementById('paymentProviderCardTestButton');
+        const cardTestEncryptedInput = document.getElementById('cardTestEncryptedInput');
+        const cardTestHolderName = document.getElementById('cardTestHolderName');
+        const cardTestHolderTaxId = document.getElementById('cardTestHolderTaxId');
+        const cardTestNumber = document.getElementById('cardTestNumber');
+        const cardTestExpMonth = document.getElementById('cardTestExpMonth');
+        const cardTestExpYear = document.getElementById('cardTestExpYear');
+        const cardTestCvv = document.getElementById('cardTestCvv');
+        const pagBankPublicKey = @json($pagBankPublicKey);
         const addPaymentProductButton = document.getElementById('addPaymentProductButton');
         const paymentProductsContainer = document.getElementById('paymentProductsContainer');
+        let lastSelectedProvider = paymentProvider?.value || '';
+        const providerDefaults = {
+            abacatepay: {
+                baseUrls: {
+                    production: @json(config('services.abacatepay.base_url')),
+                    sandbox: @json(config('services.abacatepay.base_url')),
+                },
+                keyLabel: 'API key',
+                keyPlaceholder: 'Informe a API key do provider',
+                basePlaceholder: 'https://api.abacatepay.com/v2',
+            },
+            pagbank: {
+                baseUrls: {
+                    production: @json(config('services.pagbank.base_url')),
+                    sandbox: @json(config('services.pagbank.sandbox_base_url')),
+                },
+                keyLabel: 'Token PagBank',
+                keyPlaceholder: 'Informe o token de producao ou sandbox do PagBank',
+                basePlaceholder: 'https://api.pagseguro.com',
+            },
+        };
 
         const refreshPaymentControls = () => {
             const enabled = paymentEnabled ? paymentEnabled.value === '1' : false;
+            const selectedProvider = paymentProvider?.value || '';
+            const environment = paymentProviderEnvironment?.value || 'production';
+            const previousProvider = lastSelectedProvider;
 
             if (paymentProvider) {
                 paymentProvider.disabled = !enabled;
@@ -576,10 +742,47 @@
             if (paymentModalTrigger) {
                 paymentModalTrigger.disabled = !enabled || !paymentProvider?.value;
             }
+
+            if (paymentProviderBaseUrl && selectedProvider && providerDefaults[selectedProvider]) {
+                paymentProviderBaseUrl.placeholder = providerDefaults[selectedProvider].basePlaceholder;
+
+                const providerChanged = previousProvider !== '' && previousProvider !== selectedProvider;
+                const shouldReplaceBaseUrl = providerChanged
+                    || !paymentProviderBaseUrl.value
+                    || paymentProviderBaseUrl.dataset.autoManaged === '1';
+
+                if (shouldReplaceBaseUrl) {
+                    paymentProviderBaseUrl.value = providerDefaults[selectedProvider].baseUrls?.[environment] || providerDefaults[selectedProvider].baseUrls?.production || '';
+                    paymentProviderBaseUrl.dataset.autoManaged = '1';
+                }
+            }
+
+            if (paymentApiKeyLabel && selectedProvider && providerDefaults[selectedProvider]) {
+                paymentApiKeyLabel.textContent = providerDefaults[selectedProvider].keyLabel;
+            }
+
+            if (paymentApiKeyInput && selectedProvider && providerDefaults[selectedProvider] && !paymentApiKeyInput.value) {
+                paymentApiKeyInput.placeholder = paymentApiKeyInput.dataset.savedPlaceholder || providerDefaults[selectedProvider].keyPlaceholder;
+            }
+
+            if (pagbankCardTestBlock) {
+                const showCardTest = enabled && selectedProvider === 'pagbank' && paymentCreditCardEnabled?.value === '1';
+                pagbankCardTestBlock.style.display = showCardTest ? 'block' : 'none';
+                if (paymentProviderCardTestButton) {
+                    paymentProviderCardTestButton.disabled = !showCardTest;
+                }
+            }
+
+            lastSelectedProvider = selectedProvider;
         };
 
         paymentEnabled?.addEventListener('change', refreshPaymentControls);
         paymentProvider?.addEventListener('change', refreshPaymentControls);
+        paymentProviderEnvironment?.addEventListener('change', refreshPaymentControls);
+        paymentProviderBaseUrl?.addEventListener('input', function () {
+            this.dataset.autoManaged = '0';
+        });
+        paymentCreditCardEnabled?.addEventListener('change', refreshPaymentControls);
         refreshPaymentControls();
 
         addPaymentProductButton?.addEventListener('click', function () {
@@ -632,6 +835,58 @@
             paymentProductsContainer.appendChild(wrapper);
             bindPaymentProductActions(wrapper);
             refreshPaymentProductEmptyState();
+        });
+
+        paymentProviderCardTestForm?.addEventListener('submit', function (event) {
+            if ((paymentProvider?.value || '') !== 'pagbank') {
+                event.preventDefault();
+                window.alert('O teste de cartao esta disponivel apenas para o provider PagBank.');
+                return;
+            }
+
+            if (!pagBankPublicKey) {
+                event.preventDefault();
+                window.alert('Teste a comunicacao com o PagBank para carregar a chave publica antes de validar o cartao.');
+                return;
+            }
+
+            if (!window.PagSeguro || typeof window.PagSeguro.encryptCard !== 'function') {
+                event.preventDefault();
+                window.alert('Nao foi possivel carregar o SDK do PagBank para criptografar o cartao.');
+                return;
+            }
+
+            event.preventDefault();
+
+            const cardData = {
+                publicKey: pagBankPublicKey,
+                holder: cardTestHolderName?.value || '',
+                number: cardTestNumber?.value || '',
+                expMonth: cardTestExpMonth?.value || '',
+                expYear: cardTestExpYear?.value || '',
+                securityCode: cardTestCvv?.value || '',
+            };
+
+            const encrypted = window.PagSeguro.encryptCard(cardData);
+
+            if (!encrypted || encrypted.hasErrors) {
+                const errorMessage = (encrypted?.errors || [])
+                    .map((item) => item?.message || item?.description || 'Erro ao criptografar cartao.')
+                    .join('\n');
+                window.alert(errorMessage || 'Nao foi possivel criptografar o cartao para o teste.');
+                return;
+            }
+
+            if (cardTestEncryptedInput) {
+                cardTestEncryptedInput.value = encrypted.encryptedCard;
+            }
+
+            if (cardTestNumber) cardTestNumber.value = '';
+            if (cardTestExpMonth) cardTestExpMonth.value = '';
+            if (cardTestExpYear) cardTestExpYear.value = '';
+            if (cardTestCvv) cardTestCvv.value = '';
+
+            this.submit();
         });
     });
 </script>

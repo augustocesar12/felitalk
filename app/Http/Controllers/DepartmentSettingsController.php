@@ -7,6 +7,8 @@ use App\Models\DepartmentBusinessHour;
 use App\Models\DepartmentPaymentProduct;
 use App\Models\Organization;
 use App\Services\Payments\AbacatePayService;
+use App\Services\Payments\PaymentProviderChargeException;
+use App\Services\Payments\PagBankService;
 use App\Support\BrazilianMoney;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +22,7 @@ class DepartmentSettingsController extends Controller
 {
     public function __construct(
         private readonly AbacatePayService $abacatePayService,
+        private readonly PagBankService $pagBankService,
     ) {
     }
 
@@ -142,11 +145,15 @@ class DepartmentSettingsController extends Controller
 
         $provider = (string) ($department->payment_provider ?? '');
 
-        if ($provider !== 'abacatepay') {
+        $result = match ($provider) {
+            'abacatepay' => $this->abacatePayService->testConnection($department),
+            'pagbank' => $this->pagBankService->testConnection($department),
+            default => null,
+        };
+
+        if ($result === null) {
             return back()->with('error', 'Provider de pagamento nao suportado para teste no momento.');
         }
-
-        $result = $this->abacatePayService->testConnection($department);
 
         $settings = $department->payment_settings ?? [];
         $settings['last_test_status'] = $result['ok'] ? 'success' : 'error';
@@ -158,6 +165,10 @@ class DepartmentSettingsController extends Controller
 
         if ($result['ok']) {
             $settings['validated_at'] = now()->toIso8601String();
+            if (filled($result['card_public_key'] ?? null)) {
+                $settings['card_public_key'] = (string) $result['card_public_key'];
+                $settings['card_public_key_created_at'] = $result['card_public_key_created_at'] ?? null;
+            }
         } else {
             $settings['validated_at'] = null;
 
@@ -182,6 +193,84 @@ class DepartmentSettingsController extends Controller
                 ? 'Comunicacao com o provider de pagamento validada com sucesso.'
                 : 'Falha ao validar a comunicacao com o provider de pagamento. ' . ($result['message'] ?? '')
         );
+    }
+
+    public function testPaymentCard(Request $request, Department $department): RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        abort_unless(
+            $department->organization_id === $organization->id
+            && $request->user()?->hasGlobalManagementAccess(),
+            403
+        );
+
+        if ((string) ($department->payment_provider ?? '') !== 'pagbank') {
+            return back()->with('error', 'O teste de cartao esta disponivel apenas para o provider PagBank.');
+        }
+
+        if (! $department->paymentProviderIsValidated()) {
+            return back()->with('error', 'Valide a comunicacao com o provider antes de testar cartao.');
+        }
+
+        if (! $department->paymentMethodEnabled('credit_card')) {
+            return back()->with('error', 'Habilite cartao de credito nas configuracoes do PagBank antes de testar.');
+        }
+
+        $validated = $request->validate([
+            'card_test_payer_name' => ['required', 'string', 'max:255'],
+            'card_test_payer_email' => ['required', 'email', 'max:255'],
+            'card_test_payer_phone' => ['required', 'string', 'max:20'],
+            'card_test_payer_tax_id' => ['required', 'string', 'max:20'],
+            'card_test_holder_name' => ['required', 'string', 'max:255'],
+            'card_test_holder_tax_id' => ['required', 'string', 'max:20'],
+            'card_test_encrypted' => ['required', 'string', 'max:12000'],
+            'card_test_installments' => ['nullable', 'integer', 'min:1', 'max:12'],
+            'card_test_amount' => ['required', 'string', 'max:20'],
+            'card_test_description' => ['required', 'string', 'max:255'],
+        ]);
+
+        try {
+            $result = $this->pagBankService->testCreditCardCharge($department, [
+                'payer_name' => trim((string) $validated['card_test_payer_name']),
+                'payer_email' => trim((string) $validated['card_test_payer_email']),
+                'payer_phone' => trim((string) $validated['card_test_payer_phone']),
+                'payer_tax_id' => trim((string) $validated['card_test_payer_tax_id']),
+                'holder_name' => trim((string) $validated['card_test_holder_name']),
+                'holder_tax_id' => trim((string) $validated['card_test_holder_tax_id']),
+                'encrypted_card' => trim((string) $validated['card_test_encrypted']),
+                'installments' => (int) ($validated['card_test_installments'] ?? 1),
+                'amount' => BrazilianMoney::parseToCents($validated['card_test_amount']),
+                'description' => trim((string) $validated['card_test_description']),
+                'capture' => (bool) (($department->payment_settings ?? [])['credit_card_capture'] ?? true),
+            ]);
+
+            $settings = $department->payment_settings ?? [];
+            $settings['last_card_test_status'] = $result['ok'] ? 'success' : 'error';
+            $settings['last_card_test_at'] = now()->toIso8601String();
+            $settings['last_card_test_message'] = (string) ($result['message'] ?? 'Teste executado.');
+            $settings['last_card_test_charge_status'] = $result['charge_status'] ?? null;
+
+            $department->forceFill([
+                'payment_settings' => $settings,
+            ])->save();
+
+            return back()->with(
+                $result['ok'] ? 'success' : 'error',
+                $result['message'] ?? 'Teste de cartao executado.'
+            );
+        } catch (PaymentProviderChargeException $exception) {
+            Log::warning('Department PagBank card test failed.', [
+                'department_id' => $department->id,
+                'organization_id' => $department->organization_id,
+                'provider' => $department->payment_provider,
+                'status' => $exception->status,
+                'endpoint' => $exception->endpoint,
+                'response' => $exception->body,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return back()->with('error', $exception->getMessage());
+        }
     }
 
     private function resolveAuthorizedOrganization(Request $request): Organization
@@ -219,14 +308,20 @@ class DepartmentSettingsController extends Controller
             'is_ticket_department' => ['nullable', 'boolean'],
             'show_attendant_name_on_messages' => ['nullable', 'boolean'],
             'payment_enabled' => ['nullable', 'boolean'],
-            'payment_provider' => ['nullable', Rule::in(['abacatepay'])],
+            'payment_provider' => ['nullable', Rule::in(['abacatepay', 'pagbank'])],
             'payment_api_key' => ['nullable', 'string', 'max:4000'],
             'payment_webhook_secret' => ['nullable', 'string', 'max:255'],
             'payment_base_url' => ['nullable', 'url', 'max:255'],
+            'payment_environment' => ['nullable', Rule::in(['production', 'sandbox'])],
             'payment_expires_in' => ['nullable', 'integer', 'min:300', 'max:86400'],
             'payment_default_amount' => ['nullable', 'string', 'max:20'],
             'payment_default_description' => ['nullable', 'string', 'max:255'],
             'payment_initial_message' => ['nullable', 'string', 'max:2000'],
+            'payment_pix_enabled' => ['nullable', 'boolean'],
+            'payment_credit_card_enabled' => ['nullable', 'boolean'],
+            'payment_credit_card_capture' => ['nullable', 'boolean'],
+            'payment_credit_card_installments_max' => ['nullable', 'integer', 'min:1', 'max:12'],
+            'payment_credit_card_soft_descriptor' => ['nullable', 'string', 'max:22'],
             'payment_products' => ['nullable', 'array'],
             'payment_products.*.name' => ['nullable', 'string', 'max:255'],
             'payment_products.*.description' => ['nullable', 'string', 'max:1000'],
@@ -262,7 +357,9 @@ class DepartmentSettingsController extends Controller
         $existingPaymentSettings = $department?->payment_settings ?? [];
         $apiKey = filled($validated['payment_api_key'] ?? null) ? trim((string) $validated['payment_api_key']) : ($existingPaymentSettings['api_key'] ?? null);
         $webhookSecret = filled($validated['payment_webhook_secret'] ?? null) ? trim((string) $validated['payment_webhook_secret']) : ($existingPaymentSettings['webhook_secret'] ?? null);
-        $baseUrl = trim((string) ($validated['payment_base_url'] ?? config('services.abacatepay.base_url')));
+        $provider = $validated['payment_provider'] ?? $department?->payment_provider;
+        $environment = $validated['payment_environment'] ?? ($existingPaymentSettings['environment'] ?? 'production');
+        $baseUrl = trim((string) ($validated['payment_base_url'] ?? $this->defaultPaymentBaseUrl($provider, $environment)));
         $expiresIn = (int) ($validated['payment_expires_in'] ?? 3600);
         $defaultDescription = trim((string) ($validated['payment_default_description'] ?? ''));
         $initialMessage = trim((string) ($validated['payment_initial_message'] ?? ''));
@@ -274,10 +371,18 @@ class DepartmentSettingsController extends Controller
                     'api_key' => $apiKey,
                     'webhook_secret' => $webhookSecret,
                     'base_url' => $baseUrl,
+                    'environment' => $environment,
                     'expires_in' => $expiresIn,
                     'default_amount' => $defaultAmountInCents,
                     'default_description' => $defaultDescription,
                     'initial_message' => $initialMessage !== '' ? $initialMessage : null,
+                    'pix_enabled' => $request->boolean('payment_pix_enabled', true),
+                    'credit_card_enabled' => $request->boolean('payment_credit_card_enabled'),
+                    'credit_card_capture' => $request->boolean('payment_credit_card_capture', true),
+                    'credit_card_installments_max' => (int) ($validated['payment_credit_card_installments_max'] ?? 1),
+                    'credit_card_soft_descriptor' => filled($validated['payment_credit_card_soft_descriptor'] ?? null)
+                        ? trim((string) $validated['payment_credit_card_soft_descriptor'])
+                        : null,
                 ],
                 $existingPaymentSettings,
                 $department?->payment_provider,
@@ -306,10 +411,16 @@ class DepartmentSettingsController extends Controller
             $validated['payment_api_key'],
             $validated['payment_webhook_secret'],
             $validated['payment_base_url'],
+            $validated['payment_environment'],
             $validated['payment_expires_in'],
             $validated['payment_default_amount'],
             $validated['payment_default_description'],
-            $validated['payment_initial_message']
+            $validated['payment_initial_message'],
+            $validated['payment_pix_enabled'],
+            $validated['payment_credit_card_enabled'],
+            $validated['payment_credit_card_capture'],
+            $validated['payment_credit_card_installments_max'],
+            $validated['payment_credit_card_soft_descriptor']
         );
 
         return $validated;
@@ -335,11 +446,27 @@ class DepartmentSettingsController extends Controller
                 $mergedSettings['last_test_status'],
                 $mergedSettings['last_test_at'],
                 $mergedSettings['last_test_http_status'],
-                $mergedSettings['last_test_message']
+                $mergedSettings['last_test_message'],
+                $mergedSettings['card_public_key'],
+                $mergedSettings['card_public_key_created_at'],
+                $mergedSettings['last_card_test_status'],
+                $mergedSettings['last_card_test_at'],
+                $mergedSettings['last_card_test_message'],
+                $mergedSettings['last_card_test_charge_status']
             );
         }
 
         return $mergedSettings;
+    }
+
+    private function defaultPaymentBaseUrl(?string $provider, ?string $environment = null): string
+    {
+        return match ($provider) {
+            'pagbank' => ($environment === 'sandbox')
+                ? (string) config('services.pagbank.sandbox_base_url', 'https://sandbox.api.pagseguro.com')
+                : (string) config('services.pagbank.base_url', 'https://api.pagseguro.com'),
+            default => (string) config('services.abacatepay.base_url', 'https://api.abacatepay.com/v2'),
+        };
     }
 
     private function paymentConnectionSettingsChanged(
@@ -354,6 +481,12 @@ class DepartmentSettingsController extends Controller
 
         foreach (['api_key', 'webhook_secret', 'base_url'] as $key) {
             if (($settings[$key] ?? null) !== ($existingSettings[$key] ?? null)) {
+                return true;
+            }
+        }
+
+        if (($provider ?? null) === 'pagbank' || ($existingProvider ?? null) === 'pagbank') {
+            if (($settings['environment'] ?? null) !== ($existingSettings['environment'] ?? null)) {
                 return true;
             }
         }

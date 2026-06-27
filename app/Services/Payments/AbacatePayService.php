@@ -22,7 +22,8 @@ class AbacatePayService
         array $payer,
         int $amount,
         string $description,
-        string $externalReference
+        string $externalReference,
+        array $cartItems = []
     ): array {
         $settings = $this->settings($department);
         $endpoint = rtrim($settings['base_url'], '/') . '/transparents/create';

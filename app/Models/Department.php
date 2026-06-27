@@ -153,6 +153,31 @@ class Department extends Model
         return $message !== '' ? $message : null;
     }
 
+    public function paymentMethodEnabled(string $method): bool
+    {
+        if (! $this->payment_enabled || blank($this->payment_provider)) {
+            return false;
+        }
+
+        $settings = $this->payment_settings ?? [];
+        $normalizedMethod = strtolower(trim($method));
+
+        return match ($normalizedMethod) {
+            'pix' => (bool) ($settings['pix_enabled'] ?? true),
+            'credit_card', 'card' => (bool) ($settings['credit_card_enabled'] ?? false),
+            default => false,
+        };
+    }
+
+    public function paymentEnvironment(): string
+    {
+        $environment = strtolower(trim((string) (($this->payment_settings ?? [])['environment'] ?? 'production')));
+
+        return in_array($environment, ['sandbox', 'production'], true)
+            ? $environment
+            : 'production';
+    }
+
     public function initialMessage(): ?string
     {
         $message = trim((string) ($this->initial_message ?? ''));

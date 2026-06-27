@@ -153,6 +153,7 @@ class SalesMenuService
     {
         return (bool) $department->payment_enabled
             && filled($department->payment_provider)
+            && $department->paymentMethodEnabled('pix')
             && $department->paymentProviderIsValidated()
             && ($conversation === null || $department->paymentFlowAvailableForConversation($conversation))
             && $department->paymentProducts()->where('is_active', true)->exists();

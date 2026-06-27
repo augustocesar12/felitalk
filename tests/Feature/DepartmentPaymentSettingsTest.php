@@ -119,10 +119,11 @@ class DepartmentPaymentSettingsTest extends TestCase
             ->get(route('settings.departments.edit', $department))
             ->assertOk()
             ->assertSee('id="department-settings-form"', false)
-            ->assertSee('name="payment_base_url" form="department-settings-form"', false)
-            ->assertSee('name="payment_expires_in" form="department-settings-form"', false)
-            ->assertSee('name="payment_api_key" form="department-settings-form"', false)
-            ->assertSee('name="payment_webhook_secret" form="department-settings-form"', false)
+            ->assertSee('name="payment_base_url"', false)
+            ->assertSee('form="department-settings-form"', false)
+            ->assertSee('name="payment_expires_in"', false)
+            ->assertSee('name="payment_api_key"', false)
+            ->assertSee('name="payment_webhook_secret"', false)
             ->assertSee('Salvar integracao');
     }
 

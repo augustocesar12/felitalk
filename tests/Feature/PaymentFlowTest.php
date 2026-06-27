@@ -432,7 +432,7 @@ class PaymentFlowTest extends TestCase
             'Ana Clara',
             '2A',
             'maria@example.test',
-            '11111111111',
+            '52998224725',
             'CONFIRMAR',
         ] as $body) {
             $message = ConversationMessage::query()->create([
