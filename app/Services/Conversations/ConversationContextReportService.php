@@ -7,6 +7,12 @@ use Illuminate\Support\Collection;
 
 class ConversationContextReportService
 {
+    private const ITEM_PRICES = [
+        'mesa' => 60.00,
+        'cadeira' => 20.00,
+        'bingao' => 20.00,
+    ];
+
     public function __construct(
         private readonly ConversationSaleItemExtractor $saleItemExtractor,
     ) {
@@ -86,12 +92,18 @@ class ConversationContextReportService
             $totals['receipts'] += $receiptCount;
             $totals['amount'] += $conversationAmount;
 
+            $expectedAmount = $this->expectedAmount($sale['items']);
+            $difference = round($conversationAmount - $expectedAmount, 2);
+
             $rows[] = [
                 'conversation' => $conversation,
                 'sale' => $sale,
                 'attachments' => $attachments,
                 'receipt_count' => $receiptCount,
                 'amount' => $conversationAmount,
+                'expected_amount' => $expectedAmount,
+                'difference' => $difference,
+                'payment_status' => $this->paymentStatus($sale['items'], $conversationAmount, $expectedAmount, $receiptCount),
                 'payer_names' => array_values(array_unique($payerNames)),
                 'transaction_ids' => array_values(array_unique($transactionIds)),
             ];
@@ -104,6 +116,40 @@ class ConversationContextReportService
             'totals' => $totals,
             'rows' => $rows,
         ];
+    }
+
+    /**
+     * @param array<string, int> $items
+     */
+    private function expectedAmount(array $items): float
+    {
+        $total = 0.0;
+
+        foreach ($items as $key => $quantity) {
+            $total += (self::ITEM_PRICES[$key] ?? 0.0) * $quantity;
+        }
+
+        return round($total, 2);
+    }
+
+    /**
+     * @param array<string, int> $items
+     */
+    private function paymentStatus(array $items, float $paidAmount, float $expectedAmount, int $receiptCount): string
+    {
+        if ($items === []) {
+            return 'no_items';
+        }
+
+        if ($receiptCount === 0 || $paidAmount <= 0) {
+            return 'missing_payment';
+        }
+
+        if (abs($paidAmount - $expectedAmount) <= 0.01) {
+            return 'matched';
+        }
+
+        return $paidAmount > $expectedAmount ? 'overpaid' : 'underpaid';
     }
 
     private function parseAmount(mixed $value): ?float
