@@ -9,6 +9,12 @@ use Illuminate\Support\Str;
 
 class ConversationSaleItemExtractor
 {
+    private const MAX_QUANTITY_BY_ITEM = [
+        'mesa' => 10,
+        'cadeira' => 20,
+        'bingao' => 50,
+    ];
+
     /**
      * @return array{items: array<string, int>, summary: string, evidence: array<int, string>}
      */
@@ -73,13 +79,18 @@ class ConversationSaleItemExtractor
     private function extractFromText(string $text): array
     {
         $normalized = $this->normalize($text);
+
+        if ($this->looksLikeMenuOrPriceList($normalized)) {
+            return [];
+        }
+
         $items = [];
 
         foreach ($this->patterns() as $key => $patterns) {
             foreach ($patterns as $pattern) {
                 if (preg_match_all($pattern, $normalized, $matches, PREG_SET_ORDER) !== false) {
                     foreach ($matches as $match) {
-                        $quantity = $this->quantityFromMatch($match);
+                        $quantity = $this->quantityFromMatch($match, $key);
 
                         if ($quantity > 0) {
                             $items[$key] = ($items[$key] ?? 0) + $quantity;
@@ -97,20 +108,18 @@ class ConversationSaleItemExtractor
      */
     private function patterns(): array
     {
-        $number = '(?<qty>\d{1,3}|uma|um|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez)';
+        $intent = '(?:quero|queria|vou querer|gostaria|preciso|reservar|reserva|comprar|compra|pode separar|separa|pegar|vou pegar|ficar com|manda|inclui|adiciona|adicionar)?';
+        $number = '(?<qty>\d{1,2}|uma|um|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez)';
 
         return [
             'mesa' => [
-                '/\b' . $number . '\s+(?:mesa|mesas)\b/u',
-                '/\b(?:mesa|mesas)\s*(?:x|:|-)?\s*' . $number . '\b/u',
+                '/\b' . $intent . '\s*' . $number . '\s+(?:mesa|mesas)\b/u',
             ],
             'cadeira' => [
-                '/\b' . $number . '\s+(?:cadeira|cadeiras|adicional|adicionais)\b/u',
-                '/\b(?:cadeira|cadeiras|adicional|adicionais)\s*(?:x|:|-)?\s*' . $number . '\b/u',
+                '/\b' . $intent . '\s*' . $number . '\s+(?:cadeira|cadeiras|adicional|adicionais)\b/u',
             ],
             'bingao' => [
-                '/\b' . $number . '\s+(?:bingao|bingo|cartela|cartelas)\b/u',
-                '/\b(?:bingao|bingo|cartela|cartelas)\s*(?:x|:|-)?\s*' . $number . '\b/u',
+                '/\b' . $intent . '\s*' . $number . '\s+(?:bingao|bingo|cartela|cartelas)\b/u',
             ],
         ];
     }
@@ -118,15 +127,17 @@ class ConversationSaleItemExtractor
     /**
      * @param array<string, string> $match
      */
-    private function quantityFromMatch(array $match): int
+    private function quantityFromMatch(array $match, string $itemKey): int
     {
         $value = $match['qty'] ?? '';
 
         if (is_numeric($value)) {
-            return max(0, (int) $value);
+            $quantity = max(0, (int) $value);
+
+            return $quantity <= (self::MAX_QUANTITY_BY_ITEM[$itemKey] ?? 20) ? $quantity : 0;
         }
 
-        return match ($value) {
+        $quantity = match ($value) {
             'uma', 'um' => 1,
             'duas', 'dois' => 2,
             'tres' => 3,
@@ -139,6 +150,22 @@ class ConversationSaleItemExtractor
             'dez' => 10,
             default => 0,
         };
+
+        return $quantity <= (self::MAX_QUANTITY_BY_ITEM[$itemKey] ?? 20) ? $quantity : 0;
+    }
+
+    private function looksLikeMenuOrPriceList(string $normalized): bool
+    {
+        $hasPrice = preg_match('/(?:rs|r\$)\s*\d|(?:\d+[,.]\d{2})/u', $normalized) === 1;
+        $hasMenuWords = preg_match('/\b(?:informacoes|valor|valores|cardapio|praca de alimentacao|cartela cheia|cinquina|pix para|cnpj|comprovante|confirmacao de pagamento)\b/u', $normalized) === 1;
+
+        if ($hasPrice && $hasMenuWords) {
+            return true;
+        }
+
+        $itemWordCount = preg_match_all('/\b(?:mesa|mesas|cadeira|cadeiras|bingao|bingo|cartela|cartelas)\b/u', $normalized);
+
+        return $hasPrice && $itemWordCount >= 2;
     }
 
     /**
