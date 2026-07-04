@@ -9,6 +9,13 @@
         'cadeira' => 'Cadeiras',
         'bingao' => 'Bingoes/cartelas',
     ];
+    $paymentStatusLabels = [
+        'matched' => ['label' => 'Valor bateu', 'class' => 'badge-green'],
+        'underpaid' => ['label' => 'Pago a menor', 'class' => 'badge-red'],
+        'overpaid' => ['label' => 'Pago a maior', 'class' => 'badge-yellow'],
+        'missing_payment' => ['label' => 'Sem pagamento OCR', 'class' => 'badge-gray'],
+        'no_items' => ['label' => 'Sem itens', 'class' => 'badge-gray'],
+    ];
 @endphp
 
 <div class="page-header">
@@ -168,7 +175,8 @@
                 <tr>
                     <th>Cliente</th>
                     <th>Itens</th>
-                    <th>Valor OCR</th>
+                    <th>Esperado x pago</th>
+                    <th>Status</th>
                     <th>Pagador / transacao</th>
                     <th>Anexos</th>
                 </tr>
@@ -190,8 +198,20 @@
                             @endif
                         </td>
                         <td>
+                            <div style="font-size:12.5px;color:#64748b;">Esperado</div>
+                            <strong>{{ $formatMoney((float) $row['expected_amount']) }}</strong>
+                            <div style="font-size:12.5px;color:#64748b;margin-top:6px;">Pago OCR</div>
                             <strong>{{ $formatMoney((float) $row['amount']) }}</strong>
                             <div style="font-size:12px;color:#64748b;">{{ $row['receipt_count'] }} comprovante(s)</div>
+                        </td>
+                        <td>
+                            @php($status = $paymentStatusLabels[$row['payment_status']] ?? $paymentStatusLabels['no_items'])
+                            <span class="badge-erpro {{ $status['class'] }}">{{ $status['label'] }}</span>
+                            @if(abs((float) $row['difference']) > 0.01)
+                                <div style="font-size:12px;color:#64748b;margin-top:6px;">
+                                    Diferença: {{ $formatMoney((float) $row['difference']) }}
+                                </div>
+                            @endif
                         </td>
                         <td>
                             @if(! empty($row['payer_names']))

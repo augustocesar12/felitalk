@@ -228,6 +228,8 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('3 Cadeiras')
             ->assertSee('1 Bingao')
             ->assertSee('R$ 200,00')
+            ->assertSee('Valor bateu')
+            ->assertDontSee('Pago a menor')
             ->assertSee('Cliente Teste')
             ->assertSee('tx-juninao-1')
             ->assertSee('Boa tarde, vou querer duas mesas');
