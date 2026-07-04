@@ -5,15 +5,22 @@ namespace App\Http\Controllers;
 use App\Models\ApiUsageLog;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use App\Models\ConversationPayment;
 use App\Models\Department;
+use App\Models\DepartmentPaymentProduct;
 use App\Models\Organization;
 use App\Models\User;
 use App\Services\WhatsApp\BusinessHoursService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\ConversationSlaService;
+use App\Support\BrazilianMoney;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class ReportController extends Controller
@@ -28,48 +35,61 @@ class ReportController extends Controller
     public function index(Request $request): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
+        $scope = $this->resolveDepartmentScope($request->user(), $organization->id);
 
-        $departmentIds = collect($request->input('department_ids', []))
-            ->map(fn ($value) => (int) $value)
+        $departmentIds = $this->resolveSelectedDepartmentIds($request, $scope['allowed_department_ids']);
+        $attendantIds = $this->parseIdCollection($request->input('attendant_ids', []));
+        $paymentCreatedByIds = $this->parseIdCollection($request->input('payment_created_by_ids', []));
+        $productIds = $this->parseIdCollection($request->input('product_ids', []));
+        $paymentStatuses = collect($request->input('payment_statuses', []))
+            ->map(fn ($value) => trim((string) $value))
             ->filter()
             ->unique()
             ->values();
-        $attendantIds = collect($request->input('attendant_ids', []))
-            ->map(fn ($value) => (int) $value)
+        $paymentProviders = collect($request->input('payment_providers', []))
+            ->map(fn ($value) => trim((string) $value))
             ->filter()
             ->unique()
             ->values();
+
         $status = $request->string('status', 'all')->toString();
         $conversationType = $request->string('conversation_type', 'all')->toString();
+        $paymentDateField = $request->string('payment_date_field', 'created_at')->toString();
+        $paymentSearch = trim($request->string('payment_search')->toString());
         $dateFrom = $request->string('date_from')->toString();
         $dateTo = $request->string('date_to')->toString();
+        $amountMinInput = $request->string('payment_amount_min')->toString();
+        $amountMaxInput = $request->string('payment_amount_max')->toString();
 
         $from = $dateFrom !== '' ? Carbon::parse($dateFrom)->startOfDay() : now()->subDays(29)->startOfDay();
         $to = $dateTo !== '' ? Carbon::parse($dateTo)->endOfDay() : now()->endOfDay();
+        $amountMin = $amountMinInput !== '' ? BrazilianMoney::parseToCents($amountMinInput) : null;
+        $amountMax = $amountMaxInput !== '' ? BrazilianMoney::parseToCents($amountMaxInput) : null;
 
-        $query = Conversation::query()
+        $conversationQuery = Conversation::query()
             ->with(['contact', 'currentDepartment.businessHours', 'assignedUser', 'requesterUser', 'messages', 'events'])
             ->where('organization_id', $organization->id)
             ->whereBetween('created_at', [$from, $to])
-            ->when($departmentIds->isNotEmpty(), fn ($q) => $q->whereIn('current_department_id', $departmentIds))
-            ->when($attendantIds->isNotEmpty(), fn ($q) => $q->whereIn('assigned_user_id', $attendantIds))
-            ->when($status === 'open', fn ($q) => $q->where('status', '!=', 'closed'))
-            ->when($status === 'closed', fn ($q) => $q->where('status', 'closed'))
-            ->when($conversationType === 'internal', fn ($q) => $q
+            ->when($departmentIds->isNotEmpty(), fn (Builder $q) => $q->whereIn('current_department_id', $departmentIds->all()))
+            ->when($attendantIds->isNotEmpty(), fn (Builder $q) => $q->whereIn('assigned_user_id', $attendantIds->all()))
+            ->when($status === 'open', fn (Builder $q) => $q->where('status', '!=', 'closed'))
+            ->when($status === 'closed', fn (Builder $q) => $q->where('status', 'closed'))
+            ->when($conversationType === 'internal', fn (Builder $q) => $q
                 ->where('origin', 'internal_portal')
-                ->where(function ($internalQuery) {
+                ->where(function (Builder $internalQuery) {
                     $internalQuery
                         ->whereNull('metadata->internal_request_type')
                         ->orWhere('metadata->internal_request_type', '!=', 'ticket');
                 }))
-            ->when($conversationType === 'external', fn ($q) => $q->where('origin', '!=', 'internal_portal'))
-            ->when($conversationType === 'ticket', fn ($q) => $q
+            ->when($conversationType === 'external', fn (Builder $q) => $q->where('origin', '!=', 'internal_portal'))
+            ->when($conversationType === 'ticket', fn (Builder $q) => $q
                 ->where('origin', 'internal_portal')
                 ->where('metadata->internal_request_type', 'ticket'))
             ->orderByDesc('updated_at')
             ->limit(300);
 
-        $conversations = $query->get();
+        $conversations = $conversationQuery->get();
+
         $messages = $conversations
             ->flatMap(fn (Conversation $conversation) => $conversation->messages)
             ->filter(fn (ConversationMessage $message) => $this->messageOccurredAt($message)?->between($from, $to) ?? false)
@@ -132,7 +152,7 @@ class ReportController extends Controller
 
         $departmentSummary = $conversations
             ->groupBy('current_department_id')
-            ->map(function ($items) {
+            ->map(function (Collection $items) {
                 $first = $items->first();
                 $departmentRows = $items->map(fn (Conversation $conversation) => $this->slaService->metricsForConversation($conversation)['department']);
                 $configuredRows = $departmentRows->filter(fn (array $sla) => $sla['status'] !== 'not_configured');
@@ -163,7 +183,7 @@ class ReportController extends Controller
         $attendantSummary = $rows
             ->filter(fn (array $row) => $row['conversation']->assigned_user_id)
             ->groupBy(fn (array $row) => $row['conversation']->assigned_user_id)
-            ->map(function ($items) {
+            ->map(function (Collection $items) {
                 $first = $items->first();
                 $attendantRows = $items->map(fn (array $row) => $row['sla']['attendant']);
                 $configuredRows = $attendantRows->filter(fn (array $sla) => $sla['status'] !== 'not_configured');
@@ -242,7 +262,7 @@ class ReportController extends Controller
 
         $departmentTransfers = $departmentTransferEvents
             ->groupBy(fn ($event) => ($event->from_department_id ?: 'origin') . '|' . ($event->to_department_id ?: 'unknown'))
-            ->map(function ($items) use ($transferDepartments) {
+            ->map(function (Collection $items) use ($transferDepartments) {
                 $first = $items->first();
 
                 return [
@@ -268,7 +288,7 @@ class ReportController extends Controller
 
         $userTransfers = $userTransferEvents
             ->groupBy(fn ($event) => ($event->from_user_id ?: 'origin') . '|' . ($event->to_user_id ?: 'unknown'))
-            ->map(function ($items) use ($transferUsers) {
+            ->map(function (Collection $items) use ($transferUsers) {
                 $first = $items->first();
 
                 return [
@@ -305,7 +325,7 @@ class ReportController extends Controller
 
         $apiUsageByDate = $apiUsageLogs
             ->groupBy(fn (ApiUsageLog $log) => $log->created_at?->format('Y-m-d'))
-            ->map(function ($items, $date) {
+            ->map(function (Collection $items, $date) {
                 return [
                     'date' => $date,
                     'label' => Carbon::parse($date)->format('d/m'),
@@ -321,7 +341,7 @@ class ReportController extends Controller
 
         $volumeByDate = $conversations
             ->groupBy(fn (Conversation $conversation) => $conversation->created_at?->format('Y-m-d'))
-            ->map(function ($items, $date) {
+            ->map(function (Collection $items, $date) {
                 return [
                     'date' => $date,
                     'label' => Carbon::parse($date)->format('d/m'),
@@ -342,42 +362,184 @@ class ReportController extends Controller
             ->take(8)
             ->values();
 
-        $departments = Department::query()
+        $payments = $this->buildPaymentQuery(
+            $organization->id,
+            $departmentIds,
+            $paymentCreatedByIds,
+            $productIds,
+            $paymentStatuses,
+            $paymentProviders,
+            $paymentSearch,
+            $paymentDateField,
+            $from,
+            $to,
+            $amountMin,
+            $amountMax
+        )
+            ->orderByDesc($this->resolvePaymentDateColumn($paymentDateField))
+            ->orderByDesc('id')
+            ->limit(1000)
+            ->get();
+
+        $paymentSummary = $this->summarizePayments($payments);
+        $paymentStatusOptions = ConversationPayment::statusOptions();
+        $paymentProviderOptions = collect($scope['departments'])
+            ->pluck('payment_provider')
+            ->filter()
+            ->unique()
+            ->sort()
+            ->mapWithKeys(fn ($provider) => [$provider => Str::headline((string) $provider)])
+            ->all();
+
+        $paymentByDepartment = $payments
+            ->groupBy(fn (ConversationPayment $payment) => $payment->department?->name ?? 'Departamento nao definido')
+            ->map(fn (Collection $items, string $departmentName) => [
+                'department' => $departmentName,
+                'total' => $items->count(),
+                'paid_total' => $items->where('status', 'paid')->count(),
+                'pending_total' => $items->where('status', 'pending')->count(),
+                'gross_amount' => (int) $items->sum('amount'),
+                'paid_amount' => (int) $items->where('status', 'paid')->sum('amount'),
+            ])
+            ->sortByDesc('gross_amount')
+            ->values();
+
+        $paymentByProduct = $payments
+            ->groupBy(fn (ConversationPayment $payment) => $payment->product_name ?: ($payment->product?->name ?? 'Produto nao informado'))
+            ->map(fn (Collection $items, string $productName) => [
+                'product' => $productName,
+                'total' => $items->count(),
+                'quantity' => (int) $items->sum('quantity'),
+                'gross_amount' => (int) $items->sum('amount'),
+                'paid_amount' => (int) $items->where('status', 'paid')->sum('amount'),
+            ])
+            ->sortByDesc('gross_amount')
+            ->values();
+
+        $paymentByProvider = $payments
+            ->groupBy('provider')
+            ->map(fn (Collection $items, string $provider) => [
+                'provider' => Str::headline($provider),
+                'total' => $items->count(),
+                'paid_total' => $items->where('status', 'paid')->count(),
+                'gross_amount' => (int) $items->sum('amount'),
+                'paid_amount' => (int) $items->where('status', 'paid')->sum('amount'),
+            ])
+            ->sortByDesc('gross_amount')
+            ->values();
+
+        $attendants = $this->resolveReportUsers($organization->id, $departmentIds, $scope['allowed_department_ids']);
+        $products = DepartmentPaymentProduct::query()
             ->where('organization_id', $organization->id)
-            ->where('is_active', true)
-            ->orderBy('sort_order')
+            ->when($departmentIds->isNotEmpty(), fn (Builder $query) => $query->whereIn('department_id', $departmentIds->all()))
             ->orderBy('name')
             ->get();
 
-        $attendants = User::query()
-            ->where('organization_id', $organization->id)
-            ->where('is_active', true)
-            ->whereIn('role', [User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_RESPONSIBLE, User::ROLE_ATTENDANT])
-            ->orderBy('name')
+        return view('reports.index', [
+            'rows' => $rows,
+            'summary' => $summary,
+            'departmentSummary' => $departmentSummary,
+            'attendantSummary' => $attendantSummary,
+            'productivityByAttendant' => $productivityByAttendant,
+            'departmentTransfers' => $departmentTransfers,
+            'userTransfers' => $userTransfers,
+            'volumeByDate' => $volumeByDate,
+            'maxVolume' => $maxVolume,
+            'criticalRows' => $criticalRows,
+            'departments' => $scope['departments'],
+            'attendants' => $attendants,
+            'products' => $products,
+            'departmentIds' => $departmentIds,
+            'attendantIds' => $attendantIds,
+            'status' => $status,
+            'conversationType' => $conversationType,
+            'dateFrom' => $dateFrom,
+            'dateTo' => $dateTo,
+            'apiUsageLogs' => $apiUsageLogs,
+            'apiUsageByDate' => $apiUsageByDate,
+            'paymentSummary' => $paymentSummary,
+            'payments' => $payments,
+            'paymentByDepartment' => $paymentByDepartment,
+            'paymentByProduct' => $paymentByProduct,
+            'paymentByProvider' => $paymentByProvider,
+            'paymentStatusOptions' => $paymentStatusOptions,
+            'paymentProviderOptions' => $paymentProviderOptions,
+            'paymentStatuses' => $paymentStatuses,
+            'paymentProviders' => $paymentProviders,
+            'paymentCreatedByIds' => $paymentCreatedByIds,
+            'productIds' => $productIds,
+            'paymentDateField' => $paymentDateField,
+            'paymentSearch' => $paymentSearch,
+            'paymentAmountMin' => $amountMinInput,
+            'paymentAmountMax' => $amountMaxInput,
+            'reportScope' => $scope['mode'],
+        ]);
+    }
+
+    public function exportPaymentsXls(Request $request): Response|RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        $scope = $this->resolveDepartmentScope($request->user(), $organization->id);
+
+        $departmentIds = $this->resolveSelectedDepartmentIds($request, $scope['allowed_department_ids']);
+        $paymentCreatedByIds = $this->parseIdCollection($request->input('payment_created_by_ids', []));
+        $productIds = $this->parseIdCollection($request->input('product_ids', []));
+        $paymentStatuses = collect($request->input('payment_statuses', []))
+            ->map(fn ($value) => trim((string) $value))
+            ->filter()
+            ->unique()
+            ->values();
+        $paymentProviders = collect($request->input('payment_providers', []))
+            ->map(fn ($value) => trim((string) $value))
+            ->filter()
+            ->unique()
+            ->values();
+
+        $dateFrom = $request->string('date_from')->toString();
+        $dateTo = $request->string('date_to')->toString();
+        $paymentDateField = $request->string('payment_date_field', 'created_at')->toString();
+        $paymentSearch = trim($request->string('payment_search')->toString());
+        $amountMinInput = $request->string('payment_amount_min')->toString();
+        $amountMaxInput = $request->string('payment_amount_max')->toString();
+
+        $from = $dateFrom !== '' ? Carbon::parse($dateFrom)->startOfDay() : now()->subDays(29)->startOfDay();
+        $to = $dateTo !== '' ? Carbon::parse($dateTo)->endOfDay() : now()->endOfDay();
+        $amountMin = $amountMinInput !== '' ? BrazilianMoney::parseToCents($amountMinInput) : null;
+        $amountMax = $amountMaxInput !== '' ? BrazilianMoney::parseToCents($amountMaxInput) : null;
+
+        $payments = $this->buildPaymentQuery(
+            $organization->id,
+            $departmentIds,
+            $paymentCreatedByIds,
+            $productIds,
+            $paymentStatuses,
+            $paymentProviders,
+            $paymentSearch,
+            $paymentDateField,
+            $from,
+            $to,
+            $amountMin,
+            $amountMax
+        )
+            ->orderByDesc($this->resolvePaymentDateColumn($paymentDateField))
+            ->orderByDesc('id')
             ->get();
 
-        return view('reports.index', compact(
-            'rows',
-            'summary',
-            'departmentSummary',
-            'attendantSummary',
-            'productivityByAttendant',
-            'departmentTransfers',
-            'userTransfers',
-            'volumeByDate',
-            'maxVolume',
-            'criticalRows',
-            'departments',
-            'attendants',
-            'departmentIds',
-            'attendantIds',
-            'status',
-            'conversationType',
-            'dateFrom',
-            'dateTo',
-            'apiUsageLogs',
-            'apiUsageByDate'
-        ));
+        $content = view('reports.export-payments-xls', [
+            'organization' => $organization,
+            'payments' => $payments,
+            'generatedAt' => now(),
+            'dateFrom' => $dateFrom,
+            'dateTo' => $dateTo,
+            'paymentDateField' => $paymentDateField,
+        ])->render();
+
+        $filename = 'relatorio-pagamentos-' . now()->format('Ymd-His') . '.xls';
+
+        return response($content, 200, [
+            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+        ]);
     }
 
     /**
@@ -433,5 +595,164 @@ class ReportController extends Controller
         return $message->received_at
             ?? $message->sent_at
             ?? $message->created_at;
+    }
+
+    /**
+     * @return array{mode:string,allowed_department_ids:\Illuminate\Support\Collection<int, int>,departments:\Illuminate\Support\Collection<int, Department>}
+     */
+    private function resolveDepartmentScope(?User $user, int $organizationId): array
+    {
+        if ($user && ! $user->hasGlobalManagementAccess() && $user->managesAnyDepartment()) {
+            $allowedDepartmentIds = collect($user->managedDepartmentIds($organizationId))
+                ->filter()
+                ->unique()
+                ->values();
+        } else {
+            $allowedDepartmentIds = collect();
+        }
+
+        $departments = Department::query()
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->when($allowedDepartmentIds->isNotEmpty(), fn (Builder $query) => $query->whereIn('id', $allowedDepartmentIds->all()))
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
+        return [
+            'mode' => $allowedDepartmentIds->isNotEmpty() ? 'department_manager' : 'global',
+            'allowed_department_ids' => $allowedDepartmentIds,
+            'departments' => $departments,
+        ];
+    }
+
+    private function parseIdCollection(mixed $values): Collection
+    {
+        return collect(is_array($values) ? $values : [$values])
+            ->map(fn ($value) => (int) $value)
+            ->filter()
+            ->unique()
+            ->values();
+    }
+
+    private function resolveSelectedDepartmentIds(Request $request, Collection $allowedDepartmentIds): Collection
+    {
+        $selected = $this->parseIdCollection($request->input('department_ids', []));
+
+        if ($allowedDepartmentIds->isNotEmpty()) {
+            $selected = $selected->intersect($allowedDepartmentIds)->values();
+
+            return $selected->isNotEmpty() ? $selected : $allowedDepartmentIds->values();
+        }
+
+        return $selected;
+    }
+
+    private function resolveReportUsers(int $organizationId, Collection $selectedDepartmentIds, Collection $allowedDepartmentIds): Collection
+    {
+        $departmentScope = $selectedDepartmentIds->isNotEmpty()
+            ? $selectedDepartmentIds
+            : $allowedDepartmentIds;
+
+        return User::query()
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->whereIn('role', [User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_RESPONSIBLE, User::ROLE_ATTENDANT])
+            ->when(
+                $departmentScope->isNotEmpty(),
+                fn (Builder $query) => $query->where(function (Builder $innerQuery) use ($organizationId, $departmentScope) {
+                    $innerQuery
+                        ->whereHas('departments', fn (Builder $departmentQuery) => $departmentQuery
+                            ->where('departments.organization_id', $organizationId)
+                            ->whereIn('departments.id', $departmentScope->all()))
+                        ->orWhereIn('id', Conversation::query()
+                            ->where('organization_id', $organizationId)
+                            ->whereIn('current_department_id', $departmentScope->all())
+                            ->whereNotNull('assigned_user_id')
+                            ->select('assigned_user_id'));
+                })
+            )
+            ->orderBy('name')
+            ->get();
+    }
+
+    private function buildPaymentQuery(
+        int $organizationId,
+        Collection $departmentIds,
+        Collection $paymentCreatedByIds,
+        Collection $productIds,
+        Collection $paymentStatuses,
+        Collection $paymentProviders,
+        string $paymentSearch,
+        string $paymentDateField,
+        Carbon $from,
+        Carbon $to,
+        ?int $amountMin,
+        ?int $amountMax
+    ): Builder {
+        $dateColumn = $this->resolvePaymentDateColumn($paymentDateField);
+
+        return ConversationPayment::query()
+            ->with(['department', 'conversation.contact', 'product', 'createdBy'])
+            ->where('organization_id', $organizationId)
+            ->when($departmentIds->isNotEmpty(), fn (Builder $query) => $query->whereIn('department_id', $departmentIds->all()))
+            ->when($paymentCreatedByIds->isNotEmpty(), fn (Builder $query) => $query->whereIn('created_by', $paymentCreatedByIds->all()))
+            ->when($productIds->isNotEmpty(), fn (Builder $query) => $query->whereIn('product_id', $productIds->all()))
+            ->when($paymentStatuses->isNotEmpty(), fn (Builder $query) => $query->whereIn('status', $paymentStatuses->all()))
+            ->when($paymentProviders->isNotEmpty(), fn (Builder $query) => $query->whereIn('provider', $paymentProviders->all()))
+            ->when($amountMin !== null, fn (Builder $query) => $query->where('amount', '>=', $amountMin))
+            ->when($amountMax !== null, fn (Builder $query) => $query->where('amount', '<=', $amountMax))
+            ->whereBetween($dateColumn, [$from, $to])
+            ->when($paymentSearch !== '', function (Builder $query) use ($paymentSearch) {
+                $searchTerm = '%' . str_replace(' ', '%', $paymentSearch) . '%';
+                $searchDigits = preg_replace('/\D+/', '', $paymentSearch) ?? '';
+
+                $query->where(function (Builder $innerQuery) use ($searchTerm, $searchDigits) {
+                    $innerQuery
+                        ->where('product_name', 'like', $searchTerm)
+                        ->orWhere('description', 'like', $searchTerm)
+                        ->orWhere('provider_payment_id', 'like', $searchTerm)
+                        ->orWhere('external_reference', 'like', $searchTerm)
+                        ->orWhere('payer_snapshot', 'like', $searchTerm)
+                        ->orWhereHas('conversation.contact', fn (Builder $contactQuery) => $contactQuery
+                            ->where('name', 'like', $searchTerm)
+                            ->orWhere('phone', 'like', $searchDigits !== '' ? '%' . $searchDigits . '%' : $searchTerm)
+                            ->orWhere('email', 'like', $searchTerm));
+                });
+            });
+    }
+
+    private function resolvePaymentDateColumn(string $paymentDateField): string
+    {
+        return match ($paymentDateField) {
+            'paid_at' => 'paid_at',
+            'expires_at' => 'expires_at',
+            default => 'created_at',
+        };
+    }
+
+    /**
+     * @return array<string, int|float|null>
+     */
+    private function summarizePayments(Collection $payments): array
+    {
+        $paidPayments = $payments->where('status', 'paid');
+        $pendingPayments = $payments->where('status', 'pending');
+
+        return [
+            'total' => $payments->count(),
+            'gross_amount' => (int) $payments->sum('amount'),
+            'paid_amount' => (int) $paidPayments->sum('amount'),
+            'pending_amount' => (int) $pendingPayments->sum('amount'),
+            'paid_total' => $paidPayments->count(),
+            'pending_total' => $pendingPayments->count(),
+            'expired_total' => $payments->where('status', 'expired')->count(),
+            'failed_total' => $payments->where('status', 'failed')->count(),
+            'canceled_total' => $payments->where('status', 'canceled')->count(),
+            'refunded_total' => $payments->where('status', 'refunded')->count(),
+            'avg_ticket_amount' => $payments->isNotEmpty() ? (int) round(((int) $payments->sum('amount')) / $payments->count()) : null,
+            'avg_paid_ticket_amount' => $paidPayments->isNotEmpty() ? (int) round(((int) $paidPayments->sum('amount')) / $paidPayments->count()) : null,
+            'conversion_percent' => $payments->isNotEmpty() ? (float) round(($paidPayments->count() / $payments->count()) * 100, 1) : null,
+        ];
     }
 }

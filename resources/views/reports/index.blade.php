@@ -48,6 +48,10 @@
         return number_format($value, 0, ',', '.');
     };
 
+    $formatMoney = function (?int $amount): string {
+        return \App\Support\BrazilianMoney::format($amount);
+    };
+
     $conversationTitle = function ($conversation): string {
         if ($conversation->isInternalPortal()) {
             return trim(($conversation->internalReferenceCode() ?: 'Interno') . ' - ' . ($conversation->subject ?: 'Solicitacao interna'));
@@ -61,7 +65,14 @@
 <div class="page-header reports-page-header">
     <div>
         <h1>Relatorios e SLA</h1>
-        <p>Visao operacional dos atendimentos, com foco em risco, produtividade e consumo tecnico da plataforma.</p>
+        <p>
+            Visao operacional e financeira dos atendimentos,
+            @if($reportScope === 'department_manager')
+                limitada aos departamentos sob sua gestao.
+            @else
+                com foco em risco, produtividade, pagamentos e consumo tecnico da plataforma.
+            @endif
+        </p>
     </div>
     <div class="reports-header-actions">
         <a href="{{ route('help.reports-roadmap') }}" class="btn-outline-erpro">
@@ -120,6 +131,67 @@
             <button type="submit" class="btn-primary-erpro w-100 justify-content-center">
                 <i class="bi bi-search"></i>
             </button>
+        </div>
+        <div class="col-12"><hr class="my-1"></div>
+        <div class="col-md-3">
+            <label class="form-label-erpro">Buscar no financeiro</label>
+            <input type="text" name="payment_search" value="{{ $paymentSearch }}" class="form-control-erpro" placeholder="Cliente, produto, referencia, CPF, telefone...">
+        </div>
+        <div class="col-md-2">
+            <label class="form-label-erpro">Data financeira</label>
+            <select name="payment_date_field" class="form-control-erpro">
+                <option value="created_at" @selected($paymentDateField === 'created_at')>Criacao da cobranca</option>
+                <option value="paid_at" @selected($paymentDateField === 'paid_at')>Pagamento</option>
+                <option value="expires_at" @selected($paymentDateField === 'expires_at')>Expiracao</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label-erpro">Status do pagamento</label>
+            <select name="payment_statuses[]" class="form-control-erpro" multiple size="4">
+                @foreach($paymentStatusOptions as $paymentStatusKey => $paymentStatusLabel)
+                    <option value="{{ $paymentStatusKey }}" @selected($paymentStatuses->contains($paymentStatusKey))>{{ $paymentStatusLabel }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label-erpro">Provider</label>
+            <select name="payment_providers[]" class="form-control-erpro" multiple size="4">
+                @foreach($paymentProviderOptions as $paymentProviderKey => $paymentProviderLabel)
+                    <option value="{{ $paymentProviderKey }}" @selected($paymentProviders->contains($paymentProviderKey))>{{ $paymentProviderLabel }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label-erpro">Produtos</label>
+            <select name="product_ids[]" class="form-control-erpro" multiple size="4">
+                @foreach($products as $product)
+                    <option value="{{ $product->id }}" @selected($productIds->contains($product->id))>{{ $product->name }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label-erpro">Cobrado por</label>
+            <select name="payment_created_by_ids[]" class="form-control-erpro" multiple size="4">
+                @foreach($attendants as $attendant)
+                    <option value="{{ $attendant->id }}" @selected($paymentCreatedByIds->contains($attendant->id))>{{ $attendant->name }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label-erpro">Valor minimo</label>
+            <input type="text" name="payment_amount_min" value="{{ $paymentAmountMin }}" class="form-control-erpro js-money-input" inputmode="decimal" placeholder="0,00">
+        </div>
+        <div class="col-md-2">
+            <label class="form-label-erpro">Valor maximo</label>
+            <input type="text" name="payment_amount_max" value="{{ $paymentAmountMax }}" class="form-control-erpro js-money-input" inputmode="decimal" placeholder="0,00">
+        </div>
+        <div class="col-md-6 d-flex justify-content-end gap-2">
+            <a href="{{ route('reports.index') }}" class="btn-outline-erpro">
+                <i class="bi bi-arrow-counterclockwise"></i> Limpar
+            </a>
+            <a href="{{ route('reports.export-payments-xls', request()->query()) }}" class="btn-outline-erpro">
+                <i class="bi bi-file-earmark-excel"></i> Exportar XLS
+            </a>
         </div>
     </form>
 </div>
@@ -667,4 +739,6 @@
         </tbody>
     </table>
 </div>
+
+@include('reports.partials.payments')
 @endsection

@@ -2,10 +2,12 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\User;
+use App\Services\AI\ConversationAttachmentOcrService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -61,6 +63,7 @@ class ConversationAttachmentService
     public function __construct(
         private readonly EvolutionGoService $evolutionGoService,
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
+        private readonly ConversationAttachmentOcrService $ocrService,
     ) {
     }
 
@@ -163,6 +166,8 @@ class ConversationAttachmentService
         $existing = $message->attachments()->first();
 
         if ($existing) {
+            $this->queueOcrIfEligible($existing);
+
             return $existing;
         }
 
@@ -197,7 +202,7 @@ class ConversationAttachmentService
 
         Storage::disk(self::STORAGE_DISK)->put($stored['storage_path'], $binary);
 
-        return $this->createAttachmentRecord($message, [
+        $attachment = $this->createAttachmentRecord($message, [
             'media_type' => $mediaType,
             'mime_type' => $mimeType,
             'file_size' => $fileSize,
@@ -212,6 +217,10 @@ class ConversationAttachmentService
                 'caption' => $metadata['caption'] ?? null,
             ],
         ]);
+
+        $this->queueOcrIfEligible($attachment);
+
+        return $attachment;
     }
 
     public function ensureDecryptedContent(ConversationAttachment $attachment): ConversationAttachment
@@ -542,5 +551,22 @@ class ConversationAttachmentService
             str_starts_with($mimeType, 'video/') => true,
             default => true,
         };
+    }
+
+    private function queueOcrIfEligible(ConversationAttachment $attachment): void
+    {
+        if ($attachment->direction !== 'inbound') {
+            return;
+        }
+
+        if (! $this->ocrService->isConfigured() || ! $this->ocrService->isEligible($attachment)) {
+            return;
+        }
+
+        if ($attachment->ocrResult()->where('status', 'completed')->exists()) {
+            return;
+        }
+
+        ProcessConversationAttachmentOcr::dispatch($attachment->id)->afterCommit();
     }
 }
