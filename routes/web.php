@@ -3,6 +3,7 @@
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationAttachmentController;
 use App\Http\Controllers\ConversationContactController;
+use App\Http\Controllers\ConversationContextSearchController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\TicketController;
@@ -63,6 +64,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/help/producao-diagnostico', [HelpController::class, 'productionReadiness'])->name('help.production-readiness');
     Route::post('/tutorials/{tutorialKey}/progress', [TutorialProgressController::class, 'update'])->name('tutorials.progress.update');
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports/export/payments-xls', [ReportController::class, 'exportPaymentsXls'])->name('reports.export-payments-xls');
+    Route::get('/admin/conversation-context-search', [ConversationContextSearchController::class, 'index'])->name('admin.conversation-context-search.index');
     Route::get('/admin/server-metrics', [AdminServerMetricsController::class, 'index'])->name('admin.server-metrics.index');
     Route::get('/admin/server-metrics/snapshot', [AdminServerMetricsController::class, 'snapshotJson'])->name('admin.server-metrics.snapshot');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

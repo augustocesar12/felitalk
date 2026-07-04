@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class ConversationAttachment extends Model
 {
@@ -59,5 +60,10 @@ class ConversationAttachment extends Model
     public function whatsappInstance(): BelongsTo
     {
         return $this->belongsTo(WhatsappInstance::class);
+    }
+
+    public function ocrResult(): HasOne
+    {
+        return $this->hasOne(ConversationAttachmentOcrResult::class, 'conversation_attachment_id');
     }
 }

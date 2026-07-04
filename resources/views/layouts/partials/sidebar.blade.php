@@ -12,6 +12,7 @@
     $canAccessTickets = $user?->canAccessTicketModule() ?? false;
     $canAccessReports = $user?->canAccessReports() ?? false;
     $canAccessServerMetrics = $user?->isAdmin() ?? false;
+    $canAccessContextSearch = $user?->isAdmin() ?? false;
     $accountActive = request()->routeIs('profile.*', 'help.index', 'help.reports-roadmap', 'help.production-readiness');
 
     $attendanceActive = request()->routeIs(
@@ -31,7 +32,8 @@
         'inventory.index',
         'inventory.store',
         'inventory.update',
-        'reports.index'
+        'reports.index',
+        'admin.conversation-context-search.*'
     );
     $catalogsActive = request()->is('settings/students*')
         || request()->is('settings/contacts*')
@@ -77,6 +79,11 @@
                 @if($canAccessReports)
                     <a href="{{ route('reports.index') }}" class="sidebar-link {{ request()->routeIs('reports.index') ? 'active' : '' }}">
                         <i class="bi bi-bar-chart"></i><span>Relatorios e SLA</span>
+                    </a>
+                @endif
+                @if($canAccessContextSearch)
+                    <a href="{{ route('admin.conversation-context-search.index') }}" class="sidebar-link {{ request()->routeIs('admin.conversation-context-search.*') ? 'active' : '' }}">
+                        <i class="bi bi-search"></i><span>Busca por contexto</span>
                     </a>
                 @endif
             </div>

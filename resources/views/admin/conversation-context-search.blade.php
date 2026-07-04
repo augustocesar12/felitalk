@@ -1,0 +1,176 @@
+@extends('layouts.painel')
+@section('title', 'Busca por contexto')
+
+@section('content')
+<div class="page-header">
+    <div>
+        <h1>Busca por Contexto</h1>
+        <p>Localize atendimentos pelo historico de mensagens e pelos textos extraidos de anexos com OCR.</p>
+    </div>
+    <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
+        <i class="bi bi-arrow-left"></i> Central WhatsApp
+    </a>
+</div>
+
+@if(! $ocrReady)
+    <div class="alert-erpro alert-warning-erpro">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        <div>
+            OCR automatico esta {{ $ocrEnabled ? 'sem chave configurada' : 'desativado' }}. A busca por mensagens e anexos continua funcionando; para ler novos comprovantes, configure OPENAI_API_KEY e OPENAI_OCR_ENABLED=true.
+        </div>
+    </div>
+@endif
+
+<div class="erpro-card filters-card-erpro" style="margin-bottom:18px;">
+    <form method="GET" action="{{ route('admin.conversation-context-search.index') }}">
+        <div class="filters-grid-erpro">
+            <div>
+                <label class="form-label-erpro">Contexto</label>
+                <input type="text" name="context" value="{{ $filters['context'] }}" class="form-control-erpro" placeholder="Ex.: pix, chave, comprovante, valor ou nome">
+            </div>
+            <div>
+                <label class="form-label-erpro">Status</label>
+                <select name="status" class="form-select-erpro">
+                    <option value="">Todos</option>
+                    @foreach(\App\Models\Conversation::statusOptions() as $value => $label)
+                        <option value="{{ $value }}" @selected($filters['status'] === $value)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label class="form-label-erpro">Departamento</label>
+                <select name="department_id" class="form-select-erpro">
+                    <option value="">Todos</option>
+                    @foreach($departments as $department)
+                        <option value="{{ $department->id }}" @selected($filters['department_id'] === (string) $department->id)>{{ $department->name }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label class="form-label-erpro">Direcao da mensagem</label>
+                <select name="direction" class="form-select-erpro">
+                    <option value="">Todas</option>
+                    <option value="inbound" @selected($filters['direction'] === 'inbound')>Cliente</option>
+                    <option value="outbound" @selected($filters['direction'] === 'outbound')>Atendente / sistema</option>
+                </select>
+            </div>
+            <div>
+                <label class="form-label-erpro">Tipo de anexo recebido</label>
+                <select name="attachment_type" class="form-select-erpro">
+                    <option value="">Todos</option>
+                    <option value="image" @selected($filters['attachment_type'] === 'image')>Imagem</option>
+                    <option value="document" @selected($filters['attachment_type'] === 'document')>Documento</option>
+                    <option value="audio" @selected($filters['attachment_type'] === 'audio')>Audio</option>
+                    <option value="video" @selected($filters['attachment_type'] === 'video')>Video</option>
+                </select>
+            </div>
+            <div>
+                <label class="form-label-erpro">Status OCR</label>
+                <select name="ocr_status" class="form-select-erpro">
+                    <option value="">Todos</option>
+                    <option value="completed" @selected($filters['ocr_status'] === 'completed')>Processado</option>
+                    <option value="pending" @selected($filters['ocr_status'] === 'pending')>Pendente</option>
+                    <option value="processing" @selected($filters['ocr_status'] === 'processing')>Processando</option>
+                    <option value="failed" @selected($filters['ocr_status'] === 'failed')>Falhou</option>
+                    <option value="skipped" @selected($filters['ocr_status'] === 'skipped')>Ignorado</option>
+                </select>
+            </div>
+            <div>
+                <label class="form-label-erpro">De</label>
+                <input type="date" name="date_from" value="{{ $filters['date_from'] }}" class="form-control-erpro">
+            </div>
+            <div>
+                <label class="form-label-erpro">Ate</label>
+                <input type="date" name="date_to" value="{{ $filters['date_to'] }}" class="form-control-erpro">
+            </div>
+        </div>
+
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:14px;">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#475569;">
+                <input type="checkbox" name="has_inbound_attachment" value="1" @checked($filters['has_inbound_attachment'])>
+                Somente com anexo recebido
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#475569;">
+                <input type="checkbox" name="pix_receipt" value="1" @checked($filters['pix_receipt'])>
+                Provavel comprovante Pix pelo OCR
+            </label>
+        </div>
+
+        <div class="filters-actions-erpro">
+            <a href="{{ route('admin.conversation-context-search.index') }}" class="btn-outline-erpro">
+                <i class="bi bi-arrow-counterclockwise"></i> Limpar
+            </a>
+            <button type="submit" class="btn-primary-erpro">
+                <i class="bi bi-search"></i> Buscar contexto
+            </button>
+        </div>
+    </form>
+</div>
+
+<div class="erpro-card table-responsive-erpro">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+            <strong>{{ $conversations->total() }}</strong>
+            <span style="color:#64748b;font-size:13px;">atendimento(s) encontrado(s)</span>
+        </div>
+        <span class="badge-erpro {{ $ocrReady ? 'badge-green' : 'badge-yellow' }}">
+            OCR {{ $ocrReady ? 'pronto' : 'inativo' }}
+        </span>
+    </div>
+
+    @if($conversations->isEmpty())
+        <div style="text-align:center;padding:42px 0;color:#9ca3af;">
+            <i class="bi bi-search" style="font-size:32px;display:block;margin-bottom:12px;opacity:.5;"></i>
+            <p style="font-size:14px;">Nenhum atendimento encontrado para os filtros informados.</p>
+        </div>
+    @else
+        <table class="table-erpro">
+            <thead>
+                <tr>
+                    <th>Atendimento</th>
+                    <th>Contexto encontrado</th>
+                    <th>Departamento</th>
+                    <th>Status</th>
+                    <th>Ultima atividade</th>
+                    <th class="no-sort">Acoes</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($conversations as $conversation)
+                    @php($match = $matchSummaries[$conversation->id] ?? null)
+                    <tr>
+                        <td>
+                            <strong>{{ $conversation->origin === 'internal_portal' ? ($conversation->internalReferenceCode() . ' - ' . ($conversation->subject ?: 'Solicitacao interna')) : ($conversation->contact?->name ?: 'Contato sem nome') }}</strong>
+                            <div style="font-size:12px;color:#64748b;margin-top:4px;">
+                                {{ $conversation->origin === 'internal_portal' ? ($conversation->requesterUser?->name ?? ($conversation->metadata['requester_name'] ?? 'Nao identificado')) : ($conversation->contact?->phone ?: '-') }}
+                            </div>
+                        </td>
+                        <td>
+                            <span class="badge-erpro badge-blue">{{ $match['source'] ?? 'Atendimento' }}</span>
+                            <div style="margin-top:7px;color:#334155;">{{ $match['text'] ?? '-' }}</div>
+                            @if(! empty($match['meta']))
+                                <div style="font-size:12px;color:#94a3b8;margin-top:4px;">{{ $match['meta'] }}</div>
+                            @endif
+                        </td>
+                        <td>{{ $conversation->currentDepartment?->name ?? '-' }}</td>
+                        <td>
+                            <span class="badge-erpro {{ $conversation->status === 'closed' ? 'badge-gray' : ($conversation->status === 'waiting' ? 'badge-yellow' : 'badge-green') }}">
+                                {{ \App\Models\Conversation::statusLabel($conversation->status) }}
+                            </span>
+                        </td>
+                        <td>{{ $conversation->last_message_at?->format('d/m/Y H:i') ?? '-' }}</td>
+                        <td>
+                            <a href="{{ route('conversations.show', $conversation) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
+                                <i class="bi bi-eye"></i> Abrir
+                            </a>
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+        <div style="margin-top:14px;">
+            {{ $conversations->links() }}
+        </div>
+    @endif
+</div>
+@endsection

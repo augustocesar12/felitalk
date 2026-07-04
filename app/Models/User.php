@@ -196,7 +196,7 @@ class User extends Authenticatable
 
     public function canAccessReports(): bool
     {
-        return $this->hasGlobalManagementAccess();
+        return $this->hasGlobalManagementAccess() || $this->managesAnyDepartment();
     }
 
     public function hasGlobalManagementAccess(): bool

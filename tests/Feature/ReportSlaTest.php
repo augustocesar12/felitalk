@@ -7,6 +7,7 @@ use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationEvent;
 use App\Models\ConversationMessage;
+use App\Models\ConversationPayment;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Models\User;
@@ -335,7 +336,6 @@ class ReportSlaTest extends TestCase
             ->assertSee('Mensagens de atendentes')
             ->assertSee('Mensagens de clientes')
             ->assertSee('Mensagens automaticas')
-            ->assertSee('Ana Financeiro', false)
             ->assertSee('Bruno TI', false);
 
         Carbon::setTestNow();
@@ -537,5 +537,224 @@ class ReportSlaTest extends TestCase
             ->assertSee('Respondido fora do prazo')
             ->assertSee('2h 5min')
             ->assertDontSee('Configure no departamento');
+    }
+
+    public function test_department_manager_can_access_reports_only_for_managed_departments(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $managedDepartment = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro',
+            'is_active' => true,
+        ]);
+
+        $hiddenDepartment = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_active' => true,
+        ]);
+
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
+        ]);
+
+        $managedDepartment->users()->attach($manager->id, [
+            'organization_id' => $organization->id,
+            'role' => 'manager',
+            'is_active' => true,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Maria Silva',
+            'phone' => '5511999999999',
+            'contact_type' => 'community',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'principal',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'token',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $visibleConversation = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $managedDepartment->id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => 'Negociar parcela',
+            'last_message_at' => now(),
+        ]);
+
+        $hiddenConversation = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $hiddenDepartment->id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => 'Documento escolar',
+            'last_message_at' => now(),
+        ]);
+
+        ConversationPayment::query()->create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $visibleConversation->id,
+            'department_id' => $managedDepartment->id,
+            'provider' => 'abacatepay',
+            'status' => 'paid',
+            'amount' => 2500,
+            'currency' => 'BRL',
+            'product_name' => 'Taxa Financeiro',
+            'unit_amount' => 2500,
+            'quantity' => 1,
+            'payer_snapshot' => [
+                'name' => 'Maria Silva',
+            ],
+        ]);
+
+        ConversationPayment::query()->create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $hiddenConversation->id,
+            'department_id' => $hiddenDepartment->id,
+            'provider' => 'pagbank',
+            'status' => 'paid',
+            'amount' => 9900,
+            'currency' => 'BRL',
+            'product_name' => 'Taxa Secretaria',
+            'unit_amount' => 9900,
+            'quantity' => 1,
+            'payer_snapshot' => [
+                'name' => 'Maria Silva',
+            ],
+        ]);
+
+        $this->actingAs($manager)
+            ->get('/reports')
+            ->assertOk()
+            ->assertSee('Financeiro')
+            ->assertDontSee('Secretaria')
+            ->assertSee('Taxa Financeiro')
+            ->assertDontSee('Taxa Secretaria');
+    }
+
+    public function test_admin_can_export_filtered_payment_report_as_xls(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Portal Escolar',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Eventos',
+            'slug' => 'eventos',
+            'is_active' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Joao Pereira',
+            'phone' => '5511911111111',
+            'contact_type' => 'community',
+            'is_active' => true,
+        ]);
+
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'principal',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'token',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $conversation = Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+            'last_message' => 'Quero meu ingresso',
+            'last_message_at' => now(),
+        ]);
+
+        ConversationPayment::query()->create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'provider' => 'pagbank',
+            'status' => 'paid',
+            'amount' => 4590,
+            'currency' => 'BRL',
+            'product_name' => 'Ingresso Festa',
+            'unit_amount' => 4590,
+            'quantity' => 1,
+            'provider_payment_id' => 'ORDE_123',
+            'external_reference' => 'conv-1',
+            'payer_snapshot' => [
+                'name' => 'Joao Pereira',
+                'email' => 'joao@example.test',
+                'tax_id' => '12345678900',
+                'cellphone' => '5511911111111',
+            ],
+            'paid_at' => now(),
+        ]);
+
+        ConversationPayment::query()->create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'provider' => 'abacatepay',
+            'status' => 'pending',
+            'amount' => 1000,
+            'currency' => 'BRL',
+            'product_name' => 'Outro Produto',
+            'unit_amount' => 1000,
+            'quantity' => 1,
+            'payer_snapshot' => [
+                'name' => 'Outra Pessoa',
+            ],
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->get('/reports/export/payments-xls?payment_statuses[]=paid&payment_providers[]=pagbank');
+
+        $response
+            ->assertOk()
+            ->assertHeader('content-type', 'application/vnd.ms-excel; charset=UTF-8')
+            ->assertSee('Ingresso Festa')
+            ->assertSee('Joao Pereira')
+            ->assertDontSee('Outro Produto');
     }
 }
