@@ -2,6 +2,15 @@
 @section('title', 'Busca por contexto')
 
 @section('content')
+@php
+    $formatMoney = static fn (float $value): string => 'R$ ' . number_format($value, 2, ',', '.');
+    $itemLabels = [
+        'mesa' => 'Mesas',
+        'cadeira' => 'Cadeiras',
+        'bingao' => 'Bingoes/cartelas',
+    ];
+@endphp
+
 <div class="page-header">
     <div>
         <h1>Busca por Contexto</h1>
@@ -11,6 +20,38 @@
         <i class="bi bi-arrow-left"></i> Central WhatsApp
     </a>
 </div>
+
+<div class="stats-grid" style="margin-bottom:18px;">
+    <div class="stat-card compact">
+        <span class="stat-label">Atendimentos na pagina</span>
+        <strong class="stat-value">{{ $contextReport['totals']['conversations'] }}</strong>
+    </div>
+    <div class="stat-card compact">
+        <span class="stat-label">Anexos recebidos</span>
+        <strong class="stat-value">{{ $contextReport['totals']['attachments'] }}</strong>
+    </div>
+    <div class="stat-card compact">
+        <span class="stat-label">Comprovantes OCR</span>
+        <strong class="stat-value">{{ $contextReport['totals']['receipts'] }}</strong>
+    </div>
+    <div class="stat-card compact">
+        <span class="stat-label">Valor identificado</span>
+        <strong class="stat-value" style="font-size:24px;">{{ $formatMoney($contextReport['totals']['amount']) }}</strong>
+    </div>
+</div>
+
+@if(! empty($contextReport['totals']['items']))
+    <div class="erpro-card" style="margin-bottom:18px;padding:16px 18px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <strong style="font-size:14px;color:#0f172a;">Itens identificados nas mensagens dos clientes</strong>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                @foreach($contextReport['totals']['items'] as $key => $quantity)
+                    <span class="badge-erpro badge-green">{{ $quantity }} {{ $itemLabels[$key] ?? $key }}</span>
+                @endforeach
+            </div>
+        </div>
+    </div>
+@endif
 
 @if(! $ocrReady)
     <div class="alert-erpro alert-warning-erpro">
@@ -109,6 +150,78 @@
             </button>
         </div>
     </form>
+</div>
+
+<div class="erpro-card table-responsive-erpro" style="margin-bottom:18px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+            <strong>Relatorio da pagina</strong>
+            <div style="font-size:12px;color:#64748b;">Resumo calculado sobre os atendimentos exibidos nesta pagina.</div>
+        </div>
+    </div>
+
+    @if(empty($contextReport['rows']))
+        <div style="padding:20px;text-align:center;color:#94a3b8;">Nenhum dado para resumir.</div>
+    @else
+        <table class="table-erpro">
+            <thead>
+                <tr>
+                    <th>Cliente</th>
+                    <th>Itens</th>
+                    <th>Valor OCR</th>
+                    <th>Pagador / transacao</th>
+                    <th>Anexos</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($contextReport['rows'] as $row)
+                    @php($conversation = $row['conversation'])
+                    <tr>
+                        <td>
+                            <strong>{{ $conversation->contact?->name ?: $conversation->requesterUser?->name ?: 'Sem nome' }}</strong>
+                            <div style="font-size:12px;color:#64748b;margin-top:4px;">{{ $conversation->contact?->phone ?: '-' }}</div>
+                            <a href="{{ route('conversations.show', $conversation) }}" style="font-size:12px;">Atendimento #{{ $conversation->id }}</a>
+                        </td>
+                        <td>
+                            @if($row['sale']['summary'] !== '')
+                                <span class="badge-erpro badge-green">{{ $row['sale']['summary'] }}</span>
+                            @else
+                                <span style="color:#cbd5e1;">-</span>
+                            @endif
+                        </td>
+                        <td>
+                            <strong>{{ $formatMoney((float) $row['amount']) }}</strong>
+                            <div style="font-size:12px;color:#64748b;">{{ $row['receipt_count'] }} comprovante(s)</div>
+                        </td>
+                        <td>
+                            @if(! empty($row['payer_names']))
+                                <div style="font-size:12.5px;color:#334155;">{{ implode(', ', array_slice($row['payer_names'], 0, 2)) }}</div>
+                            @endif
+                            @if(! empty($row['transaction_ids']))
+                                <div style="font-size:11.5px;color:#94a3b8;margin-top:4px;">{{ implode(', ', array_slice($row['transaction_ids'], 0, 2)) }}</div>
+                            @endif
+                            @if(empty($row['payer_names']) && empty($row['transaction_ids']))
+                                <span style="color:#cbd5e1;">-</span>
+                            @endif
+                        </td>
+                        <td>
+                            @if($row['attachments']->isNotEmpty())
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                    @foreach($row['attachments']->take(4) as $attachment)
+                                        <a href="{{ route('conversations.attachments.show', [$conversation, $attachment]) }}" class="btn-outline-erpro" target="_blank" rel="noopener noreferrer" style="padding:6px 8px;font-size:12px;">
+                                            <i class="bi bi-paperclip"></i> {{ \Illuminate\Support\Str::limit($attachment->display_name, 18) }}
+                                        </a>
+                                    @endforeach
+                                </div>
+                            @else
+                                <span style="color:#cbd5e1;">-</span>
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    @endif
 </div>
 
 <div class="erpro-card table-responsive-erpro">

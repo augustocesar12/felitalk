@@ -179,6 +179,42 @@ class ConversationInterfaceTest extends TestCase
             'status' => 'received',
             'received_at' => now(),
         ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => ConversationMessage::query()->where('conversation_id', $conversation->id)->latest('id')->value('id'),
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/juninao.png',
+            'stored_name' => 'juninao.png',
+            'display_name' => 'Comprovante Juninao.png',
+            'original_name' => 'Comprovante Juninao.png',
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $attachment->conversation_message_id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Pix enviado R$ 200,00 para APM da ETEC.',
+            'searchable_text' => 'pix enviado r$ 200,00 apm etec comprovante',
+            'extracted_data' => [
+                'raw_text' => 'Pix enviado R$ 200,00 para APM da ETEC.',
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '200.00',
+                'payer_name' => 'Cliente Teste',
+                'transaction_id' => 'tx-juninao-1',
+            ],
+            'processed_at' => now(),
+        ]);
         $user = User::factory()->create([
             'organization_id' => $conversation->organization_id,
             'role' => User::ROLE_ADMIN,
@@ -191,6 +227,9 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('2 Mesas')
             ->assertSee('3 Cadeiras')
             ->assertSee('1 Bingao')
+            ->assertSee('R$ 200,00')
+            ->assertSee('Cliente Teste')
+            ->assertSee('tx-juninao-1')
             ->assertSee('Boa tarde, vou querer duas mesas');
     }
 
