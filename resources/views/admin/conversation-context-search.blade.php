@@ -94,6 +94,10 @@
                 <input type="checkbox" name="pix_receipt" value="1" @checked($filters['pix_receipt'])>
                 Provavel comprovante Pix pelo OCR
             </label>
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#475569;">
+                <input type="checkbox" name="has_sale_items" value="1" @checked($filters['has_sale_items'])>
+                Com itens vendidos identificados
+            </label>
         </div>
 
         <div class="filters-actions-erpro">
@@ -129,6 +133,7 @@
                 <tr>
                     <th>Atendimento</th>
                     <th>Contexto encontrado</th>
+                    <th>Itens identificados</th>
                     <th>Departamento</th>
                     <th>Status</th>
                     <th>Ultima atividade</th>
@@ -138,6 +143,7 @@
             <tbody>
                 @foreach($conversations as $conversation)
                     @php($match = $matchSummaries[$conversation->id] ?? null)
+                    @php($sale = $saleSummaries[$conversation->id] ?? ['summary' => '', 'evidence' => []])
                     <tr>
                         <td>
                             <strong>{{ $conversation->origin === 'internal_portal' ? ($conversation->internalReferenceCode() . ' - ' . ($conversation->subject ?: 'Solicitacao interna')) : ($conversation->contact?->name ?: 'Contato sem nome') }}</strong>
@@ -150,6 +156,18 @@
                             <div style="margin-top:7px;color:#334155;">{{ $match['text'] ?? '-' }}</div>
                             @if(! empty($match['meta']))
                                 <div style="font-size:12px;color:#94a3b8;margin-top:4px;">{{ $match['meta'] }}</div>
+                            @endif
+                        </td>
+                        <td>
+                            @if($sale['summary'] !== '')
+                                <span class="badge-erpro badge-green">{{ $sale['summary'] }}</span>
+                                @if(! empty($sale['evidence']))
+                                    <div style="font-size:12px;color:#64748b;margin-top:7px;">
+                                        {{ $sale['evidence'][array_key_last($sale['evidence'])] }}
+                                    </div>
+                                @endif
+                            @else
+                                <span style="color:#cbd5e1;">-</span>
                             @endif
                         </td>
                         <td>{{ $conversation->currentDepartment?->name ?? '-' }}</td>
