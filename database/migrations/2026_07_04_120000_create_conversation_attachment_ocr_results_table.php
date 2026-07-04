@@ -8,12 +8,14 @@ return new class extends Migration
 {
     public function up(): void
     {
+        Schema::dropIfExists('conversation_attachment_ocr_results');
+
         Schema::create('conversation_attachment_ocr_results', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('organization_id')->constrained()->cascadeOnDelete();
-            $table->foreignId('conversation_id')->constrained()->cascadeOnDelete();
-            $table->foreignId('conversation_message_id')->nullable()->constrained('conversation_messages')->nullOnDelete();
-            $table->foreignId('conversation_attachment_id')->constrained('conversation_attachments')->cascadeOnDelete();
+            $table->unsignedBigInteger('organization_id');
+            $table->unsignedBigInteger('conversation_id');
+            $table->unsignedBigInteger('conversation_message_id')->nullable();
+            $table->unsignedBigInteger('conversation_attachment_id');
             $table->string('provider', 60)->default('openai');
             $table->string('model', 100)->nullable();
             $table->string('status', 30)->default('pending');
@@ -31,6 +33,23 @@ return new class extends Migration
             $table->unique('conversation_attachment_id', 'conv_attach_ocr_attachment_unique');
             $table->index(['organization_id', 'status', 'created_at'], 'conv_attach_ocr_org_status_idx');
             $table->index(['conversation_id', 'status'], 'conv_attach_ocr_conversation_idx');
+
+            $table->foreign('organization_id', 'conv_attach_ocr_org_fk')
+                ->references('id')
+                ->on('organizations')
+                ->cascadeOnDelete();
+            $table->foreign('conversation_id', 'conv_attach_ocr_conv_fk')
+                ->references('id')
+                ->on('conversations')
+                ->cascadeOnDelete();
+            $table->foreign('conversation_message_id', 'conv_attach_ocr_msg_fk')
+                ->references('id')
+                ->on('conversation_messages')
+                ->nullOnDelete();
+            $table->foreign('conversation_attachment_id', 'conv_attach_ocr_attach_fk')
+                ->references('id')
+                ->on('conversation_attachments')
+                ->cascadeOnDelete();
         });
     }
 
