@@ -1,0 +1,143 @@
+<?php
+
+namespace App\Services\Conversations;
+
+use App\Models\Conversation;
+use Illuminate\Support\Collection;
+
+class ConversationContextReportService
+{
+    public function __construct(
+        private readonly ConversationSaleItemExtractor $saleItemExtractor,
+    ) {
+    }
+
+    /**
+     * @param Collection<int, Conversation> $conversations
+     * @return array{
+     *     totals: array{conversations:int,attachments:int,receipts:int,amount:float,items:array<string,int>},
+     *     rows: array<int, array<string, mixed>>
+     * }
+     */
+    public function build(Collection $conversations): array
+    {
+        $rows = [];
+        $totals = [
+            'conversations' => $conversations->count(),
+            'attachments' => 0,
+            'receipts' => 0,
+            'amount' => 0.0,
+            'items' => [
+                'mesa' => 0,
+                'cadeira' => 0,
+                'bingao' => 0,
+            ],
+        ];
+
+        foreach ($conversations as $conversation) {
+            $sale = $this->saleItemExtractor->extractFromConversation($conversation);
+            $attachments = $conversation->attachments;
+            $ocrResults = $attachments
+                ->map(fn ($attachment) => $attachment->ocrResult)
+                ->filter();
+
+            foreach ($sale['items'] as $key => $quantity) {
+                $totals['items'][$key] = ($totals['items'][$key] ?? 0) + $quantity;
+            }
+
+            $conversationAmount = 0.0;
+            $receiptCount = 0;
+            $payerNames = [];
+            $transactionIds = [];
+
+            foreach ($ocrResults as $ocrResult) {
+                $data = $ocrResult->extracted_data ?? [];
+
+                if (($data['is_payment_receipt'] ?? false) === true) {
+                    $receiptCount++;
+                }
+
+                $amount = $this->parseAmount($data['amount'] ?? null);
+
+                if ($amount === null) {
+                    $amount = $this->parseAmountFromText((string) $ocrResult->raw_text);
+                }
+
+                if ($amount !== null) {
+                    $conversationAmount += $amount;
+                }
+
+                foreach (['payer_name', 'recipient_name'] as $nameKey) {
+                    $name = trim((string) ($data[$nameKey] ?? ''));
+
+                    if ($name !== '') {
+                        $payerNames[] = $name;
+                    }
+                }
+
+                $transactionId = trim((string) ($data['transaction_id'] ?? ''));
+
+                if ($transactionId !== '') {
+                    $transactionIds[] = $transactionId;
+                }
+            }
+
+            $totals['attachments'] += $attachments->count();
+            $totals['receipts'] += $receiptCount;
+            $totals['amount'] += $conversationAmount;
+
+            $rows[] = [
+                'conversation' => $conversation,
+                'sale' => $sale,
+                'attachments' => $attachments,
+                'receipt_count' => $receiptCount,
+                'amount' => $conversationAmount,
+                'payer_names' => array_values(array_unique($payerNames)),
+                'transaction_ids' => array_values(array_unique($transactionIds)),
+            ];
+        }
+
+        $totals['items'] = array_filter($totals['items'], fn (int $quantity) => $quantity > 0);
+        $totals['amount'] = round($totals['amount'], 2);
+
+        return [
+            'totals' => $totals,
+            'rows' => $rows,
+        ];
+    }
+
+    private function parseAmount(mixed $value): ?float
+    {
+        $text = trim((string) $value);
+
+        if ($text === '') {
+            return null;
+        }
+
+        return $this->parseAmountFromText($text);
+    }
+
+    private function parseAmountFromText(string $text): ?float
+    {
+        $trimmed = trim($text);
+
+        if (preg_match('/^\d{1,5}\.\d{2}$/', $trimmed) === 1) {
+            return round((float) $trimmed, 2);
+        }
+
+        if (preg_match('/^\d{1,5},\d{2}$/', $trimmed) === 1) {
+            return round((float) str_replace(',', '.', $trimmed), 2);
+        }
+
+        if (preg_match('/(?:r\$\s*)?(\d{1,5}(?:[.,]\d{2}))/iu', $text, $matches) !== 1) {
+            return null;
+        }
+
+        $normalized = str_contains($matches[1], ',')
+            ? str_replace('.', '', $matches[1])
+            : $matches[1];
+        $normalized = str_replace(',', '.', $normalized);
+
+        return is_numeric($normalized) ? round((float) $normalized, 2) : null;
+    }
+}

@@ -6,6 +6,7 @@ use App\Models\Conversation;
 use App\Models\ConversationAttachmentOcrResult;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Services\Conversations\ConversationContextReportService;
 use App\Services\Conversations\ConversationSaleItemExtractor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -17,6 +18,7 @@ class ConversationContextSearchController extends Controller
 {
     public function __construct(
         private readonly ConversationSaleItemExtractor $saleItemExtractor,
+        private readonly ConversationContextReportService $contextReportService,
     ) {
     }
 
@@ -47,6 +49,7 @@ class ConversationContextSearchController extends Controller
         $conversations = $query->paginate(20)->withQueryString();
         $matchSummaries = $this->buildMatchSummaries($conversations->getCollection(), $filters);
         $saleSummaries = $this->buildSaleSummaries($conversations->getCollection());
+        $contextReport = $this->contextReportService->build($conversations->getCollection());
 
         $departments = Department::query()
             ->where('organization_id', $user->organization_id)
@@ -64,6 +67,7 @@ class ConversationContextSearchController extends Controller
             'filters' => $filters,
             'matchSummaries' => $matchSummaries,
             'saleSummaries' => $saleSummaries,
+            'contextReport' => $contextReport,
             'ocrEnabled' => $ocrEnabled,
             'ocrReady' => $ocrReady,
         ]);
