@@ -194,6 +194,51 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Boa tarde, vou querer duas mesas');
     }
 
+    public function test_context_search_shows_received_attachment_actions_without_opening_conversation(): void
+    {
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'image',
+            'body' => 'Segue comprovante pix.',
+            'media_mime_type' => 'image/png',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/comprovante-pix.png',
+            'stored_name' => 'comprovante-pix.png',
+            'display_name' => 'Comprovante Pix.png',
+            'original_name' => 'Comprovante Pix.png',
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=pix&has_inbound_attachment=1')
+            ->assertOk()
+            ->assertSee('Comprovante Pix.png')
+            ->assertSee(route('conversations.attachments.show', [$conversation, $attachment]), false)
+            ->assertSee(route('conversations.attachments.show', [$conversation, $attachment]) . '?download=1', false);
+    }
+
     public function test_openai_ocr_service_processes_image_attachment_without_real_network(): void
     {
         Storage::fake('local');
@@ -275,6 +320,66 @@ class ConversationInterfaceTest extends TestCase
 
         Http::assertSent(fn ($request) => $request->url() === 'https://api.openai.com/v1/responses'
             && $request['model'] === 'gpt-4.1-mini');
+    }
+
+    public function test_openai_ocr_service_does_not_reprocess_existing_result_by_default(): void
+    {
+        Storage::fake('local');
+        config()->set('services.openai.ocr_enabled', true);
+        config()->set('services.openai.api_key', 'openai-test-key');
+        config()->set('services.openai.ocr_model', 'gpt-4.1-mini');
+
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'image',
+            'body' => null,
+            'media_mime_type' => 'image/png',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        Storage::disk('local')->put('receipts/pix.png', 'fake-image-bytes');
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 16,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/pix.png',
+            'stored_name' => 'pix.png',
+            'display_name' => 'Comprovante Pix.png',
+            'original_name' => 'Comprovante Pix.png',
+        ]);
+        $existing = ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'OCR ja processado.',
+            'searchable_text' => 'ocr ja processado',
+            'processed_at' => now(),
+        ]);
+
+        Http::fake();
+
+        $result = app(ConversationAttachmentOcrService::class)->process($attachment);
+
+        $this->assertSame($existing->id, $result->id);
+        $this->assertSame('OCR ja processado.', $result->raw_text);
+        Http::assertNothingSent();
     }
 
     public function test_conversation_index_shows_assign_action_for_eligible_user(): void

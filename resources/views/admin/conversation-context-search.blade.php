@@ -134,6 +134,7 @@
                     <th>Atendimento</th>
                     <th>Contexto encontrado</th>
                     <th>Itens identificados</th>
+                    <th>Anexos recebidos</th>
                     <th>Departamento</th>
                     <th>Status</th>
                     <th>Ultima atividade</th>
@@ -166,6 +167,40 @@
                                         {{ $sale['evidence'][array_key_last($sale['evidence'])] }}
                                     </div>
                                 @endif
+                            @else
+                                <span style="color:#cbd5e1;">-</span>
+                            @endif
+                        </td>
+                        <td>
+                            @if($conversation->attachments->isNotEmpty())
+                                <div style="display:flex;flex-direction:column;gap:8px;">
+                                    @foreach($conversation->attachments->take(5) as $attachment)
+                                        <div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;">
+                                            <div style="min-width:0;">
+                                                <strong style="display:block;font-size:12.5px;color:#334155;">{{ $attachment->display_name }}</strong>
+                                                <span style="display:block;font-size:11.5px;color:#94a3b8;">
+                                                    {{ \App\Models\ConversationMessage::typeLabel($attachment->media_type) }}
+                                                    @if($attachment->ocrResult?->status)
+                                                        - OCR: {{ $attachment->ocrResult->status }}
+                                                    @endif
+                                                </span>
+                                            </div>
+                                            <div style="display:flex;gap:6px;">
+                                                <a href="{{ route('conversations.attachments.show', [$conversation, $attachment]) }}" class="btn-outline-erpro" target="_blank" rel="noopener noreferrer" title="Ver anexo" style="padding:6px 8px;font-size:0;">
+                                                    <i class="bi bi-eye" style="font-size:14px;"></i>
+                                                </a>
+                                                <a href="{{ route('conversations.attachments.show', [$conversation, $attachment]) }}?download=1" class="btn-outline-erpro" title="Baixar anexo" style="padding:6px 8px;font-size:0;">
+                                                    <i class="bi bi-download" style="font-size:14px;"></i>
+                                                </a>
+                                            </div>
+                                        </div>
+                                    @endforeach
+                                    @if($conversation->attachments->count() > 5)
+                                        <div style="font-size:12px;color:#64748b;">
+                                            +{{ $conversation->attachments->count() - 5 }} anexo(s) no atendimento
+                                        </div>
+                                    @endif
+                                </div>
                             @else
                                 <span style="color:#cbd5e1;">-</span>
                             @endif

@@ -35,7 +35,7 @@ Artisan::command('privacy:anonymize-retained-contacts {--organization_id=} {--da
     $this->info("Contatos anonimizados: {$total}");
 })->purpose('Anonimiza contatos cujo historico encerrado ultrapassou a politica de retencao.');
 
-Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dry-run}', function (ConversationAttachmentOcrService $ocrService) {
+Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dry-run} {--reprocess}', function (ConversationAttachmentOcrService $ocrService) {
     if (! Schema::hasTable('conversation_attachment_ocr_results')) {
         $this->error('Tabela de OCR ainda nao existe. Rode as migrations antes de enfileirar OCR.');
 
@@ -50,6 +50,7 @@ Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dr
 
     $organizationId = $this->option('organization_id');
     $limit = max(1, min(5000, (int) $this->option('limit')));
+    $reprocess = (bool) $this->option('reprocess');
 
     $attachments = ConversationAttachment::query()
         ->with('ocrResult')
@@ -63,8 +64,8 @@ Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dr
                         ->where('mime_type', 'like', 'application/pdf%');
                 });
         })
-        ->whereDoesntHave('ocrResult', function ($query) {
-            $query->where('status', 'completed');
+        ->when(! $reprocess, function ($query) {
+            $query->whereDoesntHave('ocrResult');
         })
         ->latest('id')
         ->limit($limit)
@@ -73,16 +74,16 @@ Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dr
         ->values();
 
     if ($this->option('dry-run')) {
-        $this->info('Anexos elegiveis para OCR: ' . $attachments->count());
+        $this->info(($reprocess ? 'Anexos elegiveis para reprocessamento OCR: ' : 'Anexos elegiveis para OCR: ') . $attachments->count());
 
         return 0;
     }
 
     foreach ($attachments as $attachment) {
-        ProcessConversationAttachmentOcr::dispatch($attachment->id);
+        ProcessConversationAttachmentOcr::dispatch($attachment->id, $reprocess);
     }
 
-    $this->info('Anexos enfileirados para OCR: ' . $attachments->count());
+    $this->info(($reprocess ? 'Anexos enfileirados para reprocessamento OCR: ' : 'Anexos enfileirados para OCR: ') . $attachments->count());
 
     return 0;
 })->purpose('Enfileira OCR OpenAI para anexos recebidos elegiveis que ainda nao foram processados.');

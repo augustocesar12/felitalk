@@ -27,7 +27,16 @@ class ConversationContextSearchController extends Controller
 
         $filters = $this->filters($request);
         $query = Conversation::query()
-            ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
+            ->with([
+                'contact',
+                'currentDepartment',
+                'assignedUser',
+                'requesterUser',
+                'attachments' => fn ($attachmentQuery) => $attachmentQuery
+                    ->where('direction', 'inbound')
+                    ->latest('id'),
+                'attachments.ocrResult',
+            ])
             ->where('organization_id', $user->organization_id)
             ->withMax('messages', 'id')
             ->orderByDesc('messages_max_id')

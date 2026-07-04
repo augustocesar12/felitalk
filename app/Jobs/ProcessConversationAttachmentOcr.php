@@ -20,6 +20,7 @@ class ProcessConversationAttachmentOcr implements ShouldQueue
 
     public function __construct(
         public readonly int $attachmentId,
+        public readonly bool $force = false,
     ) {
     }
 
@@ -31,6 +32,6 @@ class ProcessConversationAttachmentOcr implements ShouldQueue
             return;
         }
 
-        $ocrService->process($attachment);
+        $ocrService->process($attachment, $this->force);
     }
 }

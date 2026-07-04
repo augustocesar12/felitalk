@@ -56,7 +56,7 @@ class ConversationAttachmentOcrService
         return (int) $attachment->file_size <= $maxBytes;
     }
 
-    public function process(ConversationAttachment $attachment): ConversationAttachmentOcrResult
+    public function process(ConversationAttachment $attachment, bool $force = false): ConversationAttachmentOcrResult
     {
         $attachment->loadMissing(['conversation', 'message']);
 
@@ -70,6 +70,10 @@ class ConversationAttachmentOcrService
                 'status' => ConversationAttachmentOcrResult::STATUS_PENDING,
             ]
         );
+
+        if (! $force && ! $result->wasRecentlyCreated) {
+            return $result;
+        }
 
         if (! $this->isConfigured()) {
             return $this->markSkipped($result, 'OCR OpenAI desativado ou sem OPENAI_API_KEY.');
