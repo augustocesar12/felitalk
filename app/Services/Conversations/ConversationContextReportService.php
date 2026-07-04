@@ -43,44 +43,23 @@ class ConversationContextReportService
         foreach ($conversations as $conversation) {
             $sale = $this->saleItemExtractor->extractFromConversation($conversation);
             $attachments = $conversation->attachments;
-            $ocrResults = $attachments
-                ->map(fn ($attachment) => $attachment->ocrResult)
-                ->filter();
+            $receipts = $this->collectReceipts($attachments);
 
             foreach ($sale['items'] as $key => $quantity) {
                 $totals['items'][$key] = ($totals['items'][$key] ?? 0) + $quantity;
             }
 
             $conversationAmount = 0.0;
-            $receiptCount = 0;
             $payerNames = [];
             $transactionIds = [];
+            $receiptCount = count($receipts);
 
-            foreach ($ocrResults as $ocrResult) {
-                $data = $ocrResult->extracted_data ?? [];
+            foreach ($receipts as $receipt) {
+                $conversationAmount += $receipt['amount'] ?? 0.0;
+                $payerNames = [...$payerNames, ...$receipt['names']];
 
-                if (($data['is_payment_receipt'] ?? false) === true) {
-                    $receiptCount++;
-                }
-
-                $amount = $this->parsePaymentAmount((string) $ocrResult->raw_text, $data['amount'] ?? null);
-
-                if ($amount !== null) {
-                    $conversationAmount += $amount;
-                }
-
-                foreach (['payer_name', 'recipient_name'] as $nameKey) {
-                    $name = trim((string) ($data[$nameKey] ?? ''));
-
-                    if ($name !== '') {
-                        $payerNames[] = $name;
-                    }
-                }
-
-                $transactionId = trim((string) ($data['transaction_id'] ?? ''));
-
-                if ($transactionId !== '') {
-                    $transactionIds[] = $transactionId;
+                if (($receipt['transaction_id'] ?? '') !== '') {
+                    $transactionIds[] = $receipt['transaction_id'];
                 }
             }
 
@@ -112,6 +91,93 @@ class ConversationContextReportService
             'totals' => $totals,
             'rows' => $rows,
         ];
+    }
+
+    /**
+     * @param Collection<int, \App\Models\ConversationAttachment> $attachments
+     * @return array<int, array{amount:?float,names:array<int,string>,transaction_id:string}>
+     */
+    private function collectReceipts(Collection $attachments): array
+    {
+        $grouped = [];
+
+        foreach ($attachments as $attachment) {
+            $ocrResult = $attachment->ocrResult;
+
+            if (! $ocrResult) {
+                continue;
+            }
+
+            $data = $ocrResult->extracted_data ?? [];
+
+            if (($data['is_payment_receipt'] ?? false) !== true) {
+                continue;
+            }
+
+            $transactionId = trim((string) ($data['transaction_id'] ?? ''));
+            $amount = $this->parsePaymentAmount((string) $ocrResult->raw_text, $data['amount'] ?? null);
+            $names = [];
+
+            foreach (['payer_name', 'recipient_name'] as $nameKey) {
+                $name = trim((string) ($data[$nameKey] ?? ''));
+
+                if ($name !== '') {
+                    $names[] = $name;
+                }
+            }
+
+            $key = $this->receiptIdentityKey(
+                transactionId: $transactionId,
+                messageId: (int) $ocrResult->conversation_message_id,
+                amount: $amount,
+                names: $names
+            );
+
+            if (! isset($grouped[$key])) {
+                $grouped[$key] = [
+                    'amount' => $amount,
+                    'names' => $names,
+                    'transaction_id' => $transactionId,
+                ];
+
+                continue;
+            }
+
+            if ($grouped[$key]['amount'] === null && $amount !== null) {
+                $grouped[$key]['amount'] = $amount;
+            }
+
+            $grouped[$key]['names'] = array_values(array_unique([
+                ...$grouped[$key]['names'],
+                ...$names,
+            ]));
+
+            if ($grouped[$key]['transaction_id'] === '' && $transactionId !== '') {
+                $grouped[$key]['transaction_id'] = $transactionId;
+            }
+        }
+
+        return array_values($grouped);
+    }
+
+    /**
+     * @param array<int,string> $names
+     */
+    private function receiptIdentityKey(string $transactionId, int $messageId, ?float $amount, array $names): string
+    {
+        if ($transactionId !== '') {
+            return 'tx:' . mb_strtolower($transactionId);
+        }
+
+        $normalizedNames = collect($names)
+            ->map(fn (string $name) => mb_strtolower(trim($name)))
+            ->filter()
+            ->sort()
+            ->implode('|');
+
+        return 'msg:' . $messageId
+            . '|amount:' . ($amount !== null ? number_format($amount, 2, '.', '') : 'null')
+            . '|names:' . $normalizedNames;
     }
 
     /**

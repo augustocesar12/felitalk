@@ -23,9 +23,38 @@
         <h1>Busca por Contexto</h1>
         <p>Localize atendimentos pelo historico de mensagens e pelos textos extraidos de anexos com OCR.</p>
     </div>
-    <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
-        <i class="bi bi-arrow-left"></i> Central WhatsApp
-    </a>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button
+            type="button"
+            class="btn-primary-erpro"
+            id="start-ocr-queue-btn"
+            data-start-url="{{ route('admin.conversation-context-search.ocr-batches.store') }}"
+            data-status-url-template="{{ route('admin.conversation-context-search.ocr-batches.show', ['batchKey' => '__BATCH__']) }}"
+            @disabled(! $ocrReady)
+        >
+            <i class="bi bi-cpu"></i> Processar OCR pendente
+        </button>
+        <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
+            <i class="bi bi-arrow-left"></i> Central WhatsApp
+        </a>
+    </div>
+</div>
+
+<div class="erpro-card" style="margin-bottom:18px;padding:14px 18px;">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+        <div>
+            <strong style="display:block;font-size:14px;color:#0f172a;">Fila OCR</strong>
+            <div style="font-size:12.5px;color:#64748b;margin-top:4px;">
+                Worker recomendado no servidor:
+                <code>php artisan queue:work database --queue=default --tries=2 --timeout=120</code>
+            </div>
+            <div style="font-size:12.5px;color:#64748b;margin-top:4px;">
+                Enfileirar manualmente pelo terminal:
+                <code>php artisan attachments:queue-ocr --limit=500</code>
+            </div>
+        </div>
+        <div id="ocr-queue-status" style="font-size:12.5px;color:#64748b;">Aguardando acionamento.</div>
+    </div>
 </div>
 
 <div class="stats-grid" style="margin-bottom:18px;">
@@ -360,3 +389,154 @@
     @endif
 </div>
 @endsection
+
+@push('scripts')
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const startButton = document.getElementById('start-ocr-queue-btn');
+        const statusBox = document.getElementById('ocr-queue-status');
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+
+        if (!startButton || !statusBox || !csrfToken) {
+            return;
+        }
+
+        let pollingTimer = null;
+
+        function setStatus(message) {
+            statusBox.textContent = message;
+        }
+
+        function setButtonState(isLoading) {
+            startButton.disabled = isLoading;
+            startButton.innerHTML = isLoading
+                ? '<i class="bi bi-arrow-repeat"></i> Processando...'
+                : '<i class="bi bi-cpu"></i> Processar OCR pendente';
+        }
+
+        function statusUrl(batchKey) {
+            return startButton.dataset.statusUrlTemplate.replace('__BATCH__', batchKey);
+        }
+
+        async function pollBatch(batchKey) {
+            try {
+                const response = await fetch(statusUrl(batchKey), {
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+
+                const data = await response.json();
+
+                if (!response.ok || data.success === false) {
+                    throw new Error(data.message || 'Nao foi possivel consultar a fila OCR.');
+                }
+
+                const counts = data.counts || {};
+                setStatus(`Fila OCR: ${counts.processed || 0}/${data.queued || 0} processados, ${counts.processing || 0} em processamento, ${counts.pending || 0} pendentes.`);
+
+                if (data.finished) {
+                    window.clearInterval(pollingTimer);
+                    pollingTimer = null;
+                    setButtonState(false);
+
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            icon: counts.failed > 0 ? 'warning' : 'success',
+                            title: counts.failed > 0 ? 'Fila OCR finalizada com alertas' : 'Fila OCR finalizada',
+                            html: `
+                                <div style="text-align:left;font-size:14px;">
+                                    <div><strong>Concluidos:</strong> ${counts.completed || 0}</div>
+                                    <div><strong>Falhas:</strong> ${counts.failed || 0}</div>
+                                    <div><strong>Ignorados:</strong> ${counts.skipped || 0}</div>
+                                </div>
+                            `,
+                            confirmButtonText: 'Atualizar pagina',
+                            confirmButtonColor: '#2563eb',
+                        }).then(() => window.location.reload());
+                    } else {
+                        window.location.reload();
+                    }
+                }
+            } catch (error) {
+                window.clearInterval(pollingTimer);
+                pollingTimer = null;
+                setButtonState(false);
+                setStatus('Falha ao acompanhar a fila OCR.');
+
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Falha ao acompanhar a fila OCR',
+                        text: error.message || 'Tente novamente em instantes.',
+                        confirmButtonColor: '#2563eb',
+                    });
+                }
+            }
+        }
+
+        startButton.addEventListener('click', async function () {
+            if (pollingTimer) {
+                return;
+            }
+
+            setButtonState(true);
+            setStatus('Enfileirando anexos para OCR...');
+
+            try {
+                const response = await fetch(startButton.dataset.startUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    body: JSON.stringify({
+                        limit: 200,
+                    }),
+                });
+
+                const data = await response.json();
+
+                if (!response.ok || data.success === false) {
+                    throw new Error(data.message || 'Nao foi possivel iniciar a fila OCR.');
+                }
+
+                if ((data.queued || 0) === 0) {
+                    setButtonState(false);
+                    setStatus('Nenhum anexo elegivel pendente para OCR.');
+
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            icon: 'info',
+                            title: 'Nada para processar',
+                            text: data.message || 'Nenhum anexo elegivel pendente para OCR.',
+                            confirmButtonColor: '#2563eb',
+                        });
+                    }
+
+                    return;
+                }
+
+                setStatus(`Fila OCR iniciada com ${data.queued} anexo(s).`);
+                await pollBatch(data.batch_key);
+                pollingTimer = window.setInterval(() => pollBatch(data.batch_key), 3000);
+            } catch (error) {
+                setButtonState(false);
+                setStatus('Falha ao iniciar a fila OCR.');
+
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Falha ao iniciar a fila OCR',
+                        text: error.message || 'Tente novamente em instantes.',
+                        confirmButtonColor: '#2563eb',
+                    });
+                }
+            }
+        });
+    });
+</script>
+@endpush
