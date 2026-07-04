@@ -563,7 +563,7 @@ class ConversationAttachmentService
             return;
         }
 
-        if ($attachment->ocrResult()->where('status', 'completed')->exists()) {
+        if ($attachment->ocrResult()->exists()) {
             return;
         }
 
