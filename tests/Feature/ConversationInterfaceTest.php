@@ -152,6 +152,48 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Comprovante Pix recebido');
     }
 
+    public function test_context_search_identifies_junina_sale_items_from_customer_messages_only(): void
+    {
+        $conversation = $this->createConversation();
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => '*Secretaria* - Informacoes sobre o Juninao: Mesa com 4 lugares R$60,00. Bingao R$20,00.',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(5),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Boa tarde, vou querer duas mesas, 3 cadeiras e 1 bingao.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=juninao&has_sale_items=1')
+            ->assertOk()
+            ->assertSee('Maria Silva')
+            ->assertSee('2 Mesas')
+            ->assertSee('3 Cadeiras')
+            ->assertSee('1 Bingao')
+            ->assertSee('Boa tarde, vou querer duas mesas');
+    }
+
     public function test_openai_ocr_service_processes_image_attachment_without_real_network(): void
     {
         Storage::fake('local');

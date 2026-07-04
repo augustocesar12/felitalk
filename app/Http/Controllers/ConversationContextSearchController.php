@@ -6,6 +6,7 @@ use App\Models\Conversation;
 use App\Models\ConversationAttachmentOcrResult;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Services\Conversations\ConversationSaleItemExtractor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -14,6 +15,11 @@ use Illuminate\View\View;
 
 class ConversationContextSearchController extends Controller
 {
+    public function __construct(
+        private readonly ConversationSaleItemExtractor $saleItemExtractor,
+    ) {
+    }
+
     public function index(Request $request): View
     {
         $user = $request->user();
@@ -31,6 +37,7 @@ class ConversationContextSearchController extends Controller
 
         $conversations = $query->paginate(20)->withQueryString();
         $matchSummaries = $this->buildMatchSummaries($conversations->getCollection(), $filters);
+        $saleSummaries = $this->buildSaleSummaries($conversations->getCollection());
 
         $departments = Department::query()
             ->where('organization_id', $user->organization_id)
@@ -47,6 +54,7 @@ class ConversationContextSearchController extends Controller
             'departments' => $departments,
             'filters' => $filters,
             'matchSummaries' => $matchSummaries,
+            'saleSummaries' => $saleSummaries,
             'ocrEnabled' => $ocrEnabled,
             'ocrReady' => $ocrReady,
         ]);
@@ -55,7 +63,7 @@ class ConversationContextSearchController extends Controller
     /**
      * @return array{
      *     context:string,status:string,department_id:string,date_from:string,date_to:string,
-     *     direction:string,has_inbound_attachment:bool,attachment_type:string,ocr_status:string,pix_receipt:bool
+     *     direction:string,has_inbound_attachment:bool,attachment_type:string,ocr_status:string,pix_receipt:bool,has_sale_items:bool
      * }
      */
     private function filters(Request $request): array
@@ -71,6 +79,7 @@ class ConversationContextSearchController extends Controller
             'attachment_type' => (string) $request->query('attachment_type', ''),
             'ocr_status' => (string) $request->query('ocr_status', ''),
             'pix_receipt' => $request->boolean('pix_receipt'),
+            'has_sale_items' => $request->boolean('has_sale_items'),
         ];
     }
 
@@ -145,6 +154,23 @@ class ConversationContextSearchController extends Controller
                     ->where('searchable_text', 'like', '%comprovante%');
             });
         }
+
+        if ($filters['has_sale_items']) {
+            $query->whereHas('messages', function (Builder $builder) {
+                $builder
+                    ->whereNull('deleted_at')
+                    ->where('direction', 'inbound')
+                    ->whereIn('sender_type', ['contact', 'requester'])
+                    ->where(function (Builder $nested) {
+                        $nested->where('body', 'like', '%mesa%')
+                            ->orWhere('body', 'like', '%mesas%')
+                            ->orWhere('body', 'like', '%cadeira%')
+                            ->orWhere('body', 'like', '%cadeiras%')
+                            ->orWhere('body', 'like', '%bing%')
+                            ->orWhere('body', 'like', '%cartela%');
+                    });
+            });
+        }
     }
 
     /**
@@ -158,6 +184,21 @@ class ConversationContextSearchController extends Controller
 
         foreach ($conversations as $conversation) {
             $summaries[$conversation->id] = $this->matchSummary($conversation, $filters);
+        }
+
+        return $summaries;
+    }
+
+    /**
+     * @param Collection<int, Conversation> $conversations
+     * @return array<int, array{items: array<string, int>, summary: string, evidence: array<int, string>}>
+     */
+    private function buildSaleSummaries(Collection $conversations): array
+    {
+        $summaries = [];
+
+        foreach ($conversations as $conversation) {
+            $summaries[$conversation->id] = $this->saleItemExtractor->extractFromConversation($conversation);
         }
 
         return $summaries;

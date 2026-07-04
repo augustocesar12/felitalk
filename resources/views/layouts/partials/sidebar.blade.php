@@ -12,7 +12,8 @@
     $canAccessTickets = $user?->canAccessTicketModule() ?? false;
     $canAccessReports = $user?->canAccessReports() ?? false;
     $canAccessServerMetrics = $user?->isAdmin() ?? false;
-    $canAccessContextSearch = $user?->isAdmin() ?? false;
+    $canAccessContextSearch = ($user?->isAdmin() ?? false)
+        && \Illuminate\Support\Facades\Route::has('admin.conversation-context-search.index');
     $accountActive = request()->routeIs('profile.*', 'help.index', 'help.reports-roadmap', 'help.production-readiness');
 
     $attendanceActive = request()->routeIs(
