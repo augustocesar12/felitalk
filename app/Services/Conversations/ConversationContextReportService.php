@@ -63,11 +63,7 @@ class ConversationContextReportService
                     $receiptCount++;
                 }
 
-                $amount = $this->parseAmount($data['amount'] ?? null);
-
-                if ($amount === null) {
-                    $amount = $this->parseAmountFromText((string) $ocrResult->raw_text);
-                }
+                $amount = $this->parsePaymentAmount((string) $ocrResult->raw_text, $data['amount'] ?? null);
 
                 if ($amount !== null) {
                     $conversationAmount += $amount;
@@ -152,7 +148,18 @@ class ConversationContextReportService
         return $paidAmount > $expectedAmount ? 'overpaid' : 'underpaid';
     }
 
-    private function parseAmount(mixed $value): ?float
+    private function parsePaymentAmount(string $rawText, mixed $structuredAmount): ?float
+    {
+        $fromRawText = $this->parseAmountFromPaymentText($rawText);
+
+        if ($fromRawText !== null) {
+            return $fromRawText;
+        }
+
+        return $this->parseStructuredAmount($structuredAmount);
+    }
+
+    private function parseStructuredAmount(mixed $value): ?float
     {
         $text = trim((string) $value);
 
@@ -160,28 +167,43 @@ class ConversationContextReportService
             return null;
         }
 
-        return $this->parseAmountFromText($text);
+        return $this->parseStandaloneAmount($text);
     }
 
-    private function parseAmountFromText(string $text): ?float
+    private function parseAmountFromPaymentText(string $text): ?float
+    {
+        if (preg_match('/(?:r\$\s*)(\d{1,5}(?:\.\d{3})*(?:[,.]\d{2})?|\d{1,5})/iu', $text, $matches) === 1) {
+            return $this->normalizeAmountNumber($matches[1]);
+        }
+
+        if (preg_match('/\bvalor\s*(?:de)?\s*(\d{1,5}(?:[,.]\d{2})?)/iu', $text, $matches) === 1) {
+            return $this->normalizeAmountNumber($matches[1]);
+        }
+
+        return null;
+    }
+
+    private function parseStandaloneAmount(string $text): ?float
     {
         $trimmed = trim($text);
 
         if (preg_match('/^\d{1,5}\.\d{2}$/', $trimmed) === 1) {
-            return round((float) $trimmed, 2);
+            return $this->normalizeAmountNumber($trimmed);
         }
 
         if (preg_match('/^\d{1,5},\d{2}$/', $trimmed) === 1) {
-            return round((float) str_replace(',', '.', $trimmed), 2);
+            return $this->normalizeAmountNumber($trimmed);
         }
 
-        if (preg_match('/(?:r\$\s*)?(\d{1,5}(?:[.,]\d{2}))/iu', $text, $matches) !== 1) {
-            return null;
-        }
+        return null;
+    }
 
-        $normalized = str_contains($matches[1], ',')
-            ? str_replace('.', '', $matches[1])
-            : $matches[1];
+    private function normalizeAmountNumber(string $value): ?float
+    {
+        $normalized = trim($value);
+        $normalized = str_contains($normalized, ',')
+            ? str_replace('.', '', $normalized)
+            : $normalized;
         $normalized = str_replace(',', '.', $normalized);
 
         return is_numeric($normalized) ? round((float) $normalized, 2) : null;

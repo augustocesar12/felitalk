@@ -235,6 +235,148 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Boa tarde, vou querer duas mesas');
     }
 
+    public function test_context_search_ignores_menu_prices_and_implausible_sale_quantities(): void
+    {
+        $conversation = $this->createConversation();
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Informacoes sobre o Juninao: Mesa com 4 lugares R$60,00. Ate 2 adicionais de cadeira por mesa R$20,00. Bingao R$20,00. CNPJ 14858360000133.',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(5),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Pode separar 65 mesas para o telefone 5517991629804?',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(4),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer 1 mesa e 2 cadeiras.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=juninao&has_sale_items=1')
+            ->assertOk()
+            ->assertSee('1 Mesa')
+            ->assertSee('2 Cadeiras')
+            ->assertSee('R$ 100,00')
+            ->assertDontSee('65 Mesas');
+    }
+
+    public function test_context_report_treats_table_number_as_reference_not_quantity(): void
+    {
+        $conversation = $this->createConversation();
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Gostaria de adicionar uma cadeira na mesa 65 no nome Lorena Pegoraro Rocha das Neves.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=Lorena&has_sale_items=1')
+            ->assertOk()
+            ->assertSee('1 Cadeira')
+            ->assertSee('R$ 20,00')
+            ->assertDontSee('65 Mesas');
+    }
+
+    public function test_context_report_reads_payment_amount_only_from_currency_context(): void
+    {
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer 1 mesa.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/mercado-pago.png',
+            'stored_name' => 'mercado-pago.png',
+            'display_name' => 'Mercado Pago.png',
+            'original_name' => 'Mercado Pago.png',
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante de Pix 3/julho/2026 R$ 60 De Maria CPF: ***.966.748-** Para Apm da E T e C ID E10573521',
+            'searchable_text' => 'comprovante pix r$ 60 cpf 966 748',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => null,
+            ],
+            'processed_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=pix&has_sale_items=1')
+            ->assertOk()
+            ->assertSee('R$ 60,00')
+            ->assertSee('Valor bateu')
+            ->assertDontSee('R$ 966,74');
+    }
+
     public function test_context_search_shows_received_attachment_actions_without_opening_conversation(): void
     {
         $conversation = $this->createConversation();
