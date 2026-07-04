@@ -2,14 +2,20 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Conversation;
+use App\Jobs\ProcessConversationAttachmentOcr;
+use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
+use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\Conversations\ConversationContextReportService;
 use App\Services\Conversations\ConversationSaleItemExtractor;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -19,6 +25,7 @@ class ConversationContextSearchController extends Controller
     public function __construct(
         private readonly ConversationSaleItemExtractor $saleItemExtractor,
         private readonly ConversationContextReportService $contextReportService,
+        private readonly ConversationAttachmentOcrService $ocrService,
     ) {
     }
 
@@ -70,6 +77,150 @@ class ConversationContextSearchController extends Controller
             'contextReport' => $contextReport,
             'ocrEnabled' => $ocrEnabled,
             'ocrReady' => $ocrReady,
+        ]);
+    }
+
+    public function queueOcrBatch(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
+            'reprocess' => ['nullable', 'boolean'],
+        ]);
+
+        if (! Schema::hasTable('conversation_attachment_ocr_results')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tabela de OCR ainda nao existe. Rode as migrations antes de processar.',
+            ], 422);
+        }
+
+        if (! $this->ocrService->isConfigured()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'OCR OpenAI desativado ou sem OPENAI_API_KEY.',
+            ], 422);
+        }
+
+        $limit = (int) ($validated['limit'] ?? 200);
+        $reprocess = (bool) ($validated['reprocess'] ?? false);
+
+        $attachments = ConversationAttachment::query()
+            ->with('ocrResult')
+            ->where('organization_id', $user->organization_id)
+            ->where('direction', 'inbound')
+            ->where(function (Builder $query) {
+                $query->where('media_type', 'image')
+                    ->orWhere(function (Builder $documentQuery) {
+                        $documentQuery
+                            ->where('media_type', 'document')
+                            ->where('mime_type', 'like', 'application/pdf%');
+                    });
+            })
+            ->when(! $reprocess, fn (Builder $query) => $query->whereDoesntHave('ocrResult'))
+            ->latest('id')
+            ->limit($limit)
+            ->get()
+            ->filter(fn (ConversationAttachment $attachment) => $this->ocrService->isEligible($attachment))
+            ->values();
+
+        if ($attachments->isEmpty()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Nenhum anexo elegivel pendente para OCR.',
+                'queued' => 0,
+            ]);
+        }
+
+        $batchKey = (string) Str::uuid();
+        $attachmentIds = [];
+
+        foreach ($attachments as $attachment) {
+            $attachmentIds[] = (int) $attachment->id;
+
+            ConversationAttachmentOcrResult::query()->firstOrCreate(
+                ['conversation_attachment_id' => $attachment->id],
+                [
+                    'organization_id' => $attachment->organization_id,
+                    'conversation_id' => $attachment->conversation_id,
+                    'conversation_message_id' => $attachment->conversation_message_id,
+                    'provider' => 'openai',
+                    'status' => ConversationAttachmentOcrResult::STATUS_PENDING,
+                ]
+            );
+
+            ProcessConversationAttachmentOcr::dispatch($attachment->id, $reprocess);
+        }
+
+        Cache::put($this->ocrBatchCacheKey($batchKey), [
+            'organization_id' => (int) $user->organization_id,
+            'attachment_ids' => $attachmentIds,
+            'queued' => count($attachmentIds),
+            'reprocess' => $reprocess,
+            'started_at' => now()->toIso8601String(),
+        ], now()->addHours(2));
+
+        return response()->json([
+            'success' => true,
+            'message' => count($attachmentIds) . ' anexo(s) enviados para a fila OCR.',
+            'batch_key' => $batchKey,
+            'queued' => count($attachmentIds),
+        ]);
+    }
+
+    public function ocrBatchStatus(Request $request, string $batchKey): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+
+        $payload = Cache::get($this->ocrBatchCacheKey($batchKey));
+
+        if (! is_array($payload) || (int) ($payload['organization_id'] ?? 0) !== (int) $user->organization_id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Lote OCR nao encontrado ou expirado.',
+            ], 404);
+        }
+
+        $attachmentIds = collect($payload['attachment_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->values();
+
+        $countsByStatus = ConversationAttachmentOcrResult::query()
+            ->whereIn('conversation_attachment_id', $attachmentIds)
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $queued = (int) ($payload['queued'] ?? $attachmentIds->count());
+        $pending = (int) ($countsByStatus[ConversationAttachmentOcrResult::STATUS_PENDING] ?? 0);
+        $processing = (int) ($countsByStatus[ConversationAttachmentOcrResult::STATUS_PROCESSING] ?? 0);
+        $completed = (int) ($countsByStatus[ConversationAttachmentOcrResult::STATUS_COMPLETED] ?? 0);
+        $failed = (int) ($countsByStatus[ConversationAttachmentOcrResult::STATUS_FAILED] ?? 0);
+        $skipped = (int) ($countsByStatus[ConversationAttachmentOcrResult::STATUS_SKIPPED] ?? 0);
+        $processed = $completed + $failed + $skipped;
+        $finished = $queued > 0 && ($pending + $processing) === 0 && $processed >= $queued;
+
+        if ($finished) {
+            Cache::forget($this->ocrBatchCacheKey($batchKey));
+        }
+
+        return response()->json([
+            'success' => true,
+            'batch_key' => $batchKey,
+            'queued' => $queued,
+            'finished' => $finished,
+            'counts' => [
+                'pending' => $pending,
+                'processing' => $processing,
+                'completed' => $completed,
+                'failed' => $failed,
+                'skipped' => $skipped,
+                'processed' => $processed,
+            ],
         ]);
     }
 
@@ -311,5 +462,10 @@ class ConversationContextSearchController extends Controller
         return $normalized !== ''
             ? Str::limit($normalized, 260)
             : 'Sem texto extraido.';
+    }
+
+    private function ocrBatchCacheKey(string $batchKey): string
+    {
+        return 'conversation-context-search:ocr-batch:' . $batchKey;
     }
 }

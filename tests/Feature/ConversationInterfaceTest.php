@@ -16,6 +16,7 @@ use App\Models\Student;
 use App\Models\Tag;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Services\AI\ConversationAttachmentOcrService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -150,6 +151,72 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Maria Silva')
             ->assertSee('OCR do anexo')
             ->assertSee('Comprovante Pix recebido');
+    }
+
+    public function test_admin_can_queue_ocr_batch_and_check_status_asynchronously(): void
+    {
+        Queue::fake();
+        config()->set('services.openai.ocr_enabled', true);
+        config()->set('services.openai.api_key', 'test-key');
+
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'image',
+            'body' => 'Segue comprovante.',
+            'media_mime_type' => 'image/png',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/ocr-batch.png',
+            'stored_name' => 'ocr-batch.png',
+            'display_name' => 'OCR Batch.png',
+            'original_name' => 'OCR Batch.png',
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson(route('admin.conversation-context-search.ocr-batches.store'), [
+                'limit' => 50,
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('queued', 1);
+
+        Queue::assertPushed(ProcessConversationAttachmentOcr::class, function (ProcessConversationAttachmentOcr $job) use ($attachment) {
+            return $job->attachmentId === $attachment->id && $job->force === false;
+        });
+
+        $batchKey = $response->json('batch_key');
+
+        $this->actingAs($user)
+            ->getJson(route('admin.conversation-context-search.ocr-batches.show', ['batchKey' => $batchKey]))
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('queued', 1)
+            ->assertJsonPath('finished', false)
+            ->assertJsonPath('counts.pending', 1)
+            ->assertJsonPath('counts.processing', 0)
+            ->assertJsonPath('counts.completed', 0);
     }
 
     public function test_context_search_identifies_junina_sale_items_from_customer_messages_only(): void
@@ -314,6 +381,370 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('1 Cadeira')
             ->assertSee('R$ 20,00')
             ->assertDontSee('65 Mesas');
+    }
+
+    public function test_context_report_interprets_five_seat_table_as_one_extra_chair(): void
+    {
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vai ser uma mesa de 5 lugares.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/mesa-5-lugares.png',
+            'stored_name' => 'mesa-5-lugares.png',
+            'display_name' => 'Mesa 5 lugares.png',
+            'original_name' => 'Mesa 5 lugares.png',
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 80,00',
+            'searchable_text' => 'comprovante pix r$ 80,00',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '80.00',
+            ],
+            'processed_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=lugares&has_sale_items=1')
+            ->assertOk()
+            ->assertSee('1 Mesa, 1 Cadeira')
+            ->assertSee('R$ 80,00')
+            ->assertSee('Valor bateu')
+            ->assertDontSee('Pago a maior');
+    }
+
+    public function test_context_report_sums_multiple_receipts_from_same_sale_message(): void
+    {
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vai ser uma mesa de 5 lugares.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $firstAttachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/mesa-5-lugares-a.png',
+            'stored_name' => 'mesa-5-lugares-a.png',
+            'display_name' => 'Mesa 5 lugares A.png',
+            'original_name' => 'Mesa 5 lugares A.png',
+        ]);
+        $secondAttachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/mesa-5-lugares-b.png',
+            'stored_name' => 'mesa-5-lugares-b.png',
+            'display_name' => 'Mesa 5 lugares B.png',
+            'original_name' => 'Mesa 5 lugares B.png',
+        ]);
+
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $firstAttachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 60,00',
+            'searchable_text' => 'comprovante pix r$ 60,00 tx mesa',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '60.00',
+                'transaction_id' => 'tx-mesa-1',
+            ],
+            'processed_at' => now(),
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $secondAttachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 20,00',
+            'searchable_text' => 'comprovante pix r$ 20,00 tx cadeira',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '20.00',
+                'transaction_id' => 'tx-cadeira-1',
+            ],
+            'processed_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=lugares&has_sale_items=1')
+            ->assertOk()
+            ->assertSee('1 Mesa, 1 Cadeira')
+            ->assertSee('R$ 80,00')
+            ->assertSee('2 comprovante(s)')
+            ->assertSee('Valor bateu');
+    }
+
+    public function test_context_report_deduplicates_duplicate_receipts_from_same_payment(): void
+    {
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer uma mesa.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $firstAttachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/mesa-duplicada-a.png',
+            'stored_name' => 'mesa-duplicada-a.png',
+            'display_name' => 'Mesa duplicada A.png',
+            'original_name' => 'Mesa duplicada A.png',
+        ]);
+        $secondAttachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/mesa-duplicada-b.pdf',
+            'stored_name' => 'mesa-duplicada-b.pdf',
+            'display_name' => 'Mesa duplicada B.pdf',
+            'original_name' => 'Mesa duplicada B.pdf',
+        ]);
+
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $firstAttachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 60,00',
+            'searchable_text' => 'comprovante pix r$ 60,00 tx duplicada',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '60.00',
+                'payer_name' => 'Lorena Pegoraro',
+                'transaction_id' => 'tx-duplicada-1',
+            ],
+            'processed_at' => now(),
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $secondAttachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 60,00',
+            'searchable_text' => 'comprovante pix r$ 60,00 tx duplicada pdf',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '60.00',
+                'payer_name' => 'Lorena Pegoraro',
+                'transaction_id' => 'tx-duplicada-1',
+            ],
+            'processed_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=mesa&has_sale_items=1')
+            ->assertOk()
+            ->assertSee('1 Mesa')
+            ->assertSee('R$ 60,00')
+            ->assertSee('1 comprovante(s)')
+            ->assertSee('Valor bateu')
+            ->assertDontSee('R$ 120,00');
+    }
+
+    public function test_context_report_does_not_double_count_repeated_single_table_before_payment(): void
+    {
+        $conversation = $this->createConversation();
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer uma mesa para o juninao',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(15),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => '*Secretaria* - Informacoes sobre o Juninao: Mesa com 4 lugares R$60,00.',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(14),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer uma mesa',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(10),
+        ]);
+        $paymentMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'document',
+            'body' => 'Lorena Pegoraro, comprei por indicacao do 1 ADM noturno',
+            'media_mime_type' => 'application/pdf',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(8),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $paymentMessage->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => 2400,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/mesa-unica.pdf',
+            'stored_name' => 'mesa-unica.pdf',
+            'display_name' => 'mercadopago_comprovante_000.pdf',
+            'original_name' => 'mercadopago_comprovante_000.pdf',
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $paymentMessage->id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 60,00',
+            'searchable_text' => 'comprovante pix r$ 60,00',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '60.00',
+                'payer_name' => 'Lorena Pegoraro',
+            ],
+            'processed_at' => now()->subMinutes(7),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=juninao&has_sale_items=1')
+            ->assertOk()
+            ->assertSee('1 Mesa')
+            ->assertSee('R$ 60,00')
+            ->assertSee('Valor bateu')
+            ->assertDontSee('2 Mesas');
     }
 
     public function test_context_report_reads_payment_amount_only_from_currency_context(): void
