@@ -2,8 +2,8 @@
     $formatMoney = static fn (float $value): string => 'R$ ' . number_format($value, 2, ',', '.');
     $statusLabels = [
         'matched' => 'Valor bateu',
-        'underpaid' => 'Pago a menor',
         'overpaid' => 'Pago a maior',
+        'divergent' => 'Divergente para revisar',
         'missing_payment' => 'Sem pagamento OCR',
         'no_items' => 'Sem itens',
     ];

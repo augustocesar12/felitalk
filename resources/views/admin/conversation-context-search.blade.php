@@ -11,8 +11,8 @@
     ];
     $paymentStatusLabels = [
         'matched' => ['label' => 'Valor bateu', 'class' => 'badge-green'],
-        'underpaid' => ['label' => 'Pago a menor', 'class' => 'badge-red'],
         'overpaid' => ['label' => 'Pago a maior', 'class' => 'badge-yellow'],
+        'divergent' => ['label' => 'Divergente para revisar', 'class' => 'badge-red'],
         'missing_payment' => ['label' => 'Sem pagamento OCR', 'class' => 'badge-gray'],
         'no_items' => ['label' => 'Sem itens', 'class' => 'badge-gray'],
     ];
@@ -113,6 +113,25 @@
 
 <div style="margin:-6px 0 18px 0;font-size:12.5px;color:#64748b;">
     {{ $contextReportTotals['totals']['attachments'] }} anexo(s) recebidos no total dos atendimentos filtrados. O primeiro card continua mostrando a janela atual; os demais cards mostram o total do filtro.
+</div>
+
+<div class="stats-grid" style="margin-bottom:18px;">
+    <div class="stat-card compact">
+        <span class="stat-label">Valor bateu no filtro</span>
+        <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['matched'] ?? 0 }}</strong>
+    </div>
+    <div class="stat-card compact">
+        <span class="stat-label">Pago a maior no filtro</span>
+        <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['overpaid'] ?? 0 }}</strong>
+    </div>
+    <div class="stat-card compact">
+        <span class="stat-label">Divergente para revisar</span>
+        <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['divergent'] ?? 0 }}</strong>
+    </div>
+    <div class="stat-card compact">
+        <span class="stat-label">Sem pagamento OCR</span>
+        <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['missing_payment'] ?? 0 }}</strong>
+    </div>
 </div>
 
 @if(! empty($contextReportTotals['totals']['items']))
@@ -228,6 +247,45 @@
             </button>
         </div>
     </form>
+</div>
+
+<div class="erpro-card" style="margin-bottom:18px;padding:16px 18px;">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+            <strong style="font-size:14px;color:#0f172a;">Separacao da pagina por conciliacao</strong>
+            <div style="font-size:12px;color:#64748b;margin-top:4px;">Os atendimentos exibidos abaixo sao separados entre valor batendo, pago a maior, divergente para revisar e sem pagamento OCR.</div>
+        </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:14px;">
+        @foreach(['matched', 'overpaid', 'divergent', 'missing_payment'] as $statusKey)
+            @php($rowsByStatus = $pageContextReport['rows_by_status'][$statusKey] ?? [])
+            @php($statusMeta = $paymentStatusLabels[$statusKey])
+            <div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;min-height:160px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+                    <span class="badge-erpro {{ $statusMeta['class'] }}">{{ $statusMeta['label'] }}</span>
+                    <strong style="font-size:18px;color:#0f172a;">{{ count($rowsByStatus) }}</strong>
+                </div>
+                @if(empty($rowsByStatus))
+                    <div style="font-size:12px;color:#94a3b8;">Nenhum atendimento nesta pagina.</div>
+                @else
+                    <div style="display:flex;flex-direction:column;gap:8px;">
+                        @foreach(array_slice($rowsByStatus, 0, 5) as $row)
+                            @php($conversation = $row['conversation'])
+                            <div style="font-size:12.5px;color:#334155;">
+                                <strong style="display:block;">{{ $conversation->contact?->name ?: $conversation->requesterUser?->name ?: 'Sem nome' }}</strong>
+                                <div>{{ $row['sale']['summary'] !== '' ? $row['sale']['summary'] : 'Sem itens consolidados' }}</div>
+                                <div style="color:#64748b;">Esperado {{ $formatMoney((float) $row['expected_amount']) }} | OCR {{ $formatMoney((float) $row['amount']) }}</div>
+                                <a href="{{ route('conversations.show', $conversation) }}" style="font-size:12px;">Atendimento #{{ $conversation->id }}</a>
+                            </div>
+                        @endforeach
+                        @if(count($rowsByStatus) > 5)
+                            <div style="font-size:12px;color:#64748b;">+{{ count($rowsByStatus) - 5 }} atendimento(s) nesta faixa na pagina</div>
+                        @endif
+                    </div>
+                @endif
+            </div>
+        @endforeach
+    </div>
 </div>
 
 <div class="erpro-card table-responsive-erpro" style="margin-bottom:18px;">
