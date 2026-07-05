@@ -115,6 +115,13 @@
     {{ $contextReportTotals['totals']['attachments'] }} anexo(s) recebidos no total dos atendimentos filtrados. O primeiro card continua mostrando a janela atual; os demais cards mostram o total do filtro.
 </div>
 
+<div class="erpro-card" style="margin-bottom:18px;padding:14px 18px;">
+    <strong style="display:block;font-size:14px;color:#0f172a;">O que e considerado elegivel</strong>
+    <div style="font-size:12.5px;color:#64748b;margin-top:6px;">
+        Elegivel aqui significa: todo atendimento da sua organizacao que entrou no filtro atual. Se voce filtrar por contexto, datas, departamento, OCR, anexo ou itens vendidos, o acumulado considera todos os atendimentos que bateram nesses criterios, e nao apenas os 20 da pagina. Sem filtro, elegivel passa a ser todo atendimento da organizacao.
+    </div>
+</div>
+
 <div class="stats-grid" style="margin-bottom:18px;">
     <div class="stat-card compact">
         <span class="stat-label">Valor bateu no filtro</span>
@@ -131,6 +138,46 @@
     <div class="stat-card compact">
         <span class="stat-label">Sem pagamento OCR</span>
         <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['missing_payment'] ?? 0 }}</strong>
+    </div>
+</div>
+
+<div class="erpro-card" style="margin-bottom:18px;padding:16px 18px;">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+            <strong style="font-size:14px;color:#0f172a;">Acumulado de todos os atendimentos elegiveis</strong>
+            <div style="font-size:12px;color:#64748b;margin-top:4px;">Esta separacao usa o total do filtro inteiro, nao a janela da pagina.</div>
+        </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:14px;">
+        @foreach(['matched', 'overpaid', 'divergent', 'missing_payment'] as $statusKey)
+            @php($statusMeta = $paymentStatusLabels[$statusKey])
+            @php($statusTotals = $contextReportTotals['totals']['payment_status_amounts'][$statusKey] ?? ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0])
+            <div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;min-height:172px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+                    <span class="badge-erpro {{ $statusMeta['class'] }}">{{ $statusMeta['label'] }}</span>
+                    <strong style="font-size:18px;color:#0f172a;">{{ $statusTotals['count'] }}</strong>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:#334155;">
+                    <div><strong>Esperado total:</strong> {{ $formatMoney((float) $statusTotals['expected_amount']) }}</div>
+                    <div><strong>Pago OCR total:</strong> {{ $formatMoney((float) $statusTotals['paid_amount']) }}</div>
+                    <div><strong>Diferenca total:</strong> {{ $formatMoney((float) $statusTotals['difference_amount']) }}</div>
+                </div>
+                @php($eligibleRows = $contextReportTotals['rows_by_status'][$statusKey] ?? [])
+                @if(! empty($eligibleRows))
+                    <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">
+                        @foreach(array_slice($eligibleRows, 0, 3) as $row)
+                            @php($conversation = $row['conversation'])
+                            <div style="font-size:12px;color:#64748b;">
+                                #{{ $conversation->id }} - {{ $conversation->contact?->name ?: $conversation->requesterUser?->name ?: 'Sem nome' }}
+                            </div>
+                        @endforeach
+                        @if(count($eligibleRows) > 3)
+                            <div style="font-size:12px;color:#94a3b8;">+{{ count($eligibleRows) - 3 }} atendimento(s) elegiveis nesta faixa</div>
+                        @endif
+                    </div>
+                @endif
+            </div>
+        @endforeach
     </div>
 </div>
 
@@ -252,8 +299,8 @@
 <div class="erpro-card" style="margin-bottom:18px;padding:16px 18px;">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div>
-            <strong style="font-size:14px;color:#0f172a;">Separacao da pagina por conciliacao</strong>
-            <div style="font-size:12px;color:#64748b;margin-top:4px;">Os atendimentos exibidos abaixo sao separados entre valor batendo, pago a maior, divergente para revisar e sem pagamento OCR.</div>
+            <strong style="font-size:14px;color:#0f172a;">Amostra da pagina atual por conciliacao</strong>
+            <div style="font-size:12px;color:#64748b;margin-top:4px;">Este quadro continua mostrando apenas a pagina aberta, como amostra rapida de navegacao.</div>
         </div>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:14px;">
