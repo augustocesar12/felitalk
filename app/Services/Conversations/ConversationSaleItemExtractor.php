@@ -77,7 +77,22 @@ class ConversationSaleItemExtractor
         $segmentHasAttendantConfirmation = false;
 
         foreach ($messages as $message) {
-            if ($this->isAttendantConfirmationMessage($message) && $segmentItems !== []) {
+            if ($this->isAttendantConfirmationMessage($message)) {
+                $confirmedItems = $this->extractItemsFromAttendantConfirmation(
+                    (string) $message->body,
+                    $segmentItems
+                );
+
+                foreach ($confirmedItems as $key => $quantity) {
+                    if ($quantity > 0) {
+                        $segmentItems[$key] = $quantity;
+                    }
+                }
+
+                if (trim((string) $message->body) !== '') {
+                    $segmentEvidence[] = Str::limit((string) preg_replace('/\s+/', ' ', (string) $message->body), 180);
+                }
+
                 $segmentHasAttendantConfirmation = true;
                 $this->flushSegmentIfConfirmed(
                     $segmentItems,
@@ -429,6 +444,55 @@ class ConversationSaleItemExtractor
             ->toString();
     }
 
+    /**
+     * @param array<string, int> $currentSegmentItems
+     * @return array<string, int>
+     */
+    private function extractItemsFromAttendantConfirmation(string $text, array $currentSegmentItems): array
+    {
+        $normalized = $this->normalize($text);
+
+        if ($normalized === '') {
+            return [];
+        }
+
+        $items = [];
+        $confirmedTableCount = $this->extractConfirmedTableCount($normalized);
+
+        if ($confirmedTableCount > 0) {
+            $items['mesa'] = $confirmedTableCount;
+        } elseif (($currentSegmentItems['mesa'] ?? 0) > 0) {
+            $items['mesa'] = (int) $currentSegmentItems['mesa'];
+        } elseif (preg_match('/\bsua mesa\b/u', $normalized) === 1) {
+            $items['mesa'] = 1;
+        }
+
+        foreach (['cadeira', 'bingao'] as $itemKey) {
+            if (($currentSegmentItems[$itemKey] ?? 0) > 0) {
+                $items[$itemKey] = (int) $currentSegmentItems[$itemKey];
+            }
+        }
+
+        return array_filter($items, fn (int $quantity) => $quantity > 0);
+    }
+
+    private function extractConfirmedTableCount(string $normalized): int
+    {
+        if (preg_match('/\bmesa\b/u', $normalized) !== 1 && preg_match('/\bmesas\b/u', $normalized) !== 1) {
+            return 0;
+        }
+
+        preg_match_all('/\b\d{2,3}\b/u', $normalized, $matches);
+        $numbers = collect($matches[0] ?? [])
+            ->map(fn (string $value) => (int) $value)
+            ->filter(fn (int $value) => $value >= 1 && $value <= 999)
+            ->values();
+
+        return $numbers->isNotEmpty()
+            ? min($numbers->count(), self::MAX_QUANTITY_BY_ITEM['mesa'])
+            : 0;
+    }
+
     private function isAttendantConfirmationMessage(ConversationMessage $message): bool
     {
         if ($message->direction !== 'outbound') {
@@ -450,6 +514,16 @@ class ConversationSaleItemExtractor
             '/\bobrigad[oa] pela aquisicao\b/u',
             '/\bretirar as pulseiras\b/u',
             '/\bpode por no nome\b/u',
+        ] as $pattern) {
+            if (preg_match($pattern, $normalized) === 1) {
+                return true;
+            }
+        }
+
+        foreach ([
+            '/\bsuas mesas (?:sao|serao)\b/u',
+            '/\bvao estar no seu nome\b/u',
+            '/\bvai estar no seu nome\b/u',
         ] as $pattern) {
             if (preg_match($pattern, $normalized) === 1) {
                 return true;

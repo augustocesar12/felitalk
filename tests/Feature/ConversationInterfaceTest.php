@@ -22,6 +22,7 @@ use App\Jobs\ProcessConversationSaleAnalysis;
 use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationSaleContextAiService;
+use App\Services\Conversations\ConversationSaleItemExtractor;
 use Illuminate\Support\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -514,6 +515,98 @@ class ConversationInterfaceTest extends TestCase
 
         $this->assertSame(['mesa' => 2], $result['items']);
         $this->assertSame('2 Mesas', $result['summary']);
+    }
+
+    public function test_sale_item_extractor_detects_plural_table_confirmation_with_receipt(): void
+    {
+        $conversation = $this->createConversation();
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Gostaria de comprar mesa para a festa de amanha, duas mesas.',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(8),
+        ]);
+        $paymentMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'image',
+            'body' => '[Imagem] comprovante pix',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(7),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $paymentMessage->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/jpeg',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/fran-duas-mesas-extractor.jpg',
+            'stored_name' => 'fran-duas-mesas-extractor.jpg',
+            'display_name' => 'fran-duas-mesas-extractor.jpg',
+            'original_name' => 'fran-duas-mesas-extractor.jpg',
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $paymentMessage->id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 120,00',
+            'searchable_text' => 'comprovante pix r$ 120,00',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '120.00',
+            ],
+            'processed_at' => now()->subMinutes(7),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => 'Suas mesas sao 120 e 121',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(6),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => 'Vao estar no seu nome ok',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(5),
+        ]);
+
+        $summary = app(ConversationSaleItemExtractor::class)->extractFromConversation($conversation);
+
+        $this->assertSame(['mesa' => 2], $summary['items']);
+        $this->assertSame('2 Mesas', $summary['summary']);
     }
 
     public function test_context_search_prefers_cached_sale_ai_analysis_when_available(): void

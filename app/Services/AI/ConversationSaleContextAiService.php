@@ -321,6 +321,7 @@ class ConversationSaleContextAiService
             'Cliente: ' . ($conversation->contact?->name ?: 'Nao identificado'),
             'Telefone: ' . ($conversation->contact?->phone ?: '-'),
             'Departamento: ' . ($conversation->currentDepartment?->name ?: '-'),
+            'Sinais estruturados internos: ' . $this->structuredSignalsLabel($conversation),
             'Transcricao completa relevante do atendimento:',
         ];
 
@@ -330,6 +331,39 @@ class ConversationSaleContextAiService
         }
 
         return implode("\n", $lines);
+    }
+
+    private function structuredSignalsLabel(Conversation $conversation): string
+    {
+        $ruleSummary = $this->saleItemExtractor->extractFromConversation($conversation);
+        $parts = [];
+
+        if (($ruleSummary['summary'] ?? '') !== '') {
+            $parts[] = 'regra_local=' . $ruleSummary['summary'];
+        } else {
+            $parts[] = 'regra_local=sem_itens';
+        }
+
+        $receiptAmount = $this->completedReceiptAmount($conversation);
+
+        if ($receiptAmount > 0) {
+            $parts[] = 'pago_ocr_total=R$ ' . number_format($receiptAmount, 2, ',', '.');
+        }
+
+        $confirmationSnippets = $conversation->messages
+            ->filter(fn (ConversationMessage $message) => $message->direction === 'outbound')
+            ->map(fn (ConversationMessage $message) => trim((string) $message->body))
+            ->filter(fn (string $body) => $body !== '' && $this->looksLikeAttendantConfirmation($body))
+            ->map(fn (string $body) => preg_replace('/\s+/', ' ', $body))
+            ->take(3)
+            ->values()
+            ->all();
+
+        if ($confirmationSnippets !== []) {
+            $parts[] = 'confirmacoes=' . implode(' || ', $confirmationSnippets);
+        }
+
+        return implode(' | ', $parts);
     }
 
     private function messageActorLabel(ConversationMessage $message): string
@@ -775,6 +809,7 @@ class ConversationSaleContextAiService
     private function completedReceiptAmount(Conversation $conversation): float
     {
         $amount = 0.0;
+        $seen = [];
 
         foreach ($conversation->attachments as $attachment) {
             $ocrResult = $attachment->ocrResult;
@@ -796,6 +831,16 @@ class ConversationSaleContextAiService
             }
 
             if ($parsedAmount !== null) {
+                $transactionId = trim((string) ($data['transaction_id'] ?? ''));
+                $dedupeKey = $transactionId !== ''
+                    ? 'tx:' . mb_strtolower($transactionId)
+                    : 'msg:' . (int) $ocrResult->conversation_message_id . '|amount:' . number_format($parsedAmount, 2, '.', '');
+
+                if (isset($seen[$dedupeKey])) {
+                    continue;
+                }
+
+                $seen[$dedupeKey] = true;
                 $amount += $parsedAmount;
             }
         }
