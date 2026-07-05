@@ -6,6 +6,8 @@ use App\Models\ApiUsageLog;
 use App\Models\Conversation;
 use App\Models\ConversationAttachmentOcrResult;
 use App\Models\ConversationMessage;
+use Illuminate\Support\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -75,6 +77,28 @@ class ConversationSaleContextAiService
     public function hasFreshCachedSummary(Conversation $conversation): bool
     {
         return $this->cachedSummary($conversation) !== null;
+    }
+
+    public function hasFreshCachedSummaryGeneratedAfter(Conversation $conversation, CarbonInterface $generatedAfter): bool
+    {
+        $metadata = $conversation->metadata ?? [];
+        $analysis = $metadata['sale_ai_analysis'] ?? null;
+
+        if (! is_array($analysis) || ! $this->isCacheFresh($conversation, $analysis)) {
+            return false;
+        }
+
+        $generatedAt = $analysis['generated_at'] ?? null;
+
+        if (! is_string($generatedAt) || trim($generatedAt) === '') {
+            return false;
+        }
+
+        try {
+            return Carbon::parse($generatedAt)->greaterThanOrEqualTo($generatedAfter);
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     public function refreshIfStale(Conversation $conversation): void
@@ -501,6 +525,16 @@ class ConversationSaleContextAiService
 
         $summary = trim((string) ($payload['summary'] ?? ''));
 
+        $items = $this->applyItemSanityHeuristics(
+            $items,
+            $rawItems,
+            $summary,
+            collect($payload['evidence'] ?? [])
+                ->filter(fn ($line) => is_string($line))
+                ->map(fn ($line) => (string) $line)
+                ->all()
+        );
+
         if ($summary === '' && $items !== []) {
             $summary = $this->buildItemsSummary($items);
         }
@@ -527,6 +561,13 @@ class ConversationSaleContextAiService
                 ->all();
 
             $purchaseSummary = trim((string) ($purchase['summary'] ?? ''));
+
+            $purchaseItems = $this->applyItemSanityHeuristics(
+                $purchaseItems,
+                is_array($purchase['items'] ?? null) ? $purchase['items'] : [],
+                $purchaseSummary,
+                $purchaseEvidence
+            );
 
             if ($purchaseSummary === '') {
                 $purchaseSummary = $this->buildItemsSummary($purchaseItems);
@@ -623,5 +664,42 @@ class ConversationSaleContextAiService
             + (($outputTokens / 1_000_000) * $pricing['output']),
             6
         );
+    }
+
+    /**
+     * @param array<string,int> $items
+     * @param array<string,mixed> $rawItems
+     * @param array<int,string> $evidence
+     * @return array<string,int>
+     */
+    private function applyItemSanityHeuristics(array $items, array $rawItems, string $summary, array $evidence): array
+    {
+        $corpus = mb_strtolower(trim(implode(' | ', array_filter([
+            $summary,
+            ...$evidence,
+        ]))));
+
+        if ($corpus === '') {
+            return $items;
+        }
+
+        $rawMesa = is_numeric($rawItems['mesa'] ?? null) ? (int) $rawItems['mesa'] : null;
+
+        if (($items['mesa'] ?? 0) > 1) {
+            $mentionsSingleTable = preg_match('/\b(?:uma|1)\s+mesa\b/u', $corpus) === 1;
+            $looksLikeTableReference = preg_match('/\bmesa\s+(?:numero\s+|n(?:u|ú)mero\s+|para\s+)?\d{2,3}\b/u', $corpus) === 1;
+
+            if ($mentionsSingleTable && $looksLikeTableReference) {
+                $items['mesa'] = 1;
+            } elseif (($rawMesa ?? 0) > self::MAX_ITEMS['mesa'] && $looksLikeTableReference) {
+                $items['mesa'] = 1;
+            }
+        }
+
+        if (($items['cadeira'] ?? 0) > 0 && preg_match('/\bsem\s+cadeiras?\b/u', $corpus) === 1) {
+            unset($items['cadeira']);
+        }
+
+        return array_filter($items, fn (int $quantity) => $quantity > 0);
     }
 }
