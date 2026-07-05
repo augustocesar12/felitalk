@@ -370,11 +370,11 @@ class ConversationContextSearchController extends Controller
                 fn (Builder $builder) => $builder->where('current_department_id', (int) $filters['department_id'])
             )
             ->when(
-                $filters['date_from'] !== '',
+                $this->hasFilledFilterValue($filters, 'date_from'),
                 fn (Builder $builder) => $builder->whereDate('last_message_at', '>=', $filters['date_from'])
             )
             ->when(
-                $filters['date_to'] !== '',
+                $this->hasFilledFilterValue($filters, 'date_to'),
                 fn (Builder $builder) => $builder->whereDate('last_message_at', '<=', $filters['date_to'])
             );
 
@@ -618,5 +618,15 @@ class ConversationContextSearchController extends Controller
         $this->applyFilters($query, $filters);
 
         return $query;
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     */
+    private function hasFilledFilterValue(array $filters, string $key): bool
+    {
+        $value = $filters[$key] ?? null;
+
+        return is_string($value) ? trim($value) !== '' : ! is_null($value);
     }
 }
