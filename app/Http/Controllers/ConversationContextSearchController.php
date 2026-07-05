@@ -138,12 +138,21 @@ class ConversationContextSearchController extends Controller
         }
 
         $conversations = $conversationQuery->get();
+        $saleSummaries = $this->buildSaleSummaries($conversations);
+        $report = $this->contextReportService->build($conversations, $saleSummaries);
+        $eligibleReport = $this->contextReportService->eligibleOnly($report);
+        $eligibleConversationIds = collect($eligibleReport['rows'] ?? [])
+            ->map(fn (array $row) => (int) ($row['conversation']->id ?? 0))
+            ->filter()
+            ->values();
 
-        if ($conversations->isEmpty()) {
+        if ($eligibleConversationIds->isEmpty()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Nenhum atendimento encontrado para analisar neste recorte.',
+                'message' => 'Nenhum atendimento elegivel encontrado para analisar neste recorte.',
                 'queued' => 0,
+                'filtered_total' => $conversations->count(),
+                'eligible_total' => 0,
             ]);
         }
 
@@ -151,9 +160,9 @@ class ConversationContextSearchController extends Controller
         $conversationIds = [];
         $startedAt = now();
 
-        foreach ($conversations as $conversation) {
-            $conversationIds[] = (int) $conversation->id;
-            ProcessConversationSaleAnalysis::dispatch($conversation->id, $force);
+        foreach ($eligibleConversationIds as $conversationId) {
+            $conversationIds[] = (int) $conversationId;
+            ProcessConversationSaleAnalysis::dispatch((int) $conversationId, $force);
         }
 
         Cache::put($this->saleAnalysisBatchCacheKey($batchKey), [
@@ -166,9 +175,11 @@ class ConversationContextSearchController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => count($conversationIds) . ' atendimento(s) enviados para analise de vendas por IA.',
+            'message' => count($conversationIds) . ' atendimento(s) elegiveis enviados para analise de vendas por IA.',
             'batch_key' => $batchKey,
             'queued' => count($conversationIds),
+            'filtered_total' => $conversations->count(),
+            'eligible_total' => count($conversationIds),
         ]);
     }
 
