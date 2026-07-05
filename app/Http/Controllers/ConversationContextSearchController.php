@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\Response;
 use Illuminate\View\View;
 
 class ConversationContextSearchController extends Controller
@@ -69,6 +70,34 @@ class ConversationContextSearchController extends Controller
             'contextReportTotals' => $contextReportTotals,
             'ocrEnabled' => $ocrEnabled,
             'ocrReady' => $ocrReady,
+        ]);
+    }
+
+    public function exportXls(Request $request): Response
+    {
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+
+        $filters = $this->filters($request);
+        $conversations = $this->buildFilteredConversationQuery($user->organization_id, $filters)->get();
+        $matchSummaries = $this->buildMatchSummaries($conversations, $filters);
+        $saleSummaries = $this->buildSaleSummaries($conversations);
+        $contextReport = $this->contextReportService->build($conversations, $saleSummaries);
+
+        $content = view('admin.conversation-context-search-export-xls', [
+            'filters' => $filters,
+            'conversations' => $conversations,
+            'matchSummaries' => $matchSummaries,
+            'saleSummaries' => $saleSummaries,
+            'contextReport' => $contextReport,
+            'generatedAt' => now(),
+        ])->render();
+
+        $filename = 'busca-contexto-completa-' . now()->format('Ymd-His') . '.xls';
+
+        return response($content, 200, [
+            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
         ]);
     }
 
