@@ -19,6 +19,13 @@ class ConversationSaleContextAiService
         'bingao' => 50,
     ];
 
+    private const ATTENDANT_CONFIRMATION_PATTERNS = [
+        '/\b(?:pagamento\s+confirmado|compra\s+confirmada|compra\s+efetuada|reserva\s+confirmada)\b/iu',
+        '/\b(?:sua\s+mesa\s+e|mesa\s+numero|mesa\s+n[úu]mero)\b/iu',
+        '/\b(?:obrigad[oa]\s+pela\s+aquisi[cç][aã]o|retirar\s+as\s+pulseiras|retirada\s+das\s+pulseir)/iu',
+        '/\b(?:pode\s+por\s+no\s+nome|pode\s+colocar\s+no\s+nome)\b/iu',
+    ];
+
     /**
      * @var array<string, array{input: float, output: float}>
      */
@@ -45,7 +52,13 @@ class ConversationSaleContextAiService
     }
 
     /**
-     * @return array{items: array<string, int>, summary: string, evidence: array<int, string>, source: string}|null
+     * @return array{
+     *   items: array<string, int>,
+     *   summary: string,
+     *   evidence: array<int, string>,
+     *   purchases: array<int, array{label:string,items:array<string,int>,summary:string,evidence:array<int,string>,status:string}>,
+     *   source: string
+     * }|null
      */
     public function cachedSummary(Conversation $conversation): ?array
     {
@@ -87,7 +100,13 @@ class ConversationSaleContextAiService
     }
 
     /**
-     * @return array{items: array<string, int>, summary: string, evidence: array<int, string>, source: string}|null
+     * @return array{
+     *   items: array<string, int>,
+     *   summary: string,
+     *   evidence: array<int, string>,
+     *   purchases: array<int, array{label:string,items:array<string,int>,summary:string,evidence:array<int,string>,status:string}>,
+     *   source: string
+     * }|null
      */
     public function analyzeAndStore(Conversation $conversation, bool $force = false): ?array
     {
@@ -146,6 +165,7 @@ class ConversationSaleContextAiService
                 'items' => $normalized['items'],
                 'summary' => $normalized['summary'],
                 'evidence' => $normalized['evidence'],
+                'purchases' => $normalized['purchases'],
                 'confidence' => is_numeric($decoded['confidence'] ?? null) ? round((float) $decoded['confidence'], 2) : null,
                 'last_message_id' => $this->latestMessageId($conversation),
                 'latest_ocr_result_id' => $this->latestCompletedOcrResultId($conversation),
@@ -205,7 +225,6 @@ class ConversationSaleContextAiService
 
                 return $body !== '' || $message->attachments->isNotEmpty();
             })
-            ->take(-40)
             ->values();
     }
 
@@ -224,12 +243,16 @@ class ConversationSaleContextAiService
                             'type' => 'input_text',
                             'text' => implode("\n", [
                                 'Voce analisa conversas de vendas no WhatsApp em portugues do Brasil.',
-                                'Leia todo o contexto enviado e identifique apenas o que foi efetivamente comprado pelo cliente neste atendimento.',
-                                'Considere pedidos, ajustes, complementos, numero de mesa como referencia e comprovantes OCR quando aparecerem.',
+                                'Leia o atendimento inteiro enviado no prompt e reconstrua todas as compras feitas ao longo da conversa.',
+                'Considere pedidos, ajustes, complementos, retornos do cliente dias depois, numero de mesa como referencia e comprovantes OCR quando aparecerem.',
                                 'Nao some cardapios, tabelas de preco, mensagens automaticas nem informacoes institucionais como se fossem compra.',
                                 'Mesa de 5 lugares significa 1 mesa e 1 cadeira adicional; mesa 65 significa numero da mesa, nao quantidade.',
+                                'Para considerar uma compra como concluida, espere sinal de confirmacao do atendente, como confirmacao da reserva, numero da mesa, confirmacao de pagamento ou mensagem equivalente de fechamento.',
+                                'Nao considere compra concluida apenas por intencao do cliente, envio de comprovante ou envio da chave Pix sem retorno confirmatorio do atendente.',
+                                'Quando o cliente voltar depois e fizer nova compra no mesmo atendimento, some apenas as compras confirmadas ao longo de todo o historico.',
+                                'Se houver mais de uma compra ou complemento no mesmo atendimento, separe em uma lista cronologica de eventos.',
                                 'Responda somente com JSON valido neste formato:',
-                                '{"items":{"mesa":0,"cadeira":0,"bingao":0},"summary":"","evidence":[""],"confidence":0.0}',
+                                '{"items":{"mesa":0,"cadeira":0,"bingao":0},"summary":"","evidence":[""],"purchases":[{"label":"Compra 1","items":{"mesa":0,"cadeira":0,"bingao":0},"summary":"","evidence":[""],"status":"confirmed"}],"confidence":0.0}',
                             ]),
                         ],
                     ],
@@ -288,7 +311,9 @@ class ConversationSaleContextAiService
 
     private function messageContentLabel(ConversationMessage $message): string
     {
-        $body = trim((string) $message->body);
+        $body = $message->sender_type === 'attendant'
+            ? $this->sanitizeAttendantMessageBody((string) $message->body)
+            : trim((string) $message->body);
         $parts = [];
 
         if ($body !== '') {
@@ -307,6 +332,68 @@ class ConversationSaleContextAiService
         }
 
         return implode(' | ', array_filter($parts)) ?: '[sem texto]';
+    }
+
+    private function sanitizeAttendantMessageBody(string $body): string
+    {
+        $normalizedBody = trim((string) preg_replace('/\r\n?/', "\n", $body));
+
+        if ($normalizedBody === '') {
+            return '';
+        }
+
+        $lines = collect(preg_split('/\n+/', $normalizedBody) ?: [])
+            ->map(fn (string $line) => trim($line))
+            ->filter(fn (string $line) => $line !== '')
+            ->values();
+
+        if ($lines->isEmpty()) {
+            return '';
+        }
+
+        $productLines = $lines
+            ->filter(fn (string $line) => preg_match('/\b(?:mesa|mesas|cadeira|cadeiras|bing[aã]o|bingo|cartela)\b/iu', $line) === 1)
+            ->values();
+
+        $pixLines = $lines
+            ->filter(fn (string $line) => $this->looksLikePixReference($line))
+            ->values();
+
+        $confirmationLines = $lines
+            ->filter(fn (string $line) => $this->looksLikeAttendantConfirmation($line))
+            ->values();
+
+        $selected = collect()
+            ->merge($productLines)
+            ->merge($pixLines)
+            ->merge($confirmationLines)
+            ->map(fn (string $line) => trim((string) preg_replace('/\s+/', ' ', $line)))
+            ->filter()
+            ->unique()
+            ->values();
+
+        if ($selected->isEmpty()) {
+            return trim((string) preg_replace('/\s+/', ' ', $normalizedBody));
+        }
+
+        return $selected->implode(' | ');
+    }
+
+    private function looksLikePixReference(string $line): bool
+    {
+        return preg_match('/\b(?:pix|chave\s+pix|cnpj)\b/iu', $line) === 1
+            || preg_match('/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}\-?\d{2}\b/u', $line) === 1;
+    }
+
+    private function looksLikeAttendantConfirmation(string $line): bool
+    {
+        foreach (self::ATTENDANT_CONFIRMATION_PATTERNS as $pattern) {
+            if (preg_match($pattern, $line) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isCacheFresh(Conversation $conversation, array $analysis): bool
@@ -375,13 +462,20 @@ class ConversationSaleContextAiService
             'items' => [],
             'summary' => '',
             'evidence' => [],
+            'purchases' => [],
             'confidence' => null,
         ];
     }
 
     /**
      * @param array<string, mixed> $payload
-     * @return array{items: array<string, int>, summary: string, evidence: array<int, string>, source: string}
+     * @return array{
+     *   items: array<string, int>,
+     *   summary: string,
+     *   evidence: array<int, string>,
+     *   purchases: array<int, array{label:string,items:array<string,int>,summary:string,evidence:array<int,string>,status:string}>,
+     *   source: string
+     * }
      */
     private function normalizeSummaryPayload(array $payload, string $source): array
     {
@@ -407,27 +501,102 @@ class ConversationSaleContextAiService
         $summary = trim((string) ($payload['summary'] ?? ''));
 
         if ($summary === '' && $items !== []) {
-            $labels = [
-                'mesa' => ['Mesa', 'Mesas'],
-                'cadeira' => ['Cadeira', 'Cadeiras'],
-                'bingao' => ['Bingao', 'Bingoes/cartelas'],
-            ];
+            $summary = $this->buildItemsSummary($items);
+        }
 
-            $parts = [];
+        $rawPurchases = is_array($payload['purchases'] ?? null) ? $payload['purchases'] : [];
+        $purchases = [];
 
-            foreach ($items as $key => $quantity) {
-                $parts[] = $quantity . ' ' . ($labels[$key][$quantity === 1 ? 0 : 1] ?? $key);
+        foreach (array_values($rawPurchases) as $index => $purchase) {
+            if (! is_array($purchase)) {
+                continue;
             }
 
-            $summary = implode(', ', $parts);
+            $purchaseItems = $this->normalizeItemsArray(is_array($purchase['items'] ?? null) ? $purchase['items'] : []);
+
+            if ($purchaseItems === []) {
+                continue;
+            }
+
+            $purchaseEvidence = collect($purchase['evidence'] ?? [])
+                ->filter(fn ($line) => is_string($line) && trim($line) !== '')
+                ->map(fn ($line) => trim((string) preg_replace('/\s+/', ' ', $line)))
+                ->take(3)
+                ->values()
+                ->all();
+
+            $purchaseSummary = trim((string) ($purchase['summary'] ?? ''));
+
+            if ($purchaseSummary === '') {
+                $purchaseSummary = $this->buildItemsSummary($purchaseItems);
+            }
+
+            $purchases[] = [
+                'label' => trim((string) ($purchase['label'] ?? '')) ?: 'Compra ' . ($index + 1),
+                'items' => $purchaseItems,
+                'summary' => $purchaseSummary,
+                'evidence' => $purchaseEvidence,
+                'status' => trim((string) ($purchase['status'] ?? 'confirmed')) ?: 'confirmed',
+            ];
+        }
+
+        if ($purchases === [] && $items !== []) {
+            $purchases[] = [
+                'label' => 'Compra 1',
+                'items' => $items,
+                'summary' => $summary,
+                'evidence' => $evidence,
+                'status' => 'confirmed',
+            ];
         }
 
         return [
             'items' => $items,
             'summary' => $summary,
             'evidence' => $evidence,
+            'purchases' => $purchases,
             'source' => $source,
         ];
+    }
+
+    /**
+     * @param array<string,mixed> $rawItems
+     * @return array<string,int>
+     */
+    private function normalizeItemsArray(array $rawItems): array
+    {
+        $items = [];
+
+        foreach (['mesa', 'cadeira', 'bingao'] as $key) {
+            $quantity = is_numeric($rawItems[$key] ?? null) ? (int) $rawItems[$key] : 0;
+            $quantity = max(0, min($quantity, self::MAX_ITEMS[$key]));
+
+            if ($quantity > 0) {
+                $items[$key] = $quantity;
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * @param array<string,int> $items
+     */
+    private function buildItemsSummary(array $items): string
+    {
+        $labels = [
+            'mesa' => ['Mesa', 'Mesas'],
+            'cadeira' => ['Cadeira', 'Cadeiras'],
+            'bingao' => ['Bingao', 'Bingoes/cartelas'],
+        ];
+
+        $parts = [];
+
+        foreach ($items as $key => $quantity) {
+            $parts[] = $quantity . ' ' . ($labels[$key][$quantity === 1 ? 0 : 1] ?? $key);
+        }
+
+        return implode(', ', $parts);
     }
 
     private function model(): string

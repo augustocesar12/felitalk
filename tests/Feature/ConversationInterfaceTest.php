@@ -243,6 +243,90 @@ class ConversationInterfaceTest extends TestCase
         $this->assertSame('sale_context_analysis', ApiUsageLog::query()->latest('id')->value('feature'));
     }
 
+    public function test_sale_context_ai_service_sends_sanitized_attendant_menu_and_requires_confirmation_context(): void
+    {
+        config()->set('services.openai.sales_analysis_enabled', true);
+        config()->set('services.openai.api_key', 'openai-test-key');
+        config()->set('services.openai.sales_analysis_model', 'gpt-5-nano');
+
+        $conversation = $this->createConversation();
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => "*Secretaria* - Informacoes sobre o Juninao:\nMesa com 4 lugares R\$60,00\nate 2 adicionais de cadeira por mesa no valor de R\$20,00 cada cadeira\n\n*BINGAO R\$20,00*\nPix para o CNPJ da APM da Etec de Olimpia\n14.858.360/0001-33\nTeremos praca de alimentacao com salgados, doces e bebidas.\nOs alunos nao pagam para entrar no evento.",
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(5),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer uma mesa.',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(4),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => 'Sua mesa e a numero 126. Obrigado pela aquisicao!',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(3),
+        ]);
+
+        Http::fake([
+            'https://api.openai.com/v1/responses' => function ($request) {
+                $payload = $request->data();
+                $systemText = $payload['input'][0]['content'][0]['text'] ?? '';
+                $userText = $payload['input'][1]['content'][0]['text'] ?? '';
+
+                $this->assertStringContainsString('Nao considere compra concluida apenas por intencao do cliente', $systemText);
+                $this->assertStringContainsString('Mesa com 4 lugares', $userText);
+                $this->assertStringContainsString('cadeira por mesa', $userText);
+                $this->assertStringContainsString('BINGAO', $userText);
+                $this->assertStringContainsString('14.858.360/0001-33', $userText);
+                $this->assertStringContainsString('Sua mesa e a numero 126. Obrigado pela aquisicao!', $userText);
+                $this->assertStringNotContainsString('praca de alimentacao', $userText);
+                $this->assertStringNotContainsString('alunos nao pagam', $userText);
+
+                return Http::response([
+                    'id' => 'resp_sale_ctx_002',
+                    'model' => 'gpt-5-nano',
+                    'usage' => [
+                        'input_tokens' => 100,
+                        'output_tokens' => 30,
+                        'total_tokens' => 130,
+                    ],
+                    'output_text' => '{"items":{"mesa":1,"cadeira":0,"bingao":0},"summary":"1 Mesa","evidence":["Sua mesa e a numero 126"],"confidence":0.95}',
+                ], 200);
+            },
+        ]);
+
+        $result = app(ConversationSaleContextAiService::class)->analyzeAndStore($conversation->fresh([
+            'contact',
+            'currentDepartment',
+            'messages.senderUser',
+            'messages.attachments.ocrResult',
+            'attachments.ocrResult',
+        ]), true);
+
+        $this->assertSame(['mesa' => 1], $result['items']);
+    }
+
     public function test_context_search_prefers_cached_sale_ai_analysis_when_available(): void
     {
         $conversation = $this->createConversation();

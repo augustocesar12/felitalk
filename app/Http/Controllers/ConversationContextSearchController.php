@@ -43,7 +43,11 @@ class ConversationContextSearchController extends Controller
         $conversations = $query->paginate(20)->withQueryString();
         $matchSummaries = $this->buildMatchSummaries($conversations->getCollection(), $filters);
         $saleSummaries = $this->buildSaleSummaries($conversations->getCollection());
-        $contextReport = $this->contextReportService->build($conversations->getCollection(), $saleSummaries);
+        $pageContextReport = $this->contextReportService->build($conversations->getCollection(), $saleSummaries);
+
+        $allFilteredConversations = $this->buildFilteredConversationQuery($user->organization_id, $filters)->get();
+        $allFilteredSaleSummaries = $this->buildSaleSummaries($allFilteredConversations);
+        $contextReportTotals = $this->contextReportService->build($allFilteredConversations, $allFilteredSaleSummaries);
 
         $departments = Department::query()
             ->where('organization_id', $user->organization_id)
@@ -61,7 +65,8 @@ class ConversationContextSearchController extends Controller
             'filters' => $filters,
             'matchSummaries' => $matchSummaries,
             'saleSummaries' => $saleSummaries,
-            'contextReport' => $contextReport,
+            'pageContextReport' => $pageContextReport,
+            'contextReportTotals' => $contextReportTotals,
             'ocrEnabled' => $ocrEnabled,
             'ocrReady' => $ocrReady,
         ]);
@@ -477,8 +482,18 @@ class ConversationContextSearchController extends Controller
                 continue;
             }
 
+            $fallback = $this->saleItemExtractor->extractFromConversation($conversation);
             $summaries[$conversation->id] = [
-                ...$this->saleItemExtractor->extractFromConversation($conversation),
+                ...$fallback,
+                'purchases' => $fallback['items'] !== []
+                    ? [[
+                        'label' => 'Compra 1',
+                        'items' => $fallback['items'],
+                        'summary' => $fallback['summary'],
+                        'evidence' => $fallback['evidence'],
+                        'status' => 'detected',
+                    ]]
+                    : [],
                 'source' => 'rules',
             ];
 
