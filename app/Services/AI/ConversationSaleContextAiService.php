@@ -293,7 +293,8 @@ class ConversationSaleContextAiService
         ];
 
         foreach ($messages as $message) {
-            $lines[] = '- ' . $this->messageActorLabel($message) . ': ' . $this->messageContentLabel($message);
+            $timestamp = $message->created_at?->format('d/m/Y H:i') ?? '-';
+            $lines[] = '- [' . $timestamp . '] Mensagem #' . $message->id . ' ' . $this->messageActorLabel($message) . ': ' . $this->messageContentLabel($message);
         }
 
         return implode("\n", $lines);

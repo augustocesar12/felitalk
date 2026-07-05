@@ -66,6 +66,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/reports/export/payments-xls', [ReportController::class, 'exportPaymentsXls'])->name('reports.export-payments-xls');
     Route::get('/admin/conversation-context-search', [ConversationContextSearchController::class, 'index'])->name('admin.conversation-context-search.index');
+    Route::get('/admin/conversation-context-search/export/xls', [ConversationContextSearchController::class, 'exportXls'])->name('admin.conversation-context-search.export-xls');
     Route::post('/admin/conversation-context-search/ocr-batches', [ConversationContextSearchController::class, 'queueOcrBatch'])->name('admin.conversation-context-search.ocr-batches.store');
     Route::get('/admin/conversation-context-search/ocr-batches/{batchKey}', [ConversationContextSearchController::class, 'ocrBatchStatus'])->name('admin.conversation-context-search.ocr-batches.show');
     Route::post('/admin/conversation-context-search/sale-analysis-batches', [ConversationContextSearchController::class, 'queueSaleAnalysisBatch'])->name('admin.conversation-context-search.sale-analysis-batches.store');

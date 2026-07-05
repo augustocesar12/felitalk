@@ -24,6 +24,9 @@
         <p>Localize atendimentos pelo historico de mensagens e pelos textos extraidos de anexos com OCR.</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="{{ route('admin.conversation-context-search.export-xls', request()->query()) }}" class="btn-primary-erpro">
+            <i class="bi bi-file-earmark-excel"></i> Gerar XLS completo
+        </a>
         <button
             type="button"
             class="btn-primary-erpro"
@@ -214,6 +217,9 @@
         </div>
 
         <div class="filters-actions-erpro">
+            <a href="{{ route('admin.conversation-context-search.export-xls', request()->query()) }}" class="btn-outline-erpro">
+                <i class="bi bi-file-earmark-excel"></i> Exportar XLS
+            </a>
             <a href="{{ route('admin.conversation-context-search.index') }}" class="btn-outline-erpro">
                 <i class="bi bi-arrow-counterclockwise"></i> Limpar
             </a>

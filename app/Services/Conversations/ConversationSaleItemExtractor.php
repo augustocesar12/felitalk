@@ -5,6 +5,7 @@ namespace App\Services\Conversations;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
@@ -25,11 +26,15 @@ class ConversationSaleItemExtractor
             ->where('conversation_id', $conversation->id)
             ->whereNull('deleted_at')
             ->orderBy('id')
-            ->with(['attachments' => fn ($query) => $query->select([
-                'id',
-                'conversation_message_id',
-                'direction',
-            ])])
+            ->with([
+                'attachments' => fn ($query) => $query->select([
+                    'id',
+                    'conversation_message_id',
+                    'direction',
+                    'media_type',
+                ]),
+                'attachments.ocrResult',
+            ])
             ->get(['id', 'body', 'direction', 'sender_type']);
 
         return $this->extractFromTimeline($messages);
@@ -56,6 +61,10 @@ class ConversationSaleItemExtractor
      */
     private function extractFromTimeline(Collection $messages): array
     {
+        if ($messages instanceof EloquentCollection) {
+            $messages->loadMissing('attachments.ocrResult');
+        }
+
         $items = [
             'mesa' => 0,
             'cadeira' => 0,
@@ -64,47 +73,81 @@ class ConversationSaleItemExtractor
         $evidence = [];
         $segmentItems = [];
         $segmentEvidence = [];
+        $segmentHasReceipt = false;
+        $segmentHasAttendantConfirmation = false;
 
         foreach ($messages as $message) {
+            if ($this->isAttendantConfirmationMessage($message) && $segmentItems !== []) {
+                $segmentHasAttendantConfirmation = true;
+                $this->flushSegmentIfConfirmed(
+                    $segmentItems,
+                    $segmentEvidence,
+                    $segmentHasReceipt,
+                    $segmentHasAttendantConfirmation,
+                    $items,
+                    $evidence
+                );
+
+                continue;
+            }
+
             if (! $this->isCustomerInboundMessage($message)) {
                 continue;
             }
 
             $body = trim((string) $message->body);
 
-            if ($body === '') {
+            if ($body === '' && $message->attachments->isEmpty()) {
                 continue;
             }
 
-            $found = $this->extractFromText($body);
+            $found = $body !== ''
+                ? $this->extractFromText($body)
+                : [];
 
-            if ($found === []) {
-                continue;
-            }
+            if ($found !== []) {
+                foreach ($found as $key => $payload) {
+                    $quantity = (int) ($payload['quantity'] ?? 0);
+                    $mode = (string) ($payload['mode'] ?? 'absolute');
 
-            foreach ($found as $key => $payload) {
-                $quantity = (int) ($payload['quantity'] ?? 0);
-                $mode = (string) ($payload['mode'] ?? 'absolute');
+                    if ($quantity <= 0) {
+                        continue;
+                    }
 
-                if ($quantity <= 0) {
-                    continue;
+                    if ($mode === 'additive') {
+                        $segmentItems[$key] = ($segmentItems[$key] ?? 0) + $quantity;
+                    } else {
+                        $segmentItems[$key] = $quantity;
+                    }
                 }
 
-                if ($mode === 'additive') {
-                    $segmentItems[$key] = ($segmentItems[$key] ?? 0) + $quantity;
-                } else {
-                    $segmentItems[$key] = $quantity;
-                }
+                $segmentEvidence[] = Str::limit((string) preg_replace('/\s+/', ' ', $body), 180);
             }
 
-            $segmentEvidence[] = Str::limit((string) preg_replace('/\s+/', ' ', $body), 180);
+            if ($this->messageHasReceiptAttachment($message)) {
+                $segmentHasReceipt = true;
+            }
 
-            if ($this->isCustomerPaymentBoundary($message)) {
-                $this->flushSegment($segmentItems, $segmentEvidence, $items, $evidence);
+            if ($segmentItems !== [] && $segmentHasReceipt) {
+                $this->flushSegmentIfConfirmed(
+                    $segmentItems,
+                    $segmentEvidence,
+                    $segmentHasReceipt,
+                    $segmentHasAttendantConfirmation,
+                    $items,
+                    $evidence
+                );
             }
         }
 
-        $this->flushSegment($segmentItems, $segmentEvidence, $items, $evidence);
+        $this->flushSegmentIfConfirmed(
+            $segmentItems,
+            $segmentEvidence,
+            $segmentHasReceipt,
+            $segmentHasAttendantConfirmation,
+            $items,
+            $evidence
+        );
 
         $items = array_filter($items, fn (int $quantity) => $quantity > 0);
 
@@ -215,12 +258,15 @@ class ConversationSaleItemExtractor
         return [
             'mesa' => [
                 '/\b' . $intent . '\s*' . $number . '\s+(?:mesa|mesas)\b/u',
+                '/\b' . $intent . '\s*(?:mesa|mesas)\b/u',
             ],
             'cadeira' => [
                 '/\b' . $intent . '\s*' . $number . '\s+(?:cadeira|cadeiras|adicional|adicionais)\b/u',
+                '/\b' . $intent . '\s*(?:cadeira|cadeiras|adicional|adicionais)\b/u',
             ],
             'bingao' => [
                 '/\b' . $intent . '\s*' . $number . '\s+(?:bingao|bingo|cartela|cartelas)\b/u',
+                '/\b' . $intent . '\s*(?:bingao|bingo|cartela|cartelas)\b/u',
             ],
         ];
     }
@@ -236,7 +282,7 @@ class ConversationSaleItemExtractor
             return $quantity <= (self::MAX_QUANTITY_BY_ITEM[$itemKey] ?? 20) ? $quantity : 0;
         }
 
-        return 0;
+        return 1;
     }
 
     private function quantityFromOptionalMatch(string $value): int
@@ -292,7 +338,7 @@ class ConversationSaleItemExtractor
             && in_array($message->sender_type, ['contact', 'requester'], true);
     }
 
-    private function isCustomerPaymentBoundary(ConversationMessage $message): bool
+    private function messageHasReceiptAttachment(ConversationMessage $message): bool
     {
         if (! $this->isCustomerInboundMessage($message)) {
             return false;
@@ -300,6 +346,10 @@ class ConversationSaleItemExtractor
 
         return $message->attachments->contains(
             fn (ConversationAttachment $attachment) => $attachment->direction === 'inbound'
+                && (
+                    $attachment->ocrResult !== null
+                    || in_array($attachment->media_type, ['image', 'document'], true)
+                )
         );
     }
 
@@ -309,8 +359,26 @@ class ConversationSaleItemExtractor
      * @param array<string, int> $items
      * @param array<int, string> $evidence
      */
-    private function flushSegment(array &$segmentItems, array &$segmentEvidence, array &$items, array &$evidence): void
+    private function flushSegmentIfConfirmed(
+        array &$segmentItems,
+        array &$segmentEvidence,
+        bool &$segmentHasReceipt,
+        bool &$segmentHasAttendantConfirmation,
+        array &$items,
+        array &$evidence
+    ): void
     {
+        if ($segmentItems === []) {
+            $segmentHasReceipt = false;
+            $segmentHasAttendantConfirmation = false;
+
+            return;
+        }
+
+        if (! $segmentHasReceipt && ! $segmentHasAttendantConfirmation) {
+            return;
+        }
+
         foreach ($segmentItems as $key => $quantity) {
             $items[$key] += $quantity;
         }
@@ -321,6 +389,8 @@ class ConversationSaleItemExtractor
 
         $segmentItems = [];
         $segmentEvidence = [];
+        $segmentHasReceipt = false;
+        $segmentHasAttendantConfirmation = false;
     }
 
     /**
@@ -357,5 +427,35 @@ class ConversationSaleItemExtractor
             ->replaceMatches('/\s+/', ' ')
             ->trim()
             ->toString();
+    }
+
+    private function isAttendantConfirmationMessage(ConversationMessage $message): bool
+    {
+        if ($message->direction !== 'outbound') {
+            return false;
+        }
+
+        $normalized = $this->normalize((string) $message->body);
+
+        if ($normalized === '') {
+            return false;
+        }
+
+        foreach ([
+            '/\bpagamento confirmad[oa]\b/u',
+            '/\bcompra confirmad[oa]\b/u',
+            '/\breserva confirmad[oa]\b/u',
+            '/\bmesa (?:numero|n(?:u|ú)mero)\b/u',
+            '/\bsua mesa (?:e|eh)\b/u',
+            '/\bobrigad[oa] pela aquisicao\b/u',
+            '/\bretirar as pulseiras\b/u',
+            '/\bpode por no nome\b/u',
+        ] as $pattern) {
+            if (preg_match($pattern, $normalized) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -93,6 +93,35 @@ class ConversationInterfaceTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_admin_can_export_complete_context_search_as_xls(): void
+    {
+        $conversation = $this->createConversation();
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer uma mesa para o juninao',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search/export/xls?context=juninao')
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/vnd.ms-excel; charset=UTF-8')
+            ->assertSee('Exportacao completa da busca por contexto')
+            ->assertSee('Maria Silva')
+            ->assertSee('Total de conversas');
+    }
+
     public function test_context_search_finds_completed_ocr_pix_receipts(): void
     {
         $conversation = $this->createConversation();
