@@ -30,7 +30,8 @@ class ConversationContextReportService
      *         receipts:int,
      *         amount:float,
      *         items:array<string,int>,
-     *         payment_statuses:array<string,int>
+     *         payment_statuses:array<string,int>,
+     *         payment_status_amounts:array<string,array{count:int,expected_amount:float,paid_amount:float,difference_amount:float}>
      *     },
      *     rows: array<int, array<string, mixed>>,
      *     rows_by_status: array<string, array<int, array<string, mixed>>>
@@ -64,6 +65,13 @@ class ConversationContextReportService
                 'divergent' => 0,
                 'missing_payment' => 0,
                 'no_items' => 0,
+            ],
+            'payment_status_amounts' => [
+                'matched' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+                'overpaid' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+                'divergent' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+                'missing_payment' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+                'no_items' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
             ],
         ];
 
@@ -122,12 +130,26 @@ class ConversationContextReportService
             $rows[] = $row;
             $status = (string) $row['payment_status'];
             $totals['payment_statuses'][$status] = ($totals['payment_statuses'][$status] ?? 0) + 1;
+            $totals['payment_status_amounts'][$status] ??= ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0];
+            $totals['payment_status_amounts'][$status]['count']++;
+            $totals['payment_status_amounts'][$status]['expected_amount'] += (float) $row['expected_amount'];
+            $totals['payment_status_amounts'][$status]['paid_amount'] += (float) $row['amount'];
+            $totals['payment_status_amounts'][$status]['difference_amount'] += (float) $row['difference'];
             $rowsByStatus[$status] ??= [];
             $rowsByStatus[$status][] = $row;
         }
 
         $totals['items'] = array_filter($totals['items'], fn (int $quantity) => $quantity > 0);
         $totals['amount'] = round($totals['amount'], 2);
+
+        foreach ($totals['payment_status_amounts'] as $status => $amounts) {
+            $totals['payment_status_amounts'][$status] = [
+                'count' => (int) $amounts['count'],
+                'expected_amount' => round((float) $amounts['expected_amount'], 2),
+                'paid_amount' => round((float) $amounts['paid_amount'], 2),
+                'difference_amount' => round((float) $amounts['difference_amount'], 2),
+            ];
+        }
 
         return [
             'totals' => $totals,
