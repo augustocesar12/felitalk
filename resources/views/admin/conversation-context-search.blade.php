@@ -33,7 +33,6 @@
             id="start-sale-analysis-btn"
             data-start-url="{{ route('admin.conversation-context-search.sale-analysis-batches.store') }}"
             data-status-url-template="{{ route('admin.conversation-context-search.sale-analysis-batches.show', ['batchKey' => '__BATCH__']) }}"
-            data-limit="50"
             @disabled(! $ocrReady)
         >
             <i class="bi bi-stars"></i> Reanalisar vendas por IA
@@ -760,7 +759,6 @@
             doneAlertTitleWarning: 'Analise de vendas finalizada com alertas',
             startedStatus: (queued) => `Analise de vendas iniciada com ${queued} atendimento(s).`,
             buildBody: () => ({
-                limit: Number(document.getElementById('start-sale-analysis-btn').dataset.limit || 50),
                 force: true,
                 filters: {
                     context: @json($filters['context']),

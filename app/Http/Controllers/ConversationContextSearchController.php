@@ -110,7 +110,7 @@ class ConversationContextSearchController extends Controller
         abort_unless($user?->isAdmin(), 403);
 
         $validated = $request->validate([
-            'limit' => ['nullable', 'integer', 'min:1', 'max:200'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:5000'],
             'force' => ['nullable', 'boolean'],
             'filters' => ['nullable', 'array'],
         ]);
@@ -126,12 +126,18 @@ class ConversationContextSearchController extends Controller
             ? array_merge($this->filters($request), $validated['filters'])
             : $this->filters($request);
 
-        $limit = (int) ($validated['limit'] ?? 50);
+        $limit = isset($validated['limit']) && $validated['limit'] !== null
+            ? (int) $validated['limit']
+            : null;
         $force = (bool) ($validated['force'] ?? true);
 
-        $conversations = $this->buildFilteredConversationQuery($user->organization_id, $filters)
-            ->limit($limit)
-            ->get();
+        $conversationQuery = $this->buildFilteredConversationQuery($user->organization_id, $filters);
+
+        if ($limit !== null) {
+            $conversationQuery->limit($limit);
+        }
+
+        $conversations = $conversationQuery->get();
 
         if ($conversations->isEmpty()) {
             return response()->json([
