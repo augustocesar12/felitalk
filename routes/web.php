@@ -68,6 +68,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/admin/conversation-context-search', [ConversationContextSearchController::class, 'index'])->name('admin.conversation-context-search.index');
     Route::post('/admin/conversation-context-search/ocr-batches', [ConversationContextSearchController::class, 'queueOcrBatch'])->name('admin.conversation-context-search.ocr-batches.store');
     Route::get('/admin/conversation-context-search/ocr-batches/{batchKey}', [ConversationContextSearchController::class, 'ocrBatchStatus'])->name('admin.conversation-context-search.ocr-batches.show');
+    Route::post('/admin/conversation-context-search/sale-analysis-batches', [ConversationContextSearchController::class, 'queueSaleAnalysisBatch'])->name('admin.conversation-context-search.sale-analysis-batches.store');
+    Route::get('/admin/conversation-context-search/sale-analysis-batches/{batchKey}', [ConversationContextSearchController::class, 'saleAnalysisBatchStatus'])->name('admin.conversation-context-search.sale-analysis-batches.show');
     Route::get('/admin/server-metrics', [AdminServerMetricsController::class, 'index'])->name('admin.server-metrics.index');
     Route::get('/admin/server-metrics/snapshot', [AdminServerMetricsController::class, 'snapshotJson'])->name('admin.server-metrics.snapshot');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
