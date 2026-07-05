@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\ProcessConversationAttachmentOcr;
+use App\Jobs\ProcessConversationSaleAnalysis;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Services\AI\ConversationAttachmentOcrService;
+use App\Services\AI\ConversationSaleContextAiService;
 use App\Services\Conversations\ConversationContextReportService;
 use App\Services\Conversations\ConversationSaleItemExtractor;
 use Illuminate\Http\JsonResponse;
@@ -26,6 +28,7 @@ class ConversationContextSearchController extends Controller
         private readonly ConversationSaleItemExtractor $saleItemExtractor,
         private readonly ConversationContextReportService $contextReportService,
         private readonly ConversationAttachmentOcrService $ocrService,
+        private readonly ConversationSaleContextAiService $saleContextAiService,
     ) {
     }
 
@@ -35,28 +38,12 @@ class ConversationContextSearchController extends Controller
         abort_unless($user?->isAdmin(), 403);
 
         $filters = $this->filters($request);
-        $query = Conversation::query()
-            ->with([
-                'contact',
-                'currentDepartment',
-                'assignedUser',
-                'requesterUser',
-                'attachments' => fn ($attachmentQuery) => $attachmentQuery
-                    ->where('direction', 'inbound')
-                    ->latest('id'),
-                'attachments.ocrResult',
-            ])
-            ->where('organization_id', $user->organization_id)
-            ->withMax('messages', 'id')
-            ->orderByDesc('messages_max_id')
-            ->orderByDesc('id');
-
-        $this->applyFilters($query, $filters);
+        $query = $this->buildFilteredConversationQuery($user->organization_id, $filters);
 
         $conversations = $query->paginate(20)->withQueryString();
         $matchSummaries = $this->buildMatchSummaries($conversations->getCollection(), $filters);
         $saleSummaries = $this->buildSaleSummaries($conversations->getCollection());
-        $contextReport = $this->contextReportService->build($conversations->getCollection());
+        $contextReport = $this->contextReportService->build($conversations->getCollection(), $saleSummaries);
 
         $departments = Department::query()
             ->where('organization_id', $user->organization_id)
@@ -77,6 +64,127 @@ class ConversationContextSearchController extends Controller
             'contextReport' => $contextReport,
             'ocrEnabled' => $ocrEnabled,
             'ocrReady' => $ocrReady,
+        ]);
+    }
+
+    public function queueSaleAnalysisBatch(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:200'],
+            'force' => ['nullable', 'boolean'],
+            'filters' => ['nullable', 'array'],
+        ]);
+
+        if (! $this->saleContextAiService->isConfigured()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Analise de vendas por IA desativada ou sem OPENAI_API_KEY.',
+            ], 422);
+        }
+
+        $filters = is_array($validated['filters'] ?? null)
+            ? array_merge($this->filters($request), $validated['filters'])
+            : $this->filters($request);
+
+        $limit = (int) ($validated['limit'] ?? 50);
+        $force = (bool) ($validated['force'] ?? true);
+
+        $conversations = $this->buildFilteredConversationQuery($user->organization_id, $filters)
+            ->limit($limit)
+            ->get();
+
+        if ($conversations->isEmpty()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Nenhum atendimento encontrado para analisar neste recorte.',
+                'queued' => 0,
+            ]);
+        }
+
+        $batchKey = (string) Str::uuid();
+        $conversationIds = [];
+
+        foreach ($conversations as $conversation) {
+            $conversationIds[] = (int) $conversation->id;
+            ProcessConversationSaleAnalysis::dispatch($conversation->id, $force);
+        }
+
+        Cache::put($this->saleAnalysisBatchCacheKey($batchKey), [
+            'organization_id' => (int) $user->organization_id,
+            'conversation_ids' => $conversationIds,
+            'queued' => count($conversationIds),
+            'force' => $force,
+            'started_at' => now()->toIso8601String(),
+        ], now()->addHours(2));
+
+        return response()->json([
+            'success' => true,
+            'message' => count($conversationIds) . ' atendimento(s) enviados para analise de vendas por IA.',
+            'batch_key' => $batchKey,
+            'queued' => count($conversationIds),
+        ]);
+    }
+
+    public function saleAnalysisBatchStatus(Request $request, string $batchKey): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+
+        $payload = Cache::get($this->saleAnalysisBatchCacheKey($batchKey));
+
+        if (! is_array($payload) || (int) ($payload['organization_id'] ?? 0) !== (int) $user->organization_id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Lote de analise de vendas nao encontrado ou expirado.',
+            ], 404);
+        }
+
+        $conversationIds = collect($payload['conversation_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->values();
+
+        $conversations = Conversation::query()
+            ->with([
+                'messages:id,conversation_id',
+                'attachments:id,conversation_id',
+                'attachments.ocrResult',
+            ])
+            ->whereIn('id', $conversationIds)
+            ->get();
+
+        $completed = 0;
+
+        foreach ($conversations as $conversation) {
+            if ($this->saleContextAiService->hasFreshCachedSummary($conversation)) {
+                $completed++;
+            }
+        }
+
+        $queued = (int) ($payload['queued'] ?? $conversationIds->count());
+        $processing = max(0, $queued - $completed);
+        $finished = $queued > 0 && $completed >= $queued;
+
+        if ($finished) {
+            Cache::forget($this->saleAnalysisBatchCacheKey($batchKey));
+        }
+
+        return response()->json([
+            'success' => true,
+            'batch_key' => $batchKey,
+            'queued' => $queued,
+            'finished' => $finished,
+            'counts' => [
+                'pending' => $processing,
+                'processing' => 0,
+                'completed' => $completed,
+                'failed' => 0,
+                'skipped' => 0,
+                'processed' => $completed,
+            ],
         ]);
     }
 
@@ -355,14 +463,26 @@ class ConversationContextSearchController extends Controller
 
     /**
      * @param Collection<int, Conversation> $conversations
-     * @return array<int, array{items: array<string, int>, summary: string, evidence: array<int, string>}>
+     * @return array<int, array{items: array<string, int>, summary: string, evidence: array<int, string>, source: string}>
      */
     private function buildSaleSummaries(Collection $conversations): array
     {
         $summaries = [];
 
         foreach ($conversations as $conversation) {
-            $summaries[$conversation->id] = $this->saleItemExtractor->extractFromConversation($conversation);
+            $cachedAiSummary = $this->saleContextAiService->cachedSummary($conversation);
+
+            if ($cachedAiSummary !== null) {
+                $summaries[$conversation->id] = $cachedAiSummary;
+                continue;
+            }
+
+            $summaries[$conversation->id] = [
+                ...$this->saleItemExtractor->extractFromConversation($conversation),
+                'source' => 'rules',
+            ];
+
+            $this->saleContextAiService->refreshIfStale($conversation);
         }
 
         return $summaries;
@@ -467,5 +587,36 @@ class ConversationContextSearchController extends Controller
     private function ocrBatchCacheKey(string $batchKey): string
     {
         return 'conversation-context-search:ocr-batch:' . $batchKey;
+    }
+
+    private function saleAnalysisBatchCacheKey(string $batchKey): string
+    {
+        return 'conversation-context-search:sale-analysis-batch:' . $batchKey;
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     */
+    private function buildFilteredConversationQuery(int $organizationId, array $filters): Builder
+    {
+        $query = Conversation::query()
+            ->with([
+                'contact',
+                'currentDepartment',
+                'assignedUser',
+                'requesterUser',
+                'attachments' => fn ($attachmentQuery) => $attachmentQuery
+                    ->where('direction', 'inbound')
+                    ->latest('id'),
+                'attachments.ocrResult',
+            ])
+            ->where('organization_id', $organizationId)
+            ->withMax('messages', 'id')
+            ->orderByDesc('messages_max_id')
+            ->orderByDesc('id');
+
+        $this->applyFilters($query, $filters);
+
+        return $query;
     }
 }

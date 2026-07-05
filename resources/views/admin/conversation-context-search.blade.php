@@ -27,9 +27,21 @@
         <button
             type="button"
             class="btn-primary-erpro"
+            id="start-sale-analysis-btn"
+            data-start-url="{{ route('admin.conversation-context-search.sale-analysis-batches.store') }}"
+            data-status-url-template="{{ route('admin.conversation-context-search.sale-analysis-batches.show', ['batchKey' => '__BATCH__']) }}"
+            data-limit="50"
+            @disabled(! $ocrReady)
+        >
+            <i class="bi bi-stars"></i> Reanalisar vendas por IA
+        </button>
+        <button
+            type="button"
+            class="btn-primary-erpro"
             id="start-ocr-queue-btn"
             data-start-url="{{ route('admin.conversation-context-search.ocr-batches.store') }}"
             data-status-url-template="{{ route('admin.conversation-context-search.ocr-batches.show', ['batchKey' => '__BATCH__']) }}"
+            data-limit="200"
             @disabled(! $ocrReady)
         >
             <i class="bi bi-cpu"></i> Processar OCR pendente
@@ -57,23 +69,43 @@
     </div>
 </div>
 
+<div class="erpro-card" style="margin-bottom:18px;padding:14px 18px;">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+        <div>
+            <strong style="display:block;font-size:14px;color:#0f172a;">Fila de analise de vendas por IA</strong>
+            <div style="font-size:12.5px;color:#64748b;margin-top:4px;">
+                Usa o mesmo worker da fila para ler o contexto completo dos atendimentos filtrados e atualizar o cache de vendas.
+            </div>
+        </div>
+        <div id="sale-analysis-status" style="font-size:12.5px;color:#64748b;">Aguardando acionamento.</div>
+    </div>
+</div>
+
 <div class="stats-grid" style="margin-bottom:18px;">
     <div class="stat-card compact">
         <span class="stat-label">Atendimentos na pagina</span>
         <strong class="stat-value">{{ $contextReport['totals']['conversations'] }}</strong>
     </div>
     <div class="stat-card compact">
-        <span class="stat-label">Anexos recebidos</span>
-        <strong class="stat-value">{{ $contextReport['totals']['attachments'] }}</strong>
+        <span class="stat-label">Atendimentos com itens</span>
+        <strong class="stat-value">{{ $contextReport['totals']['conversations_with_items'] }}</strong>
     </div>
     <div class="stat-card compact">
-        <span class="stat-label">Comprovantes OCR</span>
+        <span class="stat-label">Anexos com OCR concluido</span>
+        <strong class="stat-value">{{ $contextReport['totals']['ocr_completed'] }}</strong>
+    </div>
+    <div class="stat-card compact">
+        <span class="stat-label">Comprovantes identificados</span>
         <strong class="stat-value">{{ $contextReport['totals']['receipts'] }}</strong>
     </div>
     <div class="stat-card compact">
-        <span class="stat-label">Valor identificado</span>
+        <span class="stat-label">Valor OCR identificado</span>
         <strong class="stat-value" style="font-size:24px;">{{ $formatMoney($contextReport['totals']['amount']) }}</strong>
     </div>
+</div>
+
+<div style="margin:-6px 0 18px 0;font-size:12.5px;color:#64748b;">
+    {{ $contextReport['totals']['attachments'] }} anexo(s) recebidos no total nestes atendimentos. Destacamos acima apenas o que entrou no recorte de analise OCR e de itens.
 </div>
 
 @if(! empty($contextReport['totals']['items']))
@@ -192,7 +224,7 @@
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
         <div>
             <strong>Relatorio da pagina</strong>
-            <div style="font-size:12px;color:#64748b;">Resumo calculado sobre os atendimentos exibidos nesta pagina.</div>
+            <div style="font-size:12px;color:#64748b;">Resumo calculado sobre os atendimentos exibidos nesta pagina, separando anexos recebidos, OCR concluido e comprovantes realmente identificados.</div>
         </div>
     </div>
 
@@ -222,6 +254,9 @@
                         <td>
                             @if($row['sale']['summary'] !== '')
                                 <span class="badge-erpro badge-green">{{ $row['sale']['summary'] }}</span>
+                                <div style="font-size:11.5px;color:#94a3b8;margin-top:5px;">
+                                    {{ ($row['sale']['source'] ?? 'rules') === 'ai' ? 'Contexto por IA' : 'Leitura por regras' }}
+                                </div>
                             @else
                                 <span style="color:#cbd5e1;">-</span>
                             @endif
@@ -324,6 +359,9 @@
                         <td>
                             @if($sale['summary'] !== '')
                                 <span class="badge-erpro badge-green">{{ $sale['summary'] }}</span>
+                                <div style="font-size:11.5px;color:#94a3b8;margin-top:5px;">
+                                    {{ ($sale['source'] ?? 'rules') === 'ai' ? 'Contexto por IA' : 'Leitura por regras' }}
+                                </div>
                                 @if(! empty($sale['evidence']))
                                     <div style="font-size:12px;color:#64748b;margin-top:7px;">
                                         {{ $sale['evidence'][array_key_last($sale['evidence'])] }}
@@ -393,149 +431,209 @@
 @push('scripts')
 <script>
     document.addEventListener('DOMContentLoaded', function () {
-        const startButton = document.getElementById('start-ocr-queue-btn');
-        const statusBox = document.getElementById('ocr-queue-status');
         const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
 
-        if (!startButton || !statusBox || !csrfToken) {
+        if (!csrfToken) {
             return;
         }
 
-        let pollingTimer = null;
+        function bindBatchRunner(config) {
+            const startButton = document.getElementById(config.buttonId);
+            const statusBox = document.getElementById(config.statusId);
 
-        function setStatus(message) {
-            statusBox.textContent = message;
-        }
-
-        function setButtonState(isLoading) {
-            startButton.disabled = isLoading;
-            startButton.innerHTML = isLoading
-                ? '<i class="bi bi-arrow-repeat"></i> Processando...'
-                : '<i class="bi bi-cpu"></i> Processar OCR pendente';
-        }
-
-        function statusUrl(batchKey) {
-            return startButton.dataset.statusUrlTemplate.replace('__BATCH__', batchKey);
-        }
-
-        async function pollBatch(batchKey) {
-            try {
-                const response = await fetch(statusUrl(batchKey), {
-                    headers: {
-                        'Accept': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                    },
-                });
-
-                const data = await response.json();
-
-                if (!response.ok || data.success === false) {
-                    throw new Error(data.message || 'Nao foi possivel consultar a fila OCR.');
-                }
-
-                const counts = data.counts || {};
-                setStatus(`Fila OCR: ${counts.processed || 0}/${data.queued || 0} processados, ${counts.processing || 0} em processamento, ${counts.pending || 0} pendentes.`);
-
-                if (data.finished) {
-                    window.clearInterval(pollingTimer);
-                    pollingTimer = null;
-                    setButtonState(false);
-
-                    if (typeof Swal !== 'undefined') {
-                        Swal.fire({
-                            icon: counts.failed > 0 ? 'warning' : 'success',
-                            title: counts.failed > 0 ? 'Fila OCR finalizada com alertas' : 'Fila OCR finalizada',
-                            html: `
-                                <div style="text-align:left;font-size:14px;">
-                                    <div><strong>Concluidos:</strong> ${counts.completed || 0}</div>
-                                    <div><strong>Falhas:</strong> ${counts.failed || 0}</div>
-                                    <div><strong>Ignorados:</strong> ${counts.skipped || 0}</div>
-                                </div>
-                            `,
-                            confirmButtonText: 'Atualizar pagina',
-                            confirmButtonColor: '#2563eb',
-                        }).then(() => window.location.reload());
-                    } else {
-                        window.location.reload();
-                    }
-                }
-            } catch (error) {
-                window.clearInterval(pollingTimer);
-                pollingTimer = null;
-                setButtonState(false);
-                setStatus('Falha ao acompanhar a fila OCR.');
-
-                if (typeof Swal !== 'undefined') {
-                    Swal.fire({
-                        icon: 'error',
-                        title: 'Falha ao acompanhar a fila OCR',
-                        text: error.message || 'Tente novamente em instantes.',
-                        confirmButtonColor: '#2563eb',
-                    });
-                }
-            }
-        }
-
-        startButton.addEventListener('click', async function () {
-            if (pollingTimer) {
+            if (!startButton || !statusBox) {
                 return;
             }
 
-            setButtonState(true);
-            setStatus('Enfileirando anexos para OCR...');
+            let pollingTimer = null;
+            const idleHtml = startButton.innerHTML;
 
-            try {
-                const response = await fetch(startButton.dataset.startUrl, {
-                    method: 'POST',
-                    headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': csrfToken,
-                        'X-Requested-With': 'XMLHttpRequest',
-                    },
-                    body: JSON.stringify({
-                        limit: 200,
-                    }),
-                });
+            function setStatus(message) {
+                statusBox.textContent = message;
+            }
 
-                const data = await response.json();
+            function setButtonState(isLoading) {
+                startButton.disabled = isLoading;
+                startButton.innerHTML = isLoading
+                    ? '<i class="bi bi-arrow-repeat"></i> Processando...'
+                    : idleHtml;
+            }
 
-                if (!response.ok || data.success === false) {
-                    throw new Error(data.message || 'Nao foi possivel iniciar a fila OCR.');
-                }
+            function statusUrl(batchKey) {
+                return startButton.dataset.statusUrlTemplate.replace('__BATCH__', batchKey);
+            }
 
-                if ((data.queued || 0) === 0) {
+            async function pollBatch(batchKey) {
+                try {
+                    const response = await fetch(statusUrl(batchKey), {
+                        headers: {
+                            'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                    });
+
+                    const data = await response.json();
+
+                    if (!response.ok || data.success === false) {
+                        throw new Error(data.message || config.pollErrorMessage);
+                    }
+
+                    const counts = data.counts || {};
+                    setStatus(`${config.progressPrefix}: ${counts.processed || 0}/${data.queued || 0} processados, ${counts.pending || 0} pendentes.`);
+
+                    if (data.finished) {
+                        window.clearInterval(pollingTimer);
+                        pollingTimer = null;
+                        setButtonState(false);
+
+                        if (typeof Swal !== 'undefined') {
+                            Swal.fire({
+                                icon: counts.failed > 0 ? 'warning' : 'success',
+                                title: counts.failed > 0 ? config.doneAlertTitleWarning : config.doneAlertTitleSuccess,
+                                html: `
+                                    <div style="text-align:left;font-size:14px;">
+                                        <div><strong>Concluidos:</strong> ${counts.completed || 0}</div>
+                                        <div><strong>Falhas:</strong> ${counts.failed || 0}</div>
+                                        <div><strong>Ignorados:</strong> ${counts.skipped || 0}</div>
+                                    </div>
+                                `,
+                                confirmButtonText: 'Atualizar pagina',
+                                confirmButtonColor: '#2563eb',
+                            }).then(() => window.location.reload());
+                        } else {
+                            window.location.reload();
+                        }
+                    }
+                } catch (error) {
+                    window.clearInterval(pollingTimer);
+                    pollingTimer = null;
                     setButtonState(false);
-                    setStatus('Nenhum anexo elegivel pendente para OCR.');
+                    setStatus(config.pollFailedStatus);
 
                     if (typeof Swal !== 'undefined') {
                         Swal.fire({
-                            icon: 'info',
-                            title: 'Nada para processar',
-                            text: data.message || 'Nenhum anexo elegivel pendente para OCR.',
+                            icon: 'error',
+                            title: config.pollFailedTitle,
+                            text: error.message || 'Tente novamente em instantes.',
                             confirmButtonColor: '#2563eb',
                         });
                     }
+                }
+            }
 
+            startButton.addEventListener('click', async function () {
+                if (pollingTimer) {
                     return;
                 }
 
-                setStatus(`Fila OCR iniciada com ${data.queued} anexo(s).`);
-                await pollBatch(data.batch_key);
-                pollingTimer = window.setInterval(() => pollBatch(data.batch_key), 3000);
-            } catch (error) {
-                setButtonState(false);
-                setStatus('Falha ao iniciar a fila OCR.');
+                setButtonState(true);
+                setStatus(config.startingStatus);
 
-                if (typeof Swal !== 'undefined') {
-                    Swal.fire({
-                        icon: 'error',
-                        title: 'Falha ao iniciar a fila OCR',
-                        text: error.message || 'Tente novamente em instantes.',
-                        confirmButtonColor: '#2563eb',
+                try {
+                    const response = await fetch(startButton.dataset.startUrl, {
+                        method: 'POST',
+                        headers: {
+                            'Accept': 'application/json',
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                        body: JSON.stringify(config.buildBody()),
                     });
+
+                    const data = await response.json();
+
+                    if (!response.ok || data.success === false) {
+                        throw new Error(data.message || config.startErrorMessage);
+                    }
+
+                    if ((data.queued || 0) === 0) {
+                        setButtonState(false);
+                        setStatus(config.emptyStatus);
+
+                        if (typeof Swal !== 'undefined') {
+                            Swal.fire({
+                                icon: 'info',
+                                title: 'Nada para processar',
+                                text: data.message || config.emptyStatus,
+                                confirmButtonColor: '#2563eb',
+                            });
+                        }
+
+                        return;
+                    }
+
+                    setStatus(config.startedStatus(data.queued));
+                    await pollBatch(data.batch_key);
+                    pollingTimer = window.setInterval(() => pollBatch(data.batch_key), 3000);
+                } catch (error) {
+                    setButtonState(false);
+                    setStatus(config.startFailedStatus);
+
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            icon: 'error',
+                            title: config.startFailedTitle,
+                            text: error.message || 'Tente novamente em instantes.',
+                            confirmButtonColor: '#2563eb',
+                        });
+                    }
                 }
-            }
+            });
+        }
+
+        bindBatchRunner({
+            buttonId: 'start-ocr-queue-btn',
+            statusId: 'ocr-queue-status',
+            progressPrefix: 'Fila OCR',
+            startingStatus: 'Enfileirando anexos para OCR...',
+            emptyStatus: 'Nenhum anexo elegivel pendente para OCR.',
+            startFailedStatus: 'Falha ao iniciar a fila OCR.',
+            pollFailedStatus: 'Falha ao acompanhar a fila OCR.',
+            startFailedTitle: 'Falha ao iniciar a fila OCR',
+            pollFailedTitle: 'Falha ao acompanhar a fila OCR',
+            startErrorMessage: 'Nao foi possivel iniciar a fila OCR.',
+            pollErrorMessage: 'Nao foi possivel consultar a fila OCR.',
+            doneAlertTitleSuccess: 'Fila OCR finalizada',
+            doneAlertTitleWarning: 'Fila OCR finalizada com alertas',
+            startedStatus: (queued) => `Fila OCR iniciada com ${queued} anexo(s).`,
+            buildBody: () => ({
+                limit: Number(document.getElementById('start-ocr-queue-btn').dataset.limit || 200),
+            }),
+        });
+
+        bindBatchRunner({
+            buttonId: 'start-sale-analysis-btn',
+            statusId: 'sale-analysis-status',
+            progressPrefix: 'Analise de vendas',
+            startingStatus: 'Enfileirando atendimentos para analise de vendas por IA...',
+            emptyStatus: 'Nenhum atendimento encontrado para analisar neste recorte.',
+            startFailedStatus: 'Falha ao iniciar a analise de vendas por IA.',
+            pollFailedStatus: 'Falha ao acompanhar a analise de vendas por IA.',
+            startFailedTitle: 'Falha ao iniciar a analise de vendas por IA',
+            pollFailedTitle: 'Falha ao acompanhar a analise de vendas por IA',
+            startErrorMessage: 'Nao foi possivel iniciar a analise de vendas por IA.',
+            pollErrorMessage: 'Nao foi possivel consultar a analise de vendas por IA.',
+            doneAlertTitleSuccess: 'Analise de vendas finalizada',
+            doneAlertTitleWarning: 'Analise de vendas finalizada com alertas',
+            startedStatus: (queued) => `Analise de vendas iniciada com ${queued} atendimento(s).`,
+            buildBody: () => ({
+                limit: Number(document.getElementById('start-sale-analysis-btn').dataset.limit || 50),
+                force: true,
+                filters: {
+                    context: @json($filters['context']),
+                    status: @json($filters['status']),
+                    department_id: @json($filters['department_id']),
+                    date_from: @json($filters['date_from']),
+                    date_to: @json($filters['date_to']),
+                    direction: @json($filters['direction']),
+                    has_inbound_attachment: @json($filters['has_inbound_attachment']),
+                    attachment_type: @json($filters['attachment_type']),
+                    ocr_status: @json($filters['ocr_status']),
+                    pix_receipt: @json($filters['pix_receipt']),
+                    has_sale_items: @json($filters['has_sale_items']),
+                },
+            }),
         });
     });
 </script>

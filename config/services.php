@@ -51,6 +51,8 @@ return [
         'api_key' => env('OPENAI_API_KEY'),
         'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
         'model' => env('OPENAI_MODEL', 'gpt-5-nano'),
+        'sales_analysis_enabled' => env('OPENAI_SALES_ANALYSIS_ENABLED', true),
+        'sales_analysis_model' => env('OPENAI_SALES_ANALYSIS_MODEL', env('OPENAI_MODEL', 'gpt-5-nano')),
         'ocr_enabled' => env('OPENAI_OCR_ENABLED', false),
         'ocr_model' => env('OPENAI_OCR_MODEL', env('OPENAI_MODEL', 'gpt-4.1-mini')),
         'ocr_max_file_size' => (int) env('OPENAI_OCR_MAX_FILE_SIZE', 15 * 1024 * 1024),

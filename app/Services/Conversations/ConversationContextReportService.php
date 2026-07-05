@@ -20,17 +20,28 @@ class ConversationContextReportService
 
     /**
      * @param Collection<int, Conversation> $conversations
+     * @param array<int, array{items: array<string, int>, summary: string, evidence: array<int, string>, source?: string}> $saleSummaries
      * @return array{
-     *     totals: array{conversations:int,attachments:int,receipts:int,amount:float,items:array<string,int>},
+     *     totals: array{
+     *         conversations:int,
+     *         conversations_with_items:int,
+     *         attachments:int,
+     *         ocr_completed:int,
+     *         receipts:int,
+     *         amount:float,
+     *         items:array<string,int>
+     *     },
      *     rows: array<int, array<string, mixed>>
      * }
      */
-    public function build(Collection $conversations): array
+    public function build(Collection $conversations, array $saleSummaries = []): array
     {
         $rows = [];
         $totals = [
             'conversations' => $conversations->count(),
+            'conversations_with_items' => 0,
             'attachments' => 0,
+            'ocr_completed' => 0,
             'receipts' => 0,
             'amount' => 0.0,
             'items' => [
@@ -41,9 +52,16 @@ class ConversationContextReportService
         ];
 
         foreach ($conversations as $conversation) {
-            $sale = $this->saleItemExtractor->extractFromConversation($conversation);
+            $sale = $saleSummaries[$conversation->id] ?? $this->saleItemExtractor->extractFromConversation($conversation);
             $attachments = $conversation->attachments;
             $receipts = $this->collectReceipts($attachments);
+            $ocrCompletedCount = $attachments
+                ->filter(fn ($attachment) => $attachment->ocrResult?->status === \App\Models\ConversationAttachmentOcrResult::STATUS_COMPLETED)
+                ->count();
+
+            if ($sale['items'] !== []) {
+                $totals['conversations_with_items']++;
+            }
 
             foreach ($sale['items'] as $key => $quantity) {
                 $totals['items'][$key] = ($totals['items'][$key] ?? 0) + $quantity;
@@ -64,6 +82,7 @@ class ConversationContextReportService
             }
 
             $totals['attachments'] += $attachments->count();
+            $totals['ocr_completed'] += $ocrCompletedCount;
             $totals['receipts'] += $receiptCount;
             $totals['amount'] += $conversationAmount;
 
@@ -74,6 +93,7 @@ class ConversationContextReportService
                 'conversation' => $conversation,
                 'sale' => $sale,
                 'attachments' => $attachments,
+                'ocr_completed_count' => $ocrCompletedCount,
                 'receipt_count' => $receiptCount,
                 'amount' => $conversationAmount,
                 'expected_amount' => $expectedAmount,

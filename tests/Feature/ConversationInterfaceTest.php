@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Contact;
+use App\Models\ApiUsageLog;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
@@ -17,8 +18,10 @@ use App\Models\Tag;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Jobs\ProcessConversationAttachmentOcr;
+use App\Jobs\ProcessConversationSaleAnalysis;
 use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Services\AI\ConversationAttachmentOcrService;
+use App\Services\AI\ConversationSaleContextAiService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -153,6 +156,135 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Comprovante Pix recebido');
     }
 
+    public function test_sale_context_ai_service_analyzes_full_sale_conversation_and_caches_result(): void
+    {
+        config()->set('services.openai.sales_analysis_enabled', true);
+        config()->set('services.openai.api_key', 'openai-test-key');
+        config()->set('services.openai.sales_analysis_model', 'gpt-5-nano');
+
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer uma mesa e depois mais uma cadeira.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/png',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/sale-ai.png',
+            'stored_name' => 'sale-ai.png',
+            'display_name' => 'Sale AI.png',
+            'original_name' => 'Sale AI.png',
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 80,00',
+            'searchable_text' => 'comprovante pix r$ 80,00',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '80.00',
+            ],
+            'processed_at' => now(),
+        ]);
+
+        Http::fake([
+            'https://api.openai.com/v1/responses' => Http::response([
+                'id' => 'resp_sale_ctx_001',
+                'model' => 'gpt-5-nano',
+                'usage' => [
+                    'input_tokens' => 120,
+                    'output_tokens' => 40,
+                    'total_tokens' => 160,
+                ],
+                'output_text' => '{"items":{"mesa":1,"cadeira":1,"bingao":0},"summary":"1 Mesa, 1 Cadeira","evidence":["Vou querer uma mesa","mais uma cadeira"],"confidence":0.96}',
+            ], 200),
+        ]);
+
+        $result = app(ConversationSaleContextAiService::class)->analyzeAndStore($conversation->fresh([
+            'contact',
+            'currentDepartment',
+            'messages.senderUser',
+            'messages.attachments.ocrResult',
+            'attachments.ocrResult',
+        ]), true);
+
+        $this->assertSame(['mesa' => 1, 'cadeira' => 1], $result['items']);
+        $this->assertSame('1 Mesa, 1 Cadeira', $result['summary']);
+        $this->assertSame('ai', $result['source']);
+
+        $conversation->refresh();
+
+        $this->assertSame(
+            ['mesa' => 1, 'cadeira' => 1],
+            $conversation->metadata['sale_ai_analysis']['items'] ?? null
+        );
+        $this->assertSame('sale_context_analysis', ApiUsageLog::query()->latest('id')->value('feature'));
+    }
+
+    public function test_context_search_prefers_cached_sale_ai_analysis_when_available(): void
+    {
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Contexto espalhado de venda.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $conversation->forceFill([
+            'metadata' => array_merge($conversation->metadata ?? [], [
+                'sale_ai_analysis' => [
+                    'items' => ['mesa' => 1, 'cadeira' => 1],
+                    'summary' => '1 Mesa, 1 Cadeira',
+                    'evidence' => ['Cliente confirmou a mesa e depois pediu a cadeira extra.'],
+                    'last_message_id' => $message->id,
+                    'latest_ocr_result_id' => 0,
+                    'generated_at' => now()->toIso8601String(),
+                    'model' => 'gpt-5-nano',
+                ],
+            ]),
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=venda')
+            ->assertOk()
+            ->assertSee('1 Mesa, 1 Cadeira')
+            ->assertSee('Contexto por IA');
+    }
+
     public function test_admin_can_queue_ocr_batch_and_check_status_asynchronously(): void
     {
         Queue::fake();
@@ -216,6 +348,58 @@ class ConversationInterfaceTest extends TestCase
             ->assertJsonPath('finished', false)
             ->assertJsonPath('counts.pending', 1)
             ->assertJsonPath('counts.processing', 0)
+            ->assertJsonPath('counts.completed', 0);
+    }
+
+    public function test_admin_can_queue_sale_analysis_batch_and_check_status_asynchronously(): void
+    {
+        Queue::fake();
+        config()->set('services.openai.sales_analysis_enabled', true);
+        config()->set('services.openai.api_key', 'test-key');
+
+        $conversation = $this->createConversation();
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Vou querer uma mesa.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson(route('admin.conversation-context-search.sale-analysis-batches.store'), [
+                'limit' => 20,
+                'force' => true,
+                'filters' => [
+                    'context' => 'mesa',
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('queued', 1);
+
+        Queue::assertPushed(ProcessConversationSaleAnalysis::class, function (ProcessConversationSaleAnalysis $job) use ($conversation) {
+            return $job->conversationId === $conversation->id && $job->force === true;
+        });
+
+        $batchKey = $response->json('batch_key');
+
+        $this->actingAs($user)
+            ->getJson(route('admin.conversation-context-search.sale-analysis-batches.show', ['batchKey' => $batchKey]))
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('queued', 1)
+            ->assertJsonPath('finished', false)
+            ->assertJsonPath('counts.pending', 1)
             ->assertJsonPath('counts.completed', 0);
     }
 
