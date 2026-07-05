@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\View\View;
 
@@ -140,6 +141,7 @@ class ConversationContextSearchController extends Controller
 
         $batchKey = (string) Str::uuid();
         $conversationIds = [];
+        $startedAt = now();
 
         foreach ($conversations as $conversation) {
             $conversationIds[] = (int) $conversation->id;
@@ -151,7 +153,7 @@ class ConversationContextSearchController extends Controller
             'conversation_ids' => $conversationIds,
             'queued' => count($conversationIds),
             'force' => $force,
-            'started_at' => now()->toIso8601String(),
+            'started_at' => $startedAt->toIso8601String(),
         ], now()->addHours(2));
 
         return response()->json([
@@ -191,9 +193,14 @@ class ConversationContextSearchController extends Controller
             ->get();
 
         $completed = 0;
+        $startedAt = isset($payload['started_at']) ? Carbon::parse((string) $payload['started_at']) : null;
 
         foreach ($conversations as $conversation) {
-            if ($this->saleContextAiService->hasFreshCachedSummary($conversation)) {
+            $isCompleted = $startedAt
+                ? $this->saleContextAiService->hasFreshCachedSummaryGeneratedAfter($conversation, $startedAt)
+                : $this->saleContextAiService->hasFreshCachedSummary($conversation);
+
+            if ($isCompleted) {
                 $completed++;
             }
         }

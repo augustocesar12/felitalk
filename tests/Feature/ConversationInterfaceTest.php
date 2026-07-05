@@ -22,6 +22,7 @@ use App\Jobs\ProcessConversationSaleAnalysis;
 use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationSaleContextAiService;
+use Illuminate\Support\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -120,6 +121,50 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Exportacao completa da busca por contexto')
             ->assertSee('Maria Silva')
             ->assertSee('Total de conversas');
+    }
+
+    public function test_sale_analysis_batch_status_requires_new_generation_after_start_time(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->forceFill([
+            'metadata' => [
+                'sale_ai_analysis' => [
+                    'items' => ['mesa' => 1],
+                    'summary' => '1 Mesa',
+                    'evidence' => ['Vou querer uma mesa'],
+                    'purchases' => [[
+                        'label' => 'Compra 1',
+                        'items' => ['mesa' => 1],
+                        'summary' => '1 Mesa',
+                        'evidence' => ['Vou querer uma mesa'],
+                        'status' => 'confirmed',
+                    ]],
+                    'last_message_id' => 999999,
+                    'latest_ocr_result_id' => 0,
+                    'generated_at' => now()->subHour()->toIso8601String(),
+                ],
+            ],
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $startResponse = $this->actingAs($user)
+            ->postJson(route('admin.conversation-context-search.sale-analysis-batches.store'), [
+                'limit' => 10,
+                'force' => true,
+                'filters' => [],
+            ])
+            ->assertOk();
+
+        $batchKey = $startResponse->json('batch_key');
+
+        $this->actingAs($user)
+            ->getJson(route('admin.conversation-context-search.sale-analysis-batches.show', ['batchKey' => $batchKey]))
+            ->assertOk()
+            ->assertJsonPath('finished', false);
     }
 
     public function test_context_search_finds_completed_ocr_pix_receipts(): void
