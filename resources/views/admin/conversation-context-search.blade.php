@@ -83,37 +83,41 @@
 
 <div class="stats-grid" style="margin-bottom:18px;">
     <div class="stat-card compact">
+        <span class="stat-label">Total de conversas no filtro</span>
+        <strong class="stat-value">{{ $conversations->total() }}</strong>
+    </div>
+    <div class="stat-card compact">
         <span class="stat-label">Atendimentos na pagina</span>
-        <strong class="stat-value">{{ $contextReport['totals']['conversations'] }}</strong>
+        <strong class="stat-value">{{ $pageContextReport['totals']['conversations'] }}</strong>
     </div>
     <div class="stat-card compact">
-        <span class="stat-label">Atendimentos com itens</span>
-        <strong class="stat-value">{{ $contextReport['totals']['conversations_with_items'] }}</strong>
+        <span class="stat-label">Atendimentos com itens no filtro</span>
+        <strong class="stat-value">{{ $contextReportTotals['totals']['conversations_with_items'] }}</strong>
     </div>
     <div class="stat-card compact">
-        <span class="stat-label">Anexos com OCR concluido</span>
-        <strong class="stat-value">{{ $contextReport['totals']['ocr_completed'] }}</strong>
+        <span class="stat-label">Anexos com OCR concluido no filtro</span>
+        <strong class="stat-value">{{ $contextReportTotals['totals']['ocr_completed'] }}</strong>
     </div>
     <div class="stat-card compact">
-        <span class="stat-label">Comprovantes identificados</span>
-        <strong class="stat-value">{{ $contextReport['totals']['receipts'] }}</strong>
+        <span class="stat-label">Comprovantes identificados no filtro</span>
+        <strong class="stat-value">{{ $contextReportTotals['totals']['receipts'] }}</strong>
     </div>
     <div class="stat-card compact">
-        <span class="stat-label">Valor OCR identificado</span>
-        <strong class="stat-value" style="font-size:24px;">{{ $formatMoney($contextReport['totals']['amount']) }}</strong>
+        <span class="stat-label">Valor OCR identificado no filtro</span>
+        <strong class="stat-value" style="font-size:24px;">{{ $formatMoney($contextReportTotals['totals']['amount']) }}</strong>
     </div>
 </div>
 
 <div style="margin:-6px 0 18px 0;font-size:12.5px;color:#64748b;">
-    {{ $contextReport['totals']['attachments'] }} anexo(s) recebidos no total nestes atendimentos. Destacamos acima apenas o que entrou no recorte de analise OCR e de itens.
+    {{ $contextReportTotals['totals']['attachments'] }} anexo(s) recebidos no total dos atendimentos filtrados. O primeiro card continua mostrando a janela atual; os demais cards mostram o total do filtro.
 </div>
 
-@if(! empty($contextReport['totals']['items']))
+@if(! empty($contextReportTotals['totals']['items']))
     <div class="erpro-card" style="margin-bottom:18px;padding:16px 18px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-            <strong style="font-size:14px;color:#0f172a;">Itens identificados nas mensagens dos clientes</strong>
+            <strong style="font-size:14px;color:#0f172a;">Itens identificados nas mensagens dos clientes no filtro</strong>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                @foreach($contextReport['totals']['items'] as $key => $quantity)
+                @foreach($contextReportTotals['totals']['items'] as $key => $quantity)
                     <span class="badge-erpro badge-green">{{ $quantity }} {{ $itemLabels[$key] ?? $key }}</span>
                 @endforeach
             </div>
@@ -228,7 +232,7 @@
         </div>
     </div>
 
-    @if(empty($contextReport['rows']))
+    @if(empty($pageContextReport['rows']))
         <div style="padding:20px;text-align:center;color:#94a3b8;">Nenhum dado para resumir.</div>
     @else
         <table class="table-erpro">
@@ -243,7 +247,7 @@
                 </tr>
             </thead>
             <tbody>
-                @foreach($contextReport['rows'] as $row)
+                @foreach($pageContextReport['rows'] as $row)
                     @php($conversation = $row['conversation'])
                     <tr>
                         <td>
@@ -257,6 +261,15 @@
                                 <div style="font-size:11.5px;color:#94a3b8;margin-top:5px;">
                                     {{ ($row['sale']['source'] ?? 'rules') === 'ai' ? 'Contexto por IA' : 'Leitura por regras' }}
                                 </div>
+                                @if(! empty($row['sale']['purchases']))
+                                    <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+                                        @foreach($row['sale']['purchases'] as $purchase)
+                                            <div style="font-size:12px;color:#475569;">
+                                                <strong>{{ $purchase['label'] }}:</strong> {{ $purchase['summary'] }}
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                @endif
                             @else
                                 <span style="color:#cbd5e1;">-</span>
                             @endif
@@ -362,6 +375,20 @@
                                 <div style="font-size:11.5px;color:#94a3b8;margin-top:5px;">
                                     {{ ($sale['source'] ?? 'rules') === 'ai' ? 'Contexto por IA' : 'Leitura por regras' }}
                                 </div>
+                                @if(! empty($sale['purchases']))
+                                    <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+                                        @foreach($sale['purchases'] as $purchase)
+                                            <div style="font-size:12px;color:#475569;">
+                                                <strong>{{ $purchase['label'] }}:</strong> {{ $purchase['summary'] }}
+                                                @if(! empty($purchase['evidence']))
+                                                    <div style="font-size:11.5px;color:#94a3b8;margin-top:2px;">
+                                                        {{ $purchase['evidence'][array_key_last($purchase['evidence'])] }}
+                                                    </div>
+                                                @endif
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                @endif
                                 @if(! empty($sale['evidence']))
                                     <div style="font-size:12px;color:#64748b;margin-top:7px;">
                                         {{ $sale['evidence'][array_key_last($sale['evidence'])] }}
