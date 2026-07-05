@@ -90,6 +90,10 @@
         <strong class="stat-value">{{ $conversations->total() }}</strong>
     </div>
     <div class="stat-card compact">
+        <span class="stat-label">Total elegivel no filtro</span>
+        <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['conversations'] }}</strong>
+    </div>
+    <div class="stat-card compact">
         <span class="stat-label">Atendimentos na pagina</span>
         <strong class="stat-value">{{ $pageContextReport['totals']['conversations'] }}</strong>
     </div>
@@ -118,26 +122,26 @@
 <div class="erpro-card" style="margin-bottom:18px;padding:14px 18px;">
     <strong style="display:block;font-size:14px;color:#0f172a;">O que e considerado elegivel</strong>
     <div style="font-size:12.5px;color:#64748b;margin-top:6px;">
-        Elegivel aqui significa: todo atendimento da sua organizacao que entrou no filtro atual. Se voce filtrar por contexto, datas, departamento, OCR, anexo ou itens vendidos, o acumulado considera todos os atendimentos que bateram nesses criterios, e nao apenas os 20 da pagina. Sem filtro, elegivel passa a ser todo atendimento da organizacao.
+        Elegivel aqui significa: todo atendimento da sua organizacao que entrou no filtro atual e possui pelo menos um item vendido identificado ou pelo menos um comprovante OCR identificado. Se voce filtrar por contexto, datas, departamento, OCR, anexo ou itens vendidos, o acumulado considera todos os atendimentos que bateram nesses criterios, e nao apenas os 20 da pagina. Sem filtro, elegivel passa a ser todo atendimento da organizacao que tenha venda identificada ou comprovante OCR.
     </div>
 </div>
 
 <div class="stats-grid" style="margin-bottom:18px;">
     <div class="stat-card compact">
         <span class="stat-label">Valor bateu no filtro</span>
-        <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['matched'] ?? 0 }}</strong>
+        <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['payment_statuses']['matched'] ?? 0 }}</strong>
     </div>
     <div class="stat-card compact">
         <span class="stat-label">Pago a maior no filtro</span>
-        <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['overpaid'] ?? 0 }}</strong>
+        <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['payment_statuses']['overpaid'] ?? 0 }}</strong>
     </div>
     <div class="stat-card compact">
         <span class="stat-label">Divergente para revisar</span>
-        <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['divergent'] ?? 0 }}</strong>
+        <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['payment_statuses']['divergent'] ?? 0 }}</strong>
     </div>
     <div class="stat-card compact">
         <span class="stat-label">Sem pagamento OCR</span>
-        <strong class="stat-value">{{ $contextReportTotals['totals']['payment_statuses']['missing_payment'] ?? 0 }}</strong>
+        <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['payment_statuses']['missing_payment'] ?? 0 }}</strong>
     </div>
 </div>
 
@@ -151,7 +155,7 @@
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:14px;">
         @foreach(['matched', 'overpaid', 'divergent', 'missing_payment'] as $statusKey)
             @php($statusMeta = $paymentStatusLabels[$statusKey])
-            @php($statusTotals = $contextReportTotals['totals']['payment_status_amounts'][$statusKey] ?? ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0])
+            @php($statusTotals = $eligibleContextReportTotals['totals']['payment_status_amounts'][$statusKey] ?? ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0])
             <div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;min-height:172px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
                     <span class="badge-erpro {{ $statusMeta['class'] }}">{{ $statusMeta['label'] }}</span>
@@ -162,7 +166,7 @@
                     <div><strong>Pago OCR total:</strong> {{ $formatMoney((float) $statusTotals['paid_amount']) }}</div>
                     <div><strong>Diferenca total:</strong> {{ $formatMoney((float) $statusTotals['difference_amount']) }}</div>
                 </div>
-                @php($eligibleRows = $contextReportTotals['rows_by_status'][$statusKey] ?? [])
+                @php($eligibleRows = $eligibleContextReportTotals['rows_by_status'][$statusKey] ?? [])
                 @if(! empty($eligibleRows))
                     <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">
                         @foreach(array_slice($eligibleRows, 0, 3) as $row)

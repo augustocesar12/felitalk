@@ -50,6 +50,7 @@ class ConversationContextSearchController extends Controller
         $allFilteredConversations = $this->buildFilteredConversationQuery($user->organization_id, $filters)->get();
         $allFilteredSaleSummaries = $this->buildSaleSummaries($allFilteredConversations);
         $contextReportTotals = $this->contextReportService->build($allFilteredConversations, $allFilteredSaleSummaries);
+        $eligibleContextReportTotals = $this->contextReportService->eligibleOnly($contextReportTotals);
 
         $departments = Department::query()
             ->where('organization_id', $user->organization_id)
@@ -69,6 +70,7 @@ class ConversationContextSearchController extends Controller
             'saleSummaries' => $saleSummaries,
             'pageContextReport' => $pageContextReport,
             'contextReportTotals' => $contextReportTotals,
+            'eligibleContextReportTotals' => $eligibleContextReportTotals,
             'ocrEnabled' => $ocrEnabled,
             'ocrReady' => $ocrReady,
         ]);

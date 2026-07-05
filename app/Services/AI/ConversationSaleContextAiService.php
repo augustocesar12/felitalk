@@ -6,6 +6,7 @@ use App\Models\ApiUsageLog;
 use App\Models\Conversation;
 use App\Models\ConversationAttachmentOcrResult;
 use App\Models\ConversationMessage;
+use App\Services\Conversations\ConversationSaleItemExtractor;
 use Illuminate\Support\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -46,6 +47,11 @@ class ConversationSaleContextAiService
      * @var array<int, bool>
      */
     private array $scheduledConversationIds = [];
+
+    public function __construct(
+        private readonly ConversationSaleItemExtractor $saleItemExtractor,
+    ) {
+    }
 
     public function isConfigured(): bool
     {
@@ -182,6 +188,7 @@ class ConversationSaleContextAiService
             $outputText = $this->extractOutputText(is_array($json) ? $json : []);
             $decoded = $this->parseJsonOutput($outputText);
             $normalized = $this->normalizeSummaryPayload($decoded, 'ai');
+            $normalized = $this->reconcileWithRuleSummary($conversation, $normalized);
             $usage = is_array($json['usage'] ?? null) ? $json['usage'] : [];
             $model = (string) ($json['model'] ?? $this->model());
 
@@ -272,6 +279,7 @@ class ConversationSaleContextAiService
                                 'Nao some cardapios, tabelas de preco, mensagens automaticas nem informacoes institucionais como se fossem compra.',
                                 'Mesa de 5 lugares significa 1 mesa e 1 cadeira adicional; mesa 65 significa numero da mesa, nao quantidade.',
                                 'Para considerar uma compra como concluida, espere sinal de confirmacao do atendente, como confirmacao da reserva, numero da mesa, confirmacao de pagamento ou mensagem equivalente de fechamento.',
+                                'Exemplos de confirmacao valida: "Suas mesas sao 120 e 121", "vao estar no seu nome", "sua mesa e a numero 126", "obrigado pela aquisicao".',
                                 'Nao considere compra concluida apenas por intencao do cliente, envio de comprovante ou envio da chave Pix sem retorno confirmatorio do atendente.',
                                 'Quando o cliente voltar depois e fizer nova compra no mesmo atendimento, some apenas as compras confirmadas ao longo de todo o historico.',
                                 'Se houver mais de uma compra ou complemento no mesmo atendimento, separe em uma lista cronologica de eventos.',
@@ -413,6 +421,15 @@ class ConversationSaleContextAiService
     private function looksLikeAttendantConfirmation(string $line): bool
     {
         foreach (self::ATTENDANT_CONFIRMATION_PATTERNS as $pattern) {
+            if (preg_match($pattern, $line) === 1) {
+                return true;
+            }
+        }
+
+        foreach ([
+            '/\b(?:(?:sua|suas)\s+mesa(?:s)?\s+(?:e|eh|sao|s[aã]o)|mesa(?:s)?\s+(?:numero|n[Ãºu]mero)s?)\b/iu',
+            '/\b(?:vai\s+estar\s+no\s+seu\s+nome|v[aã]o\s+estar\s+no\s+seu\s+nome)\b/iu',
+        ] as $pattern) {
             if (preg_match($pattern, $line) === 1) {
                 return true;
             }
@@ -701,5 +718,120 @@ class ConversationSaleContextAiService
         }
 
         return array_filter($items, fn (int $quantity) => $quantity > 0);
+    }
+
+    /**
+     * @param array{
+     *   items: array<string,int>,
+     *   summary: string,
+     *   evidence: array<int,string>,
+     *   purchases: array<int, array{label:string,items:array<string,int>,summary:string,evidence:array<int,string>,status:string}>,
+     *   source: string
+     * } $normalized
+     * @return array{
+     *   items: array<string,int>,
+     *   summary: string,
+     *   evidence: array<int,string>,
+     *   purchases: array<int, array{label:string,items:array<string,int>,summary:string,evidence:array<int,string>,status:string}>,
+     *   source: string
+     * }
+     */
+    private function reconcileWithRuleSummary(Conversation $conversation, array $normalized): array
+    {
+        $ruleSummary = $this->saleItemExtractor->extractFromConversation($conversation);
+
+        if (($ruleSummary['items'] ?? []) === []) {
+            return $normalized;
+        }
+
+        $paidAmount = $this->completedReceiptAmount($conversation);
+        $ruleExpectedAmount = $this->expectedAmount($ruleSummary['items']);
+        $aiExpectedAmount = $this->expectedAmount($normalized['items'] ?? []);
+        $ruleMatchesPayment = $paidAmount > 0 && abs($paidAmount - $ruleExpectedAmount) <= 0.01;
+        $aiHasNoItems = ($normalized['items'] ?? []) === [];
+        $aiClearlyMissedConfirmedSale = $aiHasNoItems || ($ruleMatchesPayment && abs($paidAmount - $aiExpectedAmount) > 0.01);
+
+        if (! $aiClearlyMissedConfirmedSale) {
+            return $normalized;
+        }
+
+        return [
+            'items' => $ruleSummary['items'],
+            'summary' => $ruleSummary['summary'],
+            'evidence' => $ruleSummary['evidence'],
+            'purchases' => $ruleSummary['items'] !== []
+                ? [[
+                    'label' => 'Compra 1',
+                    'items' => $ruleSummary['items'],
+                    'summary' => $ruleSummary['summary'],
+                    'evidence' => $ruleSummary['evidence'],
+                    'status' => 'confirmed',
+                ]]
+                : [],
+            'source' => 'ai',
+        ];
+    }
+
+    private function completedReceiptAmount(Conversation $conversation): float
+    {
+        $amount = 0.0;
+
+        foreach ($conversation->attachments as $attachment) {
+            $ocrResult = $attachment->ocrResult;
+
+            if ($ocrResult?->status !== ConversationAttachmentOcrResult::STATUS_COMPLETED) {
+                continue;
+            }
+
+            $data = $ocrResult->extracted_data ?? [];
+
+            if (($data['is_payment_receipt'] ?? false) !== true) {
+                continue;
+            }
+
+            $parsedAmount = $this->parseAmount((string) ($data['amount'] ?? ''));
+
+            if ($parsedAmount === null) {
+                $parsedAmount = $this->parseAmount((string) $ocrResult->raw_text);
+            }
+
+            if ($parsedAmount !== null) {
+                $amount += $parsedAmount;
+            }
+        }
+
+        return round($amount, 2);
+    }
+
+    /**
+     * @param array<string,int> $items
+     */
+    private function expectedAmount(array $items): float
+    {
+        $prices = [
+            'mesa' => 60.0,
+            'cadeira' => 20.0,
+            'bingao' => 20.0,
+        ];
+
+        $total = 0.0;
+
+        foreach ($items as $key => $quantity) {
+            $total += ($prices[$key] ?? 0.0) * $quantity;
+        }
+
+        return round($total, 2);
+    }
+
+    private function parseAmount(string $text): ?float
+    {
+        if (preg_match('/(?:r\$\s*)?(\d{1,5}(?:\.\d{3})*(?:[,.]\d{2})|\d{1,5},\d{2}|\d{1,5}\.\d{2})/iu', $text, $matches) !== 1) {
+            return null;
+        }
+
+        $normalized = str_replace('.', '', $matches[1]);
+        $normalized = str_replace(',', '.', $normalized);
+
+        return is_numeric($normalized) ? round((float) $normalized, 2) : null;
     }
 }

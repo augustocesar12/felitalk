@@ -401,6 +401,121 @@ class ConversationInterfaceTest extends TestCase
         $this->assertSame(['mesa' => 1], $result['items']);
     }
 
+    public function test_sale_context_ai_service_falls_back_to_confirmed_rule_summary_when_ai_misses_plural_table_confirmation(): void
+    {
+        config()->set('services.openai.sales_analysis_enabled', true);
+        config()->set('services.openai.api_key', 'openai-test-key');
+        config()->set('services.openai.sales_analysis_model', 'gpt-5-nano');
+
+        $conversation = $this->createConversation();
+
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'text',
+            'body' => 'Gostaria de comprar mesa para a festa de amanha, duas mesas.',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(8),
+        ]);
+        $paymentMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'image',
+            'body' => '[Imagem] comprovante pix',
+            'status' => 'received',
+            'received_at' => now()->subMinutes(7),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $paymentMessage->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'image',
+            'mime_type' => 'image/jpeg',
+            'file_size' => 1200,
+            'storage_disk' => 'local',
+            'storage_path' => 'receipts/fran-duas-mesas.jpg',
+            'stored_name' => 'fran-duas-mesas.jpg',
+            'display_name' => 'fran-duas-mesas.jpg',
+            'original_name' => 'fran-duas-mesas.jpg',
+        ]);
+        ConversationAttachmentOcrResult::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $paymentMessage->id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4.1-mini',
+            'status' => ConversationAttachmentOcrResult::STATUS_COMPLETED,
+            'raw_text' => 'Comprovante Pix R$ 120,00',
+            'searchable_text' => 'comprovante pix r$ 120,00',
+            'extracted_data' => [
+                'is_payment_receipt' => true,
+                'payment_method' => 'pix',
+                'amount' => '120.00',
+            ],
+            'processed_at' => now()->subMinutes(7),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => 'Suas mesas sao 120 e 121',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(6),
+        ]);
+        ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => 'Vao estar no seu nome ok',
+            'status' => 'sent_simulated',
+            'sent_at' => now()->subMinutes(5),
+        ]);
+
+        Http::fake([
+            'https://api.openai.com/v1/responses' => Http::response([
+                'id' => 'resp_sale_ctx_003',
+                'model' => 'gpt-5-nano',
+                'usage' => [
+                    'input_tokens' => 120,
+                    'output_tokens' => 40,
+                    'total_tokens' => 160,
+                ],
+                'output_text' => '{"items":{},"summary":"Nao houve confirmacao suficiente.","evidence":["pagamento via pix"],"confidence":0.52}',
+            ], 200),
+        ]);
+
+        $result = app(ConversationSaleContextAiService::class)->analyzeAndStore($conversation->fresh([
+            'contact',
+            'currentDepartment',
+            'messages.senderUser',
+            'messages.attachments.ocrResult',
+            'attachments.ocrResult',
+        ]), true);
+
+        $this->assertSame(['mesa' => 2], $result['items']);
+        $this->assertSame('2 Mesas', $result['summary']);
+    }
+
     public function test_context_search_prefers_cached_sale_ai_analysis_when_available(): void
     {
         $conversation = $this->createConversation();

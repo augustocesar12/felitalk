@@ -159,6 +159,37 @@ class ConversationContextReportService
     }
 
     /**
+     * @param array{
+     *     totals: array<string, mixed>,
+     *     rows: array<int, array<string, mixed>>,
+     *     rows_by_status: array<string, array<int, array<string, mixed>>>
+     * } $report
+     * @return array{
+     *     totals: array{
+     *         conversations:int,
+     *         conversations_with_items:int,
+     *         attachments:int,
+     *         ocr_completed:int,
+     *         receipts:int,
+     *         amount:float,
+     *         items:array<string,int>,
+     *         payment_statuses:array<string,int>,
+     *         payment_status_amounts:array<string,array{count:int,expected_amount:float,paid_amount:float,difference_amount:float}>
+     *     },
+     *     rows: array<int, array<string, mixed>>,
+     *     rows_by_status: array<string, array<int, array<string, mixed>>>
+     * }
+     */
+    public function eligibleOnly(array $report): array
+    {
+        $rows = collect($report['rows'] ?? [])
+            ->filter(fn (array $row) => $this->isEligibleRow($row))
+            ->values();
+
+        return $this->summarizeRows($rows);
+    }
+
+    /**
      * @param Collection<int, \App\Models\ConversationAttachment> $attachments
      * @return array<int, array{amount:?float,names:array<int,string>,transaction_id:string}>
      */
@@ -277,6 +308,119 @@ class ConversationContextReportService
         }
 
         return $paidAmount > $expectedAmount ? 'overpaid' : 'divergent';
+    }
+
+    /**
+     * @param Collection<int, array<string,mixed>> $rows
+     * @return array{
+     *     totals: array{
+     *         conversations:int,
+     *         conversations_with_items:int,
+     *         attachments:int,
+     *         ocr_completed:int,
+     *         receipts:int,
+     *         amount:float,
+     *         items:array<string,int>,
+     *         payment_statuses:array<string,int>,
+     *         payment_status_amounts:array<string,array{count:int,expected_amount:float,paid_amount:float,difference_amount:float}>
+     *     },
+     *     rows: array<int, array<string, mixed>>,
+     *     rows_by_status: array<string, array<int, array<string, mixed>>>
+     * }
+     */
+    private function summarizeRows(Collection $rows): array
+    {
+        $rowsByStatus = [
+            'matched' => [],
+            'overpaid' => [],
+            'divergent' => [],
+            'missing_payment' => [],
+            'no_items' => [],
+        ];
+
+        $totals = [
+            'conversations' => $rows->count(),
+            'conversations_with_items' => 0,
+            'attachments' => 0,
+            'ocr_completed' => 0,
+            'receipts' => 0,
+            'amount' => 0.0,
+            'items' => [
+                'mesa' => 0,
+                'cadeira' => 0,
+                'bingao' => 0,
+            ],
+            'payment_statuses' => [
+                'matched' => 0,
+                'overpaid' => 0,
+                'divergent' => 0,
+                'missing_payment' => 0,
+                'no_items' => 0,
+            ],
+            'payment_status_amounts' => [
+                'matched' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+                'overpaid' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+                'divergent' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+                'missing_payment' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+                'no_items' => ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0],
+            ],
+        ];
+
+        foreach ($rows as $row) {
+            $items = is_array($row['sale']['items'] ?? null) ? $row['sale']['items'] : [];
+
+            if ($items !== []) {
+                $totals['conversations_with_items']++;
+            }
+
+            foreach ($items as $key => $quantity) {
+                $totals['items'][$key] = ($totals['items'][$key] ?? 0) + (int) $quantity;
+            }
+
+            $totals['attachments'] += $row['attachments']->count();
+            $totals['ocr_completed'] += (int) ($row['ocr_completed_count'] ?? 0);
+            $totals['receipts'] += (int) ($row['receipt_count'] ?? 0);
+            $totals['amount'] += (float) ($row['amount'] ?? 0.0);
+
+            $status = (string) ($row['payment_status'] ?? 'no_items');
+            $totals['payment_statuses'][$status] = ($totals['payment_statuses'][$status] ?? 0) + 1;
+            $totals['payment_status_amounts'][$status]['count']++;
+            $totals['payment_status_amounts'][$status]['expected_amount'] += (float) ($row['expected_amount'] ?? 0.0);
+            $totals['payment_status_amounts'][$status]['paid_amount'] += (float) ($row['amount'] ?? 0.0);
+            $totals['payment_status_amounts'][$status]['difference_amount'] += (float) ($row['difference'] ?? 0.0);
+
+            $rowsByStatus[$status] ??= [];
+            $rowsByStatus[$status][] = $row;
+        }
+
+        $totals['items'] = array_filter($totals['items'], fn (int $quantity) => $quantity > 0);
+        $totals['amount'] = round($totals['amount'], 2);
+
+        foreach ($totals['payment_status_amounts'] as $status => $amounts) {
+            $totals['payment_status_amounts'][$status] = [
+                'count' => (int) $amounts['count'],
+                'expected_amount' => round((float) $amounts['expected_amount'], 2),
+                'paid_amount' => round((float) $amounts['paid_amount'], 2),
+                'difference_amount' => round((float) $amounts['difference_amount'], 2),
+            ];
+        }
+
+        return [
+            'totals' => $totals,
+            'rows' => $rows->all(),
+            'rows_by_status' => $rowsByStatus,
+        ];
+    }
+
+    /**
+     * @param array<string,mixed> $row
+     */
+    private function isEligibleRow(array $row): bool
+    {
+        $hasItems = ! empty($row['sale']['items'] ?? []);
+        $hasReceipts = (int) ($row['receipt_count'] ?? 0) > 0;
+
+        return $hasItems || $hasReceipts;
     }
 
     private function parsePaymentAmount(string $rawText, mixed $structuredAmount): ?float
