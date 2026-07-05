@@ -29,14 +29,23 @@ class ConversationContextReportService
      *         ocr_completed:int,
      *         receipts:int,
      *         amount:float,
-     *         items:array<string,int>
+     *         items:array<string,int>,
+     *         payment_statuses:array<string,int>
      *     },
-     *     rows: array<int, array<string, mixed>>
+     *     rows: array<int, array<string, mixed>>,
+     *     rows_by_status: array<string, array<int, array<string, mixed>>>
      * }
      */
     public function build(Collection $conversations, array $saleSummaries = []): array
     {
         $rows = [];
+        $rowsByStatus = [
+            'matched' => [],
+            'overpaid' => [],
+            'divergent' => [],
+            'missing_payment' => [],
+            'no_items' => [],
+        ];
         $totals = [
             'conversations' => $conversations->count(),
             'conversations_with_items' => 0,
@@ -48,6 +57,13 @@ class ConversationContextReportService
                 'mesa' => 0,
                 'cadeira' => 0,
                 'bingao' => 0,
+            ],
+            'payment_statuses' => [
+                'matched' => 0,
+                'overpaid' => 0,
+                'divergent' => 0,
+                'missing_payment' => 0,
+                'no_items' => 0,
             ],
         ];
 
@@ -89,7 +105,7 @@ class ConversationContextReportService
             $expectedAmount = $this->expectedAmount($sale['items']);
             $difference = round($conversationAmount - $expectedAmount, 2);
 
-            $rows[] = [
+            $row = [
                 'conversation' => $conversation,
                 'sale' => $sale,
                 'attachments' => $attachments,
@@ -102,6 +118,12 @@ class ConversationContextReportService
                 'payer_names' => array_values(array_unique($payerNames)),
                 'transaction_ids' => array_values(array_unique($transactionIds)),
             ];
+
+            $rows[] = $row;
+            $status = (string) $row['payment_status'];
+            $totals['payment_statuses'][$status] = ($totals['payment_statuses'][$status] ?? 0) + 1;
+            $rowsByStatus[$status] ??= [];
+            $rowsByStatus[$status][] = $row;
         }
 
         $totals['items'] = array_filter($totals['items'], fn (int $quantity) => $quantity > 0);
@@ -110,6 +132,7 @@ class ConversationContextReportService
         return [
             'totals' => $totals,
             'rows' => $rows,
+            'rows_by_status' => $rowsByStatus,
         ];
     }
 
@@ -231,7 +254,7 @@ class ConversationContextReportService
             return 'matched';
         }
 
-        return $paidAmount > $expectedAmount ? 'overpaid' : 'underpaid';
+        return $paidAmount > $expectedAmount ? 'overpaid' : 'divergent';
     }
 
     private function parsePaymentAmount(string $rawText, mixed $structuredAmount): ?float
