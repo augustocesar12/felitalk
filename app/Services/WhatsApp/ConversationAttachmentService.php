@@ -3,11 +3,13 @@
 namespace App\Services\WhatsApp;
 
 use App\Jobs\ProcessConversationAttachmentOcr;
+use App\Jobs\ProcessConversationAudioTranscription;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\User;
 use App\Services\AI\ConversationAttachmentOcrService;
+use App\Services\AI\ConversationAudioTranscriptionService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -64,6 +66,7 @@ class ConversationAttachmentService
         private readonly EvolutionGoService $evolutionGoService,
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly ConversationAttachmentOcrService $ocrService,
+        private readonly ConversationAudioTranscriptionService $transcriptionService,
     ) {
     }
 
@@ -167,6 +170,7 @@ class ConversationAttachmentService
 
         if ($existing) {
             $this->queueOcrIfEligible($existing);
+            $this->queueTranscriptionIfEligible($existing);
 
             return $existing;
         }
@@ -219,6 +223,7 @@ class ConversationAttachmentService
         ]);
 
         $this->queueOcrIfEligible($attachment);
+        $this->queueTranscriptionIfEligible($attachment);
 
         return $attachment;
     }
@@ -568,5 +573,22 @@ class ConversationAttachmentService
         }
 
         ProcessConversationAttachmentOcr::dispatch($attachment->id)->afterCommit();
+    }
+
+    private function queueTranscriptionIfEligible(ConversationAttachment $attachment): void
+    {
+        if ($attachment->direction !== 'inbound') {
+            return;
+        }
+
+        if (! $this->transcriptionService->isConfigured() || ! $this->transcriptionService->isEligible($attachment)) {
+            return;
+        }
+
+        if ($attachment->transcription()->exists()) {
+            return;
+        }
+
+        ProcessConversationAudioTranscription::dispatch($attachment->id)->afterCommit();
     }
 }

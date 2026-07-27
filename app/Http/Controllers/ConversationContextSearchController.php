@@ -6,6 +6,7 @@ use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationSaleAnalysis;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
+use App\Models\ConversationAttachmentTranscription;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
@@ -457,6 +458,11 @@ class ConversationContextSearchController extends Controller
                             $ocrQuery
                                 ->where('status', ConversationAttachmentOcrResult::STATUS_COMPLETED)
                                 ->where('searchable_text', 'like', '%' . $normalizedTerm . '%');
+                        })
+                        ->orWhereHas('attachments.transcription', function (Builder $transcriptionQuery) use ($normalizedTerm) {
+                            $transcriptionQuery
+                                ->where('status', ConversationAttachmentTranscription::STATUS_COMPLETED)
+                                ->where('searchable_text', 'like', '%' . $normalizedTerm . '%');
                         });
                 });
             }
@@ -615,6 +621,32 @@ class ConversationContextSearchController extends Controller
             ];
         }
 
+        $transcriptionQuery = ConversationAttachmentTranscription::query()
+            ->with('attachment')
+            ->where('conversation_id', $conversation->id)
+            ->where('status', ConversationAttachmentTranscription::STATUS_COMPLETED);
+
+        foreach ($this->searchTerms((string) $filters['context']) as $term) {
+            $transcriptionQuery->where(
+                'searchable_text',
+                'like',
+                '%' . $this->normalizeSearchText($term) . '%'
+            );
+        }
+
+        $matchedTranscription = $filters['context'] !== ''
+            ? $transcriptionQuery->latest('id')->first()
+            : null;
+
+        if ($matchedTranscription) {
+            return [
+                'source' => 'Transcricao de audio',
+                'text' => $this->snippet((string) $matchedTranscription->transcript),
+                'meta' => ($matchedTranscription->attachment?->display_name ?: 'Audio')
+                    . ' - ' . ($matchedTranscription->processed_at?->format('d/m/Y H:i') ?? '-'),
+            ];
+        }
+
         return [
             'source' => 'Atendimento',
             'text' => $this->snippet((string) ($conversation->last_message ?: 'Sem trecho destacado.')),
@@ -679,6 +711,7 @@ class ConversationContextSearchController extends Controller
                     ->where('direction', 'inbound')
                     ->latest('id'),
                 'attachments.ocrResult',
+                'attachments.transcription',
             ])
             ->where('organization_id', $organizationId)
             ->withMax('messages', 'id')

@@ -1,9 +1,11 @@
 <?php
 
 use App\Jobs\ProcessConversationAttachmentOcr;
+use App\Jobs\ProcessConversationAudioTranscription;
 use App\Models\ConversationAttachment;
 use App\Models\Organization;
 use App\Services\AI\ConversationAttachmentOcrService;
+use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\Privacy\ContactAnonymizationService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -87,3 +89,47 @@ Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dr
 
     return 0;
 })->purpose('Enfileira OCR OpenAI para anexos recebidos elegiveis que ainda nao foram processados.');
+
+Artisan::command('attachments:queue-transcriptions {--organization_id=} {--limit=500} {--dry-run} {--reprocess}', function (ConversationAudioTranscriptionService $transcriptionService) {
+    if (! Schema::hasTable('conversation_attachment_transcriptions')) {
+        $this->error('Tabela de transcricoes ainda nao existe. Rode as migrations antes de enfileirar.');
+
+        return 1;
+    }
+
+    if (! $transcriptionService->isConfigured() && ! $this->option('dry-run')) {
+        $this->error('Transcricao OpenAI desativada ou sem OPENAI_API_KEY. Configure antes de enfileirar.');
+
+        return 1;
+    }
+
+    $organizationId = $this->option('organization_id');
+    $limit = max(1, min(5000, (int) $this->option('limit')));
+    $reprocess = (bool) $this->option('reprocess');
+
+    $attachments = ConversationAttachment::query()
+        ->with('transcription')
+        ->where('direction', 'inbound')
+        ->where('media_type', 'audio')
+        ->when($organizationId, fn ($query) => $query->where('organization_id', (int) $organizationId))
+        ->when(! $reprocess, fn ($query) => $query->whereDoesntHave('transcription'))
+        ->latest('id')
+        ->limit($limit)
+        ->get()
+        ->filter(fn (ConversationAttachment $attachment) => $transcriptionService->isEligible($attachment))
+        ->values();
+
+    if ($this->option('dry-run')) {
+        $this->info(($reprocess ? 'Audios elegiveis para retranscricao: ' : 'Audios elegiveis para transcricao: ') . $attachments->count());
+
+        return 0;
+    }
+
+    foreach ($attachments as $attachment) {
+        ProcessConversationAudioTranscription::dispatch($attachment->id, $reprocess);
+    }
+
+    $this->info(($reprocess ? 'Audios enfileirados para retranscricao: ' : 'Audios enfileirados para transcricao: ') . $attachments->count());
+
+    return 0;
+})->purpose('Enfileira a transcricao OpenAI de audios recebidos, inclusive para processamento retroativo.');
