@@ -66,4 +66,9 @@ class ConversationAttachment extends Model
     {
         return $this->hasOne(ConversationAttachmentOcrResult::class, 'conversation_attachment_id');
     }
+
+    public function transcription(): HasOne
+    {
+        return $this->hasOne(ConversationAttachmentTranscription::class, 'conversation_attachment_id');
+    }
 }

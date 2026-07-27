@@ -147,6 +147,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
     Route::get('/conversations/{conversation}/messages/latest', [ConversationMessageController::class, 'latest'])->name('conversations.messages.latest');
     Route::get('/conversations/{conversation}/attachments/{attachment}', [ConversationAttachmentController::class, 'show'])->name('conversations.attachments.show');
+    Route::post('/conversations/{conversation}/attachments/{attachment}/transcription', [ConversationAttachmentController::class, 'queueTranscription'])->name('conversations.attachments.transcription.store');
     Route::post('/conversations/{conversation}/assign', [ConversationController::class, 'assign'])->name('conversations.assign');
     Route::post('/conversations/{conversation}/transfer-department', [ConversationController::class, 'transferDepartment'])->name('conversations.transfer-department');
     Route::post('/conversations/{conversation}/transfer-user', [ConversationController::class, 'transferUser'])->name('conversations.transfer-user');

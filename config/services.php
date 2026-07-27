@@ -56,6 +56,12 @@ return [
         'ocr_enabled' => env('OPENAI_OCR_ENABLED', false),
         'ocr_model' => env('OPENAI_OCR_MODEL', env('OPENAI_MODEL', 'gpt-4.1-mini')),
         'ocr_max_file_size' => (int) env('OPENAI_OCR_MAX_FILE_SIZE', 15 * 1024 * 1024),
+        'transcription_enabled' => env('OPENAI_TRANSCRIPTION_ENABLED', false),
+        'transcription_model' => env('OPENAI_TRANSCRIPTION_MODEL', 'gpt-4o-mini-transcribe'),
+        'transcription_language' => env('OPENAI_TRANSCRIPTION_LANGUAGE', 'pt'),
+        'transcription_prompt' => env('OPENAI_TRANSCRIPTION_PROMPT', 'Atendimento escolar em portugues do Brasil. Podem aparecer nomes de alunos, responsaveis, turmas, matriculas, departamentos e pagamentos.'),
+        'transcription_max_file_size' => (int) env('OPENAI_TRANSCRIPTION_MAX_FILE_SIZE', 20 * 1024 * 1024),
+        'transcription_timeout' => (int) env('OPENAI_TRANSCRIPTION_TIMEOUT', 120),
         'timeout' => (int) env('OPENAI_TIMEOUT', 20),
     ],
 

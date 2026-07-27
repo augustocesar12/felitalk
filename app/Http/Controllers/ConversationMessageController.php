@@ -105,6 +105,8 @@ class ConversationMessageController extends Controller
             return $commandResponse;
         }
 
+        $this->claimQueuedConversationOnReply($request, $conversation);
+
         $conversation->loadMissing(['contact', 'whatsappInstance']);
         if ($conversation->origin === 'internal_portal' && $request->user()) {
             $message = $this->createInternalPortalMessage($conversation, $request, $validated['body']);
@@ -152,6 +154,8 @@ class ConversationMessageController extends Controller
             : null;
 
         [$message, $storedAttachment] = DB::transaction(function () use ($conversation, $request, $caption, $validated) {
+            $this->claimQueuedConversationOnReply($request, $conversation);
+
             $message = $this->messageService->createOutboundMediaMessage(
                 $conversation,
                 $request->user(),
@@ -661,6 +665,66 @@ class ConversationMessageController extends Controller
                 ?? $lastVisibleMessage->sent_at
                 ?? $lastVisibleMessage->created_at,
         ])->save();
+    }
+
+    private function claimQueuedConversationOnReply(Request $request, Conversation $conversation): void
+    {
+        $user = $request->user();
+
+        if (! $user) {
+            return;
+        }
+
+        if (
+            $conversation->origin === 'internal_portal'
+            && $conversation->requester_user_id === $user->id
+        ) {
+            return;
+        }
+
+        if ($conversation->assigned_user_id !== null || $conversation->status !== 'waiting') {
+            return;
+        }
+
+        $claimedAt = now();
+        $claimed = DB::transaction(function () use ($conversation, $user, $claimedAt): bool {
+            $updated = Conversation::query()
+                ->whereKey($conversation->id)
+                ->where('organization_id', $conversation->organization_id)
+                ->where('current_department_id', $conversation->current_department_id)
+                ->where('status', 'waiting')
+                ->whereNull('assigned_user_id')
+                ->update([
+                    'assigned_user_id' => $user->id,
+                    'assigned_at' => $claimedAt,
+                    'status' => 'open',
+                    'updated_at' => $claimedAt,
+                ]);
+
+            if ($updated !== 1) {
+                return false;
+            }
+
+            $conversation->events()->create([
+                'organization_id' => $conversation->organization_id,
+                'department_id' => $conversation->current_department_id,
+                'user_id' => $user->id,
+                'event_type' => 'conversation.assigned',
+                'description' => 'Atendimento assumido automaticamente na primeira resposta.',
+                'to_user_id' => $user->id,
+                'metadata' => [
+                    'source' => 'first_reply',
+                ],
+            ]);
+
+            return true;
+        });
+
+        $conversation->refresh();
+
+        if (! $claimed && $conversation->assigned_user_id !== $user->id) {
+            abort(409, 'Este atendimento acabou de ser assumido por outro usuario. Atualize a pagina.');
+        }
     }
 
     private function sendThroughProvider(

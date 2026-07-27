@@ -20,6 +20,7 @@
             $isVideo = $mediaUrl && ($messageType === 'video' || str_starts_with($mimeType, 'video/'));
             $isDocument = $mediaUrl && ! $isImage && ! $isAudio && ! $isVideo;
             $attachmentLabel = $attachment?->display_name;
+            $transcription = $attachment?->transcription;
             $sharedContacts = collect($message->payload['parsed_shared_contacts'] ?? [])->filter(fn ($item) => is_array($item));
             $pixCopyPaste = null;
             $pixBodyText = $displayBody;
@@ -119,6 +120,45 @@
                         <source src="{{ $mediaUrl }}" @if($mimeType) type="{{ $mimeType }}" @endif>
                         Seu navegador nao suporta reproducao de audio.
                     </audio>
+                    @if($transcription?->status === \App\Models\ConversationAttachmentTranscription::STATUS_COMPLETED)
+                        <details style="margin-top:8px;padding:8px 10px;border:1px solid rgba(15,23,42,.12);border-radius:8px;background:rgba(248,250,252,.85);">
+                            <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#334155;">
+                                <i class="bi bi-file-text"></i> Ver transcricao
+                            </summary>
+                            <div style="margin-top:8px;white-space:pre-wrap;font-size:13px;line-height:1.5;color:#334155;">{{ $transcription->transcript }}</div>
+                            <div style="margin-top:6px;font-size:10px;color:#64748b;">Transcricao automatica; confira informacoes importantes.</div>
+                        </details>
+                    @elseif(in_array($transcription?->status, [
+                        \App\Models\ConversationAttachmentTranscription::STATUS_PENDING,
+                        \App\Models\ConversationAttachmentTranscription::STATUS_PROCESSING,
+                    ], true))
+                        <div style="margin-top:6px;font-size:11px;color:#64748b;">
+                            <i class="bi bi-hourglass-split"></i> Transcrevendo audio...
+                        </div>
+                    @elseif($transcription?->status === \App\Models\ConversationAttachmentTranscription::STATUS_FAILED)
+                        <div style="margin-top:6px;font-size:11px;color:#991b1b;">
+                            <i class="bi bi-exclamation-triangle"></i> Nao foi possivel transcrever este audio.
+                        </div>
+                    @endif
+                    @if(
+                        $attachment?->direction === 'inbound'
+                        && auth()->check()
+                        && ! auth()->user()->isViewer()
+                        && (bool) config('services.openai.transcription_enabled', false)
+                        && filled(config('services.openai.api_key'))
+                        && (! $transcription || in_array($transcription->status, [
+                            \App\Models\ConversationAttachmentTranscription::STATUS_FAILED,
+                            \App\Models\ConversationAttachmentTranscription::STATUS_SKIPPED,
+                        ], true))
+                    )
+                        <form method="POST" action="{{ route('conversations.attachments.transcription.store', [$message->conversation_id, $attachment]) }}" style="margin-top:8px;">
+                            @csrf
+                            <button type="submit" class="btn-outline-erpro" style="padding:5px 9px;font-size:12px;">
+                                <i class="bi bi-soundwave"></i>
+                                {{ $transcription ? 'Tentar transcrever novamente' : 'Transcrever audio' }}
+                            </button>
+                        </form>
+                    @endif
                 @elseif($isVideo)
                     <video controls preload="metadata" style="width:100%;max-height:280px;border-radius:10px;border:1px solid rgba(0,0,0,.08);background:#000;">
                         <source src="{{ $mediaUrl }}" @if($mimeType) type="{{ $mimeType }}" @endif>

@@ -2,15 +2,19 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\ProcessConversationAudioTranscription;
+use App\Models\ConversationAttachmentTranscription;
 use App\Models\Department;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\User;
+use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\View\View;
@@ -21,6 +25,7 @@ class ConversationAttachmentController extends Controller
         private readonly ConversationPermissionService $permissionService,
         private readonly DepartmentHierarchyService $departmentHierarchyService,
         private readonly ConversationAttachmentService $attachmentService,
+        private readonly ConversationAudioTranscriptionService $transcriptionService,
     ) {
     }
 
@@ -130,6 +135,64 @@ class ConversationAttachmentController extends Controller
             'Content-Disposition' => sprintf('%s; filename="%s"', $disposition, addslashes($attachment->display_name)),
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    public function queueTranscription(
+        Request $request,
+        Conversation $conversation,
+        ConversationAttachment $attachment,
+    ): RedirectResponse {
+        $user = $request->user();
+        abort_unless($user, 403);
+        abort_unless($attachment->conversation_id === $conversation->id, 404);
+        abort_unless($user->organization_id === $attachment->organization_id, 403);
+        abort_unless(! $user->isViewer(), 403);
+        abort_unless(
+            $this->attachmentService->canUserViewAttachment($user, $attachment, $this->departmentHierarchyService),
+            403
+        );
+
+        if (! $this->transcriptionService->isConfigured()) {
+            return back()->with('error', 'Transcricao de audio desativada ou sem chave da OpenAI.');
+        }
+
+        if (! $this->transcriptionService->isEligible($attachment) || $attachment->direction !== 'inbound') {
+            return back()->with('error', 'Este anexo nao e elegivel para transcricao.');
+        }
+
+        $transcription = ConversationAttachmentTranscription::query()->firstOrCreate(
+            ['conversation_attachment_id' => $attachment->id],
+            [
+                'organization_id' => $attachment->organization_id,
+                'conversation_id' => $attachment->conversation_id,
+                'conversation_message_id' => $attachment->conversation_message_id,
+                'provider' => 'openai',
+                'status' => ConversationAttachmentTranscription::STATUS_PENDING,
+            ]
+        );
+
+        if (in_array($transcription->status, [
+            ConversationAttachmentTranscription::STATUS_PENDING,
+            ConversationAttachmentTranscription::STATUS_PROCESSING,
+        ], true) && ! $transcription->wasRecentlyCreated) {
+            return back()->with('info', 'Este audio ja esta aguardando transcricao.');
+        }
+
+        if ($transcription->status === ConversationAttachmentTranscription::STATUS_COMPLETED) {
+            return back()->with('info', 'Este audio ja foi transcrito.');
+        }
+
+        if (! $transcription->wasRecentlyCreated) {
+            $transcription->forceFill([
+                'status' => ConversationAttachmentTranscription::STATUS_PENDING,
+                'error_message' => null,
+                'processed_at' => null,
+            ])->save();
+        }
+
+        ProcessConversationAudioTranscription::dispatch($attachment->id, true);
+
+        return back()->with('success', 'Audio enviado para transcricao.');
     }
 
     /**

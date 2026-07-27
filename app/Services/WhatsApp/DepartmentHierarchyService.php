@@ -188,7 +188,7 @@ class DepartmentHierarchyService
         }
 
         return ConversationMessage::query()
-            ->with(['senderUser', 'department', 'attachments'])
+            ->with(['senderUser', 'department', 'attachments.transcription'])
             ->where('organization_id', $conversation->organization_id)
             ->whereIn('conversation_id', $relatedConversationIds)
             ->when(

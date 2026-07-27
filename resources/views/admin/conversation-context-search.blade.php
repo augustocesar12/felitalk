@@ -21,7 +21,7 @@
 <div class="page-header">
     <div>
         <h1>Busca por Contexto</h1>
-        <p>Localize atendimentos pelo historico de mensagens e pelos textos extraidos de anexos com OCR.</p>
+    <p>Localize atendimentos pelo historico de mensagens, textos extraidos por OCR e transcricoes de audio.</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <a href="{{ route('admin.conversation-context-search.export-xls', request()->query()) }}" class="btn-primary-erpro">
@@ -207,7 +207,7 @@
 @endif
 
 <div class="erpro-card filters-card-erpro" style="margin-bottom:18px;">
-    <form method="GET" action="{{ route('admin.conversation-context-search.index') }}">
+    <form method="GET" action="{{ route('admin.conversation-context-search.index') }}" id="context-search-filters-form">
         <div class="filters-grid-erpro">
             <div>
                 <label class="form-label-erpro">Contexto</label>
@@ -723,6 +723,30 @@
             });
         }
 
+        function currentSearchFilters() {
+            const form = document.getElementById('context-search-filters-form');
+
+            if (!form) {
+                return {};
+            }
+
+            const formData = new FormData(form);
+
+            return {
+                context: String(formData.get('context') || ''),
+                status: String(formData.get('status') || ''),
+                department_id: String(formData.get('department_id') || ''),
+                date_from: String(formData.get('date_from') || ''),
+                date_to: String(formData.get('date_to') || ''),
+                direction: String(formData.get('direction') || ''),
+                has_inbound_attachment: formData.get('has_inbound_attachment') === '1',
+                attachment_type: String(formData.get('attachment_type') || ''),
+                ocr_status: String(formData.get('ocr_status') || ''),
+                pix_receipt: formData.get('pix_receipt') === '1',
+                has_sale_items: formData.get('has_sale_items') === '1',
+            };
+        }
+
         bindBatchRunner({
             buttonId: 'start-ocr-queue-btn',
             statusId: 'ocr-queue-status',
@@ -760,19 +784,7 @@
             startedStatus: (queued) => `Analise de vendas iniciada com ${queued} atendimento(s).`,
             buildBody: () => ({
                 force: true,
-                filters: {
-                    context: @json($filters['context']),
-                    status: @json($filters['status']),
-                    department_id: @json($filters['department_id']),
-                    date_from: @json($filters['date_from']),
-                    date_to: @json($filters['date_to']),
-                    direction: @json($filters['direction']),
-                    has_inbound_attachment: @json($filters['has_inbound_attachment']),
-                    attachment_type: @json($filters['attachment_type']),
-                    ocr_status: @json($filters['ocr_status']),
-                    pix_receipt: @json($filters['pix_receipt']),
-                    has_sale_items: @json($filters['has_sale_items']),
-                },
+                filters: currentSearchFilters(),
             }),
         });
     });

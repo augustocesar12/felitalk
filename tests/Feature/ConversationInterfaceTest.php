@@ -7,6 +7,7 @@ use App\Models\ApiUsageLog;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
+use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
 use App\Models\Classroom;
 use App\Models\Department;
@@ -18,9 +19,12 @@ use App\Models\Tag;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Jobs\ProcessConversationAttachmentOcr;
+use App\Jobs\ProcessConversationAudioTranscription;
 use App\Jobs\ProcessConversationSaleAnalysis;
 use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Services\AI\ConversationAttachmentOcrService;
+use App\Services\AI\ConversationAudioTranscriptionService;
+use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\AI\ConversationSaleContextAiService;
 use App\Services\Conversations\ConversationSaleItemExtractor;
 use Illuminate\Support\Carbon;
@@ -2459,6 +2463,90 @@ class ConversationInterfaceTest extends TestCase
         });
     }
 
+    public function test_first_reply_automatically_assigns_department_queue_conversation(): void
+    {
+        $conversation = $this->createConversation();
+        $attendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'name' => 'Atendente da fila',
+        ]);
+        $conversation->currentDepartment->users()->attach($attendant->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'evo-auto-assigned-message',
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($attendant)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => 'Vou cuidar deste atendimento.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $conversation->refresh();
+
+        $this->assertSame($attendant->id, $conversation->assigned_user_id);
+        $this->assertNotNull($conversation->assigned_at);
+        $this->assertSame('open', $conversation->status);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.assigned',
+            'user_id' => $attendant->id,
+            'to_user_id' => $attendant->id,
+            'description' => 'Atendimento assumido automaticamente na primeira resposta.',
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_user_id' => $attendant->id,
+            'status' => 'sent',
+        ]);
+    }
+
+    public function test_reply_does_not_replace_an_existing_conversation_assignee(): void
+    {
+        $conversation = $this->createConversation();
+        $assignedUser = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+        ]);
+        $manager = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Gestor',
+        ]);
+        $conversation->forceFill([
+            'assigned_user_id' => $assignedUser->id,
+            'assigned_at' => now()->subMinute(),
+            'status' => 'open',
+        ])->save();
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => [
+                    'id' => 'evo-manager-message',
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($manager)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => 'Apenas complementando a resposta.',
+            ])
+            ->assertOk();
+
+        $this->assertSame($assignedUser->id, $conversation->refresh()->assigned_user_id);
+        $this->assertDatabaseCount('conversation_events', 1);
+    }
+
     public function test_attendant_can_send_outbound_message_with_ajax_response(): void
     {
         $conversation = $this->createConversation();
@@ -3728,6 +3816,217 @@ class ConversationInterfaceTest extends TestCase
             'contact_type' => 'parent',
             'relationship' => 'mae',
         ]);
+    }
+
+    public function test_inbound_audio_is_queued_and_transcribed_with_openai(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        config()->set('services.openai.transcription_enabled', true);
+        config()->set('services.openai.api_key', 'test-key');
+        config()->set('services.openai.transcription_model', 'gpt-4o-mini-transcribe');
+        config()->set('services.openai.transcription_language', 'pt');
+
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'audio',
+            'body' => 'Audio recebido.',
+            'media_mime_type' => 'audio/ogg; codecs=opus',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $audio = 'fake-ogg-audio-content';
+        Storage::disk('local')->put('whatsapp-attachments/test/audio.ogg', $audio);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'audio',
+            'mime_type' => 'audio/ogg; codecs=opus',
+            'file_size' => strlen($audio),
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/test/audio.ogg',
+            'stored_name' => 'audio.ogg',
+            'display_name' => 'Audio do responsavel.ogg',
+        ]);
+
+        app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+
+        Queue::assertPushed(
+            ProcessConversationAudioTranscription::class,
+            fn (ProcessConversationAudioTranscription $job) => $job->attachmentId === $attachment->id
+        );
+
+        Http::fake([
+            'https://api.openai.com/v1/audio/transcriptions' => Http::response([
+                'text' => 'Gostaria de confirmar a matricula da Maria.',
+                'language' => 'pt',
+                'duration' => 8.5,
+                'usage' => [
+                    'input_tokens' => 100,
+                    'output_tokens' => 12,
+                    'total_tokens' => 112,
+                ],
+            ]),
+        ]);
+
+        $result = app(ConversationAudioTranscriptionService::class)->process($attachment);
+
+        $this->assertSame(ConversationAttachmentTranscription::STATUS_COMPLETED, $result->status);
+        $this->assertSame('Gostaria de confirmar a matricula da Maria.', $result->transcript);
+        $this->assertSame('gostaria de confirmar a matricula da maria.', $result->searchable_text);
+        $this->assertDatabaseHas('api_usage_logs', [
+            'conversation_id' => $conversation->id,
+            'feature' => 'audio_transcription',
+            'model' => 'gpt-4o-mini-transcribe',
+            'total_tokens' => 112,
+        ]);
+    }
+
+    public function test_audio_transcription_is_rendered_and_searchable(): void
+    {
+        config()->set('services.openai.sales_analysis_enabled', false);
+
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'audio',
+            'body' => 'Audio recebido.',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'audio',
+            'mime_type' => 'audio/ogg',
+            'file_size' => 100,
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/test/searchable.ogg',
+            'stored_name' => 'searchable.ogg',
+            'display_name' => 'Recado.ogg',
+        ]);
+        ConversationAttachmentTranscription::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'conversation_attachment_id' => $attachment->id,
+            'provider' => 'openai',
+            'model' => 'gpt-4o-mini-transcribe',
+            'status' => ConversationAttachmentTranscription::STATUS_COMPLETED,
+            'transcript' => 'Preciso da segunda via do boleto escolar.',
+            'searchable_text' => 'preciso da segunda via do boleto escolar.',
+            'language' => 'pt',
+            'processed_at' => now(),
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get("/conversations/{$conversation->id}")
+            ->assertOk()
+            ->assertSee('Ver transcricao')
+            ->assertSee('Preciso da segunda via do boleto escolar.');
+
+        $this->actingAs($user)
+            ->get('/admin/conversation-context-search?context=segunda+via+boleto')
+            ->assertOk()
+            ->assertSee('Transcricao de audio')
+            ->assertSee('Preciso da segunda via do boleto escolar.');
+    }
+
+    public function test_admin_can_queue_transcription_for_specific_audio_from_old_conversation(): void
+    {
+        Queue::fake();
+        config()->set('services.openai.transcription_enabled', true);
+        config()->set('services.openai.api_key', 'test-key');
+
+        $conversation = $this->createConversation();
+        $conversation->forceFill([
+            'status' => 'closed',
+            'closed_at' => now()->subMonth(),
+        ])->save();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'audio',
+            'body' => 'Audio antigo.',
+            'status' => 'received',
+            'received_at' => now()->subMonth(),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'audio',
+            'mime_type' => 'audio/ogg; codecs=opus',
+            'file_size' => 500,
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/test/old-audio.ogg',
+            'stored_name' => 'old-audio.ogg',
+            'display_name' => 'Audio antigo.ogg',
+        ]);
+        $admin = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('conversations.show', $conversation))
+            ->assertOk()
+            ->assertSee('Transcrever audio');
+
+        $this->actingAs($admin)
+            ->post(route('conversations.attachments.transcription.store', [$conversation, $attachment]))
+            ->assertRedirect()
+            ->assertSessionHas('success', 'Audio enviado para transcricao.');
+
+        $this->assertDatabaseHas('conversation_attachment_transcriptions', [
+            'conversation_attachment_id' => $attachment->id,
+            'status' => ConversationAttachmentTranscription::STATUS_PENDING,
+        ]);
+        Queue::assertPushed(
+            ProcessConversationAudioTranscription::class,
+            fn (ProcessConversationAudioTranscription $job) => $job->attachmentId === $attachment->id
+                && $job->force === true
+        );
+
+        $this->actingAs($admin)
+            ->post(route('conversations.attachments.transcription.store', [$conversation, $attachment]))
+            ->assertRedirect()
+            ->assertSessionHas('info', 'Este audio ja esta aguardando transcricao.');
+
+        Queue::assertPushed(ProcessConversationAudioTranscription::class, 1);
     }
 
     private function createConversation(): Conversation
