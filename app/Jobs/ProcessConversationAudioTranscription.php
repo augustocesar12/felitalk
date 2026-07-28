@@ -3,9 +3,12 @@
 namespace App\Jobs;
 
 use App\Models\ConversationAttachment;
+use App\Models\ConversationAttachmentTranscription;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class ProcessConversationAudioTranscription implements ShouldQueue
 {
@@ -25,10 +28,53 @@ class ProcessConversationAudioTranscription implements ShouldQueue
 
     public function handle(ConversationAudioTranscriptionService $service): void
     {
+        Log::channel('transcriptions')->info('Audio transcription job started.', [
+            'attachment_id' => $this->attachmentId,
+            'force' => $this->force,
+            'attempt' => $this->attempts(),
+            'queue_connection' => config('queue.default'),
+        ]);
+
         $attachment = ConversationAttachment::query()->find($this->attachmentId);
 
-        if ($attachment) {
-            $service->process($attachment, $this->force);
+        if (! $attachment) {
+            Log::channel('transcriptions')->warning('Audio transcription job stopped: attachment not found.', [
+                'attachment_id' => $this->attachmentId,
+                'attempt' => $this->attempts(),
+            ]);
+
+            return;
         }
+
+        $result = $service->process($attachment, $this->force);
+
+        Log::channel('transcriptions')->info('Audio transcription job finished.', [
+            'attachment_id' => $this->attachmentId,
+            'transcription_id' => $result->id,
+            'status' => $result->status,
+            'attempt' => $this->attempts(),
+        ]);
+    }
+
+    public function failed(?Throwable $exception): void
+    {
+        ConversationAttachmentTranscription::query()
+            ->where('conversation_attachment_id', $this->attachmentId)
+            ->whereIn('status', [
+                ConversationAttachmentTranscription::STATUS_PENDING,
+                ConversationAttachmentTranscription::STATUS_PROCESSING,
+            ])
+            ->update([
+                'status' => ConversationAttachmentTranscription::STATUS_FAILED,
+                'error_message' => 'O job de transcricao falhou antes de concluir.',
+                'processed_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+        Log::channel('transcriptions')->error('Audio transcription job failed permanently.', [
+            'attachment_id' => $this->attachmentId,
+            'force' => $this->force,
+            'exception' => $exception?->getMessage(),
+        ]);
     }
 }

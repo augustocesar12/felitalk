@@ -4027,6 +4027,20 @@ class ConversationInterfaceTest extends TestCase
             ->assertSessionHas('info', 'Este audio ja esta aguardando transcricao.');
 
         Queue::assertPushed(ProcessConversationAudioTranscription::class, 1);
+
+        ConversationAttachmentTranscription::query()
+            ->where('conversation_attachment_id', $attachment->id)
+            ->update([
+                'status' => ConversationAttachmentTranscription::STATUS_PENDING,
+                'updated_at' => now()->subMinutes(10),
+            ]);
+
+        $this->actingAs($admin)
+            ->post(route('conversations.attachments.transcription.store', [$conversation, $attachment]))
+            ->assertRedirect()
+            ->assertSessionHas('success', 'Audio enviado para transcricao.');
+
+        Queue::assertPushed(ProcessConversationAudioTranscription::class, 2);
     }
 
     private function createConversation(): Conversation

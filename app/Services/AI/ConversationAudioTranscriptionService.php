@@ -63,6 +63,15 @@ class ConversationAudioTranscriptionService
         ConversationAttachment $attachment,
         bool $force = false,
     ): ConversationAttachmentTranscription {
+        Log::channel('transcriptions')->info('Audio transcription processing requested.', [
+            'attachment_id' => $attachment->id,
+            'conversation_id' => $attachment->conversation_id,
+            'organization_id' => $attachment->organization_id,
+            'mime_type' => $attachment->mime_type,
+            'file_size' => $attachment->file_size,
+            'force' => $force,
+        ]);
+
         $result = ConversationAttachmentTranscription::query()->firstOrCreate(
             ['conversation_attachment_id' => $attachment->id],
             [
@@ -75,6 +84,12 @@ class ConversationAudioTranscriptionService
         );
 
         if (! $force && ! $result->wasRecentlyCreated) {
+            Log::channel('transcriptions')->info('Audio transcription processing ignored: result already exists.', [
+                'attachment_id' => $attachment->id,
+                'transcription_id' => $result->id,
+                'status' => $result->status,
+            ]);
+
             return $result;
         }
 
@@ -100,6 +115,16 @@ class ConversationAudioTranscriptionService
         ])->save();
 
         try {
+            Log::channel('transcriptions')->info('OpenAI audio transcription request starting.', [
+                'attachment_id' => $attachment->id,
+                'transcription_id' => $result->id,
+                'conversation_id' => $attachment->conversation_id,
+                'model' => $model,
+                'mime_type' => $attachment->mime_type,
+                'file_size' => $attachment->file_size,
+                'timeout_seconds' => (int) config('services.openai.transcription_timeout', 120),
+            ]);
+
             $response = Http::baseUrl($this->baseUrl())
                 ->withToken((string) config('services.openai.api_key'))
                 ->acceptJson()
@@ -121,10 +146,15 @@ class ConversationAudioTranscriptionService
                 ]);
 
             if ($response->failed()) {
-                Log::warning('OpenAI audio transcription failed response.', [
+                Log::channel('transcriptions')->warning('OpenAI audio transcription failed response.', [
                     'attachment_id' => $attachment->id,
+                    'transcription_id' => $result->id,
                     'conversation_id' => $attachment->conversation_id,
-                    'status' => $response->status(),
+                    'http_status' => $response->status(),
+                    'request_id' => $response->header('x-request-id'),
+                    'error_type' => $response->json('error.type'),
+                    'error_code' => $response->json('error.code'),
+                    'error_message' => $response->json('error.message'),
                 ]);
 
                 return $this->markFailed($result, 'A OpenAI retornou erro ao transcrever o audio.');
@@ -161,6 +191,19 @@ class ConversationAudioTranscriptionService
                 'processed_at' => now(),
             ])->save();
 
+            Log::channel('transcriptions')->info('OpenAI audio transcription completed.', [
+                'attachment_id' => $attachment->id,
+                'transcription_id' => $result->id,
+                'conversation_id' => $attachment->conversation_id,
+                'model' => $resolvedModel,
+                'duration_seconds' => $result->duration_seconds,
+                'input_tokens' => $inputTokens,
+                'output_tokens' => $outputTokens,
+                'total_tokens' => $totalTokens,
+                'estimated_cost_usd' => $estimatedCost,
+                'request_id' => $response->header('x-request-id'),
+            ]);
+
             ApiUsageLog::query()->create([
                 'organization_id' => $attachment->organization_id,
                 'conversation_id' => $attachment->conversation_id,
@@ -184,8 +227,9 @@ class ConversationAudioTranscriptionService
 
             return $result->refresh();
         } catch (Throwable $exception) {
-            Log::warning('OpenAI audio transcription threw exception.', [
+            Log::channel('transcriptions')->error('OpenAI audio transcription threw exception.', [
                 'attachment_id' => $attachment->id,
+                'transcription_id' => $result->id,
                 'conversation_id' => $attachment->conversation_id,
                 'exception' => $exception::class,
                 'error' => $exception->getMessage(),
@@ -215,6 +259,13 @@ class ConversationAudioTranscriptionService
             'processed_at' => now(),
         ])->save();
 
+        Log::channel('transcriptions')->notice('Audio transcription skipped.', [
+            'transcription_id' => $result->id,
+            'attachment_id' => $result->conversation_attachment_id,
+            'conversation_id' => $result->conversation_id,
+            'reason' => $message,
+        ]);
+
         return $result->refresh();
     }
 
@@ -227,6 +278,13 @@ class ConversationAudioTranscriptionService
             'error_message' => $message,
             'processed_at' => now(),
         ])->save();
+
+        Log::channel('transcriptions')->warning('Audio transcription marked as failed.', [
+            'transcription_id' => $result->id,
+            'attachment_id' => $result->conversation_attachment_id,
+            'conversation_id' => $result->conversation_id,
+            'reason' => $message,
+        ]);
 
         return $result->refresh();
     }

@@ -62,6 +62,7 @@ return [
         'transcription_prompt' => env('OPENAI_TRANSCRIPTION_PROMPT', 'Atendimento escolar em portugues do Brasil. Podem aparecer nomes de alunos, responsaveis, turmas, matriculas, departamentos e pagamentos.'),
         'transcription_max_file_size' => (int) env('OPENAI_TRANSCRIPTION_MAX_FILE_SIZE', 20 * 1024 * 1024),
         'transcription_timeout' => (int) env('OPENAI_TRANSCRIPTION_TIMEOUT', 120),
+        'transcription_stale_after_minutes' => (int) env('OPENAI_TRANSCRIPTION_STALE_AFTER_MINUTES', 5),
         'timeout' => (int) env('OPENAI_TIMEOUT', 20),
     ],
 
