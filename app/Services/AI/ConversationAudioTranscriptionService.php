@@ -115,13 +115,21 @@ class ConversationAudioTranscriptionService
         ])->save();
 
         try {
+            $binary = $disk->get($attachment->storage_path);
+            $uploadMimeType = $this->normalizeUploadMimeType((string) $attachment->mime_type);
+            $uploadFilename = $this->resolveUploadFilename($attachment, $uploadMimeType);
+
             Log::channel('transcriptions')->info('OpenAI audio transcription request starting.', [
                 'attachment_id' => $attachment->id,
                 'transcription_id' => $result->id,
                 'conversation_id' => $attachment->conversation_id,
                 'model' => $model,
                 'mime_type' => $attachment->mime_type,
+                'upload_mime_type' => $uploadMimeType,
+                'upload_filename' => $uploadFilename,
                 'file_size' => $attachment->file_size,
+                'actual_file_size' => strlen($binary),
+                'file_signature_hex' => bin2hex(substr($binary, 0, 12)),
                 'timeout_seconds' => (int) config('services.openai.transcription_timeout', 120),
             ]);
 
@@ -131,9 +139,9 @@ class ConversationAudioTranscriptionService
                 ->timeout((int) config('services.openai.transcription_timeout', 120))
                 ->attach(
                     'file',
-                    $disk->get($attachment->storage_path),
-                    $attachment->display_name ?: 'audio.ogg',
-                    ['Content-Type' => $attachment->mime_type ?: 'audio/ogg']
+                    $binary,
+                    $uploadFilename,
+                    ['Content-Type' => $uploadMimeType]
                 )
                 ->post('audio/transcriptions', [
                     'model' => $model,
@@ -297,6 +305,33 @@ class ConversationAudioTranscriptionService
     private function baseUrl(): string
     {
         return (string) config('services.openai.base_url', 'https://api.openai.com/v1');
+    }
+
+    private function normalizeUploadMimeType(string $mimeType): string
+    {
+        $normalized = strtolower(trim(strtok($mimeType, ';') ?: $mimeType));
+
+        return $normalized !== '' ? $normalized : 'audio/ogg';
+    }
+
+    private function resolveUploadFilename(
+        ConversationAttachment $attachment,
+        string $mimeType,
+    ): string {
+        $extension = match ($mimeType) {
+            'audio/flac' => 'flac',
+            'audio/mpeg', 'audio/mpga' => 'mp3',
+            'audio/mp4', 'audio/m4a', 'audio/x-m4a' => 'm4a',
+            'audio/ogg' => 'ogg',
+            'audio/wav', 'audio/x-wav' => 'wav',
+            'audio/webm' => 'webm',
+            default => 'ogg',
+        };
+
+        $baseName = pathinfo((string) $attachment->display_name, PATHINFO_FILENAME);
+        $baseName = trim($baseName) !== '' ? $baseName : 'audio';
+
+        return $baseName.'.'.$extension;
     }
 
     private function estimateCostUsd(string $model, int $inputTokens, int $outputTokens): float
