@@ -154,11 +154,11 @@ class ConversationAttachmentController extends Controller
         );
 
         if (! $this->transcriptionService->isConfigured()) {
-            return back()->with('error', 'Transcricao de audio desativada ou sem chave da OpenAI.');
+            return back()->with('error', 'A transcrição de áudio está indisponível. Avise o administrador do sistema.');
         }
 
         if (! $this->transcriptionService->isEligible($attachment) || $attachment->direction !== 'inbound') {
-            return back()->with('error', 'Este anexo nao e elegivel para transcricao.');
+            return back()->with('error', 'Este arquivo não pode ser transcrito. Verifique se é um áudio válido e está dentro do limite de tamanho.');
         }
 
         $transcription = ConversationAttachmentTranscription::query()->firstOrCreate(
@@ -191,11 +191,11 @@ class ConversationAttachmentController extends Controller
             ConversationAttachmentTranscription::STATUS_PENDING,
             ConversationAttachmentTranscription::STATUS_PROCESSING,
         ], true) && ! $transcription->wasRecentlyCreated && ! $isStale) {
-            return back()->with('info', 'Este audio ja esta aguardando transcricao.');
+            return back()->with('info', 'Este áudio já está na fila de transcrição. Aguarde alguns instantes.');
         }
 
         if ($transcription->status === ConversationAttachmentTranscription::STATUS_COMPLETED) {
-            return back()->with('info', 'Este audio ja foi transcrito.');
+            return back()->with('info', 'Este áudio já foi transcrito.');
         }
 
         if (! $transcription->wasRecentlyCreated) {
@@ -217,7 +217,7 @@ class ConversationAttachmentController extends Controller
             'queue_connection' => config('queue.default'),
         ]);
 
-        return back()->with('success', 'Audio enviado para transcricao.');
+        return back()->with('success', 'Áudio enviado para transcrição. O texto aparecerá abaixo do áudio quando estiver pronto.');
     }
 
     /**
