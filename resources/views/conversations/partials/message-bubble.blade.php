@@ -21,6 +21,13 @@
             $isDocument = $mediaUrl && ! $isImage && ! $isAudio && ! $isVideo;
             $attachmentLabel = $attachment?->display_name;
             $transcription = $attachment?->transcription;
+            $transcriptionStaleAfterMinutes = max(1, (int) config('services.openai.transcription_stale_after_minutes', 5));
+            $transcriptionIsStale = $transcription
+                && in_array($transcription->status, [
+                    \App\Models\ConversationAttachmentTranscription::STATUS_PENDING,
+                    \App\Models\ConversationAttachmentTranscription::STATUS_PROCESSING,
+                ], true)
+                && ($transcription->updated_at?->lte(now()->subMinutes($transcriptionStaleAfterMinutes)) ?? false);
             $sharedContacts = collect($message->payload['parsed_shared_contacts'] ?? [])->filter(fn ($item) => is_array($item));
             $pixCopyPaste = null;
             $pixBodyText = $displayBody;
@@ -131,9 +138,13 @@
                     @elseif(in_array($transcription?->status, [
                         \App\Models\ConversationAttachmentTranscription::STATUS_PENDING,
                         \App\Models\ConversationAttachmentTranscription::STATUS_PROCESSING,
-                    ], true))
+                    ], true) && ! $transcriptionIsStale)
                         <div style="margin-top:6px;font-size:11px;color:#64748b;">
                             <i class="bi bi-hourglass-split"></i> Transcrevendo audio...
+                        </div>
+                    @elseif($transcriptionIsStale)
+                        <div style="margin-top:6px;font-size:11px;color:#92400e;">
+                            <i class="bi bi-exclamation-triangle"></i> A transcricao demorou mais que o esperado.
                         </div>
                     @elseif($transcription?->status === \App\Models\ConversationAttachmentTranscription::STATUS_FAILED)
                         <div style="margin-top:6px;font-size:11px;color:#991b1b;">
@@ -146,7 +157,7 @@
                         && ! auth()->user()->isViewer()
                         && (bool) config('services.openai.transcription_enabled', false)
                         && filled(config('services.openai.api_key'))
-                        && (! $transcription || in_array($transcription->status, [
+                        && (! $transcription || $transcriptionIsStale || in_array($transcription->status, [
                             \App\Models\ConversationAttachmentTranscription::STATUS_FAILED,
                             \App\Models\ConversationAttachmentTranscription::STATUS_SKIPPED,
                         ], true))

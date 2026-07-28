@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\View\View;
 
@@ -171,10 +172,25 @@ class ConversationAttachmentController extends Controller
             ]
         );
 
+        $staleAfterMinutes = max(1, (int) config('services.openai.transcription_stale_after_minutes', 5));
+        $isStale = $transcription->updated_at?->lte(now()->subMinutes($staleAfterMinutes)) ?? false;
+
+        Log::channel('transcriptions')->info('Manual audio transcription requested.', [
+            'attachment_id' => $attachment->id,
+            'transcription_id' => $transcription->id,
+            'conversation_id' => $conversation->id,
+            'organization_id' => $attachment->organization_id,
+            'user_id' => $user->id,
+            'current_status' => $transcription->status,
+            'was_recently_created' => $transcription->wasRecentlyCreated,
+            'is_stale' => $isStale,
+            'queue_connection' => config('queue.default'),
+        ]);
+
         if (in_array($transcription->status, [
             ConversationAttachmentTranscription::STATUS_PENDING,
             ConversationAttachmentTranscription::STATUS_PROCESSING,
-        ], true) && ! $transcription->wasRecentlyCreated) {
+        ], true) && ! $transcription->wasRecentlyCreated && ! $isStale) {
             return back()->with('info', 'Este audio ja esta aguardando transcricao.');
         }
 
@@ -191,6 +207,15 @@ class ConversationAttachmentController extends Controller
         }
 
         ProcessConversationAudioTranscription::dispatch($attachment->id, true);
+
+        Log::channel('transcriptions')->info('Manual audio transcription job dispatched.', [
+            'attachment_id' => $attachment->id,
+            'transcription_id' => $transcription->id,
+            'conversation_id' => $conversation->id,
+            'user_id' => $user->id,
+            'requeued_stale_result' => $isStale,
+            'queue_connection' => config('queue.default'),
+        ]);
 
         return back()->with('success', 'Audio enviado para transcricao.');
     }

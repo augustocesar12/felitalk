@@ -582,13 +582,34 @@ class ConversationAttachmentService
         }
 
         if (! $this->transcriptionService->isConfigured() || ! $this->transcriptionService->isEligible($attachment)) {
+            Log::channel('transcriptions')->debug('Inbound audio transcription not queued: service disabled or attachment ineligible.', [
+                'attachment_id' => $attachment->id,
+                'conversation_id' => $attachment->conversation_id,
+                'configured' => $this->transcriptionService->isConfigured(),
+                'eligible' => $this->transcriptionService->isEligible($attachment),
+                'mime_type' => $attachment->mime_type,
+                'file_size' => $attachment->file_size,
+            ]);
+
             return;
         }
 
         if ($attachment->transcription()->exists()) {
+            Log::channel('transcriptions')->debug('Inbound audio transcription not queued: result already exists.', [
+                'attachment_id' => $attachment->id,
+                'conversation_id' => $attachment->conversation_id,
+            ]);
+
             return;
         }
 
         ProcessConversationAudioTranscription::dispatch($attachment->id)->afterCommit();
+
+        Log::channel('transcriptions')->info('Inbound audio transcription job dispatched.', [
+            'attachment_id' => $attachment->id,
+            'conversation_id' => $attachment->conversation_id,
+            'organization_id' => $attachment->organization_id,
+            'queue_connection' => config('queue.default'),
+        ]);
     }
 }
