@@ -154,6 +154,8 @@ class ConversationAudioTranscriptionService
                 ]);
 
             if ($response->failed()) {
+                $providerErrorMessage = (string) $response->json('error.message', '');
+
                 Log::channel('transcriptions')->warning('OpenAI audio transcription failed response.', [
                     'attachment_id' => $attachment->id,
                     'transcription_id' => $result->id,
@@ -162,10 +164,13 @@ class ConversationAudioTranscriptionService
                     'request_id' => $response->header('x-request-id'),
                     'error_type' => $response->json('error.type'),
                     'error_code' => $response->json('error.code'),
-                    'error_message' => $response->json('error.message'),
+                    'error_message' => $providerErrorMessage,
                 ]);
 
-                return $this->markFailed($result, 'A OpenAI retornou erro ao transcrever o audio.');
+                return $this->markFailed(
+                    $result,
+                    $this->userFacingFailureMessage($response->status(), $providerErrorMessage)
+                );
             }
 
             $json = $response->json();
@@ -243,7 +248,10 @@ class ConversationAudioTranscriptionService
                 'error' => $exception->getMessage(),
             ]);
 
-            return $this->markFailed($result, 'Falha inesperada ao transcrever o audio.');
+            return $this->markFailed(
+                $result,
+                'Não foi possível concluir a transcrição agora. Tente novamente em alguns minutos.'
+            );
         }
     }
 
@@ -332,6 +340,37 @@ class ConversationAudioTranscriptionService
         $baseName = trim($baseName) !== '' ? $baseName : 'audio';
 
         return $baseName.'.'.$extension;
+    }
+
+    private function userFacingFailureMessage(int $status, string $providerMessage): string
+    {
+        $normalizedMessage = strtolower($providerMessage);
+
+        if ($status === 400 && (
+            str_contains($normalizedMessage, 'corrupt')
+            || str_contains($normalizedMessage, 'unsupported')
+            || str_contains($normalizedMessage, 'invalid')
+        )) {
+            return 'Não conseguimos reconhecer este arquivo de áudio. Verifique se ele reproduz normalmente ou peça ao cliente para enviar um novo áudio.';
+        }
+
+        if (in_array($status, [401, 403], true)) {
+            return 'A transcrição está temporariamente indisponível por uma configuração do sistema. Avise o administrador.';
+        }
+
+        if ($status === 413) {
+            return 'Este áudio é muito grande para transcrição. Solicite ao cliente um áudio mais curto.';
+        }
+
+        if ($status === 429) {
+            return 'O serviço de transcrição está momentaneamente ocupado. Tente novamente em alguns minutos.';
+        }
+
+        if ($status >= 500) {
+            return 'O serviço de transcrição está temporariamente indisponível. Tente novamente em alguns minutos.';
+        }
+
+        return 'Não foi possível transcrever este áudio. Tente novamente; se o problema continuar, solicite um novo áudio ao cliente.';
     }
 
     private function estimateCostUsd(string $model, int $inputTokens, int $outputTokens): float

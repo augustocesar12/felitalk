@@ -147,8 +147,13 @@
                             <i class="bi bi-exclamation-triangle"></i> A transcricao demorou mais que o esperado.
                         </div>
                     @elseif($transcription?->status === \App\Models\ConversationAttachmentTranscription::STATUS_FAILED)
-                        <div style="margin-top:6px;font-size:11px;color:#991b1b;">
-                            <i class="bi bi-exclamation-triangle"></i> Nao foi possivel transcrever este audio.
+                        <div role="alert" style="margin-top:8px;padding:8px 10px;border:1px solid rgba(185,28,28,.2);border-radius:8px;background:rgba(254,242,242,.9);font-size:11px;line-height:1.45;color:#991b1b;">
+                            <div style="font-weight:700;">
+                                <i class="bi bi-exclamation-triangle"></i> Transcrição não concluída
+                            </div>
+                            <div style="margin-top:3px;">
+                                {{ $transcription->error_message ?: 'Não foi possível transcrever este áudio. Tente novamente em alguns minutos.' }}
+                            </div>
                         </div>
                     @endif
                     @if(
