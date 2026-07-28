@@ -118,6 +118,7 @@ class ConversationAudioTranscriptionService
             $binary = $disk->get($attachment->storage_path);
             $uploadMimeType = $this->normalizeUploadMimeType((string) $attachment->mime_type);
             $uploadFilename = $this->resolveUploadFilename($attachment, $uploadMimeType);
+            $language = $this->transcriptionLanguage();
 
             Log::channel('transcriptions')->info('OpenAI audio transcription request starting.', [
                 'attachment_id' => $attachment->id,
@@ -127,6 +128,7 @@ class ConversationAudioTranscriptionService
                 'mime_type' => $attachment->mime_type,
                 'upload_mime_type' => $uploadMimeType,
                 'upload_filename' => $uploadFilename,
+                'language' => $language,
                 'file_size' => $attachment->file_size,
                 'actual_file_size' => strlen($binary),
                 'file_signature_hex' => bin2hex(substr($binary, 0, 12)),
@@ -145,7 +147,7 @@ class ConversationAudioTranscriptionService
                 )
                 ->post('audio/transcriptions', [
                     'model' => $model,
-                    'language' => (string) config('services.openai.transcription_language', 'pt'),
+                    'language' => $language,
                     'response_format' => 'json',
                     'prompt' => (string) config(
                         'services.openai.transcription_prompt',
@@ -193,7 +195,7 @@ class ConversationAudioTranscriptionService
                 'model' => $resolvedModel,
                 'transcript' => $transcript,
                 'searchable_text' => $this->normalizeSearchText($transcript),
-                'language' => (string) ($json['language'] ?? config('services.openai.transcription_language', 'pt')),
+                'language' => (string) ($json['language'] ?? $language),
                 'segments' => is_array($json['segments'] ?? null) ? $json['segments'] : null,
                 'duration_seconds' => is_numeric($json['duration'] ?? null) ? (float) $json['duration'] : null,
                 'error_message' => null,
@@ -320,6 +322,22 @@ class ConversationAudioTranscriptionService
         $normalized = strtolower(trim(strtok($mimeType, ';') ?: $mimeType));
 
         return $normalized !== '' ? $normalized : 'audio/ogg';
+    }
+
+    private function transcriptionLanguage(): string
+    {
+        $language = strtolower(trim((string) config('services.openai.transcription_language', 'pt')));
+
+        if (! preg_match('/^[a-z]{2}$/', $language)) {
+            Log::channel('transcriptions')->warning('Invalid transcription language configured; using Portuguese fallback.', [
+                'configured_language' => $language,
+                'fallback_language' => 'pt',
+            ]);
+
+            return 'pt';
+        }
+
+        return $language;
     }
 
     private function resolveUploadFilename(
