@@ -512,6 +512,9 @@
                         },
                         language: window.DataTablePtBR || {},
                         order: [],
+                        // DataTables 1.13 espera null (nao undefined) quando as
+                        // colunas devem ser inferidas diretamente do thead.
+                        columns: null,
                         columnDefs: [
                             { orderable: false, targets: 'no-sort' }
                         ]
