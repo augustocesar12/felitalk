@@ -111,73 +111,35 @@
 </div>
 
 <div class="erpro-card table-responsive-erpro attachments-table-card">
-    @if($attachments->isEmpty())
+    @if($totals['count'] === 0)
         <div style="padding:28px 18px;text-align:center;color:#9ca3af;">
             Nenhum anexo encontrado para os filtros informados.
         </div>
     @else
-        <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="15">
+        @php
+            $dataQuery = array_filter([
+                'filter_search' => $filters['search'],
+                'contact_name' => $filters['contact_name'],
+                'contact_phone' => $filters['contact_phone'],
+                'media_type' => $filters['media_type'],
+                'department_id' => $filters['department_id'],
+                'sender_user_id' => $filters['sender_user_id'],
+                'date_from' => $filters['date_from'],
+                'date_to' => $filters['date_to'],
+            ], static fn ($value) => $value !== '');
+        @endphp
+        <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="15"
+               data-server-side="true" data-ajax-url="{{ route('conversations.attachments.data', $dataQuery) }}">
             <thead>
                 <tr>
-                    <th>Arquivo</th>
-                    <th>Cliente</th>
-                    <th>Contexto</th>
-                    <th>Movimento</th>
-                    <th class="no-sort">Acoes</th>
+                    <th data-column="file">Arquivo</th>
+                    <th data-column="client" data-orderable="false">Cliente</th>
+                    <th data-column="context" data-orderable="false">Contexto</th>
+                    <th data-column="movement">Movimento</th>
+                    <th class="no-sort" data-column="actions" data-orderable="false">Acoes</th>
                 </tr>
             </thead>
-            <tbody>
-                @foreach($attachments as $attachment)
-                    <tr>
-                        <td class="attachment-file-cell">
-                            <strong>{{ $attachment->display_name }}</strong>
-                            <div class="attachment-meta-text">{{ $attachment->mime_type }}</div>
-                            @if($attachment->original_name && $attachment->original_name !== $attachment->display_name)
-                                <div class="attachment-meta-text muted">Original: {{ $attachment->original_name }}</div>
-                            @endif
-                            <div class="attachment-inline-group">
-                                <span class="attachment-type-badge {{ $attachment->media_type }}">
-                                    {{ \App\Models\ConversationMessage::typeLabel($attachment->media_type) }}
-                                </span>
-                                <span class="attachment-meta-text">{{ $formatBytes((int) $attachment->file_size) }}</span>
-                            </div>
-                        </td>
-                        <td class="attachment-contact-cell">
-                            <strong>{{ $attachment->conversation?->contact?->name ?: 'Sem nome' }}</strong>
-                            <div class="attachment-meta-text">{{ $attachment->conversation?->contact?->phone ?: '-' }}</div>
-                        </td>
-                        <td>
-                            <div class="attachment-stack-cell">
-                                <strong>{{ $attachment->department?->name ?: '-' }}</strong>
-                                <div class="attachment-meta-text">{{ $attachment->message?->senderUser?->name ?: 'Sistema / cliente' }}</div>
-                            </div>
-                        </td>
-                        <td>
-                            <div class="attachment-stack-cell">
-                                <div>
-                                    <span class="attachment-direction-badge {{ $attachment->direction === 'outbound' ? 'outbound' : 'inbound' }}">
-                                        {{ $attachment->direction === 'outbound' ? 'Saida' : 'Entrada' }}
-                                    </span>
-                                </div>
-                                <div class="attachment-meta-text" style="margin-top:8px;">{{ $attachment->created_at?->format('d/m/Y H:i') }}</div>
-                            </div>
-                        </td>
-                        <td>
-                            <div class="attachment-actions">
-                                <a href="{{ route('conversations.attachments.show', [$attachment->conversation_id, $attachment]) }}" class="btn-outline-erpro" target="_blank" rel="noopener noreferrer" title="Abrir anexo">
-                                    <i class="bi bi-eye"></i>
-                                </a>
-                                <a href="{{ route('conversations.attachments.show', [$attachment->conversation_id, $attachment]) }}?download=1" class="btn-outline-erpro" title="Baixar anexo">
-                                    <i class="bi bi-download"></i>
-                                </a>
-                                <a href="{{ route('conversations.show', $attachment->conversation_id) }}" class="btn-outline-erpro" title="Ir para a conversa">
-                                    <i class="bi bi-chat-left-text"></i>
-                                </a>
-                            </div>
-                        </td>
-                    </tr>
-                @endforeach
-            </tbody>
+            <tbody></tbody>
         </table>
     @endif
 </div>

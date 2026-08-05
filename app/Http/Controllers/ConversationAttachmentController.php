@@ -15,6 +15,7 @@ use App\Services\WhatsApp\DepartmentHierarchyService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
@@ -38,18 +39,7 @@ class ConversationAttachmentController extends Controller
 
         $visibleDepartmentIds = $this->departmentHierarchyService->visibleDepartmentIdsForUser($user, $user->organization_id);
 
-        $baseQuery = ConversationAttachment::query()
-            ->with([
-                'department',
-                'conversation.contact',
-                'message.senderUser',
-            ])
-            ->where('organization_id', $user->organization_id)
-            ->when(
-                $visibleDepartmentIds !== [],
-                fn (Builder $query) => $query->whereIn('department_id', $visibleDepartmentIds),
-                fn (Builder $query) => $query->whereRaw('1 = 0')
-            );
+        $baseQuery = $this->visibleAttachmentsQuery($user->organization_id, $visibleDepartmentIds);
 
         $filters = [
             'media_type' => (string) $request->query('media_type', ''),
@@ -64,16 +54,18 @@ class ConversationAttachmentController extends Controller
 
         $this->applyFilters($baseQuery, $filters);
 
-        $attachments = (clone $baseQuery)
-            ->latest('id')
-            ->get();
+        $stats = (clone $baseQuery)
+            ->selectRaw('COUNT(*) as aggregate_count')
+            ->selectRaw('COALESCE(SUM(file_size), 0) as aggregate_size')
+            ->selectRaw("SUM(CASE WHEN media_type = 'image' THEN 1 ELSE 0 END) as aggregate_images")
+            ->selectRaw("SUM(CASE WHEN media_type = 'document' THEN 1 ELSE 0 END) as aggregate_documents")
+            ->first();
 
-        $statsQuery = clone $baseQuery;
         $totals = [
-            'count' => (clone $statsQuery)->count(),
-            'size' => (int) ((clone $statsQuery)->sum('file_size') ?: 0),
-            'images' => (clone $statsQuery)->where('media_type', 'image')->count(),
-            'documents' => (clone $statsQuery)->where('media_type', 'document')->count(),
+            'count' => (int) ($stats?->aggregate_count ?? 0),
+            'size' => (int) ($stats?->aggregate_size ?? 0),
+            'images' => (int) ($stats?->aggregate_images ?? 0),
+            'documents' => (int) ($stats?->aggregate_documents ?? 0),
         ];
 
         $departments = Department::query()
@@ -93,11 +85,75 @@ class ConversationAttachmentController extends Controller
             ->get();
 
         return view('conversations.attachments.index', [
-            'attachments' => $attachments,
             'departments' => $departments,
             'senders' => $senders,
             'filters' => $filters,
             'totals' => $totals,
+        ]);
+    }
+
+    public function data(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user, 403);
+        abort_unless($user->canAccessAttachmentPortal(), 403);
+
+        $visibleDepartmentIds = $this->departmentHierarchyService->visibleDepartmentIdsForUser($user, $user->organization_id);
+        $query = $this->visibleAttachmentsQuery($user->organization_id, $visibleDepartmentIds);
+        $recordsTotal = (clone $query)->count();
+
+        $filters = [
+            'media_type' => (string) $request->query('media_type', ''),
+            'department_id' => (string) $request->query('department_id', ''),
+            'sender_user_id' => (string) $request->query('sender_user_id', ''),
+            'search' => trim((string) $request->query('filter_search', '')),
+            'contact_name' => trim((string) $request->query('contact_name', '')),
+            'contact_phone' => trim((string) $request->query('contact_phone', '')),
+            'date_from' => (string) $request->query('date_from', ''),
+            'date_to' => (string) $request->query('date_to', ''),
+        ];
+        $this->applyFilters($query, $filters);
+
+        $dataTableSearch = trim((string) $request->input('search.value', ''));
+        if ($dataTableSearch !== '') {
+            $this->applySearch($query, $dataTableSearch);
+        }
+
+        $recordsFiltered = (clone $query)->count();
+        $length = min(max((int) $request->input('length', 15), 1), 100);
+        $start = max((int) $request->input('start', 0), 0);
+
+        $orderColumns = [
+            0 => 'display_name',
+            3 => 'created_at',
+        ];
+        $orderColumn = $orderColumns[(int) $request->input('order.0.column', 3)] ?? 'id';
+        $orderDirection = strtolower((string) $request->input('order.0.dir', 'desc')) === 'asc' ? 'asc' : 'desc';
+
+        $attachments = $query
+            ->with(['department:id,name', 'conversation.contact:id,name,phone', 'message.senderUser:id,name'])
+            ->orderBy($orderColumn, $orderDirection)
+            ->orderBy('id', 'desc')
+            ->offset($start)
+            ->limit($length)
+            ->get();
+
+        return response()->json([
+            'draw' => (int) $request->input('draw', 0),
+            'recordsTotal' => $recordsTotal,
+            'recordsFiltered' => $recordsFiltered,
+            'data' => $attachments->map(function (ConversationAttachment $attachment) {
+                return [
+                    'file' => view('conversations.attachments.partials.file-cell', [
+                        'attachment' => $attachment,
+                        'formattedSize' => $this->formatBytes((int) $attachment->file_size),
+                    ])->render(),
+                    'client' => view('conversations.attachments.partials.client-cell', compact('attachment'))->render(),
+                    'context' => view('conversations.attachments.partials.context-cell', compact('attachment'))->render(),
+                    'movement' => view('conversations.attachments.partials.movement-cell', compact('attachment'))->render(),
+                    'actions' => view('conversations.attachments.partials.actions-cell', compact('attachment'))->render(),
+                ];
+            })->values(),
         ]);
     }
 
@@ -185,6 +241,7 @@ class ConversationAttachmentController extends Controller
             'was_recently_created' => $transcription->wasRecentlyCreated,
             'is_stale' => $isStale,
             'queue_connection' => config('queue.default'),
+            'queue' => config('services.openai.transcription_queue', 'transcriptions'),
         ]);
 
         if (in_array($transcription->status, [
@@ -215,6 +272,7 @@ class ConversationAttachmentController extends Controller
             'user_id' => $user->id,
             'requeued_stale_result' => $isStale,
             'queue_connection' => config('queue.default'),
+            'queue' => config('services.openai.transcription_queue', 'transcriptions'),
         ]);
 
         return back()->with('success', 'Áudio enviado para transcrição. O texto aparecerá abaixo do áudio quando estiver pronto.');
@@ -256,18 +314,50 @@ class ConversationAttachmentController extends Controller
             )
             ->when(
                 $filters['search'] !== '',
-                function (Builder $builder) use ($filters) {
-                    $term = $filters['search'];
-
-                    $builder->where(function (Builder $nested) use ($term) {
-                        $nested->where('display_name', 'like', '%' . $term . '%')
-                            ->orWhere('original_name', 'like', '%' . $term . '%')
-                            ->orWhereHas('conversation.contact', function (Builder $contactQuery) use ($term) {
-                                $contactQuery->where('name', 'like', '%' . $term . '%')
-                                    ->orWhere('phone', 'like', '%' . $term . '%');
-                            });
-                    });
-                }
+                fn (Builder $builder) => $this->applySearch($builder, $filters['search'])
             );
+    }
+
+    private function visibleAttachmentsQuery(int $organizationId, array $visibleDepartmentIds): Builder
+    {
+        return ConversationAttachment::query()
+            ->where('organization_id', $organizationId)
+            ->when(
+                $visibleDepartmentIds !== [],
+                fn (Builder $query) => $query->whereIn('department_id', $visibleDepartmentIds),
+                fn (Builder $query) => $query->whereRaw('1 = 0')
+            );
+    }
+
+    private function applySearch(Builder $query, string $term): void
+    {
+        $query->where(function (Builder $nested) use ($term) {
+            $nested->where('display_name', 'like', '%' . $term . '%')
+                ->orWhere('original_name', 'like', '%' . $term . '%')
+                ->orWhere('mime_type', 'like', '%' . $term . '%')
+                ->orWhereHas('department', fn (Builder $departmentQuery) => $departmentQuery->where('name', 'like', '%' . $term . '%'))
+                ->orWhereHas('message.senderUser', fn (Builder $userQuery) => $userQuery->where('name', 'like', '%' . $term . '%'))
+                ->orWhereHas('conversation.contact', function (Builder $contactQuery) use ($term) {
+                    $contactQuery->where('name', 'like', '%' . $term . '%')
+                        ->orWhere('phone', 'like', '%' . $term . '%');
+                });
+        });
+    }
+
+    private function formatBytes(int $bytes): string
+    {
+        if ($bytes >= 1024 * 1024 * 1024) {
+            return number_format($bytes / 1024 / 1024 / 1024, 1, ',', '.') . ' GB';
+        }
+
+        if ($bytes >= 1024 * 1024) {
+            return number_format($bytes / 1024 / 1024, 1, ',', '.') . ' MB';
+        }
+
+        if ($bytes >= 1024) {
+            return number_format($bytes / 1024, 0, ',', '.') . ' KB';
+        }
+
+        return $bytes . ' B';
     }
 }

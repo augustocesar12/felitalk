@@ -495,6 +495,15 @@
                     const info = this.dataset.info === undefined
                         ? mode === 'full'
                         : this.dataset.info === 'true';
+                    const serverSide = this.dataset.serverSide === 'true';
+                    const columns = serverSide
+                        ? Array.from(this.querySelectorAll('thead th')).map((header) => ({
+                            data: header.dataset.column,
+                            name: header.dataset.column,
+                            orderable: header.dataset.orderable !== 'false',
+                            searchable: header.dataset.searchable !== 'false',
+                        }))
+                        : undefined;
 
                     jQuery(this).DataTable({
                         paging: paging,
@@ -512,6 +521,10 @@
                         },
                         language: window.DataTablePtBR || {},
                         order: [],
+                        processing: serverSide,
+                        serverSide: serverSide,
+                        ajax: serverSide ? this.dataset.ajaxUrl : undefined,
+                        columns: columns,
                         columnDefs: [
                             { orderable: false, targets: 'no-sort' }
                         ]

@@ -24,7 +24,11 @@ class ProcessConversationAudioTranscription implements ShouldQueue
     public function __construct(
         public readonly int $attachmentId,
         public readonly bool $force = false,
-    ) {}
+    ) {
+        $queue = trim((string) config('services.openai.transcription_queue', 'transcriptions'));
+
+        $this->onQueue($queue !== '' ? $queue : 'transcriptions');
+    }
 
     public function handle(ConversationAudioTranscriptionService $service): void
     {
@@ -33,6 +37,7 @@ class ProcessConversationAudioTranscription implements ShouldQueue
             'force' => $this->force,
             'attempt' => $this->attempts(),
             'queue_connection' => config('queue.default'),
+            'queue' => $this->queue,
         ]);
 
         $attachment = ConversationAttachment::query()->find($this->attachmentId);

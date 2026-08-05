@@ -2864,16 +2864,38 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($responsible)
             ->get('/conversations/attachments')
             ->assertOk()
-            ->assertSee('Secretaria.pdf')
-            ->assertSee('Coordenacao.pdf')
-            ->assertSee('Lider Secretaria')
-            ->assertSee('Atendente Coordenacao');
+            ->assertSee('data-server-side="true"', false)
+            ->assertDontSee('Secretaria.pdf')
+            ->assertDontSee('Coordenacao.pdf');
 
-        $this->actingAs($responsible)
-            ->get('/conversations/attachments?sender_user_id=' . $otherAttendant->id)
+        $response = $this->actingAs($responsible)
+            ->getJson(route('conversations.attachments.data', [
+                'draw' => 7,
+                'start' => 0,
+                'length' => 1,
+            ]))
             ->assertOk()
-            ->assertSee('Coordenacao.pdf')
-            ->assertDontSee('Secretaria.pdf');
+            ->assertJsonPath('draw', 7)
+            ->assertJsonPath('recordsTotal', 2)
+            ->assertJsonPath('recordsFiltered', 2)
+            ->assertJsonCount(1, 'data');
+
+        $this->assertStringContainsString('Coordenacao.pdf', $response->json('data.0.file'));
+
+        $filteredResponse = $this->actingAs($responsible)
+            ->getJson(route('conversations.attachments.data', [
+                'sender_user_id' => $otherAttendant->id,
+                'draw' => 8,
+                'start' => 0,
+                'length' => 15,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('recordsTotal', 2)
+            ->assertJsonPath('recordsFiltered', 1)
+            ->assertJsonCount(1, 'data');
+
+        $this->assertStringContainsString('Coordenacao.pdf', $filteredResponse->json('data.0.file'));
+        $this->assertStringNotContainsString('Secretaria.pdf', $filteredResponse->json('data.0.file'));
     }
 
     public function test_attachment_portal_is_forbidden_for_non_responsible_attendant(): void
@@ -2891,6 +2913,10 @@ class ConversationInterfaceTest extends TestCase
 
         $this->actingAs($attendant)
             ->get('/conversations/attachments')
+            ->assertForbidden();
+
+        $this->actingAs($attendant)
+            ->getJson(route('conversations.attachments.data'))
             ->assertForbidden();
     }
 
@@ -3201,6 +3227,40 @@ class ConversationInterfaceTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'body' => '*Augusto Cesar - Secretaria* - Mensagem com sobrescrita do atendente.',
+            'status' => 'sent',
+        ]);
+    }
+
+    public function test_attendant_can_override_department_setting_and_hide_name(): void
+    {
+        $conversation = $this->createConversation();
+        $conversation->currentDepartment->forceFill([
+            'show_attendant_name_on_messages' => true,
+        ])->save();
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto Cesar',
+            'show_attendant_name_on_messages' => false,
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'evo-message-override-hide'],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/conversations/{$conversation->id}/messages", [
+                'body' => 'Mensagem sem identificacao pessoal.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => '*Secretaria* - Mensagem sem identificacao pessoal.',
             'status' => 'sent',
         ]);
     }
@@ -3823,6 +3883,8 @@ class ConversationInterfaceTest extends TestCase
         Storage::fake('local');
         Queue::fake();
         config()->set('services.openai.transcription_enabled', true);
+        config()->set('services.openai.transcription_automatic', false);
+        config()->set('services.openai.transcription_queue', 'transcriptions');
         config()->set('services.openai.api_key', 'test-key');
         config()->set('services.openai.transcription_model', 'gpt-4o-mini-transcribe');
         config()->set('services.openai.transcription_language', 'pt');
@@ -3862,9 +3924,15 @@ class ConversationInterfaceTest extends TestCase
 
         app(ConversationAttachmentService::class)->captureInboundAttachment($message);
 
+        Queue::assertNotPushed(ProcessConversationAudioTranscription::class);
+
+        config()->set('services.openai.transcription_automatic', true);
+        app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+
         Queue::assertPushed(
             ProcessConversationAudioTranscription::class,
             fn (ProcessConversationAudioTranscription $job) => $job->attachmentId === $attachment->id
+                && $job->queue === 'transcriptions'
         );
 
         Http::fake([
@@ -3961,6 +4029,7 @@ class ConversationInterfaceTest extends TestCase
     {
         Queue::fake();
         config()->set('services.openai.transcription_enabled', true);
+        config()->set('services.openai.transcription_queue', 'transcriptions');
         config()->set('services.openai.api_key', 'test-key');
 
         $conversation = $this->createConversation();
@@ -4009,7 +4078,7 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($admin)
             ->post(route('conversations.attachments.transcription.store', [$conversation, $attachment]))
             ->assertRedirect()
-            ->assertSessionHas('success', 'Audio enviado para transcricao.');
+            ->assertSessionHas('success', 'Áudio enviado para transcrição. O texto aparecerá abaixo do áudio quando estiver pronto.');
 
         $this->assertDatabaseHas('conversation_attachment_transcriptions', [
             'conversation_attachment_id' => $attachment->id,
@@ -4019,12 +4088,13 @@ class ConversationInterfaceTest extends TestCase
             ProcessConversationAudioTranscription::class,
             fn (ProcessConversationAudioTranscription $job) => $job->attachmentId === $attachment->id
                 && $job->force === true
+                && $job->queue === 'transcriptions'
         );
 
         $this->actingAs($admin)
             ->post(route('conversations.attachments.transcription.store', [$conversation, $attachment]))
             ->assertRedirect()
-            ->assertSessionHas('info', 'Este audio ja esta aguardando transcricao.');
+            ->assertSessionHas('info', 'Este áudio já está na fila de transcrição. Aguarde alguns instantes.');
 
         Queue::assertPushed(ProcessConversationAudioTranscription::class, 1);
 
@@ -4038,7 +4108,7 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($admin)
             ->post(route('conversations.attachments.transcription.store', [$conversation, $attachment]))
             ->assertRedirect()
-            ->assertSessionHas('success', 'Audio enviado para transcricao.');
+            ->assertSessionHas('success', 'Áudio enviado para transcrição. O texto aparecerá abaixo do áudio quando estiver pronto.');
 
         Queue::assertPushed(ProcessConversationAudioTranscription::class, 2);
     }
