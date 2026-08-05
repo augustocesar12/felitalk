@@ -348,7 +348,9 @@ class DepartmentSettingsController extends Controller
         $validated['is_public_entry'] = $request->boolean('is_public_entry', true);
         $validated['is_internal_entry'] = $request->boolean('is_internal_entry');
         $validated['is_ticket_department'] = $request->boolean('is_ticket_department');
-        $validated['show_attendant_name_on_messages'] = $request->boolean('show_attendant_name_on_messages', true);
+        $validated['show_attendant_name_on_messages'] = $request->has('show_attendant_name_on_messages')
+            ? $request->boolean('show_attendant_name_on_messages')
+            : (bool) ($department?->show_attendant_name_on_messages ?? true);
         $validated['payment_enabled'] = $request->boolean('payment_enabled');
         $validated['payment_provider'] = $validated['payment_enabled']
             ? ($validated['payment_provider'] ?? null)

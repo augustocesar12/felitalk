@@ -134,6 +134,29 @@ php artisan route:cache
 php artisan view:cache
 ```
 
+### Transcricao de audio sob demanda
+
+Para transcrever somente quando um usuario clicar no botao da conversa, use uma
+fila exclusiva que inicia pelo cron e encerra quando estiver vazia:
+
+```env
+QUEUE_CONNECTION=database
+OPENAI_TRANSCRIPTION_ENABLED=true
+OPENAI_TRANSCRIPTION_AUTOMATIC=false
+OPENAI_TRANSCRIPTION_QUEUE=transcriptions
+```
+
+Adicione ao `crontab` do usuario proprietario do projeto, substituindo os
+caminhos absolutos:
+
+```cron
+* * * * * flock -n /tmp/atendimento-transcriptions.lock bash -lc 'cd /caminho/absoluto/do/projeto && /caminho/do/php artisan queue:work database --queue=transcriptions --stop-when-empty --tries=3 --timeout=180 --no-interaction' >> /caminho/absoluto/do/projeto/storage/logs/transcription-worker.log 2>&1
+```
+
+O cron pode levar ate um minuto para iniciar. O processo termina assim que nao
+existirem mais transcricoes pendentes. O `flock` impede que duas execucoes
+trabalhem na mesma fila ao mesmo tempo.
+
 Exemplo minimo de `.env` para VPS sem Redis:
 
 ```env

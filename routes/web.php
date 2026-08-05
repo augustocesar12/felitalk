@@ -144,6 +144,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/tickets/{ticket}/status', [TicketController::class, 'updateStatus'])->name('tickets.status');
     Route::post('/tickets/{ticket}/inventory-consumption', [TicketController::class, 'consumeInventory'])->name('tickets.inventory-consumption');
     Route::get('/conversations/attachments', [ConversationAttachmentController::class, 'index'])->name('conversations.attachments.index');
+    Route::get('/conversations/attachments/data', [ConversationAttachmentController::class, 'data'])->name('conversations.attachments.data');
     Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
     Route::get('/conversations/{conversation}/messages/latest', [ConversationMessageController::class, 'latest'])->name('conversations.messages.latest');
     Route::get('/conversations/{conversation}/attachments/{attachment}', [ConversationAttachmentController::class, 'show'])->name('conversations.attachments.show');

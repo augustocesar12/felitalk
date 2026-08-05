@@ -269,6 +269,7 @@ class DepartmentHierarchySettingsTest extends TestCase
             'slug' => 'coordenacao',
             'is_active' => true,
             'sort_order' => 2,
+            'show_attendant_name_on_messages' => false,
         ]);
         $manager = User::factory()->create([
             'organization_id' => $organization->id,
@@ -301,6 +302,10 @@ class DepartmentHierarchySettingsTest extends TestCase
             'opens_at' => '07:30',
             'closes_at' => '10:00',
             'is_closed' => false,
+        ]);
+        $this->assertDatabaseHas('departments', [
+            'id' => $department->id,
+            'show_attendant_name_on_messages' => false,
         ]);
         $this->assertDatabaseHas('department_business_hours', [
             'department_id' => $department->id,

@@ -581,6 +581,16 @@ class ConversationAttachmentService
             return;
         }
 
+        if (! (bool) config('services.openai.transcription_automatic', false)) {
+            Log::channel('transcriptions')->debug('Inbound audio transcription not queued: automatic transcription disabled.', [
+                'attachment_id' => $attachment->id,
+                'conversation_id' => $attachment->conversation_id,
+                'queue' => config('services.openai.transcription_queue', 'transcriptions'),
+            ]);
+
+            return;
+        }
+
         if (! $this->transcriptionService->isConfigured() || ! $this->transcriptionService->isEligible($attachment)) {
             Log::channel('transcriptions')->debug('Inbound audio transcription not queued: service disabled or attachment ineligible.', [
                 'attachment_id' => $attachment->id,
@@ -610,6 +620,7 @@ class ConversationAttachmentService
             'conversation_id' => $attachment->conversation_id,
             'organization_id' => $attachment->organization_id,
             'queue_connection' => config('queue.default'),
+            'queue' => config('services.openai.transcription_queue', 'transcriptions'),
         ]);
     }
 }
