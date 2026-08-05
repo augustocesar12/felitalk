@@ -496,16 +496,7 @@
                         ? mode === 'full'
                         : this.dataset.info === 'true';
                     const serverSide = this.dataset.serverSide === 'true';
-                    const columns = serverSide
-                        ? Array.from(this.querySelectorAll('thead th')).map((header) => ({
-                            data: header.dataset.column,
-                            name: header.dataset.column,
-                            orderable: header.dataset.orderable !== 'false',
-                            searchable: header.dataset.searchable !== 'false',
-                        }))
-                        : undefined;
-
-                    jQuery(this).DataTable({
+                    const dataTableOptions = {
                         paging: paging,
                         info: info,
                         searching: searching,
@@ -521,14 +512,24 @@
                         },
                         language: window.DataTablePtBR || {},
                         order: [],
-                        processing: serverSide,
-                        serverSide: serverSide,
-                        ajax: serverSide ? this.dataset.ajaxUrl : undefined,
-                        columns: columns,
                         columnDefs: [
                             { orderable: false, targets: 'no-sort' }
                         ]
-                    });
+                    };
+
+                    if (serverSide) {
+                        dataTableOptions.processing = true;
+                        dataTableOptions.serverSide = true;
+                        dataTableOptions.ajax = this.dataset.ajaxUrl;
+                        dataTableOptions.columns = Array.from(this.querySelectorAll('thead th')).map((header) => ({
+                            data: header.dataset.column,
+                            name: header.dataset.column,
+                            orderable: header.dataset.orderable !== 'false',
+                            searchable: header.dataset.searchable !== 'false',
+                        }));
+                    }
+
+                    jQuery(this).DataTable(dataTableOptions);
                 }
             });
 
