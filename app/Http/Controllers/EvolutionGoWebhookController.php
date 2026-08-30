@@ -192,7 +192,31 @@ class EvolutionGoWebhookController extends Controller
                 ]);
             }
 
-            $this->keywordRoutingService->routeForIncomingMessage($result['conversation'], $result['message']);
+            if ($this->keywordRoutingService->routeForIncomingMessage($result['conversation'], $result['message'])) {
+                $routedConversation = $result['conversation']->fresh(['currentDepartment', 'contact', 'whatsappInstance']);
+
+                if ($routedConversation && $this->eventSalesFlowService->promptIfEligible($routedConversation, $result['message'])) {
+                    $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                    return response()->json([
+                        'success' => true,
+                        'contact_id' => $result['contact']->id,
+                        'conversation_id' => $routedConversation->id,
+                        'message_id' => $result['message']->id,
+                    ]);
+                }
+
+                if ($routedConversation && $this->salesMenuService->promptMenuIfEligible($routedConversation, $result['message'])) {
+                    $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                    return response()->json([
+                        'success' => true,
+                        'contact_id' => $result['contact']->id,
+                        'conversation_id' => $routedConversation->id,
+                        'message_id' => $result['message']->id,
+                    ]);
+                }
+            }
             $this->notifyPortalAboutNewArrivalIfNeeded($result['conversation']);
             $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 

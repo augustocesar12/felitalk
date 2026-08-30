@@ -170,7 +170,7 @@
                         <option value="pagbank" @selected(old('payment_provider', $department->payment_provider) === 'pagbank')>PagBank</option>
                     </select>
                     @if($isEdit)
-                        <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#paymentProviderModal">
+                        <button type="button" id="paymentProviderModalTrigger" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#paymentProviderModal">
                             <i class="bi bi-plug"></i> Configurar / testar
                         </button>
                     @endif
@@ -696,7 +696,7 @@
 
         const paymentEnabled = document.getElementById('departmentPaymentEnabled');
         const paymentProvider = document.getElementById('departmentPaymentProvider');
-        const paymentModalTrigger = document.querySelector('[data-bs-target="#paymentProviderModal"]');
+        const paymentModalTrigger = document.getElementById('paymentProviderModalTrigger');
         const paymentProviderEnvironment = document.getElementById('paymentProviderEnvironment');
         const paymentProviderBaseUrl = document.getElementById('paymentProviderBaseUrl');
         const paymentApiKeyLabel = document.getElementById('paymentApiKeyLabel');
@@ -784,9 +784,20 @@
             lastSelectedProvider = selectedProvider;
         };
 
-        paymentEnabled?.addEventListener('change', refreshPaymentControls);
-        paymentProvider?.addEventListener('change', refreshPaymentControls);
-        paymentProviderEnvironment?.addEventListener('change', refreshPaymentControls);
+        const bindPaymentSelectChange = (element) => {
+            if (!element) return;
+
+            if (window.jQuery) {
+                jQuery(element).on('change select2:select select2:clear', refreshPaymentControls);
+                return;
+            }
+
+            element.addEventListener('change', refreshPaymentControls);
+        };
+
+        bindPaymentSelectChange(paymentEnabled);
+        bindPaymentSelectChange(paymentProvider);
+        bindPaymentSelectChange(paymentProviderEnvironment);
         paymentProviderBaseUrl?.addEventListener('input', function () {
             this.dataset.autoManaged = '0';
         });

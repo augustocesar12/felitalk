@@ -5,6 +5,7 @@ namespace App\Services\WhatsApp;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Services\Events\EventSalesFlowService;
 use App\Services\Payments\SalesMenuService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -20,8 +21,8 @@ class DepartmentSelectionService
         private readonly AutomationSettingsService $settingsService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
         private readonly SalesMenuService $salesMenuService,
-    ) {
-    }
+        private readonly EventSalesFlowService $eventSalesFlowService,
+    ) {}
 
     public function handleIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage): bool
     {
@@ -97,7 +98,7 @@ class DepartmentSelectionService
             $this->sendDepartmentMenu(
                 $conversation,
                 $inboundMessage,
-                "Opcao invalida.\n\n" . $this->buildMenuMessage($conversation, $departments, (string) $settings['reopen_department_menu_intro']),
+                "Opcao invalida.\n\n".$this->buildMenuMessage($conversation, $departments, (string) $settings['reopen_department_menu_intro']),
                 'department_selection.invalid',
                 'Cliente respondeu com opcao invalida no menu de departamentos.'
             );
@@ -141,7 +142,9 @@ class DepartmentSelectionService
         $this->sendDepartmentInitialMessageIfConfigured($conversation, $inboundMessage, $selectedDepartment);
 
         $freshConversation = $conversation->fresh(['currentDepartment.paymentProducts', 'contact', 'whatsappInstance']);
-        $promptedSalesMenu = $this->salesMenuService->promptMenuIfEligible($freshConversation, $inboundMessage, true);
+        $promptedEventSales = $this->eventSalesFlowService->promptIfEligible($freshConversation, $inboundMessage);
+        $promptedSalesMenu = $promptedEventSales
+            || $this->salesMenuService->promptMenuIfEligible($freshConversation, $inboundMessage, true);
 
         if (! $promptedSalesMenu) {
             Log::info('Sales menu was not prompted after department selection.', [
@@ -270,7 +273,7 @@ class DepartmentSelectionService
                 $this->messageService->markAsFailed($message, $errorPayload);
                 $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'department_selection.auto_retry.scheduled');
 
-                $this->registerFailedEvent($conversation, $message, $eventType . '.failed');
+                $this->registerFailedEvent($conversation, $message, $eventType.'.failed');
 
                 return;
             }
@@ -306,7 +309,7 @@ class DepartmentSelectionService
             $this->messageService->markAsFailed($message, $errorPayload);
             $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'department_selection.auto_retry.scheduled');
 
-            $this->registerFailedEvent($conversation, $message, $eventType . '.failed');
+            $this->registerFailedEvent($conversation, $message, $eventType.'.failed');
         }
     }
 
