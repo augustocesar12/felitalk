@@ -124,6 +124,8 @@ class DepartmentPaymentSettingsTest extends TestCase
             ->assertSee('name="payment_expires_in"', false)
             ->assertSee('name="payment_api_key"', false)
             ->assertSee('name="payment_webhook_secret"', false)
+            ->assertSee('id="paymentProviderModalTrigger"', false)
+            ->assertSee("jQuery(element).on('change select2:select select2:clear'", false)
             ->assertSee('Salvar integracao');
     }
 

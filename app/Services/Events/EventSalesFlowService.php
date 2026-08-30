@@ -15,6 +15,7 @@ use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\BrazilianMoney;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -81,7 +82,13 @@ class EventSalesFlowService
             $this->start($conversation);
 
             return true;
-        } catch (RuntimeException) {
+        } catch (RuntimeException $exception) {
+            Log::warning('Event table sales flow could not be started automatically.', [
+                'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id,
+                'reason' => $exception->getMessage(),
+            ]);
+
             return false;
         }
     }

@@ -152,6 +152,52 @@ class EventTableSalesTest extends TestCase
         $this->assertSame(['O-001', 'O-002'], $cart->items()->first()->tables->pluck('number')->all());
     }
 
+    public function test_keyword_routing_starts_event_sales_flow_immediately(): void
+    {
+        [$conversation] = $this->scenario([1, 2, 3]);
+        config()->set('services.evolution_go.webhook_secret', 'test-webhook-secret');
+
+        $eventDepartment = $conversation->currentDepartment;
+        $eventDepartment->update(['is_default' => false, 'is_public_entry' => true]);
+        $originDepartment = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Secretaria',
+            'slug' => 'secretaria',
+            'is_default' => true,
+            'is_active' => true,
+            'is_public_entry' => true,
+        ]);
+        $conversation->update(['current_department_id' => $originDepartment->id]);
+        $conversation->whatsappInstance->update([
+            'settings' => [
+                'keyword_routing_enabled' => true,
+                'keyword_routing_rules' => 'evento, mesa => Eventos',
+            ],
+        ]);
+
+        Http::fake(fn () => Http::response(['key' => ['id' => 'event-flow-route-1']], 200));
+
+        $this->postJson('/webhooks/evolution-go', [
+            'instance' => $conversation->whatsappInstance->instance_key,
+            'data' => [
+                'key' => [
+                    'id' => 'event-route-inbound-1',
+                    'remoteJid' => $conversation->contact->phone.'@s.whatsapp.net',
+                    'fromMe' => false,
+                ],
+                'pushName' => 'Cliente',
+                'message' => ['conversation' => 'Quero comprar uma mesa para o evento.'],
+            ],
+        ], ['X-Webhook-Secret' => 'test-webhook-secret'])->assertOk();
+
+        $conversation->refresh();
+        $this->assertSame($eventDepartment->id, $conversation->current_department_id);
+        $this->assertTrue((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
+        $guideMessage = $conversation->messages()->where('direction', 'outbound')->latest('id')->firstOrFail();
+        $this->assertStringContainsString('Eventos disponiveis:', $guideMessage->body);
+        $this->assertStringContainsString('1. Jantar', $guideMessage->body);
+    }
+
     public function test_admin_panel_renders_event_map(): void
     {
         [$conversation, $event] = $this->scenario([1]);
