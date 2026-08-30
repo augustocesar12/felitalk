@@ -6,14 +6,15 @@ use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\MessageTemplate;
+use App\Services\Events\EventSalesFlowService;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Templates\MessageTemplateService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
 use App\Services\WhatsApp\EvolutionGoService;
-use App\Services\WhatsApp\MessageVariableService;
 use App\Services\WhatsApp\MessageService;
+use App\Services\WhatsApp\MessageVariableService;
 use App\Services\WhatsApp\OutboundMessageRetryService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
 use Illuminate\Http\JsonResponse;
@@ -38,8 +39,8 @@ class ConversationMessageController extends Controller
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
         private readonly MessageTemplateService $messageTemplateService,
         private readonly PaymentFlowService $paymentFlowService,
-    ) {
-    }
+        private readonly EventSalesFlowService $eventSalesFlowService,
+    ) {}
 
     public function latest(Request $request, Conversation $conversation): JsonResponse
     {
@@ -295,7 +296,7 @@ class ConversationMessageController extends Controller
                     );
                     $this->messageService->markAsFailed($message, $errorPayload);
                     $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload);
-                    $this->registerEvent($conversation, $request, 'message.failed', 'Falha no envio da mensagem pelo provider ' . $providerLabel . '.', $message);
+                    $this->registerEvent($conversation, $request, 'message.failed', 'Falha no envio da mensagem pelo provider '.$providerLabel.'.', $message);
 
                     return $this->messageResponse(
                         $request,
@@ -307,15 +308,15 @@ class ConversationMessageController extends Controller
                 }
 
                 $this->messageService->markAsSent($message, $response);
-                $this->registerEvent($conversation, $request, 'message.sent', 'Mensagem enviada pelo provider ' . $providerLabel . '.', $message);
+                $this->registerEvent($conversation, $request, 'message.sent', 'Mensagem enviada pelo provider '.$providerLabel.'.', $message);
                 $this->updateConversationAfterOutboundMessage($conversation, $message);
 
                 return $this->messageResponse(
-                        $request,
-                        $conversation,
-                        $message,
-                        true,
-                        $this->providerSuccessFeedback($message, $isRetry)
+                    $request,
+                    $conversation,
+                    $message,
+                    true,
+                    $this->providerSuccessFeedback($message, $isRetry)
                 );
             } catch (Throwable $exception) {
                 Log::warning('WhatsApp outbound send failed.', [
@@ -335,14 +336,14 @@ class ConversationMessageController extends Controller
                 );
                 $this->messageService->markAsFailed($message, $errorPayload);
                 $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload);
-                $this->registerEvent($conversation, $request, 'message.failed', 'Falha inesperada no envio pelo provider ' . $providerLabel . '.', $message);
+                $this->registerEvent($conversation, $request, 'message.failed', 'Falha inesperada no envio pelo provider '.$providerLabel.'.', $message);
 
                 return $this->messageResponse(
-                        $request,
-                        $conversation,
-                        $message,
-                        false,
-                        $this->unexpectedFailureFeedback($message, $isRetry)
+                    $request,
+                    $conversation,
+                    $message,
+                    false,
+                    $this->unexpectedFailureFeedback($message, $isRetry)
                 );
             }
         }
@@ -431,7 +432,7 @@ class ConversationMessageController extends Controller
             'department_id' => $message->department_id ?? $conversation->current_department_id,
             'user_id' => $request->user()?->id,
             'event_type' => 'message.template_used',
-            'description' => 'Template de mensagem usado no chat: ' . $template->name . '.',
+            'description' => 'Template de mensagem usado no chat: '.$template->name.'.',
             'metadata' => [
                 'message_id' => $message->id,
                 'message_template_id' => $template->id,
@@ -540,7 +541,7 @@ class ConversationMessageController extends Controller
         }
 
         $label = $shouldShowAttendantName
-            ? ($departmentName !== '' ? $attendantName . ' - ' . $departmentName : $attendantName)
+            ? ($departmentName !== '' ? $attendantName.' - '.$departmentName : $attendantName)
             : $departmentName;
 
         if ($label === '') {
@@ -600,6 +601,14 @@ class ConversationMessageController extends Controller
     ): JsonResponse|RedirectResponse|null {
         $normalized = Str::lower(Str::ascii(trim($body)));
 
+        if (in_array($normalized, ['/vendermesas', '/venderevento'], true)) {
+            abort_unless(
+                $conversation->currentDepartment?->event_table_sales_enabled
+                && $request->user()?->canSellEventTables($conversation->current_department_id),
+                403
+            );
+        }
+
         try {
             if ($normalized === '/cobrar') {
                 $feedback = $this->paymentFlowService->startFlow(
@@ -607,6 +616,13 @@ class ConversationMessageController extends Controller
                     $request->user(),
                     $this->paymentFlowService->isFlowActive($conversation)
                 );
+                $message = $conversation->messages()->latest('id')->firstOrFail();
+
+                return $this->messageResponse($request, $conversation, $message, true, $feedback);
+            }
+
+            if (in_array($normalized, ['/vendermesas', '/venderevento'], true)) {
+                $feedback = $this->eventSalesFlowService->start($conversation, $request->user(), true);
                 $message = $conversation->messages()->latest('id')->firstOrFail();
 
                 return $this->messageResponse($request, $conversation, $message, true, $feedback);
@@ -735,7 +751,7 @@ class ConversationMessageController extends Controller
         $instance = $conversation->whatsappInstance;
 
         if (! $instance) {
-            throw new \RuntimeException('Conversa sem instancia WhatsApp associada.');
+            throw new RuntimeException('Conversa sem instancia WhatsApp associada.');
         }
 
         if ($message->message_type === 'text') {

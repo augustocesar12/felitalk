@@ -18,9 +18,13 @@ class User extends Authenticatable
     use HasFactory, Notifiable;
 
     public const ROLE_ADMIN = 'admin';
+
     public const ROLE_MANAGER = 'manager';
+
     public const ROLE_ATTENDANT = 'attendant';
+
     public const ROLE_RESPONSIBLE = 'responsible';
+
     public const ROLE_VIEWER = 'viewer';
 
     protected $fillable = [
@@ -303,6 +307,29 @@ class User extends Authenticatable
             ->wherePivot('is_active', true)
             ->where('departments.is_ticket_department', true)
             ->exists();
+    }
+
+    public function canManageEventSales(?int $departmentId = null): bool
+    {
+        if ($this->hasGlobalManagementAccess()) {
+            return true;
+        }
+
+        $query = $this->departments()
+            ->wherePivot('is_active', true)
+            ->wherePivotIn('role', ['responsible', 'manager'])
+            ->where('departments.event_table_sales_enabled', true);
+
+        if ($departmentId !== null) {
+            $query->where('departments.id', $departmentId);
+        }
+
+        return $query->exists();
+    }
+
+    public function canSellEventTables(int $departmentId): bool
+    {
+        return ! $this->isViewer() && ($this->hasGlobalManagementAccess() || $this->belongsToDepartment($departmentId));
     }
 
     public function belongsToDepartment(int $departmentId): bool

@@ -12,8 +12,7 @@ class PagBankWebhookController extends Controller
 {
     public function __construct(
         private readonly PaymentFlowService $paymentFlowService,
-    ) {
-    }
+    ) {}
 
     public function handle(Request $request): JsonResponse
     {
@@ -46,13 +45,12 @@ class PagBankWebhookController extends Controller
 
         if ($status === 'PAID') {
             $this->paymentFlowService->markPaymentAsPaid($payment, $payload);
-        } elseif (in_array($status, ['DECLINED', 'CANCELED'], true)) {
-            $payment->forceFill([
-                'status' => $status === 'CANCELED' ? 'canceled' : 'failed',
-                'provider_payload' => array_merge($payment->provider_payload ?? [], [
-                    'last_webhook' => $payload,
-                ]),
-            ])->save();
+        } elseif (in_array($status, ['DECLINED', 'CANCELED', 'EXPIRED'], true)) {
+            $this->paymentFlowService->markPaymentAsInactive(
+                $payment,
+                $status === 'EXPIRED' ? 'expired' : ($status === 'CANCELED' ? 'canceled' : 'failed'),
+                $payload
+            );
         }
 
         return response()->json(['ok' => true]);

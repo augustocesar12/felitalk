@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
+use App\Services\Events\EventSalesFlowService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Payments\SalesMenuService;
@@ -38,8 +39,8 @@ class WhatsAppCloudApiWebhookController extends Controller
         private readonly PortalNotificationService $portalNotificationService,
         private readonly PaymentFlowService $paymentFlowService,
         private readonly SalesMenuService $salesMenuService,
-    ) {
-    }
+        private readonly EventSalesFlowService $eventSalesFlowService,
+    ) {}
 
     public function verify(Request $request)
     {
@@ -138,6 +139,17 @@ class WhatsAppCloudApiWebhookController extends Controller
                 ]);
             }
 
+            if ($this->eventSalesFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
             if ($this->salesMenuService->handleIncomingMessage($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
@@ -150,6 +162,17 @@ class WhatsAppCloudApiWebhookController extends Controller
             }
 
             if ($this->paymentFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
+            if ($this->eventSalesFlowService->promptIfEligible($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
                 return response()->json([
@@ -300,7 +323,7 @@ class WhatsAppCloudApiWebhookController extends Controller
             return false;
         }
 
-        $expected = 'sha256=' . hash_hmac('sha256', $request->getContent(), $appSecret);
+        $expected = 'sha256='.hash_hmac('sha256', $request->getContent(), $appSecret);
 
         return hash_equals($expected, $signature);
     }
@@ -365,7 +388,7 @@ class WhatsAppCloudApiWebhookController extends Controller
         $this->portalNotificationService->notifyUsers(
             $recipients,
             'Novo atendimento no seu departamento',
-            $subject . ' iniciou um novo atendimento para ' . $departmentName . '.',
+            $subject.' iniciou um novo atendimento para '.$departmentName.'.',
             route('conversations.show', $conversation),
             'atendimento',
             'green',

@@ -154,6 +154,14 @@
                 </div>
             </div>
             <div class="col-md-6" @if($scopedDepartmentEditorAccess) style="display:none;" @endif>
+                <label class="form-label-erpro">Venda de mesas para eventos</label>
+                <select name="event_table_sales_enabled" class="form-control-erpro">
+                    <option value="1" @selected((string) old('event_table_sales_enabled', (int) ($department->event_table_sales_enabled ?? false)) === '1')>Sim, habilitar neste departamento</option>
+                    <option value="0" @selected((string) old('event_table_sales_enabled', (int) ($department->event_table_sales_enabled ?? false)) === '0')>Não</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Exige pagamento PIX habilitado e validado para concluir vendas.</div>
+            </div>
+            <div class="col-md-6" @if($scopedDepartmentEditorAccess) style="display:none;" @endif>
                 <label class="form-label-erpro">Provider de pagamento</label>
                 <div style="display:flex;gap:8px;align-items:center;">
                     <select name="payment_provider" id="departmentPaymentProvider" class="form-control-erpro">

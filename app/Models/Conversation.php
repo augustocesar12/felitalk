@@ -250,6 +250,11 @@ class Conversation extends Model
         return $this->hasMany(ConversationEvent::class);
     }
 
+    public function eventCarts(): HasMany
+    {
+        return $this->hasMany(EventCart::class);
+    }
+
     public function attachments(): HasMany
     {
         return $this->hasMany(ConversationAttachment::class);

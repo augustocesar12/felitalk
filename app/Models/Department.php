@@ -30,6 +30,7 @@ class Department extends Model
         'is_ticket_department',
         'show_attendant_name_on_messages',
         'payment_enabled',
+        'event_table_sales_enabled',
         'payment_provider',
         'payment_settings',
         'custom_message_variables',
@@ -50,6 +51,7 @@ class Department extends Model
             'is_ticket_department' => 'boolean',
             'show_attendant_name_on_messages' => 'boolean',
             'payment_enabled' => 'boolean',
+            'event_table_sales_enabled' => 'boolean',
             'payment_settings' => 'array',
             'sla_department_first_response_minutes' => 'integer',
             'sla_attendant_first_response_minutes' => 'integer',
@@ -123,6 +125,16 @@ class Department extends Model
         return $this->hasMany(DepartmentPaymentProduct::class)
             ->orderBy('sort_order')
             ->orderBy('name');
+    }
+
+    public function events(): BelongsToMany
+    {
+        return $this->belongsToMany(Event::class, 'event_department')->withTimestamps();
+    }
+
+    public function eventCarts(): HasMany
+    {
+        return $this->hasMany(EventCart::class);
     }
 
     public function paymentProviderIsValidated(): bool

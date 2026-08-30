@@ -1,0 +1,24 @@
+@extends('layouts.painel')
+@section('title', $isEdit ? 'Editar evento' : 'Novo evento')
+@section('content')
+<div class="page-header"><div><h1>{{ $isEdit ? 'Editar evento' : 'Novo evento' }}</h1><p>Configure janela de vendas, alocação e departamentos autorizados.</p></div><a href="{{ $isEdit ? route('events.show', $event) : route('events.index') }}" class="btn-outline-erpro">Voltar</a></div>
+<form method="POST" action="{{ $isEdit ? route('events.update', $event) : route('events.store') }}" class="erpro-card" style="padding:24px;">
+    @csrf @if($isEdit) @method('PUT') @endif
+    <div class="row g-3">
+        <div class="col-md-8"><label class="form-label-erpro">Nome</label><input class="form-control-erpro" name="name" required value="{{ old('name', $event->name) }}"></div>
+        <div class="col-md-4"><label class="form-label-erpro">Status</label><select class="form-control-erpro" name="status">@foreach(['draft'=>'Rascunho','active'=>'Ativo','canceled'=>'Cancelado','finished'=>'Finalizado'] as $value=>$label)<option value="{{ $value }}" @selected(old('status', $event->status ?: 'draft') === $value)>{{ $label }}</option>@endforeach</select></div>
+        <div class="col-md-6"><label class="form-label-erpro">Local</label><input class="form-control-erpro" name="location" value="{{ old('location', $event->location) }}"></div>
+        <div class="col-md-6"><label class="form-label-erpro">Data e hora do evento</label><input type="datetime-local" class="form-control-erpro" name="starts_at" required value="{{ old('starts_at', $event->starts_at?->format('Y-m-d\TH:i')) }}"></div>
+        <div class="col-md-6"><label class="form-label-erpro">Início das vendas</label><input type="datetime-local" class="form-control-erpro" name="sales_start_at" required value="{{ old('sales_start_at', $event->sales_start_at?->format('Y-m-d\TH:i')) }}"></div>
+        <div class="col-md-6"><label class="form-label-erpro">Fim das vendas</label><input type="datetime-local" class="form-control-erpro" name="sales_end_at" required value="{{ old('sales_end_at', $event->sales_end_at?->format('Y-m-d\TH:i')) }}"></div>
+        <div class="col-md-4"><label class="form-label-erpro">Lock do carrinho (minutos)</label><input type="number" min="5" max="1440" class="form-control-erpro" name="lock_minutes" value="{{ old('lock_minutes', $event->lock_minutes ?: 60) }}"></div>
+        <div class="col-md-4"><label class="form-label-erpro">Estratégia</label><select name="allocation_strategy" class="form-control-erpro">@foreach(['contiguous_preferred'=>'Consecutivas preferidas','contiguous_required'=>'Consecutivas obrigatórias','any_available'=>'Quaisquer disponíveis'] as $value=>$label)<option value="{{ $value }}" @selected(old('allocation_strategy', $event->allocation_strategy) === $value)>{{ $label }}</option>@endforeach</select></div>
+        <div class="col-md-4"><label class="form-label-erpro">Permitir mesas separadas</label><select name="allow_split_tables" class="form-control-erpro"><option value="1" @selected(old('allow_split_tables', (int)$event->allow_split_tables) == 1)>Sim</option><option value="0" @selected(old('allow_split_tables', (int)$event->allow_split_tables) == 0)>Não</option></select></div>
+        <div class="col-12"><label class="form-label-erpro">Descrição</label><textarea name="description" rows="4" class="form-control-erpro">{{ old('description', $event->description) }}</textarea></div>
+        <div class="col-md-5"><label class="form-label-erpro">Disponibilidade</label><select name="available_to_all_enabled_departments" id="allDepartments" class="form-control-erpro"><option value="1" @selected(old('available_to_all_enabled_departments', (int)$event->available_to_all_enabled_departments) == 1)>Todos os departamentos habilitados</option><option value="0" @selected(old('available_to_all_enabled_departments', (int)$event->available_to_all_enabled_departments) == 0)>Somente departamentos selecionados</option></select></div>
+        <div class="col-md-7" id="departmentChoices"><label class="form-label-erpro">Departamentos autorizados</label><div style="display:flex;gap:12px;flex-wrap:wrap;">@foreach($departments as $department)<label><input type="checkbox" name="department_ids[]" value="{{ $department->id }}" @checked(in_array($department->id, old('department_ids', $event->departments?->pluck('id')->all() ?? [])))> {{ $department->name }}</label>@endforeach</div></div>
+    </div>
+    <div style="margin-top:24px;display:flex;justify-content:flex-end;"><button class="btn-primary-erpro" type="submit">Salvar evento</button></div>
+</form>
+@endsection
+@push('scripts')<script>const allDepartments=document.getElementById('allDepartments');const choices=document.getElementById('departmentChoices');const refresh=()=>choices.style.opacity=allDepartments.value==='1'?'.45':'1';allDepartments.addEventListener('change',refresh);refresh();</script>@endpush

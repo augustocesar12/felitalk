@@ -205,6 +205,11 @@
                             <i class="bi bi-qr-code"></i> Gerar PIX
                         </button>
                     @endif
+                    @if($conversation->currentDepartment?->event_table_sales_enabled && $conversation->currentDepartment?->paymentMethodEnabled('pix'))
+                        <button id="eventSaleButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
+                            <i class="bi bi-grid-3x3-gap"></i> Venda de evento
+                        </button>
+                    @endif
                     <button id="replySubmitButton" type="submit" class="btn-primary-erpro" @disabled(! $canReply)>
                         <i class="bi bi-send"></i> Enviar
                     </button>
@@ -251,6 +256,7 @@
     const replyTemplateName = document.getElementById('replyTemplateName');
     const clearReplyTemplate = document.getElementById('clearReplyTemplate');
     const quickChargeButton = document.getElementById('quickChargeButton');
+    const eventSaleButton = document.getElementById('eventSaleButton');
     const attachmentStoreUrl = @json(route('conversations.attachments.store', $conversation));
     let activeVariableIndex = 0;
     let filteredVariables = [];
@@ -734,6 +740,25 @@
             quickChargeButton.removeAttribute('disabled');
             replySubmitButton?.removeAttribute('disabled');
             replyAttachButton?.removeAttribute('disabled');
+            replyBody?.focus();
+        }
+    });
+
+    eventSaleButton?.addEventListener('click', async function () {
+        eventSaleButton.setAttribute('disabled', 'disabled');
+        try {
+            const response = await fetch(replyForm.action, {
+                method: 'POST',
+                headers: {'Accept':'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrfToken,'X-Requested-With':'XMLHttpRequest'},
+                body: JSON.stringify({body:'/vendermesas', message_template_id:null}),
+            });
+            const data = await response.json();
+            if (data.message) replaceMessage(data.message);
+            showChatFeedback(response.ok && data.success ? 'success' : 'error', data.feedback || 'Comando de venda de evento processado.');
+        } catch (error) {
+            showChatFeedback('error', 'Nao foi possivel iniciar a venda de evento agora.');
+        } finally {
+            eventSaleButton.removeAttribute('disabled');
             replyBody?.focus();
         }
     });

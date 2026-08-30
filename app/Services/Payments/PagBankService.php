@@ -25,7 +25,7 @@ class PagBankService
         array $cartItems = []
     ): array {
         $settings = $this->settings($department);
-        $endpoint = rtrim($settings['base_url'], '/') . '/orders';
+        $endpoint = rtrim($settings['base_url'], '/').'/orders';
         $phone = $this->normalizePhone($payer['cellphone'] ?? '');
 
         if ($phone === null) {
@@ -104,7 +104,7 @@ class PagBankService
         ?array $holder = null
     ): array {
         $settings = $this->settings($department);
-        $endpoint = rtrim($settings['base_url'], '/') . '/orders';
+        $endpoint = rtrim($settings['base_url'], '/').'/orders';
         $phone = $this->normalizePhone($payer['cellphone'] ?? '');
 
         if ($phone === null) {
@@ -136,7 +136,7 @@ class PagBankService
             ],
             'items' => $this->buildItemsPayload($description, $amount, $cartItems),
             'charges' => [[
-                'reference_id' => $externalReference . '-card',
+                'reference_id' => $externalReference.'-card',
                 'description' => Str::limit($description, 140, ''),
                 'amount' => [
                     'value' => $amount,
@@ -177,7 +177,7 @@ class PagBankService
 
     public function testCreditCardCharge(Department $department, array $payload): array
     {
-        $endpoint = rtrim($this->settings($department)['base_url'], '/') . '/orders';
+        $endpoint = rtrim($this->settings($department)['base_url'], '/').'/orders';
         $response = $this->createCreditCardCharge(
             $department,
             new Conversation([
@@ -191,7 +191,7 @@ class PagBankService
             ],
             (int) $payload['amount'],
             (string) $payload['description'],
-            'card-test-dept-' . $department->id . '-' . Str::lower(Str::random(10)),
+            'card-test-dept-'.$department->id.'-'.Str::lower(Str::random(10)),
             (string) $payload['encrypted_card'],
             (int) ($payload['installments'] ?? 1),
             (bool) ($payload['capture'] ?? true),
@@ -210,7 +210,7 @@ class PagBankService
             'status' => 200,
             'endpoint' => $endpoint,
             'body' => $response,
-            'message' => 'Teste de cartao executado. Status retornado pelo PagBank: ' . $status . '.',
+            'message' => 'Teste de cartao executado. Status retornado pelo PagBank: '.$status.'.',
             'charge_status' => $status,
         ];
     }
@@ -218,7 +218,7 @@ class PagBankService
     public function testConnection(Department $department): array
     {
         $settings = $this->settings($department);
-        $endpoint = rtrim($settings['base_url'], '/') . '/public-keys/card';
+        $endpoint = rtrim($settings['base_url'], '/').'/public-keys/card';
 
         try {
             $response = Http::withToken($settings['api_key'])
@@ -228,7 +228,7 @@ class PagBankService
                 ->get($endpoint);
 
             if ($response->status() === 404) {
-                $endpoint = rtrim($settings['base_url'], '/') . '/public-keys';
+                $endpoint = rtrim($settings['base_url'], '/').'/public-keys';
                 $response = Http::withToken($settings['api_key'])
                     ->acceptJson()
                     ->asJson()
@@ -294,7 +294,7 @@ class PagBankService
     public function getCardPublicKey(Department $department): array
     {
         $settings = $this->settings($department);
-        $endpoint = rtrim($settings['base_url'], '/') . '/public-keys/card';
+        $endpoint = rtrim($settings['base_url'], '/').'/public-keys/card';
 
         try {
             $response = Http::withToken($settings['api_key'])
@@ -313,7 +313,7 @@ class PagBankService
 
             throw new PaymentProviderChargeException(
                 'Nao foi possivel consultar a chave publica de cartao do PagBank.'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+                .($providerMessage ? ' '.$providerMessage : ''),
                 $response->status(),
                 $body,
                 $endpoint,
@@ -395,7 +395,7 @@ class PagBankService
 
         foreach ($candidates as $candidate) {
             if (is_string($candidate) && trim($candidate) !== '') {
-                return 'Detalhe do provider: ' . trim($candidate);
+                return 'Detalhe do provider: '.trim($candidate);
             }
         }
 
@@ -411,7 +411,7 @@ class PagBankService
             return $baseUrl;
         }
 
-        return $baseUrl . '?secret=' . urlencode($secret);
+        return $baseUrl.'?secret='.urlencode($secret);
     }
 
     private function buildItemsPayload(string $description, int $amount, array $cartItems): array
@@ -420,7 +420,7 @@ class PagBankService
             return collect($cartItems)
                 ->map(function (array $item, int $index) {
                     return [
-                        'reference_id' => 'item-' . ($index + 1),
+                        'reference_id' => 'item-'.($index + 1),
                         'name' => Str::limit((string) ($item['name'] ?? 'Produto'), 120, ''),
                         'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
                         'unit_amount' => max(1, (int) ($item['unit_amount'] ?? 0)),
@@ -443,7 +443,7 @@ class PagBankService
         $digits = preg_replace('/\D+/', '', $value) ?? '';
 
         if (strlen($digits) === 10 || strlen($digits) === 11) {
-            $digits = '55' . $digits;
+            $digits = '55'.$digits;
         }
 
         if ((strlen($digits) !== 12 && strlen($digits) !== 13) || ! str_starts_with($digits, '55')) {
@@ -506,7 +506,9 @@ class PagBankService
                 ->connectTimeout(10)
                 ->timeout(30)
                 ->withHeaders([
-                    'x-idempotency-key' => (string) Str::uuid(),
+                    'x-idempotency-key' => filled($payload['reference_id'] ?? null)
+                        ? substr(hash('sha256', (string) $payload['reference_id']), 0, 64)
+                        : (string) Str::uuid(),
                 ])
                 ->post($endpoint, $payload);
         } catch (Throwable $exception) {
@@ -533,7 +535,7 @@ class PagBankService
 
             throw new PaymentProviderChargeException(
                 'Nao foi possivel criar a cobranca no provider.'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+                .($providerMessage ? ' '.$providerMessage : ''),
                 $response->status(),
                 $body,
                 $endpoint,
@@ -549,16 +551,16 @@ class PagBankService
         $providerMessage = $this->extractProviderErrorMessage($body);
 
         return match ($status) {
-            401, 403 => 'Token invalido, sem permissao ou bloqueado no PagBank (HTTP ' . $status . ').'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
-            400, 422 => 'PagBank recusou a validacao por payload invalido (HTTP ' . $status . ').'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+            401, 403 => 'Token invalido, sem permissao ou bloqueado no PagBank (HTTP '.$status.').'
+                .($providerMessage ? ' '.$providerMessage : ''),
+            400, 422 => 'PagBank recusou a validacao por payload invalido (HTTP '.$status.').'
+                .($providerMessage ? ' '.$providerMessage : ''),
             404 => 'Token aceito, mas o recurso de validacao nao foi encontrado. A comunicacao basica com o PagBank parece estar funcionando.'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+                .($providerMessage ? ' '.$providerMessage : ''),
             429 => 'PagBank recusou o teste por limite de requisicoes (HTTP 429). Tente novamente em instantes.'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
-            default => 'PagBank respondeu com falha ao validar a comunicacao (HTTP ' . $status . ').'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+                .($providerMessage ? ' '.$providerMessage : ''),
+            default => 'PagBank respondeu com falha ao validar a comunicacao (HTTP '.$status.').'
+                .($providerMessage ? ' '.$providerMessage : ''),
         };
     }
 
