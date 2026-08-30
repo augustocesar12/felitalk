@@ -7,12 +7,13 @@ use App\Models\DepartmentBusinessHour;
 use App\Models\DepartmentPaymentProduct;
 use App\Models\Organization;
 use App\Services\Payments\AbacatePayService;
-use App\Services\Payments\PaymentProviderChargeException;
 use App\Services\Payments\PagBankService;
+use App\Services\Payments\PaymentProviderChargeException;
 use App\Support\BrazilianMoney;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -23,8 +24,7 @@ class DepartmentSettingsController extends Controller
     public function __construct(
         private readonly AbacatePayService $abacatePayService,
         private readonly PagBankService $pagBankService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View|RedirectResponse
     {
@@ -191,7 +191,7 @@ class DepartmentSettingsController extends Controller
             $result['ok'] ? 'success' : 'error',
             $result['ok']
                 ? 'Comunicacao com o provider de pagamento validada com sucesso.'
-                : 'Falha ao validar a comunicacao com o provider de pagamento. ' . ($result['message'] ?? '')
+                : 'Falha ao validar a comunicacao com o provider de pagamento. '.($result['message'] ?? '')
         );
     }
 
@@ -308,6 +308,7 @@ class DepartmentSettingsController extends Controller
             'is_ticket_department' => ['nullable', 'boolean'],
             'show_attendant_name_on_messages' => ['nullable', 'boolean'],
             'payment_enabled' => ['nullable', 'boolean'],
+            'event_table_sales_enabled' => ['nullable', 'boolean'],
             'payment_provider' => ['nullable', Rule::in(['abacatepay', 'pagbank'])],
             'payment_api_key' => ['nullable', 'string', 'max:4000'],
             'payment_webhook_secret' => ['nullable', 'string', 'max:255'],
@@ -352,6 +353,7 @@ class DepartmentSettingsController extends Controller
             ? $request->boolean('show_attendant_name_on_messages')
             : (bool) ($department?->show_attendant_name_on_messages ?? true);
         $validated['payment_enabled'] = $request->boolean('payment_enabled');
+        $validated['event_table_sales_enabled'] = $request->boolean('event_table_sales_enabled');
         $validated['payment_provider'] = $validated['payment_enabled']
             ? ($validated['payment_provider'] ?? null)
             : null;
@@ -555,7 +557,7 @@ class DepartmentSettingsController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $validated
+     * @param  array<string, mixed>  $validated
      * @return array<string, mixed>
      */
     private function scopedDepartmentEditableAttributes(array $validated): array
@@ -575,7 +577,7 @@ class DepartmentSettingsController extends Controller
     }
 
     /**
-     * @return \Illuminate\Support\Collection<int, Department>
+     * @return Collection<int, Department>
      */
     private function parentOptions(int $organizationId, ?int $excludingDepartmentId = null)
     {
@@ -730,5 +732,4 @@ class DepartmentSettingsController extends Controller
             ]);
         }
     }
-
 }

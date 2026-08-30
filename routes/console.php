@@ -6,14 +6,23 @@ use App\Models\ConversationAttachment;
 use App\Models\Organization;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
+use App\Services\Events\EventCartService;
 use App\Services\Privacy\ContactAnonymizationService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Artisan::command('events:expire-carts', function (EventCartService $service) {
+    $count = $service->expireDue();
+    $this->info("Carrinhos de evento expirados: {$count}");
+})->purpose('Expira carrinhos de eventos e libera os locks das mesas.');
+
+Schedule::command('events:expire-carts')->everyMinute()->withoutOverlapping();
 
 Artisan::command('privacy:anonymize-retained-contacts {--organization_id=} {--days=}', function (ContactAnonymizationService $service) {
     $days = (int) ($this->option('days') ?: env('PRIVACY_CONTACT_RETENTION_DAYS', 365));
@@ -29,7 +38,7 @@ Artisan::command('privacy:anonymize-retained-contacts {--organization_id=} {--da
         $eligibleContacts = $service->eligibleForRetention($organization->id, $days);
 
         foreach ($eligibleContacts as $contact) {
-            $service->anonymize($contact, null, 'Retencao automatizada apos ' . $days . ' dias');
+            $service->anonymize($contact, null, 'Retencao automatizada apos '.$days.' dias');
             $total++;
         }
     }
@@ -76,7 +85,7 @@ Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dr
         ->values();
 
     if ($this->option('dry-run')) {
-        $this->info(($reprocess ? 'Anexos elegiveis para reprocessamento OCR: ' : 'Anexos elegiveis para OCR: ') . $attachments->count());
+        $this->info(($reprocess ? 'Anexos elegiveis para reprocessamento OCR: ' : 'Anexos elegiveis para OCR: ').$attachments->count());
 
         return 0;
     }
@@ -85,7 +94,7 @@ Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dr
         ProcessConversationAttachmentOcr::dispatch($attachment->id, $reprocess);
     }
 
-    $this->info(($reprocess ? 'Anexos enfileirados para reprocessamento OCR: ' : 'Anexos enfileirados para OCR: ') . $attachments->count());
+    $this->info(($reprocess ? 'Anexos enfileirados para reprocessamento OCR: ' : 'Anexos enfileirados para OCR: ').$attachments->count());
 
     return 0;
 })->purpose('Enfileira OCR OpenAI para anexos recebidos elegiveis que ainda nao foram processados.');
@@ -120,7 +129,7 @@ Artisan::command('attachments:queue-transcriptions {--organization_id=} {--limit
         ->values();
 
     if ($this->option('dry-run')) {
-        $this->info(($reprocess ? 'Audios elegiveis para retranscricao: ' : 'Audios elegiveis para transcricao: ') . $attachments->count());
+        $this->info(($reprocess ? 'Audios elegiveis para retranscricao: ' : 'Audios elegiveis para transcricao: ').$attachments->count());
 
         return 0;
     }
@@ -129,7 +138,7 @@ Artisan::command('attachments:queue-transcriptions {--organization_id=} {--limit
         ProcessConversationAudioTranscription::dispatch($attachment->id, $reprocess);
     }
 
-    $this->info(($reprocess ? 'Audios enfileirados para retranscricao: ' : 'Audios enfileirados para transcricao: ') . $attachments->count());
+    $this->info(($reprocess ? 'Audios enfileirados para retranscricao: ' : 'Audios enfileirados para transcricao: ').$attachments->count());
 
     return 0;
 })->purpose('Enfileira a transcricao OpenAI de audios recebidos, inclusive para processamento retroativo.');

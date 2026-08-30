@@ -5,20 +5,21 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
+use App\Services\Events\EventSalesFlowService;
+use App\Services\Notifications\PortalNotificationService;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Payments\SalesMenuService;
-use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\AutoReplyService;
 use App\Services\WhatsApp\ContactService;
+use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
-use App\Services\WhatsApp\InternalServiceFlowService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use App\Services\Notifications\PortalNotificationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -39,8 +40,8 @@ class EvolutionGoWebhookController extends Controller
         private readonly PortalNotificationService $portalNotificationService,
         private readonly PaymentFlowService $paymentFlowService,
         private readonly SalesMenuService $salesMenuService,
-    ) {
-    }
+        private readonly EventSalesFlowService $eventSalesFlowService,
+    ) {}
 
     public function handle(Request $request): JsonResponse
     {
@@ -136,6 +137,17 @@ class EvolutionGoWebhookController extends Controller
                 ]);
             }
 
+            if ($this->eventSalesFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
             if ($this->salesMenuService->handleIncomingMessage($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
@@ -148,6 +160,17 @@ class EvolutionGoWebhookController extends Controller
             }
 
             if ($this->paymentFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
+                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
+
+                return response()->json([
+                    'success' => true,
+                    'contact_id' => $result['contact']->id,
+                    'conversation_id' => $result['conversation']->id,
+                    'message_id' => $result['message']->id,
+                ]);
+            }
+
+            if ($this->eventSalesFlowService->promptIfEligible($result['conversation'], $result['message'])) {
                 $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
                 return response()->json([
@@ -399,7 +422,7 @@ class EvolutionGoWebhookController extends Controller
         $this->portalNotificationService->notifyUsers(
             $recipients,
             'Novo atendimento no seu departamento',
-            $subject . ' iniciou um novo atendimento para ' . $departmentName . '.',
+            $subject.' iniciou um novo atendimento para '.$departmentName.'.',
             route('conversations.show', $conversation),
             'atendimento',
             'green',

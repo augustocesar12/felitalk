@@ -12,6 +12,8 @@
     $canAccessTickets = $user?->canAccessTicketModule() ?? false;
     $canAccessReports = $user?->canAccessReports() ?? false;
     $canAccessServerMetrics = $user?->isAdmin() ?? false;
+    $canAccessEventSales = ($user?->canManageEventSales() ?? false)
+        && \App\Models\Department::query()->where('organization_id', $user?->organization_id)->where('event_table_sales_enabled', true)->exists();
     $canAccessContextSearch = ($user?->isAdmin() ?? false)
         && \Illuminate\Support\Facades\Route::has('admin.conversation-context-search.index');
     $accountActive = request()->routeIs('profile.*', 'help.index', 'help.reports-roadmap', 'help.production-readiness');
@@ -77,9 +79,14 @@
                         <i class="bi bi-box-seam"></i><span>Inventario</span>
                     </a>
                 @endif
-                @if($canAccessReports)
+                 @if($canAccessReports)
                     <a href="{{ route('reports.index') }}" class="sidebar-link {{ request()->routeIs('reports.index') ? 'active' : '' }}">
                         <i class="bi bi-bar-chart"></i><span>Relatorios e SLA</span>
+                    </a>
+                 @endif
+                @if($canAccessEventSales)
+                    <a href="{{ route('events.index') }}" class="sidebar-link {{ request()->routeIs('events.*') ? 'active' : '' }}">
+                        <i class="bi bi-grid-3x3-gap"></i><span>Eventos e mesas</span>
                     </a>
                 @endif
                 @if($canAccessContextSearch)

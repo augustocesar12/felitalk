@@ -1,0 +1,182 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationMessage;
+use App\Models\ConversationPayment;
+use App\Models\Department;
+use App\Models\Event;
+use App\Models\EventCart;
+use App\Models\EventSector;
+use App\Models\EventTable;
+use App\Models\EventTableLock;
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use App\Services\Events\EventCartService;
+use App\Services\Events\EventPaymentLifecycleService;
+use App\Services\Events\EventSalesFlowService;
+use App\Services\Events\EventTableAllocator;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+use Tests\TestCase;
+
+class EventTableSalesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_simple_allocation_uses_first_consecutive_tables(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([14, 15, 16, 17]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        $item = app(EventTableAllocator::class)->allocate($cart, $sector, 2);
+        $this->assertSame(['O-014', 'O-015'], $item->tables->pluck('number')->all());
+    }
+
+    public function test_gap_is_reused_for_single_table(): void
+    {
+        [$conversation, $event, $sector, $tables] = $this->scenario([14, 15, 16, 17]);
+        $tables->firstWhere('sequence', 14)->update(['is_blocked' => true]);
+        $tables->firstWhere('sequence', 16)->update(['is_blocked' => true]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        $item = app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $this->assertSame(['O-015'], $item->tables->pluck('number')->all());
+    }
+
+    public function test_allocator_prefers_a_large_consecutive_block(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([15, 17, 18, 19]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        $item = app(EventTableAllocator::class)->allocate($cart, $sector, 3);
+        $this->assertSame(['O-017', 'O-018', 'O-019'], $item->tables->pluck('number')->all());
+    }
+
+    public function test_expired_lock_becomes_eligible_again(): void
+    {
+        [$conversation, $event, $sector, $tables] = $this->scenario([15]);
+        $oldCart = EventCart::query()->create(['organization_id' => $conversation->organization_id, 'event_id' => $event->id, 'conversation_id' => $conversation->id, 'department_id' => $conversation->current_department_id, 'contact_id' => $conversation->contact_id, 'status' => 'expired', 'expires_at' => now()->subMinute()]);
+        EventTableLock::query()->create(['organization_id' => $conversation->organization_id, 'event_id' => $event->id, 'event_table_id' => $tables->first()->id, 'event_cart_id' => $oldCart->id, 'conversation_id' => $conversation->id, 'department_id' => $conversation->current_department_id, 'status' => 'active', 'locked_at' => now()->subHour(), 'expires_at' => now()->subMinute()]);
+        $newConversation = $this->anotherConversation($conversation);
+        $cart = app(EventCartService::class)->findOrCreate($newConversation, $event);
+        $item = app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $this->assertSame('O-015', $item->tables->first()->number);
+        $this->assertDatabaseHas('event_table_locks', ['event_cart_id' => $oldCart->id, 'status' => 'released']);
+    }
+
+    public function test_only_one_contender_gets_the_last_table(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $cartA = app(EventCartService::class)->findOrCreate($conversation, $event);
+        $cartB = app(EventCartService::class)->findOrCreate($this->anotherConversation($conversation), $event);
+        app(EventTableAllocator::class)->allocate($cartA, $sector, 1);
+        $this->expectException(RuntimeException::class);
+        app(EventTableAllocator::class)->allocate($cartB, $sector, 1);
+    }
+
+    public function test_multi_sector_items_share_one_cart_and_cancel_releases_all(): void
+    {
+        [$conversation, $event, $gold] = $this->scenario([1, 2]);
+        $silver = EventSector::query()->create(['organization_id' => $event->organization_id, 'event_id' => $event->id, 'name' => 'Prata', 'code' => 'P', 'price' => 45000, 'capacity_per_table' => 6, 'sequence' => 2, 'is_active' => true]);
+        foreach ([31, 32, 33] as $sequence) {
+            EventTable::query()->create(['organization_id' => $event->organization_id, 'event_id' => $event->id, 'sector_id' => $silver->id, 'number' => 'P-'.$sequence, 'sequence' => $sequence, 'capacity' => 6]);
+        }
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $gold, 2);
+        app(EventTableAllocator::class)->allocate($cart, $silver, 3);
+        $this->assertSame(2, $cart->items()->where('status', 'active')->count());
+        $this->assertSame(255000, $cart->fresh()->total_amount);
+        app(EventCartService::class)->cancel($cart);
+        $this->assertSame(0, $cart->locks()->whereIn('status', ['active', 'awaiting_payment'])->count());
+    }
+
+    public function test_pix_keeps_tables_locked_and_duplicate_paid_webhook_sells_once(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $payment = ConversationPayment::query()->create(['organization_id' => $conversation->organization_id, 'conversation_id' => $conversation->id, 'department_id' => $conversation->current_department_id, 'contact_id' => $conversation->contact_id, 'source' => 'event_table_sale', 'event_cart_id' => $cart->id, 'provider' => 'abacatepay', 'status' => 'pending', 'amount' => 60000, 'currency' => 'BRL', 'quantity' => 1, 'provider_payment_id' => 'pay-event-1', 'external_reference' => 'event-1', 'expires_at' => now()->addHour()]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+        $this->assertNull($sector->tables()->first()->sold_at);
+        $this->assertSame('awaiting_payment', $cart->fresh()->status);
+        $this->assertTrue(app(EventPaymentLifecycleService::class)->markPaid($payment, ['event' => 'paid']));
+        $this->assertFalse(app(EventPaymentLifecycleService::class)->markPaid($payment->fresh(), ['event' => 'paid']));
+        $this->assertSame($payment->id, $sector->tables()->first()->sold_payment_id);
+        $this->assertSame('completed', $cart->fresh()->status);
+        $this->assertSame(1, EventTable::query()->where('sold_payment_id', $payment->id)->count());
+    }
+
+    public function test_expired_payment_releases_tables_immediately(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $payment = ConversationPayment::query()->create(['organization_id' => $conversation->organization_id, 'conversation_id' => $conversation->id, 'department_id' => $conversation->current_department_id, 'contact_id' => $conversation->contact_id, 'source' => 'event_table_sale', 'event_cart_id' => $cart->id, 'provider' => 'pagbank', 'status' => 'pending', 'amount' => 60000, 'currency' => 'BRL', 'quantity' => 1, 'provider_payment_id' => 'expired-event-1', 'expires_at' => now()->addHour()]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+        app(EventPaymentLifecycleService::class)->markInactive($payment, 'expired', ['status' => 'EXPIRED']);
+        $this->assertSame('expired', $payment->fresh()->status);
+        $this->assertSame('expired', $cart->fresh()->status);
+        $this->assertSame(0, $cart->locks()->whereIn('status', ['active', 'awaiting_payment'])->count());
+        $this->assertNull($sector->tables()->first()->sold_payment_id);
+    }
+
+    public function test_department_without_feature_cannot_start_direct_endpoint_command(): void
+    {
+        [$conversation] = $this->scenario([1]);
+        $conversation->currentDepartment->update(['event_table_sales_enabled' => false]);
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($user)->postJson(route('conversations.messages.store', $conversation), ['body' => '/vendermesas'])->assertStatus(403);
+    }
+
+    public function test_whatsapp_guided_flow_selects_event_sector_and_quantity(): void
+    {
+        [$conversation] = $this->scenario([1, 2, 3]);
+        $messageNumber = 0;
+        Http::fake(function () use (&$messageNumber) {
+            $messageNumber++;
+
+            return Http::response(['key' => ['id' => 'message-'.$messageNumber]], 200);
+        });
+        $flow = app(EventSalesFlowService::class);
+        $flow->start($conversation);
+        $flow->handleIncomingMessage($conversation->fresh(), new ConversationMessage(['body' => '1']));
+        $flow->handleIncomingMessage($conversation->fresh(), new ConversationMessage(['body' => '1']));
+        $flow->handleIncomingMessage($conversation->fresh(), new ConversationMessage(['body' => '2']));
+        $cart = EventCart::query()->where('conversation_id', $conversation->id)->firstOrFail();
+        $this->assertSame('open', $cart->status);
+        $this->assertSame(2, $cart->items()->where('status', 'active')->sum('quantity'));
+        $this->assertSame(['O-001', 'O-002'], $cart->items()->first()->tables->pluck('number')->all());
+    }
+
+    public function test_admin_panel_renders_event_map(): void
+    {
+        [$conversation, $event] = $this->scenario([1]);
+        $admin = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin)->get(route('events.show', $event))->assertOk()->assertSee('Jantar')->assertSee('O-001');
+    }
+
+    private function scenario(array $sequences): array
+    {
+        $organization = Organization::query()->create(['name' => 'Organizacao', 'timezone' => 'America/Sao_Paulo', 'is_active' => true]);
+        $department = Department::query()->create(['organization_id' => $organization->id, 'name' => 'Eventos', 'slug' => 'eventos', 'is_default' => true, 'is_active' => true, 'event_table_sales_enabled' => true, 'payment_enabled' => true, 'payment_provider' => 'abacatepay', 'payment_settings' => ['api_key' => 'test', 'webhook_secret' => 'secret', 'expires_in' => 3600, 'last_test_status' => 'success', 'validated_at' => now()->toISOString()]]);
+        $instance = WhatsappInstance::query()->create(['organization_id' => $organization->id, 'name' => 'WhatsApp', 'provider' => 'evolution_go', 'instance_key' => 'events-'.$organization->id, 'base_url' => 'https://example.test', 'api_key' => 'secret', 'status' => 'connected', 'is_active' => true]);
+        $contact = Contact::query()->create(['organization_id' => $organization->id, 'name' => 'Cliente', 'phone' => '5511999999999']);
+        $conversation = Conversation::query()->create(['organization_id' => $organization->id, 'whatsapp_instance_id' => $instance->id, 'contact_id' => $contact->id, 'current_department_id' => $department->id, 'status' => 'waiting', 'priority' => 'normal', 'origin' => 'whatsapp']);
+        $event = Event::query()->create(['organization_id' => $organization->id, 'name' => 'Jantar', 'location' => 'Salao', 'starts_at' => now()->addMonth(), 'sales_start_at' => now()->subHour(), 'sales_end_at' => now()->addWeek(), 'status' => 'active', 'lock_minutes' => 60, 'allocation_strategy' => 'contiguous_preferred', 'allow_split_tables' => true, 'available_to_all_enabled_departments' => true]);
+        $sector = EventSector::query()->create(['organization_id' => $organization->id, 'event_id' => $event->id, 'name' => 'Ouro', 'code' => 'O', 'price' => 60000, 'capacity_per_table' => 6, 'sequence' => 1, 'is_active' => true]);
+        $tables = collect($sequences)->map(fn ($sequence) => EventTable::query()->create(['organization_id' => $organization->id, 'event_id' => $event->id, 'sector_id' => $sector->id, 'number' => 'O-'.str_pad((string) $sequence, 3, '0', STR_PAD_LEFT), 'sequence' => $sequence, 'capacity' => 6]));
+
+        return [$conversation, $event, $sector, $tables];
+    }
+
+    private function anotherConversation(Conversation $base): Conversation
+    {
+        $contact = Contact::query()->create(['organization_id' => $base->organization_id, 'name' => 'Outro cliente', 'phone' => '55118888'.str_pad((string) Contact::query()->count(), 5, '0', STR_PAD_LEFT)]);
+
+        return Conversation::query()->create(['organization_id' => $base->organization_id, 'whatsapp_instance_id' => $base->whatsapp_instance_id, 'contact_id' => $contact->id, 'current_department_id' => $base->current_department_id, 'status' => 'waiting', 'priority' => 'normal', 'origin' => 'whatsapp']);
+    }
+}

@@ -1,33 +1,34 @@
 <?php
 
-use App\Http\Controllers\ConversationController;
+use App\Http\Controllers\AbacatePayWebhookController;
+use App\Http\Controllers\AdminServerMetricsController;
+use App\Http\Controllers\AttendantSettingsController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\ConversationAttachmentController;
 use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationContextSearchController;
+use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
-use App\Http\Controllers\InternalRequestController;
-use App\Http\Controllers\TicketController;
-use App\Http\Controllers\AdminServerMetricsController;
-use App\Http\Controllers\AbacatePayWebhookController;
-use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\DepartmentSettingsController;
-use App\Http\Controllers\PagBankWebhookController;
-use App\Http\Controllers\StudentSettingsController;
-use App\Http\Controllers\StaffMemberSettingsController;
-use App\Http\Controllers\AuthController;
+use App\Http\Controllers\EventController;
 use App\Http\Controllers\EvolutionGoWebhookController;
-use App\Http\Controllers\OrganizationSettingsController;
-use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\HelpController;
+use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\MessageTemplateController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\OrganizationSettingsController;
+use App\Http\Controllers\PagBankWebhookController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PrivacyRequestController;
 use App\Http\Controllers\ProfileController;
-use App\Http\Controllers\AttendantSettingsController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\StaffMemberSettingsController;
+use App\Http\Controllers\StudentSettingsController;
+use App\Http\Controllers\TicketController;
 use App\Http\Controllers\TutorialProgressController;
 use App\Http\Controllers\WhatsAppCloudApiWebhookController;
 use App\Http\Controllers\WhatsappInstanceController;
-use App\Http\Controllers\HelpController;
-use App\Http\Controllers\ReportController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -55,6 +56,18 @@ Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::c
 Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle']);
 
 Route::middleware('auth')->group(function () {
+    Route::prefix('events')->name('events.')->group(function () {
+        Route::get('/', [EventController::class, 'index'])->name('index');
+        Route::get('/create', [EventController::class, 'create'])->name('create');
+        Route::post('/', [EventController::class, 'store'])->name('store');
+        Route::get('/{event}', [EventController::class, 'show'])->name('show');
+        Route::get('/{event}/edit', [EventController::class, 'edit'])->name('edit');
+        Route::put('/{event}', [EventController::class, 'update'])->name('update');
+        Route::post('/{event}/sectors', [EventController::class, 'storeSector'])->name('sectors.store');
+        Route::post('/{event}/sectors/{sector}/tables', [EventController::class, 'generateTables'])->name('tables.generate');
+        Route::put('/{event}/tables/{table}', [EventController::class, 'updateTable'])->name('tables.update');
+        Route::post('/{event}/carts/{cart}/cancel', [EventController::class, 'cancelCart'])->name('carts.cancel');
+    });
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
     Route::get('/notifications/poll', [NotificationController::class, 'poll'])->name('notifications.poll');
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');

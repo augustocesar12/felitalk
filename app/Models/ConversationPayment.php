@@ -18,6 +18,8 @@ class ConversationPayment extends Model
         'contact_id',
         'created_by',
         'product_id',
+        'source',
+        'event_cart_id',
         'provider',
         'status',
         'amount',
@@ -97,6 +99,11 @@ class ConversationPayment extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(DepartmentPaymentProduct::class, 'product_id');
+    }
+
+    public function eventCart(): BelongsTo
+    {
+        return $this->belongsTo(EventCart::class);
     }
 
     public function formattedAmount(): string

@@ -14,8 +14,7 @@ class AbacatePayWebhookController extends Controller
     public function __construct(
         private readonly AbacatePayService $abacatePayService,
         private readonly PaymentFlowService $paymentFlowService,
-    ) {
-    }
+    ) {}
 
     public function handle(Request $request): JsonResponse
     {
@@ -66,6 +65,8 @@ class AbacatePayWebhookController extends Controller
 
         match ($event) {
             'transparent.completed' => $this->paymentFlowService->markPaymentAsPaid($payment, $payload),
+            'transparent.expired', 'billing.expired' => $this->paymentFlowService->markPaymentAsInactive($payment, 'expired', $payload),
+            'transparent.canceled', 'billing.canceled' => $this->paymentFlowService->markPaymentAsInactive($payment, 'canceled', $payload),
             'transparent.refunded' => $payment->update([
                 'status' => 'refunded',
                 'provider_payload' => array_merge($payment->provider_payload ?? [], ['last_webhook' => $payload]),

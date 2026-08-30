@@ -7,14 +7,17 @@ use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\ConversationPayment;
-use App\Models\DepartmentPaymentProduct;
 use App\Models\Department;
+use App\Models\DepartmentPaymentProduct;
+use App\Models\EventCart;
 use App\Models\User;
-use App\Support\BrazilianMoney;
+use App\Services\Events\EventCartService;
+use App\Services\Events\EventPaymentLifecycleService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
+use App\Support\BrazilianMoney;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -33,8 +36,9 @@ class PaymentFlowService
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly AbacatePayService $abacatePayService,
         private readonly PagBankService $pagBankService,
-    ) {
-    }
+        private readonly EventPaymentLifecycleService $eventPaymentLifecycle,
+        private readonly EventCartService $eventCartService,
+    ) {}
 
     public function startFlow(Conversation $conversation, ?User $actor, bool $forceRestart = false): string
     {
@@ -99,10 +103,10 @@ class PaymentFlowService
         ])->save();
 
         $message = $products->isNotEmpty()
-            ? "Vamos montar sua cobranca PIX.\n\n" . $this->buildProductSelectionMessage($department)
+            ? "Vamos montar sua cobranca PIX.\n\n".$this->buildProductSelectionMessage($department)
             : ($savedCustomer
                 ? $this->buildExistingContactMessage($savedCustomer)
-                : 'Vamos gerar sua cobranca PIX.' . "\n\n" . 'Informe o nome completo do solicitante.');
+                : 'Vamos gerar sua cobranca PIX.'."\n\n".'Informe o nome completo do solicitante.');
 
         $this->sendTextToCustomer(
             $conversation,
@@ -121,6 +125,11 @@ class PaymentFlowService
     {
         if (! $this->isFlowActive($conversation)) {
             throw new RuntimeException('Nao ha cobranca em andamento nesta conversa.');
+        }
+
+        $eventCartId = (int) ($this->flowData($conversation)['event_cart_id'] ?? 0);
+        if ($eventCartId > 0 && ($eventCart = EventCart::query()->find($eventCartId))) {
+            $this->eventCartService->cancel($eventCart, 'payment_flow_canceled');
         }
 
         $conversation->forceFill([
@@ -155,6 +164,17 @@ class PaymentFlowService
             return true;
         }
 
+        if (in_array(Str::lower(Str::ascii($body)), ['cancelar', 'cancela'], true)) {
+            $eventCartId = (int) ($this->flowData($conversation)['event_cart_id'] ?? 0);
+            if ($eventCartId > 0 && ($eventCart = EventCart::query()->find($eventCartId))) {
+                $this->eventCartService->cancel($eventCart, 'customer_canceled_payment_flow');
+            }
+            $conversation->forceFill(['metadata' => $this->clearFlowMetadata($conversation->metadata ?? [])])->save();
+            $this->sendTextToCustomer($conversation, 'Fluxo de cobranca cancelado. As reservas foram liberadas.', 'payment.flow.canceled_by_customer');
+
+            return true;
+        }
+
         return match ($step) {
             'product_selection' => $this->storeProductSelection($conversation, $body),
             'product_quantity' => $this->storeProductQuantity($conversation, $body),
@@ -174,19 +194,12 @@ class PaymentFlowService
 
     public function markPaymentAsPaid(ConversationPayment $payment, array $payload): void
     {
-        if ($payment->status === 'paid') {
+        if (! $this->eventPaymentLifecycle->markPaid($payment, $payload)) {
             return;
         }
 
+        $payment->refresh();
         $payment->loadMissing(['conversation.contact', 'department']);
-
-        $payment->forceFill([
-            'status' => 'paid',
-            'paid_at' => now(),
-            'provider_payload' => array_merge($payment->provider_payload ?? [], [
-                'last_webhook' => $payload,
-            ]),
-        ])->save();
 
         $this->sendTextToCustomer(
             $payment->conversation()->firstOrFail(),
@@ -195,6 +208,40 @@ class PaymentFlowService
         );
 
         $this->sendPaymentReceipt($payment);
+    }
+
+    public function markPaymentAsInactive(ConversationPayment $payment, string $status, array $payload = []): void
+    {
+        $this->eventPaymentLifecycle->markInactive($payment, $status, $payload);
+    }
+
+    public function startForEventCart(EventCart $cart, ?User $actor): string
+    {
+        $cart->loadMissing(['conversation.contact', 'conversation.currentDepartment', 'event', 'items.sector', 'items.tables']);
+        $conversation = $cart->conversation;
+        $department = $conversation->currentDepartment;
+        if (! $department || ! $department->payment_enabled || ! $department->paymentMethodEnabled('pix') || ! $department->paymentProviderIsValidated()) {
+            throw new RuntimeException('O pagamento PIX deste departamento nao esta disponivel.');
+        }
+
+        $cart = $this->eventPaymentLifecycle->beginCheckout($cart);
+        $savedCustomer = $this->extractSavedCustomerData($conversation->contact);
+        $metadata = $this->clearFlowMetadata($conversation->metadata ?? []);
+        $metadata[self::FLOW_FLAG] = true;
+        $metadata['payment_flow_step'] = $savedCustomer ? 'existing_contact_confirmation' : 'payer_name';
+        $metadata['payment_flow_started_by_user_id'] = $actor?->id;
+        $metadata['payment_flow_started_at'] = now()->toISOString();
+        $metadata['payment_flow_department_id'] = $department->id;
+        $metadata['payment_flow_data'] = [
+            'phone' => $this->normalizePhoneForPayment((string) $conversation->contact?->phone),
+            'cart_items' => $this->eventCartItems($cart),
+            'saved_customer' => $savedCustomer,
+            'event_cart_id' => $cart->id,
+        ];
+        $conversation->forceFill(['metadata' => $metadata])->save();
+        $this->sendTextToCustomer($conversation, $savedCustomer ? $this->buildExistingContactMessage($savedCustomer) : 'Para finalizar a compra, informe o nome completo do solicitante.', 'event.payment.flow.started');
+
+        return 'Checkout do evento iniciado.';
     }
 
     public function isFlowActive(Conversation $conversation): bool
@@ -209,7 +256,7 @@ class PaymentFlowService
         if (! $product) {
             $this->sendTextToCustomer(
                 $conversation,
-                "Produto invalido.\n\n" . $this->buildProductSelectionMessage($conversation->currentDepartment),
+                "Produto invalido.\n\n".$this->buildProductSelectionMessage($conversation->currentDepartment),
                 'payment.flow.invalid_product'
             );
 
@@ -228,7 +275,7 @@ class PaymentFlowService
 
         $this->sendTextToCustomer(
             $conversation,
-            'Quantas unidades de "' . $product->name . '" voce deseja comprar? Responda apenas com numeros.',
+            'Quantas unidades de "'.$product->name.'" voce deseja comprar? Responda apenas com numeros.',
             'payment.flow.ask_product_quantity'
         );
 
@@ -281,7 +328,7 @@ class PaymentFlowService
 
         $lines = [
             'Item adicionado ao carrinho:',
-            '- ' . $pendingProduct['name'] . ' x' . $quantity . ' = ' . BrazilianMoney::format((int) $pendingProduct['amount'] * $quantity),
+            '- '.$pendingProduct['name'].' x'.$quantity.' = '.BrazilianMoney::format((int) $pendingProduct['amount'] * $quantity),
             '',
             $this->buildCartSummary($cartItems),
             '',
@@ -302,6 +349,10 @@ class PaymentFlowService
         $normalized = Str::lower(Str::ascii($body));
 
         if (in_array($normalized, ['cancelar', 'cancela'], true)) {
+            $eventCartId = (int) ($this->flowData($conversation)['event_cart_id'] ?? 0);
+            if ($eventCartId > 0 && ($eventCart = EventCart::query()->find($eventCartId))) {
+                $this->eventCartService->cancel($eventCart, 'customer_canceled_checkout');
+            }
             $conversation->forceFill([
                 'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
             ])->save();
@@ -548,6 +599,10 @@ class PaymentFlowService
         $normalized = Str::lower(Str::ascii($body));
 
         if (in_array($normalized, ['cancelar', 'cancela'], true)) {
+            $eventCartId = (int) ($this->flowData($conversation)['event_cart_id'] ?? 0);
+            if ($eventCartId > 0 && ($eventCart = EventCart::query()->find($eventCartId))) {
+                $this->eventCartService->cancel($eventCart, 'customer_canceled_checkout');
+            }
             $conversation->forceFill([
                 'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
             ])->save();
@@ -686,6 +741,11 @@ class PaymentFlowService
             throw new RuntimeException('Departamento da conversa nao encontrado.');
         }
 
+        $eventCart = null;
+        if ((int) ($data['event_cart_id'] ?? 0) > 0) {
+            $eventCart = $this->eventPaymentLifecycle->validateForCharge((int) $data['event_cart_id']);
+            $data['cart_items'] = $this->eventCartItems($eventCart);
+        }
         $cartItems = $this->normalizedCartItems($data['cart_items'] ?? []);
         $amount = $cartItems !== [] ? $this->cartTotal($cartItems) : (int) (($department->payment_settings ?? [])['default_amount'] ?? 0);
         $description = $cartItems !== []
@@ -696,7 +756,9 @@ class PaymentFlowService
             throw new RuntimeException('Configure os produtos do departamento ou defina valor padrao e descricao da cobranca antes de usar /cobrar.');
         }
 
-        $externalReference = sprintf('conv-%d-dept-%d-%s', $conversation->id, $department->id, Str::lower(Str::random(8)));
+        $externalReference = $eventCart
+            ? sprintf('event-cart-%d', $eventCart->id)
+            : sprintf('conv-%d-dept-%d-%s', $conversation->id, $department->id, Str::lower(Str::random(8)));
         $providerResponse = $this->createProviderCharge(
             $department,
             $conversation,
@@ -709,7 +771,7 @@ class PaymentFlowService
 
         $normalizedCharge = $this->normalizeProviderChargeResponse($department, $providerResponse);
 
-        DB::transaction(function () use ($conversation, $department, $data, $amount, $description, $externalReference, $providerResponse, $normalizedCharge, $cartItems) {
+        DB::transaction(function () use ($conversation, $department, $data, $amount, $description, $externalReference, $providerResponse, $normalizedCharge, $cartItems, $eventCart) {
             $contact = $conversation->contact ?: Contact::query()->findOrFail($conversation->contact_id);
             $this->syncContactFromFlow($contact, $data);
 
@@ -723,11 +785,13 @@ class PaymentFlowService
                 'contact_id' => $contact->id,
                 'created_by' => ($conversation->metadata ?? [])['payment_flow_started_by_user_id'] ?? null,
                 'product_id' => $primaryItem['product_id'] ?? null,
+                'source' => $eventCart ? 'event_table_sale' : 'standard_sale',
+                'event_cart_id' => $eventCart?->id,
                 'provider' => (string) $department->payment_provider,
                 'status' => 'pending',
                 'amount' => $amount,
                 'currency' => 'BRL',
-                'product_name' => $primaryItem['name'] ?? ($cartItems !== [] ? 'Carrinho com ' . $itemCount . ' item(ns)' : null),
+                'product_name' => $primaryItem['name'] ?? ($cartItems !== [] ? 'Carrinho com '.$itemCount.' item(ns)' : null),
                 'unit_amount' => $primaryItem['unit_amount'] ?? $amount,
                 'quantity' => $primaryItem['quantity'] ?? 1,
                 'provider_payment_id' => $normalizedCharge['provider_payment_id'],
@@ -750,6 +814,10 @@ class PaymentFlowService
                 'items_snapshot' => $cartItems !== [] ? $cartItems : null,
                 'provider_payload' => $providerResponse,
             ]);
+
+            if ($eventCart) {
+                $this->eventPaymentLifecycle->markAwaitingPayment($eventCart, $payment);
+            }
 
             if (filled($payment->qr_code_base64)) {
                 $storedQr = $this->storeProviderQrCode($payment);
@@ -1002,22 +1070,22 @@ class PaymentFlowService
             $lines[] = 'Itens selecionados:';
 
             foreach ($cartItems as $item) {
-                $lines[] = '- ' . $item['name'] . ' x' . $item['quantity'] . ' = ' . BrazilianMoney::format($item['amount']);
+                $lines[] = '- '.$item['name'].' x'.$item['quantity'].' = '.BrazilianMoney::format($item['amount']);
             }
 
-            $lines[] = 'Total: ' . BrazilianMoney::format($this->cartTotal($cartItems));
+            $lines[] = 'Total: '.BrazilianMoney::format($this->cartTotal($cartItems));
             $lines[] = '';
         }
 
-        $lines[] = 'Solicitante: ' . ($data['payer_name'] ?? '-');
-        $lines[] = 'Telefone: ' . ($data['phone'] ?? '-');
-        $lines[] = 'E-mail: ' . ($data['email'] ?? '-');
-        $lines[] = 'CPF: ' . $this->formatCpf((string) ($data['cpf'] ?? ''));
-        $lines[] = 'Relacionado a aluno: ' . ($related ? 'Sim' : 'Nao');
+        $lines[] = 'Solicitante: '.($data['payer_name'] ?? '-');
+        $lines[] = 'Telefone: '.($data['phone'] ?? '-');
+        $lines[] = 'E-mail: '.($data['email'] ?? '-');
+        $lines[] = 'CPF: '.$this->formatCpf((string) ($data['cpf'] ?? ''));
+        $lines[] = 'Relacionado a aluno: '.($related ? 'Sim' : 'Nao');
 
         if ($related) {
-            $lines[] = 'Aluno: ' . ($data['student_name'] ?? '-');
-            $lines[] = 'Turma: ' . ($data['student_classroom'] ?? '-');
+            $lines[] = 'Aluno: '.($data['student_name'] ?? '-');
+            $lines[] = 'Turma: '.($data['student_classroom'] ?? '-');
         }
 
         $lines[] = '';
@@ -1218,29 +1286,41 @@ class PaymentFlowService
 
     private function buildReceiptPdfBinary(ConversationPayment $payment): string
     {
-        $payment->loadMissing(['conversation.contact', 'department']);
+        $payment->loadMissing(['conversation.contact', 'department', 'eventCart.event', 'eventCart.items.sector', 'eventCart.items.tables']);
 
         $lines = [
             'COMPROVANTE DE PAGAMENTO',
             '',
             'Status: Pago',
-            'Departamento: ' . $this->asciiReceiptValue($payment->department?->name),
-            'Pedido: ' . $this->asciiReceiptValue($payment->product_name ?: $payment->description),
-            'Valor: ' . BrazilianMoney::format((int) $payment->amount),
-            'Data da confirmacao: ' . ($payment->paid_at?->format('d/m/Y H:i:s') ?? now()->format('d/m/Y H:i:s')),
-            'Solicitante: ' . $this->asciiReceiptValue($payment->payer_snapshot['payer_name'] ?? $payment->conversation?->contact?->name),
-            'Telefone: ' . $this->asciiReceiptValue($payment->payer_snapshot['phone'] ?? $payment->conversation?->contact?->phone),
-            'E-mail: ' . $this->asciiReceiptValue($payment->payer_snapshot['email'] ?? $payment->conversation?->contact?->email),
-            'CPF: ' . $this->asciiReceiptValue($payment->payer_snapshot['cpf'] ?? null),
-            'Referencia: ' . $this->asciiReceiptValue($payment->external_reference ?: $payment->provider_payment_id),
+            'Departamento: '.$this->asciiReceiptValue($payment->department?->name),
+            'Pedido: '.$this->asciiReceiptValue($payment->product_name ?: $payment->description),
+            'Valor: '.BrazilianMoney::format((int) $payment->amount),
+            'Data da confirmacao: '.($payment->paid_at?->format('d/m/Y H:i:s') ?? now()->format('d/m/Y H:i:s')),
+            'Solicitante: '.$this->asciiReceiptValue($payment->payer_snapshot['payer_name'] ?? $payment->conversation?->contact?->name),
+            'Telefone: '.$this->asciiReceiptValue($payment->payer_snapshot['phone'] ?? $payment->conversation?->contact?->phone),
+            'E-mail: '.$this->asciiReceiptValue($payment->payer_snapshot['email'] ?? $payment->conversation?->contact?->email),
+            'CPF: '.$this->asciiReceiptValue($payment->payer_snapshot['cpf'] ?? null),
+            'Referencia: '.$this->asciiReceiptValue($payment->external_reference ?: $payment->provider_payment_id),
         ];
 
+        if ($payment->eventCart) {
+            array_splice($lines, 2, 0, [
+                'Evento: '.$this->asciiReceiptValue($payment->eventCart->event?->name),
+                'Data: '.($payment->eventCart->event?->starts_at?->format('d/m/Y H:i') ?? '-'),
+                'Local: '.$this->asciiReceiptValue($payment->eventCart->event?->location),
+                'Mesas:',
+                ...$payment->eventCart->items->where('status', 'active')->map(fn ($item) => $this->asciiReceiptValue($item->sector?->name).': '.$item->tables->pluck('number')->implode(', '))->all(),
+                'Quantidade total: '.$payment->eventCart->items->where('status', 'active')->sum('quantity'),
+                '',
+            ]);
+        }
+
         if (! empty($payment->payer_snapshot['student_name'] ?? null)) {
-            $lines[] = 'Aluno: ' . $this->asciiReceiptValue($payment->payer_snapshot['student_name']);
+            $lines[] = 'Aluno: '.$this->asciiReceiptValue($payment->payer_snapshot['student_name']);
         }
 
         if (! empty($payment->payer_snapshot['student_classroom'] ?? null)) {
-            $lines[] = 'Turma: ' . $this->asciiReceiptValue($payment->payer_snapshot['student_classroom']);
+            $lines[] = 'Turma: '.$this->asciiReceiptValue($payment->payer_snapshot['student_classroom']);
         }
 
         $wrappedLines = collect($lines)
@@ -1272,45 +1352,45 @@ class PaymentFlowService
 
     private function buildSimplePdfDocument(array $lines): string
     {
-        $content = ["BT", "/F1 12 Tf", "50 790 Td"];
+        $content = ['BT', '/F1 12 Tf', '50 790 Td'];
 
         foreach ($lines as $index => $line) {
             if ($index > 0) {
-                $content[] = "0 -16 Td";
+                $content[] = '0 -16 Td';
             }
 
             $escaped = str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $line);
-            $content[] = '(' . $escaped . ') Tj';
+            $content[] = '('.$escaped.') Tj';
         }
 
         $content[] = 'ET';
-        $stream = implode("\n", $content) . "\n";
+        $stream = implode("\n", $content)."\n";
 
         $objects = [];
         $objects[] = '<< /Type /Catalog /Pages 2 0 R >>';
         $objects[] = '<< /Type /Pages /Count 1 /Kids [3 0 R] >>';
         $objects[] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>';
         $objects[] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
-        $objects[] = "<< /Length " . strlen($stream) . " >>\nstream\n" . $stream . "endstream";
+        $objects[] = '<< /Length '.strlen($stream)." >>\nstream\n".$stream.'endstream';
 
         $pdf = "%PDF-1.4\n";
         $offsets = [0];
 
         foreach ($objects as $index => $object) {
             $offsets[] = strlen($pdf);
-            $pdf .= ($index + 1) . " 0 obj\n" . $object . "\nendobj\n";
+            $pdf .= ($index + 1)." 0 obj\n".$object."\nendobj\n";
         }
 
         $xrefOffset = strlen($pdf);
-        $pdf .= "xref\n0 " . (count($objects) + 1) . "\n";
+        $pdf .= "xref\n0 ".(count($objects) + 1)."\n";
         $pdf .= "0000000000 65535 f \n";
 
         for ($i = 1; $i <= count($objects); $i++) {
             $pdf .= sprintf("%010d 00000 n \n", $offsets[$i]);
         }
 
-        $pdf .= "trailer\n<< /Size " . (count($objects) + 1) . " /Root 1 0 R >>\n";
-        $pdf .= "startxref\n" . $xrefOffset . "\n%%EOF";
+        $pdf .= "trailer\n<< /Size ".(count($objects) + 1)." /Root 1 0 R >>\n";
+        $pdf .= "startxref\n".$xrefOffset."\n%%EOF";
 
         return $pdf;
     }
@@ -1357,7 +1437,7 @@ class PaymentFlowService
             $line = sprintf('%d. %s - %s', $index + 1, $product->name, BrazilianMoney::format((int) $product->amount));
 
             if (filled($product->description)) {
-                $line .= ' | ' . trim((string) $product->description);
+                $line .= ' | '.trim((string) $product->description);
             }
 
             $lines[] = $line;
@@ -1397,7 +1477,7 @@ class PaymentFlowService
         $digits = preg_replace('/\D+/', '', $value) ?? '';
 
         if (strlen($digits) === 10 || strlen($digits) === 11) {
-            $digits = '55' . $digits;
+            $digits = '55'.$digits;
         }
 
         if (strlen($digits) < 12 || strlen($digits) > 13) {
@@ -1423,9 +1503,28 @@ class PaymentFlowService
                 'quantity' => (int) $item['quantity'],
                 'amount' => (int) ($item['amount'] ?? ((int) $item['unit_amount'] * (int) $item['quantity'])),
                 'requires_student_context' => (bool) ($item['requires_student_context'] ?? false),
+                'event_sector_id' => $item['event_sector_id'] ?? null,
+                'table_numbers' => $item['table_numbers'] ?? [],
             ])
             ->values()
             ->all();
+    }
+
+    private function eventCartItems(EventCart $cart): array
+    {
+        $cart->loadMissing(['event', 'items.sector', 'items.tables']);
+
+        return $cart->items->where('status', 'active')->map(fn ($item) => [
+            'product_id' => null,
+            'name' => $cart->event->name.' - '.$item->sector->name.' (mesas '.$item->tables->pluck('number')->implode(', ').')',
+            'description' => 'Mesas: '.$item->tables->pluck('number')->implode(', '),
+            'unit_amount' => (int) $item->unit_amount,
+            'quantity' => (int) $item->quantity,
+            'amount' => (int) $item->subtotal,
+            'requires_student_context' => false,
+            'event_sector_id' => $item->sector_id,
+            'table_numbers' => $item->tables->pluck('number')->all(),
+        ])->values()->all();
     }
 
     private function cartNeedsStudentContext(array $data): bool
@@ -1444,10 +1543,10 @@ class PaymentFlowService
         $lines = ['Carrinho atual:'];
 
         foreach ($items as $item) {
-            $lines[] = '- ' . $item['name'] . ' x' . $item['quantity'] . ' = ' . BrazilianMoney::format((int) $item['amount']);
+            $lines[] = '- '.$item['name'].' x'.$item['quantity'].' = '.BrazilianMoney::format((int) $item['amount']);
         }
 
-        $lines[] = 'Total: ' . BrazilianMoney::format($this->cartTotal($items));
+        $lines[] = 'Total: '.BrazilianMoney::format($this->cartTotal($items));
 
         return implode("\n", $lines);
     }
@@ -1455,7 +1554,7 @@ class PaymentFlowService
     private function buildChargeDescription(array $items): string
     {
         return collect($items)
-            ->map(fn (array $item) => $item['name'] . ' x' . $item['quantity'])
+            ->map(fn (array $item) => $item['name'].' x'.$item['quantity'])
             ->implode(', ');
     }
 
@@ -1463,15 +1562,15 @@ class PaymentFlowService
     {
         $lines = [
             'Encontrei um cadastro anterior para este numero:',
-            'Nome: ' . ($savedCustomer['payer_name'] ?? '-'),
+            'Nome: '.($savedCustomer['payer_name'] ?? '-'),
         ];
 
         if (filled($savedCustomer['email'] ?? null)) {
-            $lines[] = 'E-mail: ' . $savedCustomer['email'];
+            $lines[] = 'E-mail: '.$savedCustomer['email'];
         }
 
         if (filled($savedCustomer['phone'] ?? null)) {
-            $lines[] = 'Telefone: ' . $savedCustomer['phone'];
+            $lines[] = 'Telefone: '.$savedCustomer['phone'];
         }
 
         $lines[] = '';
@@ -1513,5 +1612,4 @@ class PaymentFlowService
 
         return preg_replace('/(\d{3})(\d{3})(\d{3})(\d{2})/', '$1.$2.$3-$4', $digits) ?: $cpf;
     }
-
 }
