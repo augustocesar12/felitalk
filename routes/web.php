@@ -49,6 +49,9 @@ Route::post('/webhooks/evolution-go', [EvolutionGoWebhookController::class, 'han
     ->name('webhooks.evolution-go');
 Route::post('/webhooks/abacatepay', [AbacatePayWebhookController::class, 'handle'])
     ->name('webhooks.abacatepay');
+Route::post('/webhooks/abacatepay/{webhookSecret}', [AbacatePayWebhookController::class, 'handle'])
+    ->where('webhookSecret', '[A-Za-z0-9_-]{16,255}')
+    ->name('webhooks.abacatepay.with-secret');
 Route::post('/webhooks/pagbank', [PagBankWebhookController::class, 'handle'])
     ->name('webhooks.pagbank');
 Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'verify'])

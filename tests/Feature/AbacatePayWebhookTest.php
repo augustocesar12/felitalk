@@ -116,6 +116,22 @@ class AbacatePayWebhookTest extends TestCase
         ]);
     }
 
+    public function test_webhook_route_accepts_secret_as_path_segment(): void
+    {
+        $this->call(
+            'POST',
+            '/webhooks/abacatepay/abcdefghijklmnopqrstuvwxyzABCDEF',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'text/plain'],
+            'invalid payload',
+        )->assertStatus(422)->assertJson([
+            'success' => false,
+            'reason' => 'payload_format_unrecognized',
+        ]);
+    }
+
     public function test_webhook_accepts_non_standard_markdown_escapes_from_provider_replay(): void
     {
         $payload = [
