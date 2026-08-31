@@ -8,12 +8,24 @@ use App\Models\EventCart;
 use App\Models\EventCartItem;
 use App\Models\EventTableLock;
 use App\Models\User;
+use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\MessageService;
+use App\Services\WhatsApp\WhatsAppCloudApiService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 class EventCartService
 {
-    public function __construct(private readonly EventAuditService $audit) {}
+    private const EXPIRATION_MESSAGE = 'Seu carrinho expirou e as mesas reservadas foram liberadas. Este atendimento foi encerrado. Se ainda desejar comprar, envie uma nova mensagem para iniciar novamente.';
+
+    public function __construct(
+        private readonly EventAuditService $audit,
+        private readonly MessageService $messages,
+        private readonly EvolutionGoService $evolution,
+        private readonly WhatsAppCloudApiService $cloudApi,
+    ) {}
 
     public function findOrCreate(Conversation $conversation, Event $event, ?User $actor = null): EventCart
     {
@@ -101,7 +113,7 @@ class EventCartService
 
     public function expire(EventCart $cart): bool
     {
-        return DB::transaction(function () use ($cart) {
+        $expired = DB::transaction(function () use ($cart) {
             $cart = EventCart::query()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
             if (! in_array($cart->status, [EventCart::STATUS_OPEN, EventCart::STATUS_CHECKOUT, EventCart::STATUS_AWAITING_PAYMENT], true) || $cart->expires_at->isFuture()) {
                 return false;
@@ -115,6 +127,12 @@ class EventCartService
 
             return true;
         });
+
+        if ($expired) {
+            $this->closeConversationAfterExpiration($cart->fresh());
+        }
+
+        return $expired;
     }
 
     public function recalculate(EventCart $cart): void
@@ -130,5 +148,106 @@ class EventCartService
     private function releaseLocks(EventCart $cart, string $reason): void
     {
         $cart->locks()->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->update(['status' => EventTableLock::STATUS_RELEASED, 'released_at' => now(), 'release_reason' => $reason]);
+    }
+
+    private function closeConversationAfterExpiration(EventCart $cart): void
+    {
+        $conversation = $cart->conversation()->with(['contact', 'whatsappInstance'])->first();
+
+        if (! $conversation || $conversation->status === 'closed') {
+            return;
+        }
+
+        $hasAnotherActiveCart = EventCart::query()
+            ->where('conversation_id', $conversation->id)
+            ->whereKeyNot($cart->id)
+            ->whereIn('status', [EventCart::STATUS_OPEN, EventCart::STATUS_CHECKOUT, EventCart::STATUS_AWAITING_PAYMENT])
+            ->where('expires_at', '>', now())
+            ->exists();
+
+        if ($hasAnotherActiveCart) {
+            return;
+        }
+
+        $metadata = $conversation->metadata ?? [];
+        unset(
+            $metadata['event_sales_flow_active'],
+            $metadata['event_sales_flow_step'],
+            $metadata['event_sales_flow_data'],
+            $metadata['event_sales_started_by_user_id'],
+            $metadata['event_sales_started_at'],
+            $metadata['payment_flow_active'],
+            $metadata['payment_flow_step'],
+            $metadata['payment_flow_started_by_user_id'],
+            $metadata['payment_flow_started_at'],
+            $metadata['payment_flow_department_id'],
+            $metadata['payment_flow_data'],
+            $metadata['payment_flow_last_error'],
+            $metadata['awaiting_sales_menu_choice'],
+            $metadata['sales_menu_prompted_at'],
+            $metadata['sales_menu_handoff_to_human']
+        );
+        $metadata['event_cart_expired_at'] = now()->toISOString();
+        $metadata['event_cart_expired_id'] = $cart->id;
+
+        $conversation->forceFill([
+            'status' => 'closed',
+            'closed_by' => null,
+            'closed_at' => now(),
+            'last_message' => self::EXPIRATION_MESSAGE,
+            'last_message_at' => now(),
+            'metadata' => $metadata,
+        ])->save();
+
+        $conversation->events()->create([
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $conversation->current_department_id,
+            'event_type' => 'conversation.closed',
+            'description' => 'Atendimento encerrado automaticamente devido a expiracao do carrinho do evento.',
+            'metadata' => [
+                'source' => 'event_cart_expiration',
+                'event_cart_id' => $cart->id,
+            ],
+        ]);
+
+        $this->sendExpirationMessage($conversation, $cart);
+    }
+
+    private function sendExpirationMessage(Conversation $conversation, EventCart $cart): void
+    {
+        $body = self::EXPIRATION_MESSAGE;
+        $message = $this->messages->createSystemOutboundMessage($conversation, $body, [
+            'source' => 'event_cart_expiration',
+            'event_type' => 'event.cart.expiration_notified',
+            'event_cart_id' => $cart->id,
+        ]);
+
+        try {
+            $instance = $conversation->whatsappInstance;
+
+            if (! $instance?->canSendOutboundMessages()) {
+                $this->messages->markAsSentSimulated($message);
+
+                return;
+            }
+
+            $response = $instance->isCloudApiProvider()
+                ? $this->cloudApi->sendText($instance, (string) $conversation->contact?->phone, $body)
+                : $this->evolution->sendText($instance, (string) $conversation->contact?->phone, $body);
+
+            if ($response['ok'] ?? false) {
+                $this->messages->markAsSent($message, $response);
+            } else {
+                $this->messages->markAsFailed($message, $response);
+            }
+        } catch (Throwable $exception) {
+            Log::warning('Event cart expiration notification failed.', [
+                'event_cart_id' => $cart->id,
+                'conversation_id' => $conversation->id,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+            $this->messages->markAsFailed($message, ['message' => $exception->getMessage()]);
+        }
     }
 }

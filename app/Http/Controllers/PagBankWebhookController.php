@@ -17,6 +17,24 @@ class PagBankWebhookController extends Controller
     public function handle(Request $request): JsonResponse
     {
         $payload = $request->all();
+        $chargeStatuses = collect($payload['charges'] ?? [])
+            ->filter(fn ($charge) => is_array($charge))
+            ->pluck('status')
+            ->filter()
+            ->values()
+            ->all();
+
+        Log::info('PagBank webhook received.', [
+            'content_type' => $request->header('Content-Type'),
+            'content_length' => strlen($request->getContent()),
+            'input_keys' => array_keys($payload),
+            'order_id' => $payload['id'] ?? null,
+            'reference_id' => $payload['reference_id'] ?? null,
+            'top_level_status' => $payload['status'] ?? null,
+            'charge_statuses' => $chargeStatuses,
+            'product_origin' => $request->header('X-Product-Origin'),
+            'product_id' => $request->header('X-Product-Id'),
+        ]);
         $payment = $this->resolvePayment($payload);
 
         if (! $payment) {
@@ -41,7 +59,7 @@ class PagBankWebhookController extends Controller
 
         $charges = collect($payload['charges'] ?? [])->filter(fn ($charge) => is_array($charge));
         $charge = $charges->first();
-        $status = strtoupper((string) ($charge['status'] ?? ''));
+        $status = strtoupper((string) ($charge['status'] ?? $payload['status'] ?? ''));
 
         if ($status === 'PAID') {
             $this->paymentFlowService->markPaymentAsPaid($payment, $payload);
@@ -52,6 +70,15 @@ class PagBankWebhookController extends Controller
                 $payload
             );
         }
+
+        Log::info('PagBank webhook processed.', [
+            'payment_id' => $payment->id,
+            'conversation_id' => $payment->conversation_id,
+            'event_cart_id' => $payment->event_cart_id,
+            'provider_payment_id' => $payment->provider_payment_id,
+            'received_status' => $status,
+            'payment_status' => $payment->fresh()->status,
+        ]);
 
         return response()->json(['ok' => true]);
     }

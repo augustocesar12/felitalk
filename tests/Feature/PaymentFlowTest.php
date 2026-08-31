@@ -42,10 +42,19 @@ class PaymentFlowTest extends TestCase
                 'id' => 'ORDE_TEST',
                 'reference_id' => 'event-cart-5',
                 'customer' => ['name' => 'Cliente'],
-                'qr_codes' => [[
-                    'id' => 'QRCO_TEST',
-                    'expiration_date' => now()->addHour()->toIso8601String(),
-                    'text' => 'pix-copy-and-paste-code',
+                'charges' => [[
+                    'id' => 'CHAR_TEST',
+                    'status' => 'WAITING',
+                    'payment_method' => [
+                        'type' => 'PIX',
+                        'pix' => [
+                            'expiration_date' => now()->addHour()->toIso8601String(),
+                        ],
+                    ],
+                    'qr_code' => [
+                        'id' => 'QRCO_TEST',
+                        'text' => 'pix-copy-and-paste-code',
+                    ],
                     'links' => [[
                         'rel' => 'QRCODE.PNG',
                         'href' => 'https://sandbox.api.pagseguro.com/qrcode/QRCO_TEST/png',
@@ -70,8 +79,19 @@ class PaymentFlowTest extends TestCase
         );
 
         $this->assertSame('ORDE_TEST', $response['id']);
-        $this->assertSame('pix-copy-and-paste-code', $response['qr_codes'][0]['text']);
+        $this->assertSame('pix-copy-and-paste-code', $response['local_pix_copy_paste']);
         $this->assertNull($response['local_qr_code_base64']);
+        Http::assertSent(function ($request) {
+            if ($request->url() !== 'https://sandbox.api.pagseguro.com/orders') {
+                return false;
+            }
+
+            $payload = $request->data();
+
+            return ($payload['charges'][0]['payment_method']['type'] ?? null) === 'PIX'
+                && ($payload['charges'][0]['reference_id'] ?? null) === 'event-cart-5'
+                && ! array_key_exists('qr_codes', $payload);
+        });
     }
 
     public function test_attendant_can_start_payment_flow_with_cobrar_command(): void
