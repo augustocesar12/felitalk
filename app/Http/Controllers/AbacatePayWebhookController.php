@@ -18,7 +18,7 @@ class AbacatePayWebhookController extends Controller
 
     public function handle(Request $request): JsonResponse
     {
-        $payload = $request->json()->all();
+        $payload = $this->payload($request);
         $event = (string) ($payload['event'] ?? '');
 
         if ($event === '') {
@@ -88,7 +88,9 @@ class AbacatePayWebhookController extends Controller
     {
         $transparent = $payload['data']['transparent'] ?? [];
         $providerPaymentId = $transparent['id'] ?? null;
-        $externalReference = $transparent['externalId'] ?? null;
+        $externalReference = $transparent['externalId']
+            ?? $transparent['metadata']['externalReference']
+            ?? null;
 
         if (! filled($providerPaymentId) && ! filled($externalReference)) {
             return null;
@@ -107,5 +109,22 @@ class AbacatePayWebhookController extends Controller
             ->with('department')
             ->latest('id')
             ->first();
+    }
+
+    private function payload(Request $request): array
+    {
+        $payload = $request->json()->all();
+
+        if ($payload !== []) {
+            return $payload;
+        }
+
+        $decoded = json_decode($request->getContent(), true);
+
+        if (is_array($decoded)) {
+            return $decoded;
+        }
+
+        return $request->all();
     }
 }
