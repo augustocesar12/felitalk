@@ -133,6 +133,12 @@ class DepartmentSettingsController extends Controller
             $this->syncBusinessHours($department, $request, $organization->id);
         }
 
+        if ($request->boolean('open_payment_modal')) {
+            return redirect()
+                ->route('settings.departments.edit', ['department' => $department, 'open_payment_modal' => 1])
+                ->with('success', 'Provider atualizado. A configuração correspondente foi aberta.');
+        }
+
         return redirect()->route('settings.departments.index')->with('success', 'Departamento atualizado com sucesso.');
     }
 

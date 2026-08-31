@@ -1,55 +1,19 @@
 @php
-    $pagBankConnected = ($paymentSettings['connect_status'] ?? null) === 'connected';
     $pagBankApplicationConfigured = (bool) ($pagBankConnectApplication['configured'] ?? false);
 @endphp
 
-<section style="padding:14px;border:1px solid {{ $pagBankConnected ? '#86efac' : '#cbd5e1' }};border-radius:10px;background:{{ $pagBankConnected ? '#f0fdf4' : '#f8fafc' }};margin-bottom:16px;">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-        <div>
-            <strong>Conta recebedora — PagBank Connect</strong>
-            <div style="font-size:12px;color:#64748b;margin-top:3px;">
-                @if($pagBankConnected)
-                    Conta conectada{{ filled($paymentSettings['connect_account_id'] ?? null) ? ' · Conta '.$paymentSettings['connect_account_id'] : '' }}.
-                    As cobranças usam o token desta conta e a renovação é automática.
-                @elseif($pagBankApplicationConfigured)
-                    A aplicação está pronta. Conecte a conta PagBank que receberá as vendas deste departamento.
-                @else
-                    Registre primeiro a aplicação Connect da plataforma no bloco abaixo.
-                @endif
-            </div>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-            @if($pagBankConnected)
-                <span style="color:#166534;font-weight:700;font-size:13px;">Conectada</span>
-                <form method="POST" action="{{ route('settings.departments.pagbank-connect.disconnect', $department) }}" data-swal-confirm="true" data-swal-title="Desconectar conta PagBank?">
-                    @csrf
-                    @method('DELETE')
-                    <button type="submit" class="btn-outline-erpro">Desconectar</button>
-                </form>
-            @elseif($pagBankApplicationConfigured)
-                <a href="{{ route('settings.departments.pagbank-connect.redirect', $department) }}" class="btn-primary-erpro">
-                    <i class="bi bi-box-arrow-up-right"></i> Conectar conta PagBank
-                </a>
-            @endif
-        </div>
-    </div>
-</section>
-
-<section style="padding:14px;border:1px solid #bfdbfe;border-radius:10px;background:#eff6ff;margin-bottom:16px;">
+@if(!$pagBankApplicationConfigured)
+<section style="margin:4px 0 18px;">
     <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px;">
         <div>
-            <strong>Aplicação Connect da plataforma — {{ ucfirst($paymentEnvironment) }}</strong>
+            <strong>Registrar aplicação Connect — {{ ucfirst($paymentEnvironment) }}</strong>
             <div style="font-size:12px;color:#64748b;margin-top:3px;">
-                Esta aplicação é compartilhada pelos departamentos da organização. O token informado não será exibido novamente.
+                Preencha uma única vez. As credenciais serão criptografadas e compartilhadas pelos departamentos da organização.
             </div>
         </div>
-        @if($pagBankApplicationConfigured)
-            <span style="color:#166534;font-size:12px;font-weight:700;">Configurada · Client ID {{ $pagBankConnectApplication['client_id'] }}</span>
-        @endif
     </div>
 
-    @if(!$pagBankApplicationConfigured)
-        <form method="POST" action="{{ route('settings.departments.pagbank-connect.application.store', $department) }}">
+    <form method="POST" action="{{ route('settings.departments.pagbank-connect.application.store', $department) }}">
             @csrf
             <div class="row g-3">
                 <div class="col-md-6">
@@ -82,13 +46,6 @@
                     </button>
                 </div>
             </div>
-        </form>
-    @else
-        <div style="font-size:13px;color:#334155;">
-            Aplicação: <strong>{{ $pagBankConnectApplication['name'] ?: 'PagBank Connect' }}</strong>
-            @if(filled($pagBankConnectApplication['account_id'] ?? null))
-                · Conta da plataforma: <strong>{{ $pagBankConnectApplication['account_id'] }}</strong>
-            @endif
-        </div>
-    @endif
+    </form>
 </section>
+@endif
