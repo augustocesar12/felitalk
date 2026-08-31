@@ -9,6 +9,7 @@ use App\Models\ConversationMessage;
 use App\Models\ConversationPayment;
 use App\Models\Department;
 use App\Models\DepartmentPaymentProduct;
+use App\Models\Event;
 use App\Models\EventCart;
 use App\Models\User;
 use App\Services\Events\EventCartService;
@@ -28,6 +29,10 @@ use Throwable;
 class PaymentFlowService
 {
     private const FLOW_FLAG = 'payment_flow_active';
+
+    private const RECOVERY_FLAG = 'payment_recovery_active';
+
+    private const POST_PAYMENT_FLAG = 'post_payment_purchase_active';
 
     public function __construct(
         private readonly MessageService $messageService,
@@ -147,6 +152,14 @@ class PaymentFlowService
 
     public function handleIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage): bool
     {
+        if (($conversation->metadata ?? [])[self::POST_PAYMENT_FLAG] ?? false) {
+            return $this->handlePostPaymentChoice($conversation, $inboundMessage);
+        }
+
+        if (($conversation->metadata ?? [])[self::RECOVERY_FLAG] ?? false) {
+            return $this->handlePaymentRecoveryChoice($conversation, $inboundMessage);
+        }
+
         if (! $this->isFlowActive($conversation)) {
             return false;
         }
@@ -208,11 +221,22 @@ class PaymentFlowService
         );
 
         $this->sendPaymentReceipt($payment);
+        $this->promptForAnotherPurchase($payment);
     }
 
     public function markPaymentAsInactive(ConversationPayment $payment, string $status, array $payload = []): void
     {
-        $this->eventPaymentLifecycle->markInactive($payment, $status, $payload);
+        if (! $this->eventPaymentLifecycle->markInactive($payment, $status, $payload)) {
+            return;
+        }
+
+        if ($status === 'failed' && $payment->event_cart_id) {
+            $payment->refresh()->loadMissing(['conversation.contact', 'conversation.whatsappInstance', 'eventCart']);
+
+            if ($payment->conversation && $payment->eventCart) {
+                $this->offerPaymentRecovery($payment->conversation, $payment->eventCart, $payment->id);
+            }
+        }
     }
 
     public function startForEventCart(EventCart $cart, ?User $actor): string
@@ -968,6 +992,17 @@ class PaymentFlowService
         ]);
 
         if ($exception instanceof PaymentProviderChargeException) {
+            if ($exception->isDeclined()) {
+                $eventCartId = (int) ($this->flowData($conversation)['event_cart_id'] ?? 0);
+                $eventCart = $eventCartId > 0 ? EventCart::query()->find($eventCartId) : null;
+
+                if ($eventCart && $this->eventPaymentLifecycle->reopenCheckoutAfterImmediateDecline($eventCart)) {
+                    $this->offerPaymentRecovery($conversation, $eventCart->fresh(), null);
+
+                    return;
+                }
+            }
+
             $field = $exception->invalidCustomerField();
 
             if ($field !== null) {
@@ -1146,6 +1181,182 @@ class PaymentFlowService
         );
 
         return $metadata;
+    }
+
+    private function clearOutcomeMetadata(array $metadata): array
+    {
+        unset(
+            $metadata[self::RECOVERY_FLAG],
+            $metadata['payment_recovery_step'],
+            $metadata['payment_recovery_payment_id'],
+            $metadata['payment_recovery_event_cart_id'],
+            $metadata[self::POST_PAYMENT_FLAG],
+            $metadata['post_payment_payment_id']
+        );
+
+        return $metadata;
+    }
+
+    private function offerPaymentRecovery(Conversation $conversation, EventCart $cart, ?int $paymentId): void
+    {
+        $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+        $metadata[self::RECOVERY_FLAG] = true;
+        $metadata['payment_recovery_step'] = 'choice';
+        $metadata['payment_recovery_payment_id'] = $paymentId;
+        $metadata['payment_recovery_event_cart_id'] = $cart->id;
+        $conversation->forceFill(['metadata' => $metadata])->save();
+
+        $this->sendTextToCustomer(
+            $conversation,
+            "O pagamento nao foi aprovado pelo provider, mas suas mesas continuam reservadas ate {$cart->expires_at->format('d/m/Y H:i')}.\n\nO que deseja fazer?\n1. Alterar ou tentar novamente a forma de pagamento\n2. Alterar o carrinho\n3. Cancelar a compra",
+            'payment.declined_recovery'
+        );
+    }
+
+    private function handlePaymentRecoveryChoice(Conversation $conversation, ConversationMessage $message): bool
+    {
+        $choice = Str::lower(Str::ascii(trim((string) $message->body)));
+        $cartId = (int) (($conversation->metadata ?? [])['payment_recovery_event_cart_id'] ?? 0);
+        $cart = EventCart::query()->with(['event', 'items.sector', 'items.tables'])->find($cartId);
+
+        if (! $cart || $cart->status !== EventCart::STATUS_OPEN || $cart->isExpired()) {
+            $conversation->forceFill(['metadata' => $this->clearOutcomeMetadata($conversation->metadata ?? [])])->save();
+            $this->sendTextToCustomer($conversation, 'A reserva expirou. Envie uma nova mensagem para iniciar outra compra.', 'payment.recovery_expired');
+
+            return true;
+        }
+
+        if (in_array($choice, ['1', 'tentar', 'pagamento', 'pagar', 'forma de pagamento'], true)) {
+            $conversation->forceFill(['metadata' => $this->clearOutcomeMetadata($conversation->metadata ?? [])])->save();
+            $this->startForEventCart($cart, null);
+
+            return true;
+        }
+
+        if (in_array($choice, ['2', 'alterar', 'carrinho', 'alterar carrinho'], true)) {
+            $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+            $metadata['event_sales_flow_active'] = true;
+            $metadata['event_sales_flow_step'] = 'cart_action';
+            $metadata['event_sales_flow_data'] = [
+                'event_id' => $cart->event_id,
+                'event_cart_id' => $cart->id,
+            ];
+            $conversation->forceFill(['metadata' => $metadata])->save();
+            $this->sendTextToCustomer(
+                $conversation,
+                "Seu carrinho foi reaberto.\n\nDeseja:\n1. Escolher outro setor\n2. Ver carrinho\n3. Finalizar compra\n4. Cancelar",
+                'payment.recovery_cart_reopened'
+            );
+
+            return true;
+        }
+
+        if (in_array($choice, ['3', 'cancelar', 'cancela'], true)) {
+            $this->eventCartService->cancel($cart, 'payment_declined_customer_canceled');
+            $conversation->forceFill(['metadata' => $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []))])->save();
+            $this->sendTextToCustomer($conversation, 'Compra cancelada. As mesas foram liberadas.', 'payment.recovery_canceled');
+
+            return true;
+        }
+
+        $this->sendTextToCustomer(
+            $conversation,
+            "Opcao invalida. Responda:\n1. Alterar ou tentar novamente a forma de pagamento\n2. Alterar o carrinho\n3. Cancelar a compra",
+            'payment.recovery_invalid_choice'
+        );
+
+        return true;
+    }
+
+    private function promptForAnotherPurchase(ConversationPayment $payment): void
+    {
+        $conversation = $payment->conversation;
+
+        if (! $conversation || ! $payment->event_cart_id) {
+            return;
+        }
+
+        $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+        $metadata[self::POST_PAYMENT_FLAG] = true;
+        $metadata['post_payment_payment_id'] = $payment->id;
+        $conversation->forceFill(['metadata' => $metadata])->save();
+        $this->sendTextToCustomer(
+            $conversation,
+            "Deseja comprar mais alguma coisa?\n1. Sim\n2. Nao",
+            'payment.post_purchase_choice'
+        );
+    }
+
+    private function handlePostPaymentChoice(Conversation $conversation, ConversationMessage $message): bool
+    {
+        $choice = Str::lower(Str::ascii(trim((string) $message->body)));
+
+        if (in_array($choice, ['1', 'sim', 's'], true)) {
+            $this->restartEventSalesAutomation($conversation);
+
+            return true;
+        }
+
+        if (in_array($choice, ['2', 'nao', 'n'], true)) {
+            $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+            unset($metadata['event_sales_flow_active'], $metadata['event_sales_flow_step'], $metadata['event_sales_flow_data']);
+            $this->sendTextToCustomer($conversation, 'Compra concluida. Obrigado! Este atendimento sera encerrado.', 'payment.post_purchase_closed');
+            $conversation->forceFill([
+                'status' => 'closed',
+                'closed_by' => null,
+                'closed_at' => now(),
+                'metadata' => $metadata,
+            ])->save();
+            $conversation->events()->create([
+                'organization_id' => $conversation->organization_id,
+                'department_id' => $conversation->current_department_id,
+                'event_type' => 'conversation.closed',
+                'description' => 'Atendimento encerrado automaticamente apos a conclusao da compra.',
+                'metadata' => ['source' => 'post_payment_choice'],
+            ]);
+
+            return true;
+        }
+
+        $this->sendTextToCustomer($conversation, "Opcao invalida. Deseja comprar mais alguma coisa?\n1. Sim\n2. Nao", 'payment.post_purchase_invalid_choice');
+
+        return true;
+    }
+
+    private function restartEventSalesAutomation(Conversation $conversation): void
+    {
+        $conversation->loadMissing('currentDepartment');
+        $department = $conversation->currentDepartment;
+        $events = $department
+            ? Event::query()
+                ->where('organization_id', $department->organization_id)
+                ->where('status', Event::STATUS_ACTIVE)
+                ->where('sales_start_at', '<=', now())
+                ->where('sales_end_at', '>=', now())
+                ->where(function ($query) use ($department) {
+                    $query->where('available_to_all_enabled_departments', true)
+                        ->orWhereHas('departments', fn ($departmentQuery) => $departmentQuery->where('departments.id', $department->id));
+                })
+                ->orderBy('starts_at')
+                ->get()
+            : collect();
+
+        $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+
+        if ($events->isEmpty()) {
+            $conversation->forceFill(['metadata' => $metadata])->save();
+            $this->sendTextToCustomer($conversation, 'No momento nao ha outros eventos com vendas abertas.', 'payment.post_purchase_no_events');
+
+            return;
+        }
+
+        $metadata['event_sales_flow_active'] = true;
+        $metadata['event_sales_flow_step'] = 'event_selection';
+        $metadata['event_sales_started_at'] = now()->toISOString();
+        $metadata['event_sales_flow_data'] = [];
+        $conversation->forceFill(['metadata' => $metadata])->save();
+        $eventLines = $events->values()->map(fn (Event $event, int $index) => ($index + 1).'. '.$event->name.' — '.$event->starts_at->format('d/m/Y H:i').($event->location ? ' — '.$event->location : ''))->implode("\n");
+        $this->sendTextToCustomer($conversation, "Eventos disponiveis:\n\n{$eventLines}\n\nResponda com o numero do evento.", 'payment.post_purchase_restarted');
     }
 
     private function sendTextToCustomer(Conversation $conversation, string $body, string $eventType): void

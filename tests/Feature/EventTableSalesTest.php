@@ -22,6 +22,7 @@ use App\Services\Events\EventTableAllocator;
 use App\Services\Payments\PaymentFlowService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -216,6 +217,164 @@ class EventTableSalesTest extends TestCase
         $this->assertSame('expired', $cart->fresh()->status);
         $this->assertSame(0, $cart->locks()->whereIn('status', ['active', 'awaiting_payment'])->count());
         $this->assertNull($sector->tables()->first()->sold_payment_id);
+    }
+
+    public function test_declined_payment_preserves_reservation_and_allows_cart_changes(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([1, 2]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'source' => 'event_table_sale',
+            'event_cart_id' => $cart->id,
+            'provider' => 'pagbank',
+            'status' => 'pending',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'provider_payment_id' => 'declined-event-1',
+            'expires_at' => now()->addHour(),
+        ]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+
+        $messageNumber = 0;
+        Http::fake([
+            'https://example.test/message/sendText/*' => function () use (&$messageNumber) {
+                $messageNumber++;
+
+                return Http::response(['key' => ['id' => 'declined-flow-'.$messageNumber]], 200);
+            },
+        ]);
+
+        app(PaymentFlowService::class)->markPaymentAsInactive($payment, 'failed', ['status' => 'DECLINED']);
+
+        $this->assertSame('failed', $payment->fresh()->status);
+        $this->assertSame(EventCart::STATUS_OPEN, $cart->fresh()->status);
+        $this->assertDatabaseHas('event_table_locks', [
+            'event_cart_id' => $cart->id,
+            'status' => EventTableLock::STATUS_ACTIVE,
+        ]);
+        $conversation->refresh();
+        $this->assertTrue((bool) ($conversation->metadata['payment_recovery_active'] ?? false));
+
+        $inbound = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => '2',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->assertTrue(app(PaymentFlowService::class)->handleIncomingMessage($conversation, $inbound));
+        $conversation->refresh();
+        $this->assertFalse((bool) ($conversation->metadata['payment_recovery_active'] ?? false));
+        $this->assertTrue((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
+        $this->assertSame('cart_action', $conversation->metadata['event_sales_flow_step'] ?? null);
+    }
+
+    public function test_paid_event_payment_sends_receipt_and_no_closes_conversation(): void
+    {
+        Storage::fake('local');
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'source' => 'event_table_sale',
+            'event_cart_id' => $cart->id,
+            'provider' => 'pagbank',
+            'status' => 'pending',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'provider_payment_id' => 'paid-event-post-flow',
+            'expires_at' => now()->addHour(),
+            'payer_snapshot' => ['payer_name' => 'Cliente', 'email' => 'cliente@example.test', 'cpf' => '52998224725'],
+        ]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+
+        $textNumber = 0;
+        Http::fake([
+            'https://example.test/message/sendText/*' => function () use (&$textNumber) {
+                $textNumber++;
+
+                return Http::response(['key' => ['id' => 'paid-post-text-'.$textNumber]], 200);
+            },
+            'https://example.test/message/sendMedia/*' => Http::response(['key' => ['id' => 'paid-post-receipt']], 200),
+        ]);
+
+        app(PaymentFlowService::class)->markPaymentAsPaid($payment, ['status' => 'PAID']);
+
+        $conversation->refresh();
+        $this->assertSame('paid', $payment->fresh()->status);
+        $this->assertTrue((bool) ($conversation->metadata['post_payment_purchase_active'] ?? false));
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'message_type' => 'document',
+            'body' => 'Comprovante de pagamento',
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => "Deseja comprar mais alguma coisa?\n1. Sim\n2. Nao",
+        ]);
+
+        $inbound = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'nao',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->assertTrue(app(PaymentFlowService::class)->handleIncomingMessage($conversation, $inbound));
+        $this->assertSame('closed', $conversation->fresh()->status);
+    }
+
+    public function test_post_payment_yes_restarts_event_sales_automation(): void
+    {
+        [$conversation] = $this->scenario([1]);
+        $conversation->update(['metadata' => ['post_payment_purchase_active' => true, 'post_payment_payment_id' => 10]]);
+        Http::fake([
+            'https://example.test/message/sendText/*' => Http::response(['key' => ['id' => 'post-payment-restart']], 200),
+        ]);
+        $inbound = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => 'sim',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->assertTrue(app(PaymentFlowService::class)->handleIncomingMessage($conversation, $inbound));
+        $conversation->refresh();
+        $this->assertTrue((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
+        $this->assertSame('event_selection', $conversation->metadata['event_sales_flow_step'] ?? null);
+        $this->assertFalse((bool) ($conversation->metadata['post_payment_purchase_active'] ?? false));
     }
 
     public function test_department_without_feature_cannot_start_direct_endpoint_command(): void

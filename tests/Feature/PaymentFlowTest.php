@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Payments\PagBankService;
 use App\Services\Payments\PaymentFlowService;
+use App\Services\Payments\PaymentProviderChargeException;
 use App\Services\Payments\SalesMenuService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -92,6 +93,46 @@ class PaymentFlowTest extends TestCase
                 && ($payload['charges'][0]['reference_id'] ?? null) === 'event-cart-5'
                 && ! array_key_exists('qr_codes', $payload);
         });
+    }
+
+    public function test_pagbank_declined_pix_response_is_identified_for_conversation_recovery(): void
+    {
+        $conversation = $this->createConversation(true);
+        $department = $conversation->currentDepartment;
+        $department->update([
+            'payment_provider' => 'pagbank',
+            'payment_settings' => array_merge($department->payment_settings ?? [], [
+                'environment' => 'sandbox',
+                'base_url' => 'https://sandbox.api.pagseguro.com',
+                'api_key' => 'sandbox-token',
+            ]),
+        ]);
+        Http::fake([
+            'https://sandbox.api.pagseguro.com/orders' => Http::response([
+                'id' => 'ORDE_DECLINED',
+                'reference_id' => 'event-cart-declined',
+                'charges' => [[
+                    'id' => 'CHAR_DECLINED',
+                    'status' => 'DECLINED',
+                    'payment_response' => ['message' => 'NAO AUTORIZADO PELO PAGSEGURO'],
+                ]],
+            ], 201),
+        ]);
+
+        try {
+            app(PagBankService::class)->createPixCharge(
+                $department->fresh(),
+                $conversation,
+                ['name' => 'Cliente', 'email' => 'cliente@example.test', 'tax_id' => '52998224725', 'cellphone' => '5517999999999'],
+                40000,
+                'Evento de teste',
+                'event-cart-declined',
+            );
+            $this->fail('A resposta recusada deveria interromper a criacao do PIX.');
+        } catch (PaymentProviderChargeException $exception) {
+            $this->assertTrue($exception->isDeclined());
+            $this->assertSame('DECLINED', $exception->body['charges'][0]['status'] ?? null);
+        }
     }
 
     public function test_attendant_can_start_payment_flow_with_cobrar_command(): void

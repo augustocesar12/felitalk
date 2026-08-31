@@ -83,12 +83,17 @@ class PagBankService
         $qrCode = $this->extractPixQrCode($body);
 
         if (! is_array($qrCode) || blank($qrCode['text'] ?? null)) {
+            $chargeStatus = strtoupper((string) ($body['charges'][0]['status'] ?? ''));
+            $declined = $chargeStatus === 'DECLINED';
+
             throw new PaymentProviderChargeException(
-                'O PagBank criou o pedido, mas nao retornou os dados do QR Code PIX.',
+                $declined
+                    ? 'O PagBank recusou a tentativa de pagamento PIX.'
+                    : 'O PagBank criou o pedido, mas nao retornou os dados do QR Code PIX.',
                 200,
                 $body,
                 $endpoint,
-                'qr code ausente'
+                $declined ? 'payment declined' : 'qr code ausente'
             );
         }
 
