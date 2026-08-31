@@ -104,8 +104,9 @@ class AbacatePayWebhookController extends Controller
             ], 401);
         }
 
+        $isDevMode = filter_var($payload['devMode'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $unsignedDevReplay = $signature === ''
-            && ($payload['devMode'] ?? false) === true
+            && $isDevMode
             && $settings['environment'] === 'sandbox';
 
         if ($unsignedDevReplay) {
@@ -137,6 +138,9 @@ class AbacatePayWebhookController extends Controller
                     'signature_present' => $signature !== '',
                     'signature_source' => $signatureSource,
                     'signature_length' => strlen($normalizedSignature),
+                    'payload_dev_mode' => $isDevMode,
+                    'configured_environment' => $settings['environment'],
+                    'unsigned_sandbox_replay_allowed' => $unsignedDevReplay,
                     'signature_format' => match (true) {
                         $normalizedSignature === '' => null,
                         ctype_xdigit($normalizedSignature) && strlen($normalizedSignature) === 64 => 'hex',

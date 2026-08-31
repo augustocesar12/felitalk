@@ -84,8 +84,33 @@ class PagBankService
             );
         }
 
-        $pngBinary = $this->fetchQrCodeBinary($settings['api_key'], $this->extractQrLink($qrCode, 'QRCODE.PNG'));
-        $body['local_qr_code_base64'] = base64_encode($pngBinary);
+        Log::info('PagBank PIX order created successfully.', [
+            'organization_id' => $conversation->organization_id,
+            'department_id' => $department->id,
+            'conversation_id' => $conversation->id,
+            'order_id' => $body['id'] ?? null,
+            'reference_id' => $body['reference_id'] ?? $externalReference,
+            'qr_code_id' => $qrCode['id'] ?? null,
+        ]);
+
+        try {
+            $pngBinary = $this->fetchQrCodeBinary($settings['api_key'], $this->extractQrLink($qrCode, 'QRCODE.PNG'));
+            $body['local_qr_code_base64'] = base64_encode($pngBinary);
+        } catch (Throwable $exception) {
+            // The PIX text is enough to complete payment. A PNG failure must not
+            // discard an order that PagBank has already created successfully.
+            $body['local_qr_code_base64'] = null;
+
+            Log::warning('PagBank PIX QR Code image could not be downloaded; continuing with copy-and-paste code.', [
+                'organization_id' => $conversation->organization_id,
+                'department_id' => $department->id,
+                'conversation_id' => $conversation->id,
+                'order_id' => $body['id'] ?? null,
+                'qr_code_id' => $qrCode['id'] ?? null,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+        }
 
         return $body;
     }

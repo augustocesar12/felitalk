@@ -771,7 +771,7 @@ class PaymentFlowService
 
         $normalizedCharge = $this->normalizeProviderChargeResponse($department, $providerResponse);
 
-        DB::transaction(function () use ($conversation, $department, $data, $amount, $description, $externalReference, $providerResponse, $normalizedCharge, $cartItems, $eventCart) {
+        $payment = DB::transaction(function () use ($conversation, $department, $data, $amount, $description, $externalReference, $providerResponse, $normalizedCharge, $cartItems, $eventCart) {
             $contact = $conversation->contact ?: Contact::query()->findOrFail($conversation->contact_id);
             $this->syncContactFromFlow($contact, $data);
 
@@ -820,18 +820,39 @@ class PaymentFlowService
             }
 
             if (filled($payment->qr_code_base64)) {
-                $storedQr = $this->storeProviderQrCode($payment);
-                $payment->forceFill([
-                    'qr_code_storage_disk' => $storedQr['storage_disk'],
-                    'qr_code_storage_path' => $storedQr['storage_path'],
-                ])->save();
+                try {
+                    $storedQr = $this->storeProviderQrCode($payment);
+                    $payment->forceFill([
+                        'qr_code_storage_disk' => $storedQr['storage_disk'],
+                        'qr_code_storage_path' => $storedQr['storage_path'],
+                    ])->save();
+                } catch (Throwable $exception) {
+                    Log::warning('Payment PIX QR Code image could not be stored; continuing with copy-and-paste code.', [
+                        'payment_id' => $payment->id,
+                        'conversation_id' => $conversation->id,
+                        'provider' => $payment->provider,
+                        'exception' => $exception::class,
+                        'error' => $exception->getMessage(),
+                    ]);
+                }
             }
 
             $this->sendPixMessages($conversation, $payment);
             $conversation->forceFill([
                 'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
             ])->save();
+
+            return $payment;
         });
+
+        Log::info('PIX payment created and customer notification flow completed.', [
+            'payment_id' => $payment->id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'provider' => $payment->provider,
+            'provider_payment_id' => $payment->provider_payment_id,
+            'qr_image_available' => filled($payment->qr_code_storage_path),
+        ]);
     }
 
     private function createProviderCharge(

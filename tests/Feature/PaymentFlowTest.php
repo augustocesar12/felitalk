@@ -11,6 +11,7 @@ use App\Models\DepartmentPaymentProduct;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Payments\PagBankService;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Payments\SalesMenuService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -21,6 +22,57 @@ use Tests\TestCase;
 class PaymentFlowTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_pagbank_pix_creation_continues_when_qr_png_download_fails(): void
+    {
+        $conversation = $this->createConversation(true);
+        $department = $conversation->currentDepartment;
+        $department->update([
+            'payment_provider' => 'pagbank',
+            'payment_settings' => array_merge($department->payment_settings ?? [], [
+                'environment' => 'sandbox',
+                'base_url' => 'https://sandbox.api.pagseguro.com',
+                'api_key' => 'sandbox-token',
+                'webhook_secret' => 'webhook-secret',
+            ]),
+        ]);
+
+        Http::fake([
+            'https://sandbox.api.pagseguro.com/orders' => Http::response([
+                'id' => 'ORDE_TEST',
+                'reference_id' => 'event-cart-5',
+                'customer' => ['name' => 'Cliente'],
+                'qr_codes' => [[
+                    'id' => 'QRCO_TEST',
+                    'expiration_date' => now()->addHour()->toIso8601String(),
+                    'text' => 'pix-copy-and-paste-code',
+                    'links' => [[
+                        'rel' => 'QRCODE.PNG',
+                        'href' => 'https://sandbox.api.pagseguro.com/qrcode/QRCO_TEST/png',
+                    ]],
+                ]],
+            ], 201),
+            'https://sandbox.api.pagseguro.com/qrcode/QRCO_TEST/png' => Http::response('unavailable', 500),
+        ]);
+
+        $response = app(PagBankService::class)->createPixCharge(
+            $department->fresh(),
+            $conversation,
+            [
+                'name' => 'Cliente Teste',
+                'email' => 'cliente@example.test',
+                'tax_id' => '52998224725',
+                'cellphone' => '5517999999999',
+            ],
+            40000,
+            'Evento de Teste - Ouro',
+            'event-cart-5',
+        );
+
+        $this->assertSame('ORDE_TEST', $response['id']);
+        $this->assertSame('pix-copy-and-paste-code', $response['qr_codes'][0]['text']);
+        $this->assertNull($response['local_qr_code_base64']);
+    }
 
     public function test_attendant_can_start_payment_flow_with_cobrar_command(): void
     {
@@ -174,7 +226,7 @@ class PaymentFlowTest extends TestCase
                 $textMessageCounter++;
 
                 return Http::response([
-                    'key' => ['id' => 'payment-flow-msg-' . $textMessageCounter],
+                    'key' => ['id' => 'payment-flow-msg-'.$textMessageCounter],
                 ], 200);
             },
             'https://api.abacatepay.com/v2/transparents/create' => Http::response([
@@ -182,7 +234,7 @@ class PaymentFlowTest extends TestCase
                     'id' => 'pix_char_abc123',
                     'status' => 'PENDING',
                     'brCode' => '000201PIXTESTE123',
-                    'brCodeBase64' => 'data:image/png;base64,' . base64_encode("\x89PNG\r\n\x1a\nPIX"),
+                    'brCodeBase64' => 'data:image/png;base64,'.base64_encode("\x89PNG\r\n\x1a\nPIX"),
                     'expiresAt' => now()->addHour()->toIso8601String(),
                     'customer' => ['id' => 'cust_123'],
                 ],
@@ -261,7 +313,7 @@ class PaymentFlowTest extends TestCase
                 $textMessageCounter++;
 
                 return Http::response([
-                    'key' => ['id' => 'payment-flow-cart-msg-' . $textMessageCounter],
+                    'key' => ['id' => 'payment-flow-cart-msg-'.$textMessageCounter],
                 ], 200);
             },
             'https://api.abacatepay.com/v2/transparents/create' => Http::response([
@@ -269,7 +321,7 @@ class PaymentFlowTest extends TestCase
                     'id' => 'pix_cart_123',
                     'status' => 'PENDING',
                     'brCode' => '000201PIXCARRINHO123',
-                    'brCodeBase64' => 'data:image/png;base64,' . base64_encode("\x89PNG\r\n\x1a\nPIX"),
+                    'brCodeBase64' => 'data:image/png;base64,'.base64_encode("\x89PNG\r\n\x1a\nPIX"),
                     'expiresAt' => now()->addHour()->toIso8601String(),
                     'customer' => ['id' => 'cust_cart_123'],
                 ],
@@ -340,7 +392,7 @@ class PaymentFlowTest extends TestCase
                 $textMessageCounter++;
 
                 return Http::response([
-                    'key' => ['id' => 'payment-flow-retry-msg-' . $textMessageCounter],
+                    'key' => ['id' => 'payment-flow-retry-msg-'.$textMessageCounter],
                 ], 200);
             },
             'https://api.abacatepay.com/v2/transparents/create' => Http::sequence()
@@ -350,7 +402,7 @@ class PaymentFlowTest extends TestCase
                         'id' => 'pix_retry_123',
                         'status' => 'PENDING',
                         'brCode' => '000201PIXRETRY123',
-                        'brCodeBase64' => 'data:image/png;base64,' . base64_encode("\x89PNG\r\n\x1a\nPIX"),
+                        'brCodeBase64' => 'data:image/png;base64,'.base64_encode("\x89PNG\r\n\x1a\nPIX"),
                         'expiresAt' => now()->addHour()->toIso8601String(),
                         'customer' => ['id' => 'cust_retry_123'],
                     ],
@@ -412,7 +464,7 @@ class PaymentFlowTest extends TestCase
                 $textMessageCounter++;
 
                 return Http::response([
-                    'key' => ['id' => 'payment-flow-failed-msg-' . $textMessageCounter],
+                    'key' => ['id' => 'payment-flow-failed-msg-'.$textMessageCounter],
                 ], 200);
             },
             'https://api.abacatepay.com/v2/transparents/create' => Http::response([
@@ -563,7 +615,7 @@ class PaymentFlowTest extends TestCase
                 $textMessageCounter++;
 
                 return Http::response([
-                    'key' => ['id' => 'sales-menu-msg-' . $textMessageCounter],
+                    'key' => ['id' => 'sales-menu-msg-'.$textMessageCounter],
                 ], 200);
             },
         ]);
@@ -661,8 +713,7 @@ class PaymentFlowTest extends TestCase
         bool $withProducts = false,
         bool $withSavedContact = false,
         bool $withValidatedPaymentProvider = true
-    ): Conversation
-    {
+    ): Conversation {
         $organization = Organization::query()->create([
             'name' => 'Portal Escolar',
             'timezone' => 'America/Sao_Paulo',
