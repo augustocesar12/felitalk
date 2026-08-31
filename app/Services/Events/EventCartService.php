@@ -81,20 +81,24 @@ class EventCartService
         });
     }
 
-    public function cancel(EventCart $cart, string $reason = 'canceled'): void
+    public function cancel(EventCart $cart, string $reason = 'canceled', bool $notifyConversation = false): void
     {
-        DB::transaction(function () use ($cart, $reason) {
+        $canceled = DB::transaction(function () use ($cart, $reason) {
             $cart = EventCart::query()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
             if (in_array($cart->status, [EventCart::STATUS_COMPLETED, EventCart::STATUS_CANCELED, EventCart::STATUS_EXPIRED], true)) {
-                return;
+                return false;
             }
             $cart->update(['status' => EventCart::STATUS_CANCELED, 'canceled_at' => now()]);
-            if ($cart->payment && $cart->payment->status === 'pending') {
-                $cart->payment->update(['status' => 'canceled']);
-            }
+            $cart->payments()->where('status', 'pending')->update(['status' => 'canceled']);
             $this->releaseLocks($cart, $reason);
             $this->audit->record($cart, 'event.cart.canceled', 'Carrinho cancelado e locks liberados.', ['reason' => $reason]);
+
+            return true;
         });
+
+        if ($canceled && $notifyConversation) {
+            $this->notifyConversationAboutAdministrativeCancellation($cart->fresh());
+        }
     }
 
     public function expireDue(): int
@@ -120,9 +124,7 @@ class EventCartService
             }
             $cart->update(['status' => EventCart::STATUS_EXPIRED]);
             $this->releaseLocks($cart, 'expired');
-            if ($cart->payment && $cart->payment->status === 'pending') {
-                $cart->payment->update(['status' => 'expired']);
-            }
+            $cart->payments()->where('status', 'pending')->update(['status' => 'expired']);
             $this->audit->record($cart, 'event.cart.expired', 'Carrinho expirado e locks liberados.');
 
             return true;
@@ -242,6 +244,82 @@ class EventCartService
             }
         } catch (Throwable $exception) {
             Log::warning('Event cart expiration notification failed.', [
+                'event_cart_id' => $cart->id,
+                'conversation_id' => $conversation->id,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+            $this->messages->markAsFailed($message, ['message' => $exception->getMessage()]);
+        }
+    }
+
+    private function notifyConversationAboutAdministrativeCancellation(EventCart $cart): void
+    {
+        $conversation = $cart->conversation()->with(['contact', 'whatsappInstance'])->first();
+
+        if (! $conversation) {
+            return;
+        }
+
+        $metadata = $conversation->metadata ?? [];
+        foreach ([
+            'event_sales_flow_active',
+            'event_sales_flow_step',
+            'event_sales_flow_data',
+            'event_sales_started_by_user_id',
+            'event_sales_started_at',
+            'payment_flow_active',
+            'payment_flow_step',
+            'payment_flow_started_by_user_id',
+            'payment_flow_started_at',
+            'payment_flow_department_id',
+            'payment_flow_data',
+            'payment_recovery_active',
+            'payment_recovery_step',
+            'payment_recovery_payment_id',
+            'payment_recovery_event_cart_id',
+            'existing_payment_action_active',
+            'existing_payment_id',
+            'existing_payment_event_cart_id',
+            'post_payment_purchase_active',
+            'post_payment_payment_id',
+            'canceled_purchase_action_active',
+        ] as $key) {
+            unset($metadata[$key]);
+        }
+        $metadata['canceled_purchase_action_active'] = true;
+        $metadata['administrative_cart_canceled_at'] = now()->toISOString();
+        $metadata['administrative_cart_canceled_id'] = $cart->id;
+        $body = 'Seu pedido foi cancelado pelo atendimento e as mesas foram liberadas. '
+            ."O PIX anterior nao deve mais ser pago.\n\nO que deseja fazer?\n1. Iniciar uma nova compra\n2. Encerrar o atendimento";
+        $conversation->forceFill([
+            'metadata' => $metadata,
+            'last_message' => $body,
+            'last_message_at' => now(),
+        ])->save();
+        $message = $this->messages->createSystemOutboundMessage($conversation, $body, [
+            'source' => 'event_cart_administrative_cancel',
+            'event_type' => 'event.cart.administrative_cancel_notified',
+            'event_cart_id' => $cart->id,
+        ]);
+
+        try {
+            $instance = $conversation->whatsappInstance;
+
+            if (! $instance?->canSendOutboundMessages()) {
+                $this->messages->markAsSentSimulated($message);
+
+                return;
+            }
+
+            $response = $instance->isCloudApiProvider()
+                ? $this->cloudApi->sendText($instance, (string) $conversation->contact?->phone, $body)
+                : $this->evolution->sendText($instance, (string) $conversation->contact?->phone, $body);
+            ($response['ok'] ?? false)
+                ? $this->messages->markAsSent($message, $response)
+                : $this->messages->markAsFailed($message, $response);
+        } catch (Throwable $exception) {
+            Log::warning('Administrative event cart cancellation notification failed.', [
                 'event_cart_id' => $cart->id,
                 'conversation_id' => $conversation->id,
                 'exception' => $exception::class,

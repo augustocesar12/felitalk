@@ -137,7 +137,7 @@ class EventController extends Controller
     {
         $this->authorizeEvent($request, $event);
         abort_unless($cart->event_id === $event->id, 404);
-        $this->carts->cancel($cart, 'administrative_cancel');
+        $this->carts->cancel($cart, 'administrative_cancel', true);
 
         return back()->with('success', 'Carrinho cancelado e mesas liberadas.');
     }
@@ -184,6 +184,6 @@ class EventController extends Controller
             return 'locked';
         }
 
-return 'available';
+        return 'available';
     }
 }

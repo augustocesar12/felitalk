@@ -282,6 +282,151 @@ class EventTableSalesTest extends TestCase
         $this->assertSame('cart_action', $conversation->metadata['event_sales_flow_step'] ?? null);
     }
 
+    public function test_restarting_automation_with_pending_order_offers_existing_pix_actions(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'source' => 'event_table_sale',
+            'event_cart_id' => $cart->id,
+            'provider' => 'pagbank',
+            'status' => 'pending',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'quantity' => 1,
+            'provider_payment_id' => 'pending-existing-order',
+            'pix_copy_paste' => 'PIX-COPIA-E-COLA-ATUAL',
+            'expires_at' => now()->addHour(),
+        ]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+
+        $messageNumber = 0;
+        Http::fake([
+            'https://example.test/message/sendText/*' => function () use (&$messageNumber) {
+                $messageNumber++;
+
+                return Http::response(['key' => ['id' => 'existing-payment-'.$messageNumber]], 200);
+            },
+        ]);
+
+        $result = app(EventSalesFlowService::class)->start($conversation->fresh());
+
+        $this->assertSame('Pedido existente identificado e apresentado ao cliente.', $result);
+        $conversation->refresh();
+        $this->assertTrue((bool) ($conversation->metadata['existing_payment_action_active'] ?? false));
+        $this->assertSame($payment->id, $conversation->metadata['existing_payment_id'] ?? null);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => "Encontrei um pedido aguardando pagamento no valor de R$ 600,00, reservado ate {$cart->expires_at->format('d/m/Y H:i')}.\n\nO que deseja fazer?\n1. Reenviar o PIX atual\n2. Gerar um novo PIX\n3. Alterar o carrinho\n4. Cancelar o pedido",
+        ]);
+
+        $inbound = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'text',
+            'body' => '1',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+
+        $this->assertTrue(app(PaymentFlowService::class)->handleIncomingMessage($conversation, $inbound));
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => 'PIX-COPIA-E-COLA-ATUAL',
+        ]);
+    }
+
+    public function test_operator_cancel_notifies_customer_and_resets_automation_state(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $previousPayment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'source' => 'event_table_sale',
+            'event_cart_id' => $cart->id,
+            'provider' => 'pagbank',
+            'status' => 'failed',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'quantity' => 1,
+            'provider_payment_id' => 'previous-failed-order',
+            'expires_at' => now()->addHour(),
+        ]);
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'source' => 'event_table_sale',
+            'event_cart_id' => $cart->id,
+            'provider' => 'pagbank',
+            'status' => 'pending',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'quantity' => 1,
+            'provider_payment_id' => 'operator-canceled-order',
+            'expires_at' => now()->addHour(),
+        ]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+        $conversation->update(['metadata' => [
+            'event_sales_flow_active' => true,
+            'payment_flow_active' => true,
+            'existing_payment_action_active' => true,
+            'existing_payment_id' => $payment->id,
+        ]]);
+
+        Http::fake([
+            'https://example.test/message/sendText/*' => Http::response([
+                'key' => ['id' => 'operator-cart-cancel-message'],
+            ], 200),
+        ]);
+        $admin = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('events.carts.cancel', [$event, $cart]))
+            ->assertRedirect();
+
+        $this->assertSame(EventCart::STATUS_CANCELED, $cart->fresh()->status);
+        $this->assertSame('failed', $previousPayment->fresh()->status);
+        $this->assertSame('canceled', $payment->fresh()->status);
+        $this->assertDatabaseHas('event_table_locks', [
+            'event_cart_id' => $cart->id,
+            'status' => EventTableLock::STATUS_RELEASED,
+            'release_reason' => 'administrative_cancel',
+        ]);
+        $conversation->refresh();
+        $this->assertFalse((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['existing_payment_action_active'] ?? false));
+        $this->assertTrue((bool) ($conversation->metadata['canceled_purchase_action_active'] ?? false));
+        $this->assertSame($cart->id, $conversation->metadata['administrative_cart_canceled_id'] ?? null);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'status' => 'sent',
+            'body' => "Seu pedido foi cancelado pelo atendimento e as mesas foram liberadas. O PIX anterior nao deve mais ser pago.\n\nO que deseja fazer?\n1. Iniciar uma nova compra\n2. Encerrar o atendimento",
+        ]);
+    }
+
     public function test_paid_event_payment_sends_receipt_and_no_closes_conversation(): void
     {
         Storage::fake('local');
@@ -375,6 +520,69 @@ class EventTableSalesTest extends TestCase
         $this->assertTrue((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
         $this->assertSame('event_selection', $conversation->metadata['event_sales_flow_step'] ?? null);
         $this->assertFalse((bool) ($conversation->metadata['post_payment_purchase_active'] ?? false));
+    }
+
+    public function test_customer_cancel_can_restart_event_automation_with_greeting(): void
+    {
+        [$conversation] = $this->scenario([1]);
+        $messageNumber = 0;
+        Http::fake(function () use (&$messageNumber) {
+            $messageNumber++;
+
+            return Http::response(['key' => ['id' => 'cancel-restart-'.$messageNumber]], 200);
+        });
+        $flow = app(EventSalesFlowService::class);
+        $flow->start($conversation);
+        $flow->handleIncomingMessage($conversation->fresh(), new ConversationMessage(['body' => '1']));
+        $flow->handleIncomingMessage($conversation->fresh(), new ConversationMessage(['body' => '1']));
+        $flow->handleIncomingMessage($conversation->fresh(), new ConversationMessage(['body' => '1']));
+        $flow->handleIncomingMessage($conversation->fresh(), new ConversationMessage(['body' => '4']));
+
+        $conversation->refresh();
+        $this->assertTrue((bool) ($conversation->metadata['canceled_purchase_action_active'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['event_sales_handoff_to_human'] ?? false));
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'body' => "Compra cancelada. As mesas foram liberadas.\n\nO que deseja fazer?\n1. Iniciar uma nova compra\n2. Encerrar o atendimento",
+        ]);
+
+        $this->assertTrue(app(PaymentFlowService::class)->handleIncomingMessage(
+            $conversation,
+            new ConversationMessage(['body' => 'oi'])
+        ));
+
+        $conversation->refresh();
+        $this->assertFalse((bool) ($conversation->metadata['canceled_purchase_action_active'] ?? false));
+        $this->assertTrue((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
+        $this->assertSame('event_selection', $conversation->metadata['event_sales_flow_step'] ?? null);
+    }
+
+    public function test_customer_cancel_can_close_conversation(): void
+    {
+        [$conversation] = $this->scenario([1]);
+        $messageNumber = 0;
+        Http::fake(function () use (&$messageNumber) {
+            $messageNumber++;
+
+            return Http::response(['key' => ['id' => 'cancel-close-'.$messageNumber]], 200);
+        });
+        $payments = app(PaymentFlowService::class);
+        $payments->promptAfterPurchaseCancellation($conversation);
+
+        $this->assertTrue($payments->handleIncomingMessage(
+            $conversation->fresh(),
+            new ConversationMessage(['body' => '2'])
+        ));
+
+        $conversation->refresh();
+        $this->assertSame('closed', $conversation->status);
+        $this->assertNotNull($conversation->closed_at);
+        $this->assertFalse((bool) ($conversation->metadata['canceled_purchase_action_active'] ?? false));
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.closed',
+            'description' => 'Atendimento encerrado automaticamente apos o cancelamento da compra.',
+        ]);
     }
 
     public function test_department_without_feature_cannot_start_direct_endpoint_command(): void
