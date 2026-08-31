@@ -22,9 +22,16 @@ class AbacatePayWebhookController extends Controller
         $event = (string) ($payload['event'] ?? '');
 
         if ($event === '') {
+            Log::warning('AbacatePay webhook payload could not be decoded.', [
+                'content_type' => $request->header('Content-Type'),
+                'content_length' => strlen($request->getContent()),
+                'input_keys' => array_keys($request->all()),
+            ]);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Evento nao informado.',
+                'reason' => 'payload_format_unrecognized',
             ], 422);
         }
 
@@ -119,12 +126,51 @@ class AbacatePayWebhookController extends Controller
             return $payload;
         }
 
-        $decoded = json_decode($request->getContent(), true);
+        $requestData = $request->all();
 
-        if (is_array($decoded)) {
-            return $decoded;
+        if (filled($requestData['event'] ?? null)) {
+            return $requestData;
         }
 
-        return $request->all();
+        $candidates = [$request->getContent()];
+
+        foreach (['payload', 'body', 'data'] as $key) {
+            if (is_string($requestData[$key] ?? null)) {
+                $candidates[] = $requestData[$key];
+            }
+        }
+
+        foreach (array_keys($requestData) as $key) {
+            if (is_string($key) && str_starts_with(ltrim($key), '{')) {
+                $candidates[] = $key;
+            }
+        }
+
+        foreach ($candidates as $candidate) {
+            $decoded = $this->decodeJsonCandidate($candidate);
+
+            if (is_array($decoded) && filled($decoded['event'] ?? null)) {
+                return $decoded;
+            }
+        }
+
+        return $requestData;
+    }
+
+    private function decodeJsonCandidate(mixed $candidate): ?array
+    {
+        if (! is_string($candidate) || trim($candidate) === '') {
+            return null;
+        }
+
+        $candidate = preg_replace('/^\xEF\xBB\xBF/', '', trim($candidate)) ?? trim($candidate);
+        $candidate = html_entity_decode($candidate, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $decoded = json_decode($candidate, true);
+
+        if (is_string($decoded)) {
+            $decoded = json_decode($decoded, true);
+        }
+
+        return is_array($decoded) ? $decoded : null;
     }
 }
