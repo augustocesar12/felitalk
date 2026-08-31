@@ -19,7 +19,8 @@ class AbacatePayWebhookController extends Controller
     public function handle(Request $request): JsonResponse
     {
         $payload = $this->payload($request);
-        $event = (string) ($payload['event'] ?? '');
+        // AbacatePay v2 may identify the webhook as `type`; older examples use `event`.
+        $event = (string) ($payload['event'] ?? $payload['type'] ?? '');
 
         if ($event === '') {
             Log::warning('AbacatePay webhook payload could not be decoded.', [
@@ -47,7 +48,9 @@ class AbacatePayWebhookController extends Controller
             Log::warning('AbacatePay webhook received for unknown payment.', [
                 'event' => $event,
                 'transparent_id' => $payload['data']['transparent']['id'] ?? null,
-                'external_reference' => $payload['data']['transparent']['externalId'] ?? null,
+                'external_reference' => $payload['data']['transparent']['externalId']
+                    ?? $payload['data']['transparent']['metadata']['externalReference']
+                    ?? null,
             ]);
 
             return response()->json([
@@ -134,7 +137,7 @@ class AbacatePayWebhookController extends Controller
 
         $requestData = $request->all();
 
-        if (filled($requestData['event'] ?? null)) {
+        if (filled($requestData['event'] ?? $requestData['type'] ?? null)) {
             return $requestData;
         }
 
@@ -155,7 +158,7 @@ class AbacatePayWebhookController extends Controller
         foreach ($candidates as $candidate) {
             $decoded = $this->decodeJsonCandidate($candidate);
 
-            if (is_array($decoded) && filled($decoded['event'] ?? null)) {
+            if (is_array($decoded) && filled($decoded['event'] ?? $decoded['type'] ?? null)) {
                 return $decoded;
             }
         }

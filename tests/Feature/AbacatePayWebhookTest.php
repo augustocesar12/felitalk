@@ -51,6 +51,34 @@ class AbacatePayWebhookTest extends TestCase
         ]);
     }
 
+    public function test_webhook_accepts_v2_type_field_instead_of_event(): void
+    {
+        $payload = [
+            'type' => 'transparent.completed',
+            'timestamp' => '2026-08-31T00:06:16.640Z',
+            'apiVersion' => 2,
+            'devMode' => true,
+            'data' => [
+                'transparent' => [
+                    'id' => 'pix_char_unknown',
+                    'externalId' => null,
+                    'status' => 'PAID',
+                    'metadata' => [
+                        'externalReference' => 'event-cart-1',
+                    ],
+                ],
+            ],
+        ];
+
+        $this->postJson('/webhooks/abacatepay', $payload)
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'ignored' => true,
+                'reason' => 'payment_not_found',
+            ]);
+    }
+
     public function test_webhook_accepts_html_entity_encoded_json_in_payload_field(): void
     {
         $rawBody = json_encode([
