@@ -101,7 +101,9 @@ class EventPaymentLifecycleService
     {
         return DB::transaction(function () use ($payment, $status, $payload) {
             $payment = ConversationPayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
-            if (in_array($payment->status, ['paid', 'failed', 'expired', 'canceled', 'refunded'], true)) {
+            $isPaidRefund = $payment->status === 'paid' && $status === 'refunded';
+
+            if (! $isPaidRefund && in_array($payment->status, ['paid', 'failed', 'expired', 'canceled', 'refunded'], true)) {
                 return false;
             }
             $payment->update(['status' => $status, 'provider_payload' => array_merge($payment->provider_payload ?? [], ['last_webhook' => $payload])]);
@@ -109,6 +111,28 @@ class EventPaymentLifecycleService
                 return true;
             }
             $cart = EventCart::query()->whereKey($payment->event_cart_id)->lockForUpdate()->firstOrFail();
+
+            if ($isPaidRefund) {
+                EventTable::query()
+                    ->where('sold_payment_id', $payment->id)
+                    ->lockForUpdate()
+                    ->update(['sold_payment_id' => null, 'sold_at' => null]);
+                $cart->update([
+                    'status' => EventCart::STATUS_CANCELED,
+                    'completed_at' => null,
+                    'canceled_at' => now(),
+                ]);
+                $cart->locks()
+                    ->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT, EventTableLock::STATUS_CONVERTED])
+                    ->update([
+                        'status' => EventTableLock::STATUS_RELEASED,
+                        'released_at' => now(),
+                        'release_reason' => 'payment_refunded_by_provider',
+                    ]);
+                $this->audit->record($cart, 'event.payment.refunded', 'Pagamento cancelado no provider; venda desfeita e mesas liberadas.', ['payment_id' => $payment->id]);
+
+                return true;
+            }
 
             if ($status === 'failed' && $cart->expires_at->isFuture()) {
                 $cart->update([

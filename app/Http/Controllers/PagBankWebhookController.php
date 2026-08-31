@@ -65,10 +65,16 @@ class PagBankWebhookController extends Controller
 
         if ($status === 'PAID') {
             $this->paymentFlowService->markPaymentAsPaid($payment, $payload);
-        } elseif (in_array($status, ['DECLINED', 'CANCELED', 'EXPIRED'], true)) {
+        } elseif (in_array($status, ['DECLINED', 'CANCELED', 'EXPIRED', 'REFUNDED'], true)) {
+            $inactiveStatus = match ($status) {
+                'EXPIRED' => 'expired',
+                'CANCELED' => $payment->status === 'paid' ? 'refunded' : 'canceled',
+                'REFUNDED' => 'refunded',
+                default => 'failed',
+            };
             $this->paymentFlowService->markPaymentAsInactive(
                 $payment,
-                $status === 'EXPIRED' ? 'expired' : ($status === 'CANCELED' ? 'canceled' : 'failed'),
+                $inactiveStatus,
                 $payload
             );
         }

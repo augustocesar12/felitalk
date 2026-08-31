@@ -309,6 +309,15 @@ class PaymentFlowService
             if ($payment->conversation && $payment->eventCart) {
                 $this->offerPaymentRecovery($payment->conversation, $payment->eventCart, $payment->id);
             }
+        } elseif (in_array($status, ['canceled', 'refunded'], true)) {
+            $payment->refresh()->loadMissing(['conversation.contact', 'conversation.whatsappInstance', 'eventCart']);
+
+            if ($payment->conversation) {
+                $intro = $status === 'refunded'
+                    ? 'O pagamento foi cancelado ou estornado no PagBank. O pedido foi cancelado e as mesas foram liberadas.'
+                    : 'O pedido foi cancelado no PagBank e as mesas foram liberadas. O PIX anterior não deve mais ser pago.';
+                $this->promptAfterPurchaseCancellation($payment->conversation, $intro);
+            }
         }
     }
 
