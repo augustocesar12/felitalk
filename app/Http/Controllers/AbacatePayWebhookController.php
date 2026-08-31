@@ -66,9 +66,32 @@ class AbacatePayWebhookController extends Controller
         $webhookSecret = (string) $request->query('webhookSecret', '');
 
         if ($settings['webhook_secret'] === '' || ! hash_equals($settings['webhook_secret'], $webhookSecret)) {
+            $reason = match (true) {
+                $settings['webhook_secret'] === '' => 'webhook_secret_not_configured',
+                $webhookSecret === '' => 'webhook_secret_not_received',
+                default => 'webhook_secret_mismatch',
+            };
+
+            Log::warning('AbacatePay webhook secret validation failed.', [
+                'reason' => $reason,
+                'department_id' => $department->id,
+                'configured_secret_fingerprint' => $settings['webhook_secret'] === ''
+                    ? null
+                    : substr(hash('sha256', $settings['webhook_secret']), 0, 12),
+                'received_secret_fingerprint' => $webhookSecret === ''
+                    ? null
+                    : substr(hash('sha256', $webhookSecret), 0, 12),
+            ]);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Webhook secret invalido.',
+                'reason' => $reason,
+                'diagnostics' => [
+                    'department_id' => $department->id,
+                    'configured_secret_present' => $settings['webhook_secret'] !== '',
+                    'received_secret_present' => $webhookSecret !== '',
+                ],
             ], 401);
         }
 
