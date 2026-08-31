@@ -899,9 +899,15 @@ class PaymentFlowService
             'pagbank' => [
                 'provider_payment_id' => $providerResponse['id'] ?? null,
                 'provider_customer_id' => $providerResponse['customer']['id'] ?? null,
-                'pix_copy_paste' => $providerResponse['qr_codes'][0]['text'] ?? null,
+                'pix_copy_paste' => $providerResponse['local_pix_copy_paste']
+                    ?? $providerResponse['charges'][0]['qr_code']['text']
+                    ?? $providerResponse['qr_codes'][0]['text']
+                    ?? null,
                 'qr_code_base64' => $providerResponse['local_qr_code_base64'] ?? null,
-                'expires_at' => $providerResponse['qr_codes'][0]['expiration_date'] ?? null,
+                'expires_at' => $providerResponse['local_pix_expiration_date']
+                    ?? $providerResponse['charges'][0]['payment_method']['pix']['expiration_date']
+                    ?? $providerResponse['qr_codes'][0]['expiration_date']
+                    ?? null,
             ],
             default => [
                 'provider_payment_id' => $providerResponse['data']['id'] ?? null,

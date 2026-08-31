@@ -52,11 +52,19 @@ class PagBankService
                 ]],
             ],
             'items' => $this->buildItemsPayload($description, $amount, $cartItems),
-            'qr_codes' => [[
+            'charges' => [[
+                'reference_id' => $externalReference,
+                'description' => Str::limit($description, 64, ''),
                 'amount' => [
                     'value' => $amount,
+                    'currency' => 'BRL',
                 ],
-                'expiration_date' => Carbon::now()->addSeconds($settings['expires_in'])->toIso8601String(),
+                'payment_method' => [
+                    'type' => 'PIX',
+                    'pix' => [
+                        'expiration_date' => Carbon::now()->addSeconds($settings['expires_in'])->toIso8601String(),
+                    ],
+                ],
             ]],
             'notification_urls' => [$this->webhookUrl($department)],
         ];
@@ -72,7 +80,7 @@ class PagBankService
             'flow' => 'pix',
         ]);
 
-        $qrCode = $body['qr_codes'][0] ?? null;
+        $qrCode = $this->extractPixQrCode($body);
 
         if (! is_array($qrCode) || blank($qrCode['text'] ?? null)) {
             throw new PaymentProviderChargeException(
@@ -83,6 +91,9 @@ class PagBankService
                 'qr code ausente'
             );
         }
+
+        $body['local_pix_copy_paste'] = $qrCode['text'];
+        $body['local_pix_expiration_date'] = $qrCode['expiration_date'] ?? null;
 
         Log::info('PagBank PIX order created successfully.', [
             'organization_id' => $conversation->organization_id,
@@ -488,6 +499,23 @@ class PagBankService
             ->first(fn ($item) => is_array($item) && strtoupper((string) ($item['rel'] ?? '')) === $rel);
 
         return is_array($link) ? ($link['href'] ?? null) : null;
+    }
+
+    private function extractPixQrCode(array $body): ?array
+    {
+        $charge = $body['charges'][0] ?? null;
+
+        if (is_array($charge) && is_array($charge['qr_code'] ?? null)) {
+            return array_merge($charge['qr_code'], [
+                'links' => $charge['links'] ?? [],
+                'expiration_date' => $charge['payment_method']['pix']['expiration_date'] ?? null,
+                'status' => $charge['status'] ?? null,
+            ]);
+        }
+
+        $legacyQrCode = $body['qr_codes'][0] ?? null;
+
+        return is_array($legacyQrCode) ? $legacyQrCode : null;
     }
 
     private function fetchQrCodeBinary(string $apiKey, ?string $href): string

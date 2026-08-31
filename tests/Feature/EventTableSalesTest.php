@@ -67,6 +67,57 @@ class EventTableSalesTest extends TestCase
         $this->assertDatabaseHas('event_table_locks', ['event_cart_id' => $oldCart->id, 'status' => 'released']);
     }
 
+    public function test_due_cart_expiration_notifies_customer_and_closes_conversation(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart->update(['expires_at' => now()->subMinute()]);
+        $cart->locks()->update(['expires_at' => now()->subMinute()]);
+        $conversation->update([
+            'metadata' => array_merge($conversation->metadata ?? [], [
+                'event_sales_flow_active' => true,
+                'event_sales_flow_step' => 'cart_action',
+                'event_sales_flow_data' => ['event_cart_id' => $cart->id],
+                'payment_flow_active' => true,
+                'payment_flow_step' => 'review',
+            ]),
+        ]);
+
+        Http::fake([
+            'https://example.test/message/sendText/*' => Http::response([
+                'key' => ['id' => 'event-cart-expired-message'],
+            ], 200),
+        ]);
+
+        $this->assertSame(1, app(EventCartService::class)->expireDue());
+
+        $this->assertSame(EventCart::STATUS_EXPIRED, $cart->fresh()->status);
+        $this->assertDatabaseHas('event_table_locks', [
+            'event_cart_id' => $cart->id,
+            'status' => EventTableLock::STATUS_RELEASED,
+            'release_reason' => 'expired',
+        ]);
+
+        $conversation->refresh();
+        $this->assertSame('closed', $conversation->status);
+        $this->assertNotNull($conversation->closed_at);
+        $this->assertStringContainsString('Seu carrinho expirou', (string) $conversation->last_message);
+        $this->assertFalse((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertSame($cart->id, $conversation->metadata['event_cart_expired_id'] ?? null);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'status' => 'sent',
+            'body' => 'Seu carrinho expirou e as mesas reservadas foram liberadas. Este atendimento foi encerrado. Se ainda desejar comprar, envie uma nova mensagem para iniciar novamente.',
+        ]);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.closed',
+        ]);
+    }
+
     public function test_only_one_contender_gets_the_last_table(): void
     {
         [$conversation, $event, $sector] = $this->scenario([1]);
