@@ -224,6 +224,7 @@ class AbacatePayService
             'base_url' => rtrim((string) ($settings['base_url'] ?? config('services.abacatepay.base_url', 'https://api.abacatepay.com/v2')), '/'),
             'api_key' => trim((string) ($settings['api_key'] ?? '')),
             'webhook_secret' => trim((string) ($settings['webhook_secret'] ?? '')),
+            'environment' => ($settings['environment'] ?? 'production') === 'sandbox' ? 'sandbox' : 'production',
             'expires_in' => max(300, (int) ($settings['expires_in'] ?? 3600)),
             'default_amount' => max(0, (int) ($settings['default_amount'] ?? 0)),
             'default_description' => trim((string) ($settings['default_description'] ?? '')),
