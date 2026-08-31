@@ -114,7 +114,15 @@
                                 <select name="contact_id" id="startConversationContactId" class="form-control-erpro" data-placeholder="Buscar contato por nome ou telefone">
                                     <option value="">Cadastrar rapido por nome e telefone</option>
                                     @foreach($startConversationContacts as $contact)
-                                        <option value="{{ $contact->id }}" @selected(old('contact_id') == $contact->id)>{{ $contact->name }} - {{ $contact->phone }}</option>
+                                        @php
+                                            $linkedStudentNames = $contact->students
+                                                ->pluck('name')
+                                                ->push($contact->student_name)
+                                                ->filter()
+                                                ->unique()
+                                                ->implode(', ');
+                                        @endphp
+                                        <option value="{{ $contact->id }}" @selected(old('contact_id') == $contact->id)>{{ $contact->name }} - {{ $contact->phone }}@if($linkedStudentNames) - Aluno(s): {{ $linkedStudentNames }}@endif</option>
                                     @endforeach
                                 </select>
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Se selecionar um contato cadastrado, os campos abaixo ficam opcionais.</div>
