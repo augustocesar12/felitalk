@@ -14,6 +14,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'webhooks/evolution-go',
             'webhooks/abacatepay',
+            'webhooks/abacatepay/*',
             'webhooks/pagbank',
             'webhooks/whatsapp-cloud-api',
         ]);

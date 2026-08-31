@@ -63,7 +63,9 @@ class AbacatePayWebhookController extends Controller
         $department = $payment->department;
         $settings = $this->abacatePayService->settings($department);
         $signature = (string) $request->header('X-Webhook-Signature', '');
-        $webhookSecret = (string) $request->query('webhookSecret', '');
+        $webhookSecret = (string) ($request->query('webhookSecret')
+            ?? $request->route('webhookSecret')
+            ?? '');
 
         if ($settings['webhook_secret'] === '' || ! hash_equals($settings['webhook_secret'], $webhookSecret)) {
             $reason = match (true) {
