@@ -98,6 +98,56 @@ class PagBankConnectTest extends TestCase
             && $request['refresh_token'] === 'old-refresh-token');
     }
 
+    public function test_pagbank_modal_registers_application_and_saves_encrypted_credentials(): void
+    {
+        config([
+            'services.pagbank.connect_redirect_uri' => null,
+            'services.pagbank.connect.sandbox' => [
+                'client_id' => null,
+                'client_secret' => null,
+                'platform_token' => null,
+                'authorize_url' => 'https://connect.sandbox.pagbank.com.br/oauth2/authorize',
+            ],
+        ]);
+        [$admin, $department] = $this->adminAndDepartment();
+
+        Http::fake([
+            'https://sandbox.api.pagseguro.com/oauth2/application' => Http::response([
+                'client_id' => 'created-client-id',
+                'client_secret' => 'created-client-secret',
+                'account_id' => 'platform-account-id',
+            ], 201),
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('settings.departments.edit', $department))
+            ->assertOk()
+            ->assertSee('Registrar aplicação no PagBank e salvar');
+
+        $this->post(route('settings.departments.pagbank-connect.application.store', $department), [
+            'pagbank_application_name' => 'Plataforma ETEC',
+            'pagbank_application_description' => 'Plataforma SaaS de pagamentos',
+            'pagbank_application_site' => 'https://atendimento.example.com',
+            'pagbank_application_logo' => 'https://atendimento.example.com/logo.png',
+            'pagbank_platform_token' => 'platform-token-from-modal',
+        ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $application = $department->organization->fresh()->settings['payment_providers']['pagbank']['applications']['sandbox'];
+        $this->assertSame('created-client-id', $application['client_id']);
+        $this->assertSame('created-client-secret', Crypt::decryptString($application['client_secret']));
+        $this->assertSame('platform-token-from-modal', Crypt::decryptString($application['platform_token']));
+        $this->assertTrue(app(PagBankConnectService::class)->isConfigured($department->fresh()));
+
+        $this->get(route('settings.departments.pagbank-connect.redirect', $department))
+            ->assertRedirectContains('client_id=created-client-id');
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://sandbox.api.pagseguro.com/oauth2/application'
+            && $request->hasHeader('Authorization', 'Bearer platform-token-from-modal')
+            && $request['redirect_uri'] === route('settings.pagbank-connect.callback'));
+    }
+
     private function configureConnect(): void
     {
         config([

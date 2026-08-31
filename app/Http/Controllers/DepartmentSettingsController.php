@@ -108,6 +108,7 @@ class DepartmentSettingsController extends Controller
             'isEdit' => true,
             'scopedDepartmentEditorAccess' => $scopedDepartmentEditorAccess,
             'pagBankConnectConfigured' => $this->pagBankConnectServiceConfigured($department),
+            'pagBankConnectApplication' => $this->pagBankConnectService->applicationSummary($department),
         ]);
     }
 
@@ -576,7 +577,7 @@ class DepartmentSettingsController extends Controller
 
     private function pagBankConnectServiceConfigured(Department $department): bool
     {
-        return $this->pagBankConnectService->isConfigured($department->paymentEnvironment());
+        return $this->pagBankConnectService->isConfigured($department);
     }
 
     private function hasScopedDepartmentEditorAccess(Request $request, Department $department, int $organizationId): bool

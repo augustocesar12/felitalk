@@ -86,6 +86,37 @@ class PagBankConnectController extends Controller
         return back()->with('success', 'Conta PagBank desconectada deste departamento.');
     }
 
+    public function storeApplication(Request $request, Department $department): RedirectResponse
+    {
+        $this->authorizeDepartment($request, $department);
+
+        if ($department->payment_provider !== 'pagbank') {
+            return back()->with('error', 'Selecione e salve o PagBank antes de registrar a aplicação Connect.');
+        }
+
+        $validated = $request->validate([
+            'pagbank_application_name' => ['required', 'string', 'max:80'],
+            'pagbank_application_description' => ['nullable', 'string', 'max:255'],
+            'pagbank_application_site' => ['required', 'url:https', 'max:255'],
+            'pagbank_application_logo' => ['required', 'url:https', 'max:255'],
+            'pagbank_platform_token' => ['required', 'string', 'max:4000'],
+        ]);
+
+        try {
+            $this->connectService->createApplication($department, [
+                'name' => $validated['pagbank_application_name'],
+                'description' => $validated['pagbank_application_description'] ?? '',
+                'site' => $validated['pagbank_application_site'],
+                'logo' => $validated['pagbank_application_logo'],
+                'platform_token' => $validated['pagbank_platform_token'],
+            ]);
+
+            return back()->with('success', 'Aplicação PagBank Connect registrada e credenciais armazenadas com segurança.');
+        } catch (Throwable $exception) {
+            return back()->withInput()->with('error', $exception->getMessage());
+        }
+    }
+
     private function authorizeDepartment(Request $request, Department $department): void
     {
         $user = $request->user();

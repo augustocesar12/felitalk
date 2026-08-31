@@ -170,7 +170,7 @@
                         <option value="pagbank" @selected(old('payment_provider', $department->payment_provider) === 'pagbank')>PagBank</option>
                     </select>
                     @if($isEdit)
-                        <button type="button" id="paymentProviderModalTrigger" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#paymentProviderModal">
+                        <button type="button" id="paymentProviderModalTrigger" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#paymentProviderModal-{{ $department->payment_provider ?: 'unconfigured' }}">
                             <i class="bi bi-plug"></i> Configurar / testar
                         </button>
                     @endif
@@ -389,11 +389,13 @@
 </div>
 
 @if($isEdit && ! $scopedDepartmentEditorAccess)
-    <div class="modal fade" id="paymentProviderModal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="paymentProviderModal-{{ $department->payment_provider ?: 'unconfigured' }}" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered">
             <div class="modal-content" style="border-radius:12px;border:1px solid #e9ecf0;">
                 <div class="modal-header">
-                    <h5 class="modal-title" style="font-size:16px;font-weight:700;">Configurar provider de pagamento</h5>
+                    <h5 class="modal-title" style="font-size:16px;font-weight:700;">
+                        {{ $department->payment_provider === 'pagbank' ? 'Configurar PagBank' : 'Configurar Abacate Pay' }}
+                    </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
                 </div>
                 <div class="modal-body">
@@ -401,40 +403,9 @@
                         <i class="bi bi-info-circle"></i> Salve o departamento apos ajustar as credenciais. O teste usa os dados ja salvos.
                     </div>
                     @if($department->payment_provider === 'pagbank')
-                        @php
-                            $pagBankConnected = ($paymentSettings['connect_status'] ?? null) === 'connected';
-                        @endphp
-                        <div style="padding:14px;border:1px solid {{ $pagBankConnected ? '#86efac' : '#cbd5e1' }};border-radius:10px;background:{{ $pagBankConnected ? '#f0fdf4' : '#f8fafc' }};margin-bottom:16px;">
-                            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-                                <div>
-                                    <strong>PagBank Connect</strong>
-                                    <div style="font-size:12px;color:#64748b;margin-top:3px;">
-                                        @if($pagBankConnected)
-                                            Conta conectada{{ filled($paymentSettings['connect_account_id'] ?? null) ? ' · Conta '.$paymentSettings['connect_account_id'] : '' }}.
-                                            As cobranças usam o token desta conta e a renovação é automática.
-                                        @else
-                                            Conecte a conta recebedora sem copiar tokens manualmente.
-                                        @endif
-                                    </div>
-                                </div>
-                                <div style="display:flex;gap:8px;align-items:center;">
-                                    @if($pagBankConnected)
-                                        <span style="color:#166534;font-weight:700;font-size:13px;">Conectada</span>
-                                        <form method="POST" action="{{ route('settings.departments.pagbank-connect.disconnect', $department) }}" data-swal-confirm="true" data-swal-title="Desconectar conta PagBank?">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn-outline-erpro">Desconectar</button>
-                                        </form>
-                                    @elseif($pagBankConnectConfigured)
-                                        <a href="{{ route('settings.departments.pagbank-connect.redirect', $department) }}" class="btn-primary-erpro">
-                                            <i class="bi bi-box-arrow-up-right"></i> Conectar conta PagBank
-                                        </a>
-                                    @else
-                                        <span style="color:#991b1b;font-size:12px;font-weight:700;">Credenciais Connect não configuradas no servidor</span>
-                                    @endif
-                                </div>
-                            </div>
-                        </div>
+                        @include('settings.departments.providers.pagbank-connect')
+                    @elseif($department->payment_provider === 'abacatepay')
+                        @include('settings.departments.providers.abacatepay-overview')
                     @endif
                     <div class="row g-3">
                         <div class="col-md-4">
@@ -744,6 +715,7 @@
         const pagbankCardTestBlock = document.getElementById('pagbankCardTestBlock');
         const paymentProviderCardTestForm = document.getElementById('payment-provider-card-test-form');
         const paymentProviderCardTestButton = document.getElementById('paymentProviderCardTestButton');
+        const savedPaymentProvider = @json($department->payment_provider);
         const cardTestEncryptedInput = document.getElementById('cardTestEncryptedInput');
         const cardTestHolderName = document.getElementById('cardTestHolderName');
         const cardTestHolderTaxId = document.getElementById('cardTestHolderTaxId');
@@ -787,7 +759,9 @@
             }
 
             if (paymentModalTrigger) {
-                paymentModalTrigger.disabled = !enabled || !paymentProvider?.value;
+                const providerNeedsSave = selectedProvider !== savedPaymentProvider;
+                paymentModalTrigger.disabled = !enabled || !selectedProvider || providerNeedsSave;
+                paymentModalTrigger.title = providerNeedsSave ? 'Salve o departamento para abrir a configuração do novo provider.' : '';
             }
 
             if (paymentProviderBaseUrl && selectedProvider && providerDefaults[selectedProvider]) {
