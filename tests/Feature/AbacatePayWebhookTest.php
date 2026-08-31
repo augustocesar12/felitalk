@@ -50,4 +50,41 @@ class AbacatePayWebhookTest extends TestCase
             'reason' => 'payment_not_found',
         ]);
     }
+
+    public function test_webhook_accepts_html_entity_encoded_json_in_payload_field(): void
+    {
+        $rawBody = json_encode([
+            'event' => 'transparent.completed',
+            'data' => [
+                'transparent' => [
+                    'id' => 'pix_char_unknown',
+                    'metadata' => ['externalReference' => 'event-cart-1'],
+                ],
+            ],
+        ], JSON_UNESCAPED_SLASHES);
+
+        $this->post('/webhooks/abacatepay', [
+            'payload' => htmlentities($rawBody, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+        ])->assertOk()->assertJson([
+            'success' => true,
+            'ignored' => true,
+            'reason' => 'payment_not_found',
+        ]);
+    }
+
+    public function test_invalid_payload_returns_diagnostic_reason(): void
+    {
+        $this->call(
+            'POST',
+            '/webhooks/abacatepay',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'text/plain'],
+            'invalid payload',
+        )->assertStatus(422)->assertJson([
+            'success' => false,
+            'reason' => 'payload_format_unrecognized',
+        ]);
+    }
 }
