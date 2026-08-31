@@ -104,7 +104,16 @@ class AbacatePayWebhookController extends Controller
             ], 401);
         }
 
-        if (! $this->abacatePayService->verifyWebhookSignature($request->getContent(), $signature)) {
+        $unsignedDevReplay = $signature === ''
+            && ($payload['devMode'] ?? false) === true
+            && $settings['environment'] === 'sandbox';
+
+        if ($unsignedDevReplay) {
+            Log::warning('Unsigned AbacatePay sandbox replay accepted after secret validation.', [
+                'department_id' => $department->id,
+                'event' => $event,
+            ]);
+        } elseif (! $this->abacatePayService->verifyWebhookSignature($request->getContent(), $signature)) {
             $normalizedSignature = preg_replace('/^sha256=/i', '', trim($signature)) ?? trim($signature);
             $reason = $signature === ''
                 ? 'webhook_signature_not_received'
@@ -155,6 +164,7 @@ class AbacatePayWebhookController extends Controller
         return response()->json([
             'success' => true,
             'payment_id' => $payment->id,
+            'signature_validation' => $unsignedDevReplay ? 'skipped_for_sandbox_replay' : 'verified',
         ]);
     }
 

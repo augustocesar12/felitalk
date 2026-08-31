@@ -19,6 +19,7 @@ use App\Services\Events\EventCartService;
 use App\Services\Events\EventPaymentLifecycleService;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Events\EventTableAllocator;
+use App\Services\Payments\PaymentFlowService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -107,6 +108,48 @@ class EventTableSalesTest extends TestCase
         $this->assertSame($payment->id, $sector->tables()->first()->sold_payment_id);
         $this->assertSame('completed', $cart->fresh()->status);
         $this->assertSame(1, EventTable::query()->where('sold_payment_id', $payment->id)->count());
+    }
+
+    public function test_unsigned_sandbox_replay_is_accepted_after_secret_validation(): void
+    {
+        [$conversation] = $this->scenario([1]);
+        $conversation->currentDepartment->update([
+            'payment_settings' => array_merge($conversation->currentDepartment->payment_settings ?? [], [
+                'environment' => 'sandbox',
+                'webhook_secret' => 'abcdefghijklmnopqrstuvwxyzABCDEF',
+            ]),
+        ]);
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'provider' => 'abacatepay',
+            'status' => 'pending',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'provider_payment_id' => 'pix_sandbox_replay',
+            'external_reference' => 'sandbox-replay',
+        ]);
+
+        $this->mock(PaymentFlowService::class)
+            ->shouldReceive('markPaymentAsPaid')
+            ->once();
+
+        $this->postJson('/webhooks/abacatepay/abcdefghijklmnopqrstuvwxyzABCDEF', [
+            'type' => 'transparent.completed',
+            'devMode' => true,
+            'data' => [
+                'transparent' => [
+                    'id' => $payment->provider_payment_id,
+                    'status' => 'PAID',
+                ],
+            ],
+        ])->assertOk()->assertJson([
+            'success' => true,
+            'payment_id' => $payment->id,
+            'signature_validation' => 'skipped_for_sandbox_replay',
+        ]);
     }
 
     public function test_expired_payment_releases_tables_immediately(): void
