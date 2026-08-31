@@ -6,7 +6,7 @@
 @endphp
 
 <div id="topbar">
-    <button class="topbar-btn sidebar-toggle-btn" onclick="toggleSidebar()" type="button" aria-label="Exibir ou ocultar menu lateral" title="Exibir ou ocultar menu lateral">
+    <button class="topbar-btn sidebar-toggle-btn" onclick="toggleSidebar()" type="button" aria-label="Exibir ou ocultar menu lateral" aria-controls="sidebar" aria-expanded="false" title="Exibir ou ocultar menu lateral">
         <i class="bi bi-layout-sidebar-inset"></i>
     </button>
     <div class="topbar-breadcrumb">

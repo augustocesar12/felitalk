@@ -15,8 +15,6 @@ use Throwable;
 
 class PagBankService
 {
-    public function __construct(private readonly PagBankConnectService $connectService) {}
-
     /**
      * @param  array<string, mixed>  $payload
      * @param  array<string, mixed>  $requestHeaders
@@ -476,13 +474,11 @@ class PagBankService
         $defaultBaseUrl = $environment === 'sandbox'
             ? (string) config('services.pagbank.sandbox_base_url', 'https://sandbox.api.pagseguro.com')
             : (string) config('services.pagbank.base_url', 'https://api.pagseguro.com');
-        $connectToken = $this->connectService->accessToken($department);
-
         return [
             'environment' => $environment,
             'base_url' => rtrim((string) ($settings['base_url'] ?? $defaultBaseUrl), '/'),
-            'api_key' => filled($connectToken) ? $connectToken : trim((string) ($settings['api_key'] ?? '')),
-            'credential_mode' => filled($connectToken) ? 'connect' : 'direct',
+            'api_key' => trim((string) ($settings['api_key'] ?? '')),
+            'credential_mode' => 'direct',
             'webhook_secret' => trim((string) ($settings['webhook_secret'] ?? '')),
             'expires_in' => max(300, (int) ($settings['expires_in'] ?? 3600)),
             'default_amount' => max(0, (int) ($settings['default_amount'] ?? 0)),

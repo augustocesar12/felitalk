@@ -238,6 +238,8 @@
             if (!toggleButton) return;
 
             const isHiddenDesktop = document.body.classList.contains('sidebar-hidden') && isDesktopSidebar();
+            const isOpenMobile = document.getElementById('sidebar')?.classList.contains('open') && !isDesktopSidebar();
+            toggleButton.setAttribute('aria-expanded', isOpenMobile ? 'true' : 'false');
             toggleButton.setAttribute('aria-pressed', isHiddenDesktop ? 'true' : 'false');
             toggleButton.title = isHiddenDesktop ? 'Exibir menu lateral' : 'Ocultar menu lateral';
         }
@@ -258,12 +260,14 @@
 
             sidebar.classList.toggle('open');
             overlay.classList.toggle('active');
+            document.body.classList.toggle('sidebar-mobile-open', sidebar.classList.contains('open'));
             syncSidebarToggleState();
         }
 
         function closeSidebar() {
             document.getElementById('sidebar').classList.remove('open');
             document.getElementById('sidebar-overlay').classList.remove('active');
+            document.body.classList.remove('sidebar-mobile-open');
             syncSidebarToggleState();
         }
 
@@ -274,10 +278,12 @@
 
             if (isDesktopSidebar()) {
                 document.body.classList.toggle('sidebar-hidden', hidden);
+                document.body.classList.remove('sidebar-mobile-open');
                 sidebar.classList.remove('open');
                 overlay.classList.remove('active');
             } else {
                 document.body.classList.remove('sidebar-hidden');
+                document.body.classList.remove('sidebar-mobile-open');
                 sidebar.classList.remove('open');
                 overlay.classList.remove('active');
             }
@@ -824,6 +830,14 @@
         document.addEventListener('DOMContentLoaded', function () {
             applySidebarPreference();
             window.addEventListener('resize', applySidebarPreference);
+            document.querySelectorAll('#sidebar a').forEach(function (link) {
+                link.addEventListener('click', function () {
+                    if (!isDesktopSidebar()) closeSidebar();
+                });
+            });
+            document.addEventListener('keydown', function (event) {
+                if (event.key === 'Escape' && !isDesktopSidebar()) closeSidebar();
+            });
 
             initializeErproDatatables(document);
 

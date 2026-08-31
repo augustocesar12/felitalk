@@ -10,7 +10,7 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="{{ asset('css/painel.css') }}" rel="stylesheet">
 </head>
-<body style="display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f4f6fa;">
+<body class="auth-page" style="display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f4f6fa;">
     <main class="erpro-card" style="width:100%;max-width:420px;padding:30px;">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:22px;">
             <div class="sidebar-logo-icon">E</div>

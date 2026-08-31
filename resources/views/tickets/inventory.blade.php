@@ -19,7 +19,7 @@
     </div>
 @endif
 
-<div style="display:grid;grid-template-columns:1.1fr 1.4fr;gap:18px;align-items:start;">
+<div class="inventory-layout">
     <div class="erpro-card">
         <strong style="display:block;margin-bottom:14px;">Novo item</strong>
         <form method="POST" action="{{ route('inventory.store') }}" style="display:grid;gap:12px;">
@@ -56,7 +56,7 @@
         </form>
     </div>
 
-    <div style="display:grid;gap:18px;">
+    <div class="inventory-list">
         <div class="erpro-card table-responsive-erpro">
             <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:12px;">
                 <strong>Itens cadastrados</strong>
