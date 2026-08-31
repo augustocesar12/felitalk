@@ -712,10 +712,10 @@ class ConversationController extends Controller
             ->orderBy('name')
             ->get();
         $startConversationContacts = Contact::query()
+            ->with('students:id,name')
             ->where('organization_id', $organization->id)
             ->where('is_active', true)
             ->orderBy('name')
-            ->limit(500)
             ->get();
         $canStartConversation = $request->user() && ! $request->user()->isViewer() && $activeWhatsappInstances->isNotEmpty() && $startConversationDepartments->isNotEmpty();
 

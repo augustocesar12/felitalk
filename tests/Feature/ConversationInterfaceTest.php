@@ -57,6 +57,47 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Maria Silva');
     }
 
+    public function test_new_conversation_contact_list_is_not_limited_and_shows_linked_students(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $now = now();
+        Contact::query()->insert(collect(range(1, 500))->map(fn (int $index) => [
+            'organization_id' => $conversation->organization_id,
+            'name' => sprintf('Contato %03d', $index),
+            'phone' => '5511' . str_pad((string) $index, 9, '0', STR_PAD_LEFT),
+            'contact_type' => 'parent',
+            'is_active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ])->all());
+
+        $lastContact = Contact::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Zulmira Responsavel',
+            'phone' => '5511999990000',
+            'contact_type' => 'parent',
+        ]);
+        $student = Student::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Aluno Vinculado',
+            'contact_type' => 'student',
+            'is_active' => true,
+        ]);
+        $lastContact->students()->attach($student->id, [
+            'organization_id' => $conversation->organization_id,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/conversations')
+            ->assertOk()
+            ->assertSee('Zulmira Responsavel - 5511999990000 - Aluno(s): Aluno Vinculado');
+    }
+
     public function test_admin_can_search_conversations_by_message_context(): void
     {
         $conversation = $this->createConversation();
