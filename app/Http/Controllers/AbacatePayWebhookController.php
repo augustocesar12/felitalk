@@ -62,7 +62,14 @@ class AbacatePayWebhookController extends Controller
 
         $department = $payment->department;
         $settings = $this->abacatePayService->settings($department);
-        $signature = (string) $request->header('X-Webhook-Signature', '');
+        $webhookSignature = (string) $request->header('X-Webhook-Signature', '');
+        $abacateSignature = (string) $request->header('X-Abacate-Signature', '');
+        $signature = $webhookSignature !== '' ? $webhookSignature : $abacateSignature;
+        $signatureSource = match (true) {
+            $webhookSignature !== '' => 'x-webhook-signature',
+            $abacateSignature !== '' => 'x-abacate-signature',
+            default => null,
+        };
         $webhookSecret = (string) ($request->query('webhookSecret')
             ?? $request->route('webhookSecret')
             ?? '');
@@ -98,9 +105,35 @@ class AbacatePayWebhookController extends Controller
         }
 
         if (! $this->abacatePayService->verifyWebhookSignature($request->getContent(), $signature)) {
+            $normalizedSignature = preg_replace('/^sha256=/i', '', trim($signature)) ?? trim($signature);
+            $reason = $signature === ''
+                ? 'webhook_signature_not_received'
+                : 'webhook_signature_mismatch';
+
+            Log::warning('AbacatePay webhook signature validation failed.', [
+                'reason' => $reason,
+                'department_id' => $department->id,
+                'signature_source' => $signatureSource,
+                'signature_length' => strlen($normalizedSignature),
+                'signature_fingerprint' => $normalizedSignature === ''
+                    ? null
+                    : substr(hash('sha256', $normalizedSignature), 0, 12),
+            ]);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Assinatura do webhook invalida.',
+                'reason' => $reason,
+                'diagnostics' => [
+                    'signature_present' => $signature !== '',
+                    'signature_source' => $signatureSource,
+                    'signature_length' => strlen($normalizedSignature),
+                    'signature_format' => match (true) {
+                        $normalizedSignature === '' => null,
+                        ctype_xdigit($normalizedSignature) && strlen($normalizedSignature) === 64 => 'hex',
+                        default => 'base64',
+                    },
+                ],
             ], 401);
         }
 
