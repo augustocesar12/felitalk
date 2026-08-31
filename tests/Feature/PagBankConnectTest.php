@@ -6,6 +6,7 @@ use App\Models\Department;
 use App\Models\Organization;
 use App\Models\User;
 use App\Services\Payments\PagBankConnectService;
+use App\Services\Payments\PagBankService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
@@ -37,7 +38,7 @@ class PagBankConnectTest extends TestCase
             ->assertOk()
             ->assertSee('Não conectado')
             ->assertSee('Provedor: PagBank')
-            ->assertSee('>Conectar</a>', false);
+            ->assertDontSee('>Conectar</a>', false);
 
         $redirect = $this
             ->get(route('settings.departments.pagbank-connect.redirect', $department))
@@ -153,7 +154,7 @@ class PagBankConnectTest extends TestCase
         $this->actingAs($admin)
             ->get(route('settings.departments.edit', $department))
             ->assertOk()
-            ->assertSee('Obter Client ID e salvar');
+            ->assertDontSee('Obter Client ID e salvar');
 
         $this->post(route('settings.departments.pagbank-connect.application.store', $department), [
             'pagbank_application_name' => 'Plataforma ETEC',
@@ -179,9 +180,9 @@ class PagBankConnectTest extends TestCase
 
         $this->get(route('settings.departments.edit', $department))
             ->assertOk()
-            ->assertSee('Homologação Connect:')
-            ->assertSee('Aplicação request')
-            ->assertSee('Aplicação response');
+            ->assertDontSee('Homologação Connect:')
+            ->assertDontSee('Aplicação request')
+            ->assertDontSee('Aplicação response');
 
         $this->get(route('settings.departments.pagbank-connect.redirect', $department))
             ->assertRedirectContains('client_id=created-client-id');
@@ -246,7 +247,23 @@ class PagBankConnectTest extends TestCase
 
         $this->get(route('settings.departments.edit', $department))
             ->assertOk()
-            ->assertSee('Client ID: automatic-client-id');
+            ->assertDontSee('Client ID: automatic-client-id');
+    }
+
+    public function test_pagbank_homologation_keeps_using_the_direct_token_when_connect_tokens_exist(): void
+    {
+        [, $department] = $this->adminAndDepartment();
+        $settings = $department->payment_settings;
+        $settings['api_key'] = 'direct-homologation-token';
+        $settings['connect_status'] = 'connected';
+        $settings['connect_access_token'] = Crypt::encryptString('stored-connect-token');
+        $settings['connect_token_expires_at'] = now()->addHour()->toIso8601String();
+        $department->forceFill(['payment_settings' => $settings])->save();
+
+        $resolved = app(PagBankService::class)->settings($department->fresh());
+
+        $this->assertSame('direct', $resolved['credential_mode']);
+        $this->assertSame('direct-homologation-token', $resolved['api_key']);
     }
 
     private function configureConnect(): void

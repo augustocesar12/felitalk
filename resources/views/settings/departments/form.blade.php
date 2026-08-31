@@ -400,9 +400,6 @@
                 </div>
                 <div class="modal-body">
                     @include('settings.departments.providers.status-toast')
-                    @if($department->payment_provider === 'pagbank')
-                        @include('settings.departments.providers.pagbank-connect')
-                    @endif
                     <div class="row g-3">
                         <div class="col-md-4">
                             <label class="form-label-erpro">Ambiente</label>
@@ -423,7 +420,7 @@
                             <label class="form-label-erpro" id="paymentApiKeyLabel">Token / API key</label>
                             <input type="password" name="payment_api_key" id="paymentApiKeyInput" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_api_key') }}" data-saved-placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : '' }}" placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : 'Informe o token ou a API key do provider' }}">
                             @if($department->payment_provider === 'pagbank')
-                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Campo legado para integração direta. Quando o Connect estiver ativo, o token autorizado da conta terá prioridade.</div>
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Token da conta PagBank utilizado diretamente na criação e consulta dos pedidos.</div>
                             @endif
                         </div>
                         <div class="col-md-6">

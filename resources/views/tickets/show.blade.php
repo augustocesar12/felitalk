@@ -32,8 +32,8 @@
     </div>
 @endif
 
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:18px;align-items:start;">
-    <div style="display:grid;gap:18px;">
+<div class="ticket-layout">
+    <div class="ticket-layout-column">
         <div class="erpro-card">
             <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
                 <div>
@@ -144,7 +144,7 @@
         </div>
     </div>
 
-    <div style="display:grid;gap:18px;">
+    <div class="ticket-layout-column">
         <div class="erpro-card">
             <strong style="display:block;margin-bottom:14px;">Atualizar status</strong>
             <form method="POST" action="{{ route('tickets.status', $ticket) }}" style="display:grid;gap:12px;">

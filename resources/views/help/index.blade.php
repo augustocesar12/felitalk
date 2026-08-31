@@ -12,7 +12,7 @@
     </a>
 </div>
 
-<div class="chat-shell" style="grid-template-columns:minmax(240px,280px) minmax(0,1fr);">
+<div class="chat-shell help-shell">
     <aside id="helpSummaryBlock" class="erpro-card">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#374151;margin-bottom:12px;">
             <i class="bi bi-journal-text"></i> Sumario
