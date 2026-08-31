@@ -138,7 +138,7 @@ class EventTableSalesTest extends TestCase
 
         $this->postJson('/webhooks/abacatepay/abcdefghijklmnopqrstuvwxyzABCDEF', [
             'type' => 'transparent.completed',
-            'devMode' => true,
+            'devMode' => 'true',
             'data' => [
                 'transparent' => [
                     'id' => $payment->provider_payment_id,
