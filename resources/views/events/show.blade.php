@@ -31,7 +31,55 @@
 @foreach($sector->tables as $index=>$table)
 @php $lock=$table->locks->first(); $status=$table->sold_payment_id?'sold':($table->is_blocked?'blocked':($lock?->status==='awaiting_payment'?'awaiting_payment':($lock?'locked':'available'))); @endphp
 <button type="button" data-bs-toggle="modal" data-bs-target="#tableModal{{ $table->id }}" title="{{ $status }}" style="position:absolute;left:{{ $table->x ?? (($index%10)*82+14) }}px;top:{{ $table->y ?? (intdiv($index,10)*72+14) }}px;width:{{ $table->width ?? 62 }}px;height:{{ $table->height ?? 48 }}px;transform:rotate({{ $table->rotation }}deg);border:1px solid #94a3b8;border-radius:{{ $table->shape==='circle'?'50%':'8px' }};background:{{ $colors[$status] }};font-size:11px;font-weight:700;">{{ $table->number }}</button>
-<div class="modal fade" id="tableModal{{ $table->id }}" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><form method="POST" action="{{ route('events.tables.update', [$event,$table]) }}">@csrf @method('PUT')<div class="modal-header"><h5 class="modal-title">Mesa {{ $table->number }}</h5><button class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body row g-2"><div class="col-6"><label>Número</label><input name="number" class="form-control-erpro" value="{{ $table->number }}"></div><div class="col-6"><label>Capacidade</label><input type="number" name="capacity" class="form-control-erpro" value="{{ $table->capacity }}"></div>@foreach(['x','y','width','height','rotation'] as $field)<div class="col-4"><label>{{ strtoupper($field) }}</label><input type="number" step="0.01" name="{{ $field }}" class="form-control-erpro" value="{{ $table->$field }}"></div>@endforeach<div class="col-4"><label>Formato</label><select name="shape" class="form-control-erpro"><option value="rectangle" @selected($table->shape==='rectangle')>Retângulo</option><option value="circle" @selected($table->shape==='circle')>Círculo</option></select></div><div class="col-4"><label>Ativa</label><select name="is_active" class="form-control-erpro"><option value="1" @selected($table->is_active)>Sim</option><option value="0" @selected(!$table->is_active)>Não</option></select></div><div class="col-4"><label>Bloqueada</label><select name="is_blocked" class="form-control-erpro"><option value="1" @selected($table->is_blocked)>Sim</option><option value="0" @selected(!$table->is_blocked)>Não</option></select></div></div><div class="modal-footer"><button class="btn-primary-erpro">Salvar</button></div></form></div></div></div>
+@php
+    $soldPayment = $table->soldPayment;
+    $payer = $soldPayment?->payer_snapshot ?? [];
+    $buyerName = $payer['payer_name'] ?? $soldPayment?->contact?->name ?? $soldPayment?->conversation?->contact?->name;
+    $buyerPhone = $payer['phone'] ?? $soldPayment?->contact?->phone ?? $soldPayment?->conversation?->contact?->phone;
+    $soldAt = $table->sold_at ?? $soldPayment?->paid_at;
+@endphp
+<div class="modal fade" id="tableModal{{ $table->id }}" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form method="POST" action="{{ route('events.tables.update', [$event,$table]) }}">
+                @csrf
+                @method('PUT')
+                <div class="modal-header">
+                    <h5 class="modal-title">Mesa {{ $table->number }}</h5>
+                    <button class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    @if($soldPayment)
+                        <section style="padding:14px;margin-bottom:16px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+                                <strong>Detalhes da venda</strong>
+                                <span style="padding:4px 9px;border-radius:999px;background:#dcfce7;color:#166534;font-size:12px;font-weight:700;">Pagamento confirmado</span>
+                            </div>
+                            <div class="row g-3" style="font-size:14px;">
+                                <div class="col-12"><div style="color:#64748b;font-size:12px;">Comprador</div><strong>{{ $buyerName ?: 'Não informado' }}</strong></div>
+                                <div class="col-6"><div style="color:#64748b;font-size:12px;">Telefone</div><strong>{{ $buyerPhone ?: 'Não informado' }}</strong></div>
+                                <div class="col-6"><div style="color:#64748b;font-size:12px;">Data da venda</div><strong>{{ $soldAt?->format('d/m/Y H:i') ?? 'Não informada' }}</strong></div>
+                                <div class="col-6"><div style="color:#64748b;font-size:12px;">Valor da mesa</div><strong>{{ \App\Support\BrazilianMoney::format($table->price()) }}</strong></div>
+                                <div class="col-6"><div style="color:#64748b;font-size:12px;">Total do pedido</div><strong>{{ $soldPayment->formattedAmount() }}</strong></div>
+                            </div>
+                        </section>
+                    @endif
+                    <div class="row g-2">
+                        <div class="col-6"><label>Número</label><input name="number" class="form-control-erpro" value="{{ $table->number }}"></div>
+                        <div class="col-6"><label>Capacidade</label><input type="number" name="capacity" class="form-control-erpro" value="{{ $table->capacity }}"></div>
+                        @foreach(['x','y','width','height','rotation'] as $field)
+                            <div class="col-4"><label>{{ strtoupper($field) }}</label><input type="number" step="0.01" name="{{ $field }}" class="form-control-erpro" value="{{ $table->$field }}"></div>
+                        @endforeach
+                        <div class="col-4"><label>Formato</label><select name="shape" class="form-control-erpro"><option value="rectangle" @selected($table->shape==='rectangle')>Retângulo</option><option value="circle" @selected($table->shape==='circle')>Círculo</option></select></div>
+                        <div class="col-4"><label>Ativa</label><select name="is_active" class="form-control-erpro"><option value="1" @selected($table->is_active)>Sim</option><option value="0" @selected(!$table->is_active)>Não</option></select></div>
+                        <div class="col-4"><label>Bloqueada</label><select name="is_blocked" class="form-control-erpro"><option value="1" @selected($table->is_blocked)>Sim</option><option value="0" @selected(!$table->is_blocked)>Não</option></select></div>
+                    </div>
+                </div>
+                <div class="modal-footer"><button class="btn-primary-erpro">Salvar</button></div>
+            </form>
+        </div>
+    </div>
+</div>
 @endforeach</div>
 <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:12px;">@foreach(['available'=>'Disponível','locked'=>'Em carrinho','awaiting_payment'=>'Aguardando pagamento','sold'=>'Vendida','blocked'=>'Bloqueada'] as $status=>$label)<span><i style="display:inline-block;width:10px;height:10px;background:{{ $colors[$status] ?? '#fff' }};border:1px solid #94a3b8;"></i> {{ $label }}</span>@endforeach</div>
 </section>

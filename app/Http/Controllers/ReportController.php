@@ -20,8 +20,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends Controller
 {
@@ -29,8 +31,7 @@ class ReportController extends Controller
         private readonly ConversationPermissionService $permissionService,
         private readonly ConversationSlaService $slaService,
         private readonly BusinessHoursService $businessHoursService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View|RedirectResponse
     {
@@ -261,7 +262,7 @@ class ReportController extends Controller
             ->pluck('name', 'id');
 
         $departmentTransfers = $departmentTransferEvents
-            ->groupBy(fn ($event) => ($event->from_department_id ?: 'origin') . '|' . ($event->to_department_id ?: 'unknown'))
+            ->groupBy(fn ($event) => ($event->from_department_id ?: 'origin').'|'.($event->to_department_id ?: 'unknown'))
             ->map(function (Collection $items) use ($transferDepartments) {
                 $first = $items->first();
 
@@ -287,7 +288,7 @@ class ReportController extends Controller
             ->pluck('name', 'id');
 
         $userTransfers = $userTransferEvents
-            ->groupBy(fn ($event) => ($event->from_user_id ?: 'origin') . '|' . ($event->to_user_id ?: 'unknown'))
+            ->groupBy(fn ($event) => ($event->from_user_id ?: 'origin').'|'.($event->to_user_id ?: 'unknown'))
             ->map(function (Collection $items) use ($transferUsers) {
                 $first = $items->first();
 
@@ -534,16 +535,47 @@ class ReportController extends Controller
             'paymentDateField' => $paymentDateField,
         ])->render();
 
-        $filename = 'relatorio-pagamentos-' . now()->format('Ymd-His') . '.xls';
+        $filename = 'relatorio-pagamentos-'.now()->format('Ymd-His').'.xls';
 
         return response($content, 200, [
             'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
         ]);
     }
 
+    public function downloadPagBankHomologationArtifact(Request $request, ConversationPayment $payment, string $artifact): StreamedResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        $scope = $this->resolveDepartmentScope($request->user(), $organization->id);
+        abort_unless($payment->organization_id === $organization->id && $payment->provider === 'pagbank', 404);
+        abort_if(
+            $scope['allowed_department_ids']->isNotEmpty()
+            && ! $scope['allowed_department_ids']->contains($payment->department_id),
+            403
+        );
+        abort_unless(in_array($artifact, ['request', 'response'], true), 404);
+
+        $homologation = $payment->provider_payload['local_homologation'] ?? [];
+        $disk = (string) ($homologation['disk'] ?? 'local');
+        $path = (string) ($homologation[$artifact.'_path'] ?? '');
+        abort_unless(
+            $disk === 'local'
+            && str_starts_with($path, 'pagbank-homologation/')
+            && Storage::disk($disk)->exists($path),
+            404
+        );
+
+        $reference = Str::slug((string) ($payment->external_reference ?: $payment->provider_payment_id ?: $payment->id));
+
+        return Storage::disk($disk)->download(
+            $path,
+            'pagbank-'.($reference ?: $payment->id).'-'.$artifact.'.json',
+            ['Content-Type' => 'application/json; charset=UTF-8']
+        );
+    }
+
     /**
-     * @param \Illuminate\Support\Collection<int, int|float|null> $minutes
+     * @param  Collection<int, int|float|null>  $minutes
      */
     private function averageMinutes($minutes): ?int
     {
@@ -555,7 +587,7 @@ class ReportController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $sla
+     * @param  array<string, mixed>  $sla
      */
     private function severityScore(array $sla, bool $unassigned, bool $outsideHours): int
     {
@@ -598,7 +630,7 @@ class ReportController extends Controller
     }
 
     /**
-     * @return array{mode:string,allowed_department_ids:\Illuminate\Support\Collection<int, int>,departments:\Illuminate\Support\Collection<int, Department>}
+     * @return array{mode:string,allowed_department_ids:Collection<int, int>,departments:Collection<int, Department>}
      */
     private function resolveDepartmentScope(?User $user, int $organizationId): array
     {
@@ -704,7 +736,7 @@ class ReportController extends Controller
             ->when($amountMax !== null, fn (Builder $query) => $query->where('amount', '<=', $amountMax))
             ->whereBetween($dateColumn, [$from, $to])
             ->when($paymentSearch !== '', function (Builder $query) use ($paymentSearch) {
-                $searchTerm = '%' . str_replace(' ', '%', $paymentSearch) . '%';
+                $searchTerm = '%'.str_replace(' ', '%', $paymentSearch).'%';
                 $searchDigits = preg_replace('/\D+/', '', $paymentSearch) ?? '';
 
                 $query->where(function (Builder $innerQuery) use ($searchTerm, $searchDigits) {
@@ -716,7 +748,7 @@ class ReportController extends Controller
                         ->orWhere('payer_snapshot', 'like', $searchTerm)
                         ->orWhereHas('conversation.contact', fn (Builder $contactQuery) => $contactQuery
                             ->where('name', 'like', $searchTerm)
-                            ->orWhere('phone', 'like', $searchDigits !== '' ? '%' . $searchDigits . '%' : $searchTerm)
+                            ->orWhere('phone', 'like', $searchDigits !== '' ? '%'.$searchDigits.'%' : $searchTerm)
                             ->orWhere('email', 'like', $searchTerm));
                 });
             });

@@ -200,6 +200,9 @@
                 @php
                     $payer = $payment->payer_snapshot ?? [];
                     $conversation = $payment->conversation;
+                    $pagBankHomologation = $payment->provider === 'pagbank'
+                        ? ($payment->provider_payload['local_homologation'] ?? [])
+                        : [];
                 @endphp
                 <tr>
                     <td>
@@ -244,8 +247,18 @@
                             <a href="{{ route('conversations.show', $conversation) }}" class="btn-outline-erpro reports-open-button">
                                 <i class="bi bi-eye"></i> Abrir
                             </a>
-                        @else
+                        @elseif(empty($pagBankHomologation['request_path']) && empty($pagBankHomologation['response_path']))
                             <span class="reports-cell-sub">Sem conversa vinculada</span>
+                        @endif
+                        @if(!empty($pagBankHomologation['request_path']))
+                            <a href="{{ route('reports.payments.pagbank-homologation', [$payment, 'request']) }}" class="btn-outline-erpro reports-open-button" style="margin-top:6px;">
+                                <i class="bi bi-download"></i> Request
+                            </a>
+                        @endif
+                        @if(!empty($pagBankHomologation['response_path']))
+                            <a href="{{ route('reports.payments.pagbank-homologation', [$payment, 'response']) }}" class="btn-outline-erpro reports-open-button" style="margin-top:6px;">
+                                <i class="bi bi-download"></i> Response
+                            </a>
                         @endif
                     </td>
                 </tr>

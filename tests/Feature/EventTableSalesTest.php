@@ -704,6 +704,49 @@ class EventTableSalesTest extends TestCase
         $this->actingAs($admin)->get(route('events.show', $event))->assertOk()->assertSee('Jantar')->assertSee('O-001');
     }
 
+    public function test_sold_table_modal_displays_buyer_payment_details(): void
+    {
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'source' => 'event_table_sale',
+            'event_cart_id' => $cart->id,
+            'provider' => 'pagbank',
+            'status' => 'pending',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'quantity' => 1,
+            'provider_payment_id' => 'sold-table-details',
+            'expires_at' => now()->addHour(),
+            'payer_snapshot' => [
+                'payer_name' => 'Maria Compradora',
+                'phone' => '5517999991234',
+            ],
+        ]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+        app(EventPaymentLifecycleService::class)->markPaid($payment, ['status' => 'PAID']);
+        $soldAt = $sector->tables()->firstOrFail()->sold_at;
+        $admin = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('events.show', $event))
+            ->assertOk()
+            ->assertSee('Detalhes da venda')
+            ->assertSee('Maria Compradora')
+            ->assertSee('5517999991234')
+            ->assertSee($soldAt->format('d/m/Y H:i'))
+            ->assertSee('R$ 600,00');
+    }
+
     private function scenario(array $sequences): array
     {
         $organization = Organization::query()->create(['name' => 'Organizacao', 'timezone' => 'America/Sao_Paulo', 'is_active' => true]);
