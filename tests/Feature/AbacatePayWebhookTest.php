@@ -87,4 +87,34 @@ class AbacatePayWebhookTest extends TestCase
             'reason' => 'payload_format_unrecognized',
         ]);
     }
+
+    public function test_webhook_accepts_non_standard_markdown_escapes_from_provider_replay(): void
+    {
+        $payload = [
+            'event' => 'transparent.completed',
+            'data' => [
+                'transparent' => [
+                    'id' => 'pix_char_unknown',
+                    'frequency' => 'ONE_TIME',
+                    'metadata' => ['externalReference' => 'event-cart-1'],
+                ],
+            ],
+        ];
+        $rawBody = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        $escapedBody = str_replace('_', '\\_', $rawBody);
+
+        $this->call(
+            'POST',
+            '/webhooks/abacatepay',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'text/plain'],
+            $escapedBody,
+        )->assertOk()->assertJson([
+            'success' => true,
+            'ignored' => true,
+            'reason' => 'payment_not_found',
+        ]);
+    }
 }
