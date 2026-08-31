@@ -108,6 +108,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{department}/test-payment-provider', [DepartmentSettingsController::class, 'testPaymentProvider'])->name('test-payment-provider');
         Route::post('/{department}/test-payment-card', [DepartmentSettingsController::class, 'testPaymentCard'])->name('test-payment-card');
         Route::get('/{department}/pagbank-connect', [PagBankConnectController::class, 'redirect'])->name('pagbank-connect.redirect');
+        Route::post('/{department}/pagbank-connect/application', [PagBankConnectController::class, 'storeApplication'])->name('pagbank-connect.application.store');
         Route::delete('/{department}/pagbank-connect', [PagBankConnectController::class, 'disconnect'])->name('pagbank-connect.disconnect');
     });
     Route::prefix('settings/students')->name('settings.students.')->group(function () {

@@ -3,6 +3,7 @@
 namespace App\Services\Payments;
 
 use App\Models\Department;
+use App\Models\Organization;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
@@ -13,7 +14,7 @@ class PagBankConnectService
 {
     public function authorizationUrl(Department $department, string $state): string
     {
-        $credentials = $this->applicationCredentials($department->paymentEnvironment());
+        $credentials = $this->applicationCredentials($department);
 
         return $credentials['authorize_url'].'?'.http_build_query([
             'response_type' => 'code',
@@ -91,10 +92,10 @@ class PagBankConnectService
         $department->forceFill(['payment_settings' => $settings])->save();
     }
 
-    public function isConfigured(string $environment): bool
+    public function isConfigured(Department $department): bool
     {
         try {
-            $this->applicationCredentials($environment);
+            $this->applicationCredentials($department);
 
             return true;
         } catch (RuntimeException) {
@@ -110,10 +111,79 @@ class PagBankConnectService
     }
 
     /** @return array<string, mixed> */
+    public function applicationSummary(Department $department): array
+    {
+        $environment = $department->paymentEnvironment();
+        $stored = $this->storedApplication($department->organization, $environment);
+
+        return [
+            'configured' => $this->isConfigured($department),
+            'environment' => $environment,
+            'client_id' => $stored['client_id'] ?? config('services.pagbank.connect.'.$environment.'.client_id'),
+            'account_id' => $stored['account_id'] ?? null,
+            'name' => $stored['name'] ?? null,
+            'created_at' => $stored['created_at'] ?? null,
+            'redirect_uri' => $this->redirectUri(),
+            'source' => $stored !== [] ? 'database' : 'environment',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function createApplication(Department $department, array $data): array
+    {
+        $environment = $department->paymentEnvironment();
+        $baseUrl = $environment === 'sandbox'
+            ? (string) config('services.pagbank.sandbox_base_url')
+            : (string) config('services.pagbank.base_url');
+        $platformToken = trim((string) ($data['platform_token'] ?? ''));
+        $payload = [
+            'name' => trim((string) $data['name']),
+            'description' => trim((string) ($data['description'] ?? '')),
+            'site' => trim((string) $data['site']),
+            'redirect_uri' => $this->redirectUri(),
+            'logo' => trim((string) $data['logo']),
+        ];
+
+        $response = Http::withToken($platformToken)
+            ->acceptJson()
+            ->asJson()
+            ->connectTimeout(10)
+            ->timeout(30)
+            ->post(rtrim($baseUrl, '/').'/oauth2/application', $payload);
+        $body = $response->json() ?? [];
+        $clientId = $body['client_id'] ?? $body['clientId'] ?? null;
+        $clientSecret = $body['client_secret'] ?? $body['clientSecret'] ?? null;
+
+        if (! $response->successful() || blank($clientId) || blank($clientSecret)) {
+            $message = is_string($body['message'] ?? null) ? $body['message'] : null;
+            throw new RuntimeException(
+                'O PagBank não retornou Client ID e Client Secret para a aplicação'.($message ? ': '.$message : '.')
+            );
+        }
+
+        $organization = $department->organization()->firstOrFail();
+        $settings = $organization->settings ?? [];
+        $settings['payment_providers']['pagbank']['applications'][$environment] = [
+            'client_id' => (string) $clientId,
+            'client_secret' => Crypt::encryptString((string) $clientSecret),
+            'platform_token' => Crypt::encryptString($platformToken),
+            'account_id' => $body['account_id'] ?? $body['accountId'] ?? null,
+            'name' => $payload['name'],
+            'site' => $payload['site'],
+            'logo' => $payload['logo'],
+            'redirect_uri' => $payload['redirect_uri'],
+            'created_at' => now()->toIso8601String(),
+        ];
+        $organization->forceFill(['settings' => $settings])->save();
+
+        return $body;
+    }
+
+    /** @return array<string, mixed> */
     private function requestAndStoreTokens(Department $department, string $path, array $payload): array
     {
         $environment = $department->paymentEnvironment();
-        $credentials = $this->applicationCredentials($environment);
+        $credentials = $this->applicationCredentials($department);
         $baseUrl = $environment === 'sandbox'
             ? (string) config('services.pagbank.sandbox_base_url')
             : (string) config('services.pagbank.base_url');
@@ -159,12 +229,17 @@ class PagBankConnectService
     }
 
     /** @return array{client_id:string,client_secret:string,platform_token:string,authorize_url:string} */
-    private function applicationCredentials(string $environment): array
+    private function applicationCredentials(Department $department): array
     {
+        $environment = $department->paymentEnvironment();
         $environment = $environment === 'sandbox' ? 'sandbox' : 'production';
-        $settings = (array) config('services.pagbank.connect.'.$environment, []);
-        $clientId = trim((string) ($settings['client_id'] ?? ''));
-        $clientSecret = trim((string) ($settings['client_secret'] ?? ''));
+        $configured = (array) config('services.pagbank.connect.'.$environment, []);
+        $stored = $this->storedApplication($department->organization, $environment);
+        $clientId = trim((string) ($stored['client_id'] ?? $configured['client_id'] ?? ''));
+        $clientSecret = $this->decrypt($stored['client_secret'] ?? null)
+            ?? trim((string) ($configured['client_secret'] ?? ''));
+        $platformToken = $this->decrypt($stored['platform_token'] ?? null)
+            ?? trim((string) ($configured['platform_token'] ?? ''));
 
         if ($clientId === '' || $clientSecret === '') {
             throw new RuntimeException('Configure o Client ID e o Client Secret do PagBank Connect para o ambiente selecionado.');
@@ -173,9 +248,21 @@ class PagBankConnectService
         return [
             'client_id' => $clientId,
             'client_secret' => $clientSecret,
-            'platform_token' => trim((string) ($settings['platform_token'] ?? '')),
-            'authorize_url' => rtrim((string) ($settings['authorize_url'] ?? ''), '/'),
+            'platform_token' => $platformToken,
+            'authorize_url' => rtrim((string) ($configured['authorize_url'] ?? ''), '/'),
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private function storedApplication(?Organization $organization, string $environment): array
+    {
+        if (! $organization) {
+            return [];
+        }
+
+        $application = $organization->settings['payment_providers']['pagbank']['applications'][$environment] ?? [];
+
+        return is_array($application) ? $application : [];
     }
 
     private function resolveExpiration(array $body): ?Carbon

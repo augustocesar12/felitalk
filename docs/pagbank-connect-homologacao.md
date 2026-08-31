@@ -14,9 +14,11 @@ Crie uma aplicação Connect no ambiente sandbox do PagBank com:
 
 Guarde com segurança o `client_id`, o `client_secret` e o token da conta da plataforma. Nenhuma dessas credenciais deve ser cadastrada pelo cliente final.
 
+O cadastro pode ser feito diretamente no painel: edite um departamento configurado com PagBank, abra **Configurar / testar** e use o bloco **Aplicação Connect da plataforma**. O modal envia a requisição ao PagBank e salva `client_id`, `client_secret` e o token da plataforma criptografados nas configurações da organização.
+
 ## 2. Configure o servidor
 
-No `.env` do servidor:
+Como alternativa ao cadastro pelo modal, as credenciais também podem ser fornecidas pelo `.env` do servidor:
 
 ```dotenv
 PAGBANK_CONNECT_REDIRECT_URI=https://atendimento.etecdeolimpia.com.br/settings/pagbank-connect/callback

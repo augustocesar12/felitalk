@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="160" viewBox="0 0 440 160" role="img" aria-labelledby="title desc">
+  <title id="title">Portal Escolar</title>
+  <desc id="desc">Logotipo do Portal Escolar</desc>
+  <rect width="440" height="160" rx="24" fill="#ffffff"/>
+  <rect x="24" y="24" width="112" height="112" rx="28" fill="#2563eb"/>
+  <path d="M55 55h50v12H67v20h34v12H67v24H55z" fill="#ffffff"/>
+  <text x="158" y="78" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="700" fill="#0f172a">Portal</text>
+  <text x="158" y="119" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="700" fill="#2563eb">Escolar</text>
+</svg>
