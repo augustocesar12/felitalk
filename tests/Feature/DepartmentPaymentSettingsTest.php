@@ -399,8 +399,12 @@ class DepartmentPaymentSettingsTest extends TestCase
                 'payment_expires_in' => 3600,
                 'payment_default_amount' => '25,00',
                 'payment_default_description' => 'Ingresso',
+                'open_payment_modal' => '1',
             ])
-            ->assertRedirect(route('settings.departments.index'));
+            ->assertRedirect(route('settings.departments.edit', [
+                'department' => $department,
+                'open_payment_modal' => 1,
+            ]));
 
         $department->refresh();
 

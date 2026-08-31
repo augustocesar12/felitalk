@@ -399,13 +399,9 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="alert-erpro alert-info-erpro" style="margin-bottom:16px;">
-                        <i class="bi bi-info-circle"></i> Salve o departamento apos ajustar as credenciais. O teste usa os dados ja salvos.
-                    </div>
+                    @include('settings.departments.providers.status-toast')
                     @if($department->payment_provider === 'pagbank')
                         @include('settings.departments.providers.pagbank-connect')
-                    @elseif($department->payment_provider === 'abacatepay')
-                        @include('settings.departments.providers.abacatepay-overview')
                     @endif
                     <div class="row g-3">
                         <div class="col-md-4">
@@ -760,8 +756,8 @@
 
             if (paymentModalTrigger) {
                 const providerNeedsSave = selectedProvider !== savedPaymentProvider;
-                paymentModalTrigger.disabled = !enabled || !selectedProvider || providerNeedsSave;
-                paymentModalTrigger.title = providerNeedsSave ? 'Salve o departamento para abrir a configuração do novo provider.' : '';
+                paymentModalTrigger.disabled = !enabled || !selectedProvider;
+                paymentModalTrigger.title = providerNeedsSave ? 'A troca será salva antes de abrir a configuração.' : '';
             }
 
             if (paymentProviderBaseUrl && selectedProvider && providerDefaults[selectedProvider]) {
@@ -811,6 +807,37 @@
         bindPaymentSelectChange(paymentEnabled);
         bindPaymentSelectChange(paymentProvider);
         bindPaymentSelectChange(paymentProviderEnvironment);
+
+        paymentModalTrigger?.addEventListener('click', function (event) {
+            const selectedProvider = paymentProvider?.value || '';
+
+            if (!selectedProvider || selectedProvider === savedPaymentProvider) {
+                return;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+
+            const departmentForm = document.getElementById('department-settings-form');
+            if (!departmentForm) return;
+
+            let openModalInput = departmentForm.querySelector('input[name="open_payment_modal"]');
+            if (!openModalInput) {
+                openModalInput = document.createElement('input');
+                openModalInput.type = 'hidden';
+                openModalInput.name = 'open_payment_modal';
+                departmentForm.appendChild(openModalInput);
+            }
+            openModalInput.value = '1';
+            departmentForm.requestSubmit();
+        });
+
+        if (new URLSearchParams(window.location.search).get('open_payment_modal') === '1') {
+            const modalElement = document.getElementById(`paymentProviderModal-${savedPaymentProvider || 'unconfigured'}`);
+            if (modalElement && window.bootstrap?.Modal) {
+                window.bootstrap.Modal.getOrCreateInstance(modalElement).show();
+            }
+        }
         paymentProviderBaseUrl?.addEventListener('input', function () {
             this.dataset.autoManaged = '0';
         });

@@ -33,7 +33,9 @@ class PagBankConnectTest extends TestCase
         $this->actingAs($admin)
             ->get(route('settings.departments.edit', $department))
             ->assertOk()
-            ->assertSee('Conectar conta PagBank');
+            ->assertSee('Não conectado')
+            ->assertSee('Provedor: PagBank')
+            ->assertSee('>Conectar</a>', false);
 
         $redirect = $this
             ->get(route('settings.departments.pagbank-connect.redirect', $department))
