@@ -10,6 +10,21 @@ class AbacatePayWebhookTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_signature_verification_accepts_provider_header_formats(): void
+    {
+        $rawBody = '{"type":"transparent.completed"}';
+        $publicKey = (new \ReflectionClass(AbacatePayService::class))
+            ->getReflectionConstant('HMAC_PUBLIC_KEY')
+            ->getValue();
+        $binaryHmac = hash_hmac('sha256', $rawBody, $publicKey, true);
+        $service = app(AbacatePayService::class);
+
+        $this->assertTrue($service->verifyWebhookSignature($rawBody, base64_encode($binaryHmac)));
+        $this->assertTrue($service->verifyWebhookSignature($rawBody, 'sha256='.base64_encode($binaryHmac)));
+        $this->assertTrue($service->verifyWebhookSignature($rawBody, bin2hex($binaryHmac)));
+        $this->assertFalse($service->verifyWebhookSignature($rawBody, 'invalid-signature'));
+    }
+
     public function test_webhook_accepts_json_body_sent_as_plain_text(): void
     {
         $payload = [

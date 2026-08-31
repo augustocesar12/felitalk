@@ -26,7 +26,7 @@ class AbacatePayService
         array $cartItems = []
     ): array {
         $settings = $this->settings($department);
-        $endpoint = rtrim($settings['base_url'], '/') . '/transparents/create';
+        $endpoint = rtrim($settings['base_url'], '/').'/transparents/create';
         try {
             $response = Http::withToken($settings['api_key'])
                 ->acceptJson()
@@ -84,7 +84,7 @@ class AbacatePayService
 
             throw new PaymentProviderChargeException(
                 'Nao foi possivel criar a cobranca PIX no provider.'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+                .($providerMessage ? ' '.$providerMessage : ''),
                 $response->status(),
                 $body,
                 $endpoint,
@@ -98,7 +98,7 @@ class AbacatePayService
     public function testConnection(Department $department): array
     {
         $settings = $this->settings($department);
-        $endpoint = rtrim($settings['base_url'], '/') . '/webhooks/list';
+        $endpoint = rtrim($settings['base_url'], '/').'/webhooks/list';
 
         try {
             $response = Http::withToken($settings['api_key'])
@@ -154,16 +154,16 @@ class AbacatePayService
         $providerMessage = $this->extractProviderErrorMessage($body);
 
         return match ($status) {
-            401, 403 => 'API key invalida, sem permissao ou bloqueada no provider (HTTP ' . $status . ').'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+            401, 403 => 'API key invalida, sem permissao ou bloqueada no provider (HTTP '.$status.').'
+                .($providerMessage ? ' '.$providerMessage : ''),
             404 => 'Endpoint de teste nao encontrado. Revise a Base URL configurada (HTTP 404).'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+                .($providerMessage ? ' '.$providerMessage : ''),
             422 => 'Provider recusou a validacao por dados invalidos (HTTP 422).'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+                .($providerMessage ? ' '.$providerMessage : ''),
             429 => 'Provider recusou o teste por limite de requisicoes (HTTP 429). Tente novamente em instantes.'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
-            default => 'Provider respondeu com falha ao validar a comunicacao (HTTP ' . $status . ').'
-                . ($providerMessage ? ' ' . $providerMessage : ''),
+                .($providerMessage ? ' '.$providerMessage : ''),
+            default => 'Provider respondeu com falha ao validar a comunicacao (HTTP '.$status.').'
+                .($providerMessage ? ' '.$providerMessage : ''),
         };
     }
 
@@ -193,7 +193,7 @@ class AbacatePayService
 
         foreach ($candidates as $candidate) {
             if (is_string($candidate) && trim($candidate) !== '') {
-                return 'Detalhe do provider: ' . trim($candidate);
+                return 'Detalhe do provider: '.trim($candidate);
             }
         }
 
@@ -202,13 +202,18 @@ class AbacatePayService
 
     public function verifyWebhookSignature(string $rawBody, string $signature): bool
     {
+        $signature = preg_replace('/^sha256=/i', '', trim($signature)) ?? trim($signature);
+
         if ($signature === '') {
             return false;
         }
 
-        $expected = base64_encode(hash_hmac('sha256', $rawBody, self::HMAC_PUBLIC_KEY, true));
+        $binaryHmac = hash_hmac('sha256', $rawBody, self::HMAC_PUBLIC_KEY, true);
+        $expectedBase64 = base64_encode($binaryHmac);
+        $expectedHex = bin2hex($binaryHmac);
 
-        return hash_equals($expected, $signature);
+        return hash_equals($expectedBase64, $signature)
+            || hash_equals($expectedHex, strtolower($signature));
     }
 
     public function settings(Department $department): array
