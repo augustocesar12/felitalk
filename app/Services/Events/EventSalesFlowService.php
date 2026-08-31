@@ -47,6 +47,9 @@ class EventSalesFlowService
         if ($actor && ! $actor->canSellEventTables($department->id)) {
             throw new RuntimeException('Voce nao possui acesso a este departamento.');
         }
+        if ($this->payments->promptExistingOrderIfNeeded($conversation)) {
+            return 'Pedido existente identificado e apresentado ao cliente.';
+        }
         if (! $force && $this->isActive($conversation)) {
             return 'O fluxo de venda de mesas ja esta ativo.';
         }
@@ -210,8 +213,8 @@ class EventSalesFlowService
         }
         if (in_array($normalized, ['4', 'cancelar', 'cancela'], true)) {
             $this->carts->cancel($cart, 'customer_canceled');
-            $this->clearConversationFlow($conversation);
-            $this->send($conversation, 'Compra cancelada. As mesas foram liberadas.', 'event.flow.canceled');
+            $this->clearConversationFlow($conversation, true);
+            $this->payments->promptAfterPurchaseCancellation($conversation);
 
             return true;
         }

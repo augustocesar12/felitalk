@@ -66,7 +66,12 @@ class EventCart extends Model
 
     public function payment(): HasOne
     {
-        return $this->hasOne(ConversationPayment::class);
+        return $this->hasOne(ConversationPayment::class)->latestOfMany();
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(ConversationPayment::class);
     }
 
     public function formattedTotal(): string

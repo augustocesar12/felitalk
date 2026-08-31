@@ -34,6 +34,10 @@ class PaymentFlowService
 
     private const POST_PAYMENT_FLAG = 'post_payment_purchase_active';
 
+    private const EXISTING_PAYMENT_FLAG = 'existing_payment_action_active';
+
+    private const CANCELED_PURCHASE_FLAG = 'canceled_purchase_action_active';
+
     public function __construct(
         private readonly MessageService $messageService,
         private readonly ConversationAttachmentService $attachmentService,
@@ -137,21 +141,21 @@ class PaymentFlowService
             $this->eventCartService->cancel($eventCart, 'payment_flow_canceled');
         }
 
-        $conversation->forceFill([
-            'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
-        ])->save();
-
-        $this->sendTextToCustomer(
-            $conversation,
-            'Fluxo de cobranca cancelado. Se precisar, poderemos iniciar novamente depois.',
-            'payment.flow.canceled'
-        );
+        $this->promptAfterPurchaseCancellation($conversation, 'Fluxo de cobranca cancelado. As reservas foram liberadas.');
 
         return 'Fluxo de cobranca cancelado.';
     }
 
     public function handleIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage): bool
     {
+        if (($conversation->metadata ?? [])[self::CANCELED_PURCHASE_FLAG] ?? false) {
+            return $this->handleCanceledPurchaseChoice($conversation, $inboundMessage);
+        }
+
+        if (($conversation->metadata ?? [])[self::EXISTING_PAYMENT_FLAG] ?? false) {
+            return $this->handleExistingPaymentChoice($conversation, $inboundMessage);
+        }
+
         if (($conversation->metadata ?? [])[self::POST_PAYMENT_FLAG] ?? false) {
             return $this->handlePostPaymentChoice($conversation, $inboundMessage);
         }
@@ -182,8 +186,7 @@ class PaymentFlowService
             if ($eventCartId > 0 && ($eventCart = EventCart::query()->find($eventCartId))) {
                 $this->eventCartService->cancel($eventCart, 'customer_canceled_payment_flow');
             }
-            $conversation->forceFill(['metadata' => $this->clearFlowMetadata($conversation->metadata ?? [])])->save();
-            $this->sendTextToCustomer($conversation, 'Fluxo de cobranca cancelado. As reservas foram liberadas.', 'payment.flow.canceled_by_customer');
+            $this->promptAfterPurchaseCancellation($conversation, 'Fluxo de cobranca cancelado. As reservas foram liberadas.');
 
             return true;
         }
@@ -203,6 +206,76 @@ class PaymentFlowService
             'review' => $this->handleReview($conversation, $body),
             default => false,
         };
+    }
+
+    public function promptAfterPurchaseCancellation(Conversation $conversation, string $intro = 'Compra cancelada. As mesas foram liberadas.'): void
+    {
+        $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+        unset(
+            $metadata['event_sales_flow_active'],
+            $metadata['event_sales_flow_step'],
+            $metadata['event_sales_flow_data'],
+            $metadata['event_sales_handoff_to_human']
+        );
+        $metadata[self::CANCELED_PURCHASE_FLAG] = true;
+        $conversation->forceFill([
+            'status' => 'waiting',
+            'closed_by' => null,
+            'closed_at' => null,
+            'metadata' => $metadata,
+        ])->save();
+        $this->sendTextToCustomer(
+            $conversation,
+            $intro."\n\nO que deseja fazer?\n1. Iniciar uma nova compra\n2. Encerrar o atendimento",
+            'payment.canceled_purchase_choice'
+        );
+    }
+
+    public function promptExistingOrderIfNeeded(Conversation $conversation): bool
+    {
+        $conversation->loadMissing(['contact', 'whatsappInstance']);
+        $pendingPayment = ConversationPayment::query()
+            ->with('eventCart')
+            ->where('conversation_id', $conversation->id)
+            ->where('source', 'event_table_sale')
+            ->where('status', 'pending')
+            ->whereHas('eventCart', fn ($query) => $query
+                ->where('status', EventCart::STATUS_AWAITING_PAYMENT)
+                ->where('expires_at', '>', now()))
+            ->latest('id')
+            ->first();
+
+        if ($pendingPayment?->eventCart) {
+            $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+            $metadata[self::EXISTING_PAYMENT_FLAG] = true;
+            $metadata['existing_payment_id'] = $pendingPayment->id;
+            $metadata['existing_payment_event_cart_id'] = $pendingPayment->event_cart_id;
+            $conversation->forceFill(['metadata' => $metadata])->save();
+            $this->sendTextToCustomer(
+                $conversation,
+                "Encontrei um pedido aguardando pagamento no valor de {$pendingPayment->formattedAmount()}, reservado ate {$pendingPayment->eventCart->expires_at->format('d/m/Y H:i')}.\n\nO que deseja fazer?\n1. Reenviar o PIX atual\n2. Gerar um novo PIX\n3. Alterar o carrinho\n4. Cancelar o pedido",
+                'payment.existing_pending'
+            );
+
+            return true;
+        }
+
+        $acknowledgedPaymentId = (int) (($conversation->metadata ?? [])['last_acknowledged_paid_payment_id'] ?? 0);
+        $paidPayment = ConversationPayment::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('source', 'event_table_sale')
+            ->where('status', 'paid')
+            ->latest('paid_at')
+            ->latest('id')
+            ->first();
+
+        if ($paidPayment && $paidPayment->id !== $acknowledgedPaymentId) {
+            $this->promptForAnotherPurchase($paidPayment);
+
+            return true;
+        }
+
+        return false;
     }
 
     public function markPaymentAsPaid(ConversationPayment $payment, array $payload): void
@@ -377,15 +450,7 @@ class PaymentFlowService
             if ($eventCartId > 0 && ($eventCart = EventCart::query()->find($eventCartId))) {
                 $this->eventCartService->cancel($eventCart, 'customer_canceled_checkout');
             }
-            $conversation->forceFill([
-                'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
-            ])->save();
-
-            $this->sendTextToCustomer(
-                $conversation,
-                'Fluxo de cobranca cancelado.',
-                'payment.flow.canceled_by_customer'
-            );
+            $this->promptAfterPurchaseCancellation($conversation, 'Fluxo de cobranca cancelado. As reservas foram liberadas.');
 
             return true;
         }
@@ -627,15 +692,7 @@ class PaymentFlowService
             if ($eventCartId > 0 && ($eventCart = EventCart::query()->find($eventCartId))) {
                 $this->eventCartService->cancel($eventCart, 'customer_canceled_checkout');
             }
-            $conversation->forceFill([
-                'metadata' => $this->clearFlowMetadata($conversation->metadata ?? []),
-            ])->save();
-
-            $this->sendTextToCustomer(
-                $conversation,
-                'Fluxo de cobranca cancelado.',
-                'payment.flow.canceled_by_customer'
-            );
+            $this->promptAfterPurchaseCancellation($conversation, 'Fluxo de cobranca cancelado. As reservas foram liberadas.');
 
             return true;
         }
@@ -781,7 +838,7 @@ class PaymentFlowService
         }
 
         $externalReference = $eventCart
-            ? sprintf('event-cart-%d', $eventCart->id)
+            ? $this->nextEventCartPaymentReference($eventCart)
             : sprintf('conv-%d-dept-%d-%s', $conversation->id, $department->id, Str::lower(Str::random(8)));
         $providerResponse = $this->createProviderCharge(
             $department,
@@ -1191,10 +1248,68 @@ class PaymentFlowService
             $metadata['payment_recovery_payment_id'],
             $metadata['payment_recovery_event_cart_id'],
             $metadata[self::POST_PAYMENT_FLAG],
-            $metadata['post_payment_payment_id']
+            $metadata['post_payment_payment_id'],
+            $metadata[self::EXISTING_PAYMENT_FLAG],
+            $metadata['existing_payment_id'],
+            $metadata['existing_payment_event_cart_id'],
+            $metadata[self::CANCELED_PURCHASE_FLAG]
         );
 
         return $metadata;
+    }
+
+    private function handleExistingPaymentChoice(Conversation $conversation, ConversationMessage $message): bool
+    {
+        $choice = Str::lower(Str::ascii(trim((string) $message->body)));
+        $paymentId = (int) (($conversation->metadata ?? [])['existing_payment_id'] ?? 0);
+        $payment = ConversationPayment::query()->with('eventCart')->find($paymentId);
+
+        if (! $payment || $payment->status !== 'pending' || ! $payment->eventCart || $payment->eventCart->status !== EventCart::STATUS_AWAITING_PAYMENT || $payment->eventCart->isExpired()) {
+            $conversation->forceFill(['metadata' => $this->clearOutcomeMetadata($conversation->metadata ?? [])])->save();
+            $this->sendTextToCustomer($conversation, 'Esse pedido nao esta mais aguardando pagamento. Envie uma nova mensagem para consultar as opcoes atuais.', 'payment.existing_stale');
+
+            return true;
+        }
+
+        if (in_array($choice, ['1', 'reenviar', 'pix atual'], true)) {
+            $this->sendPixMessages($conversation, $payment);
+            $this->sendTextToCustomer($conversation, 'O PIX atual foi reenviado e continua valido ate '.$payment->eventCart->expires_at->format('d/m/Y H:i').'.', 'payment.existing_resent');
+
+            return true;
+        }
+
+        if (in_array($choice, ['2', 'novo pix', 'gerar novo pix'], true)) {
+            $cart = $payment->eventCart;
+            $this->eventPaymentLifecycle->markInactive($payment, 'failed', ['reason' => 'customer_requested_new_pix']);
+            $conversation->forceFill(['metadata' => $this->clearOutcomeMetadata($conversation->metadata ?? [])])->save();
+            $this->startForEventCart($cart->fresh(), null);
+
+            return true;
+        }
+
+        if (in_array($choice, ['3', 'alterar', 'alterar carrinho', 'carrinho'], true)) {
+            $cart = $payment->eventCart;
+            $this->eventPaymentLifecycle->markInactive($payment, 'failed', ['reason' => 'customer_requested_cart_change']);
+            $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+            $metadata['event_sales_flow_active'] = true;
+            $metadata['event_sales_flow_step'] = 'cart_action';
+            $metadata['event_sales_flow_data'] = ['event_id' => $cart->event_id, 'event_cart_id' => $cart->id];
+            $conversation->forceFill(['metadata' => $metadata])->save();
+            $this->sendTextToCustomer($conversation, "Seu carrinho foi reaberto.\n\nDeseja:\n1. Escolher outro setor\n2. Ver carrinho\n3. Finalizar compra\n4. Cancelar", 'payment.existing_cart_reopened');
+
+            return true;
+        }
+
+        if (in_array($choice, ['4', 'cancelar', 'cancela'], true)) {
+            $this->eventCartService->cancel($payment->eventCart, 'existing_payment_customer_canceled');
+            $this->promptAfterPurchaseCancellation($conversation, 'Pedido cancelado. As mesas foram liberadas.');
+
+            return true;
+        }
+
+        $this->sendTextToCustomer($conversation, "Opcao invalida. Responda:\n1. Reenviar o PIX atual\n2. Gerar um novo PIX\n3. Alterar o carrinho\n4. Cancelar o pedido", 'payment.existing_invalid_choice');
+
+        return true;
     }
 
     private function offerPaymentRecovery(Conversation $conversation, EventCart $cart, ?int $paymentId): void
@@ -1253,8 +1368,7 @@ class PaymentFlowService
 
         if (in_array($choice, ['3', 'cancelar', 'cancela'], true)) {
             $this->eventCartService->cancel($cart, 'payment_declined_customer_canceled');
-            $conversation->forceFill(['metadata' => $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []))])->save();
-            $this->sendTextToCustomer($conversation, 'Compra cancelada. As mesas foram liberadas.', 'payment.recovery_canceled');
+            $this->promptAfterPurchaseCancellation($conversation);
 
             return true;
         }
@@ -1287,11 +1401,53 @@ class PaymentFlowService
         );
     }
 
+    private function handleCanceledPurchaseChoice(Conversation $conversation, ConversationMessage $message): bool
+    {
+        $choice = Str::lower(Str::ascii(trim((string) $message->body)));
+
+        if (in_array($choice, ['1', 'sim', 's', 'iniciar', 'nova compra', 'comprar', 'oi', 'ola'], true)) {
+            $this->restartEventSalesAutomation($conversation);
+
+            return true;
+        }
+
+        if (in_array($choice, ['2', 'nao', 'n', 'encerrar', 'fechar', 'sair'], true)) {
+            $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+            $this->sendTextToCustomer($conversation, 'Tudo certo. Este atendimento sera encerrado. Quando precisar, envie uma nova mensagem.', 'payment.canceled_purchase_closed');
+            $conversation->forceFill([
+                'status' => 'closed',
+                'closed_by' => null,
+                'closed_at' => now(),
+                'metadata' => $metadata,
+            ])->save();
+            $conversation->events()->create([
+                'organization_id' => $conversation->organization_id,
+                'department_id' => $conversation->current_department_id,
+                'event_type' => 'conversation.closed',
+                'description' => 'Atendimento encerrado automaticamente apos o cancelamento da compra.',
+                'metadata' => ['source' => 'canceled_purchase_choice'],
+            ]);
+
+            return true;
+        }
+
+        $this->sendTextToCustomer(
+            $conversation,
+            "Opcao invalida. Responda:\n1. Iniciar uma nova compra\n2. Encerrar o atendimento",
+            'payment.canceled_purchase_invalid_choice'
+        );
+
+        return true;
+    }
+
     private function handlePostPaymentChoice(Conversation $conversation, ConversationMessage $message): bool
     {
         $choice = Str::lower(Str::ascii(trim((string) $message->body)));
 
         if (in_array($choice, ['1', 'sim', 's'], true)) {
+            $metadata = $conversation->metadata ?? [];
+            $metadata['last_acknowledged_paid_payment_id'] = (int) ($metadata['post_payment_payment_id'] ?? 0);
+            $conversation->forceFill(['metadata' => $metadata])->save();
             $this->restartEventSalesAutomation($conversation);
 
             return true;
@@ -1299,6 +1455,7 @@ class PaymentFlowService
 
         if (in_array($choice, ['2', 'nao', 'n'], true)) {
             $metadata = $this->clearOutcomeMetadata($this->clearFlowMetadata($conversation->metadata ?? []));
+            $metadata['last_acknowledged_paid_payment_id'] = (int) (($conversation->metadata ?? [])['post_payment_payment_id'] ?? 0);
             unset($metadata['event_sales_flow_active'], $metadata['event_sales_flow_step'], $metadata['event_sales_flow_data']);
             $this->sendTextToCustomer($conversation, 'Compra concluida. Obrigado! Este atendimento sera encerrado.', 'payment.post_purchase_closed');
             $conversation->forceFill([
@@ -1763,6 +1920,19 @@ class PaymentFlowService
             'event_sector_id' => $item->sector_id,
             'table_numbers' => $item->tables->pluck('number')->all(),
         ])->values()->all();
+    }
+
+    private function nextEventCartPaymentReference(EventCart $cart): string
+    {
+        $metadata = $cart->metadata ?? [];
+        $attempt = max(0, (int) ($metadata['payment_attempt_count'] ?? 0)) + 1;
+        $metadata['payment_attempt_count'] = $attempt;
+        $metadata['last_payment_attempt_at'] = now()->toISOString();
+        $cart->forceFill(['metadata' => $metadata])->save();
+
+        return $attempt === 1
+            ? sprintf('event-cart-%d', $cart->id)
+            : sprintf('event-cart-%d-attempt-%d', $cart->id, $attempt);
     }
 
     private function cartNeedsStudentContext(array $data): bool
