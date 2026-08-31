@@ -20,6 +20,7 @@ use App\Services\Events\EventPaymentLifecycleService;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Events\EventTableAllocator;
 use App\Services\Payments\PaymentFlowService;
+use App\Services\WhatsApp\DepartmentSelectionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -656,6 +657,43 @@ class EventTableSalesTest extends TestCase
         $this->assertTrue((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
         $guideMessage = $conversation->messages()->where('direction', 'outbound')->latest('id')->firstOrFail();
         $this->assertStringContainsString('Eventos disponiveis:', $guideMessage->body);
+        $this->assertStringContainsString('1. Jantar', $guideMessage->body);
+    }
+
+    public function test_selecting_event_department_clears_stale_flow_state_and_starts_table_sales(): void
+    {
+        [$conversation] = $this->scenario([1]);
+        $conversation->currentDepartment->update(['is_public_entry' => true]);
+        $conversation->update(['metadata' => [
+            'awaiting_department_selection' => true,
+            'department_selection_prompted_at' => now()->subMinute()->toISOString(),
+            'event_sales_handoff_to_human' => true,
+            'payment_flow_active' => true,
+            'payment_flow_step' => 'review',
+            'payment_flow_data' => ['stale' => true],
+        ]]);
+        $messageNumber = 0;
+        Http::fake(function () use (&$messageNumber) {
+            $messageNumber++;
+
+            return Http::response(['key' => ['id' => 'department-event-flow-'.$messageNumber]], 200);
+        });
+
+        $handled = app(DepartmentSelectionService::class)->handleIncomingMessage(
+            $conversation->fresh(),
+            new ConversationMessage([
+                'body' => '1',
+                'contact_phone' => $conversation->contact->phone,
+            ])
+        );
+
+        $this->assertTrue($handled);
+        $conversation->refresh();
+        $this->assertFalse((bool) ($conversation->metadata['event_sales_handoff_to_human'] ?? false));
+        $this->assertFalse((bool) ($conversation->metadata['payment_flow_active'] ?? false));
+        $this->assertTrue((bool) ($conversation->metadata['event_sales_flow_active'] ?? false));
+        $this->assertSame('event_selection', $conversation->metadata['event_sales_flow_step'] ?? null);
+        $guideMessage = $conversation->messages()->where('body', 'like', 'Eventos disponiveis:%')->latest('id')->firstOrFail();
         $this->assertStringContainsString('1. Jantar', $guideMessage->body);
     }
 

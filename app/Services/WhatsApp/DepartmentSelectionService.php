@@ -152,6 +152,7 @@ class DepartmentSelectionService
                 'department_id' => $freshConversation?->current_department_id,
                 'department_name' => $freshConversation?->currentDepartment?->name,
                 'eligibility' => $this->salesMenuService->menuEligibilitySnapshot($freshConversation?->currentDepartment),
+                'event_sales_eligibility' => $this->eventSalesFlowService->eligibilitySnapshot($freshConversation),
             ]);
         }
 
@@ -231,7 +232,32 @@ class DepartmentSelectionService
         unset(
             $metadata['awaiting_department_selection'],
             $metadata['department_selection_prompted_at'],
-            $metadata['reopened_after_close_at']
+            $metadata['reopened_after_close_at'],
+            $metadata['awaiting_sales_menu_choice'],
+            $metadata['sales_menu_prompted_at'],
+            $metadata['sales_menu_handoff_to_human'],
+            $metadata['event_sales_flow_active'],
+            $metadata['event_sales_flow_step'],
+            $metadata['event_sales_flow_data'],
+            $metadata['event_sales_started_by_user_id'],
+            $metadata['event_sales_started_at'],
+            $metadata['event_sales_handoff_to_human'],
+            $metadata['payment_flow_active'],
+            $metadata['payment_flow_step'],
+            $metadata['payment_flow_started_by_user_id'],
+            $metadata['payment_flow_started_at'],
+            $metadata['payment_flow_department_id'],
+            $metadata['payment_flow_data'],
+            $metadata['payment_recovery_active'],
+            $metadata['payment_recovery_step'],
+            $metadata['payment_recovery_payment_id'],
+            $metadata['payment_recovery_event_cart_id'],
+            $metadata['existing_payment_action_active'],
+            $metadata['existing_payment_id'],
+            $metadata['existing_payment_event_cart_id'],
+            $metadata['post_payment_purchase_active'],
+            $metadata['post_payment_payment_id'],
+            $metadata['canceled_purchase_action_active']
         );
 
         return $metadata;

@@ -96,6 +96,28 @@ class EventSalesFlowService
         }
     }
 
+    /**
+     * @return array<string, bool|int|null|string>
+     */
+    public function eligibilitySnapshot(?Conversation $conversation): array
+    {
+        $department = $conversation?->currentDepartment;
+        $metadata = $conversation?->metadata ?? [];
+
+        return [
+            'department_exists' => $department !== null,
+            'event_table_sales_enabled' => (bool) ($department?->event_table_sales_enabled ?? false),
+            'payment_enabled' => (bool) ($department?->payment_enabled ?? false),
+            'pix_enabled' => (bool) ($department?->paymentMethodEnabled('pix') ?? false),
+            'payment_provider' => $department?->payment_provider,
+            'provider_validated' => (bool) ($department?->paymentProviderIsValidated() ?? false),
+            'open_event_count' => $department ? $this->availableEvents($department)->count() : 0,
+            'flow_active' => (bool) ($metadata[self::FLOW_FLAG] ?? false),
+            'payment_flow_active' => (bool) ($metadata['payment_flow_active'] ?? false),
+            'handoff_to_human' => (bool) ($metadata['event_sales_handoff_to_human'] ?? false),
+        ];
+    }
+
     public function handleIncomingMessage(Conversation $conversation, ConversationMessage $message): bool
     {
         if (! $this->isActive($conversation)) {
