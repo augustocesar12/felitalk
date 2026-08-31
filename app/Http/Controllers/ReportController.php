@@ -553,11 +553,17 @@ class ReportController extends Controller
             && ! $scope['allowed_department_ids']->contains($payment->department_id),
             403
         );
-        abort_unless(in_array($artifact, ['request', 'response'], true), 404);
+        $artifactPaths = [
+            'request' => 'request_path',
+            'response' => 'response_path',
+            'paid-webhook-request' => 'paid_webhook_request_path',
+            'paid-webhook-response' => 'paid_webhook_response_path',
+        ];
+        abort_unless(array_key_exists($artifact, $artifactPaths), 404);
 
         $homologation = $payment->provider_payload['local_homologation'] ?? [];
         $disk = (string) ($homologation['disk'] ?? 'local');
-        $path = (string) ($homologation[$artifact.'_path'] ?? '');
+        $path = (string) ($homologation[$artifactPaths[$artifact]] ?? '');
         abort_unless(
             $disk === 'local'
             && str_starts_with($path, 'pagbank-homologation/')

@@ -8,7 +8,41 @@
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:18px;">@foreach(['potential'=>'Valor potencial','sold_amount'=>'Valor vendido','awaiting_amount'=>'Aguardando pagamento'] as $key=>$label)<div class="erpro-card" style="padding:16px;"><div style="font-size:12px;color:#64748b;">{{ $label }}</div><strong>{{ \App\Support\BrazilianMoney::format($stats[$key]) }}</strong></div>@endforeach</div>
 
 @if($event->carts->whereIn('status', ['open','checkout','awaiting_payment'])->isNotEmpty())
-<div class="erpro-card" style="padding:20px;margin-bottom:18px;"><h2 style="font-size:18px;">Carrinhos ativos</h2><div class="table-responsive"><table class="table"><thead><tr><th>#</th><th>Status</th><th>Total</th><th>Expira</th><th></th></tr></thead><tbody>@foreach($event->carts->whereIn('status', ['open','checkout','awaiting_payment']) as $cart)<tr><td>{{ $cart->id }}</td><td>{{ $cart->status }}</td><td>{{ $cart->formattedTotal() }}</td><td>{{ $cart->expires_at->format('d/m/Y H:i') }}</td><td><form method="POST" action="{{ route('events.carts.cancel', [$event,$cart]) }}" data-swal-confirm="true" data-swal-title="Cancelar carrinho?" data-swal-text="Todas as mesas serão liberadas.">@csrf<button class="btn-outline-erpro" type="submit">Cancelar</button></form></td></tr>@endforeach</tbody></table></div></div>
+<div class="erpro-card" style="padding:20px;margin-bottom:18px;">
+    <h2 style="font-size:18px;">Carrinhos ativos</h2>
+    <div class="table-responsive">
+        <table class="table">
+            <thead><tr><th>#</th><th>Status</th><th>Total</th><th>Expira</th><th>Homologação PagBank</th><th></th></tr></thead>
+            <tbody>
+                @foreach($event->carts->whereIn('status', ['open','checkout','awaiting_payment']) as $cart)
+                    @php
+                        $cartPayment = $cart->payment;
+                        $cartHomologation = $cartPayment?->provider === 'pagbank'
+                            ? ($cartPayment->provider_payload['local_homologation'] ?? [])
+                            : [];
+                    @endphp
+                    <tr>
+                        <td>{{ $cart->id }}</td>
+                        <td>{{ $cart->status }}</td>
+                        <td>{{ $cart->formattedTotal() }}</td>
+                        <td>{{ $cart->expires_at->format('d/m/Y H:i') }}</td>
+                        <td>
+                            @if(!empty($cartHomologation['request_path']) && !empty($cartHomologation['response_path']))
+                                <a href="{{ route('reports.payments.pagbank-homologation', [$cartPayment, 'request']) }}" class="btn-outline-erpro">Request</a>
+                                <a href="{{ route('reports.payments.pagbank-homologation', [$cartPayment, 'response']) }}" class="btn-outline-erpro">Response</a>
+                            @elseif($cartPayment?->provider === 'pagbank')
+                                <small style="color:#b45309;">Não capturado</small>
+                            @else
+                                <small style="color:#64748b;">-</small>
+                            @endif
+                        </td>
+                        <td><form method="POST" action="{{ route('events.carts.cancel', [$event,$cart]) }}" data-swal-confirm="true" data-swal-title="Cancelar carrinho?" data-swal-text="Todas as mesas serão liberadas.">@csrf<button class="btn-outline-erpro" type="submit">Cancelar</button></form></td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+</div>
 @endif
 
 <div class="erpro-card" style="padding:20px;margin-bottom:18px;"><h2 style="font-size:18px;">Adicionar setor</h2><form method="POST" action="{{ route('events.sectors.store', $event) }}" class="row g-2">@csrf
@@ -37,6 +71,7 @@
     $buyerName = $payer['payer_name'] ?? $soldPayment?->contact?->name ?? $soldPayment?->conversation?->contact?->name;
     $buyerPhone = $payer['phone'] ?? $soldPayment?->contact?->phone ?? $soldPayment?->conversation?->contact?->phone;
     $soldAt = $table->sold_at ?? $soldPayment?->paid_at;
+    $soldHomologation = $soldPayment?->provider === 'pagbank' ? ($soldPayment->provider_payload['local_homologation'] ?? []) : [];
 @endphp
 <div class="modal fade" id="tableModal{{ $table->id }}" tabindex="-1">
     <div class="modal-dialog">
@@ -61,6 +96,25 @@
                                 <div class="col-6"><div style="color:#64748b;font-size:12px;">Data da venda</div><strong>{{ $soldAt?->format('d/m/Y H:i') ?? 'Não informada' }}</strong></div>
                                 <div class="col-6"><div style="color:#64748b;font-size:12px;">Valor da mesa</div><strong>{{ \App\Support\BrazilianMoney::format($table->price()) }}</strong></div>
                                 <div class="col-6"><div style="color:#64748b;font-size:12px;">Total do pedido</div><strong>{{ $soldPayment->formattedAmount() }}</strong></div>
+                                @if($soldPayment->provider === 'pagbank')
+                                    <div class="col-12">
+                                        <div style="color:#64748b;font-size:12px;margin-bottom:5px;">Arquivos para homologação PagBank</div>
+                                        @if(!empty($soldHomologation['request_path']) && !empty($soldHomologation['response_path']))
+                                            <a href="{{ route('reports.payments.pagbank-homologation', [$soldPayment, 'request']) }}" class="btn-outline-erpro">Criação request</a>
+                                            <a href="{{ route('reports.payments.pagbank-homologation', [$soldPayment, 'response']) }}" class="btn-outline-erpro">Criação response</a>
+                                        @else
+                                            <strong style="font-size:12px;color:#b45309;">Não capturado nesta cobrança</strong>
+                                        @endif
+                                        @if(!empty($soldHomologation['paid_webhook_request_path']) && !empty($soldHomologation['paid_webhook_response_path']))
+                                            <div style="margin-top:7px;">
+                                                <a href="{{ route('reports.payments.pagbank-homologation', [$soldPayment, 'paid-webhook-request']) }}" class="btn-outline-erpro">Webhook PAID request</a>
+                                                <a href="{{ route('reports.payments.pagbank-homologation', [$soldPayment, 'paid-webhook-response']) }}" class="btn-outline-erpro">Webhook PAID response</a>
+                                            </div>
+                                        @else
+                                            <div style="margin-top:7px;color:#64748b;font-size:12px;">Webhook PAID não capturado.</div>
+                                        @endif
+                                    </div>
+                                @endif
                             </div>
                         </section>
                     @endif

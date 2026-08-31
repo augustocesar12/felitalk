@@ -18,6 +18,7 @@ use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\MessageTemplateController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrganizationSettingsController;
+use App\Http\Controllers\PagBankConnectController;
 use App\Http\Controllers\PagBankWebhookController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PrivacyRequestController;
@@ -59,6 +60,8 @@ Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::c
 Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle']);
 
 Route::middleware('auth')->group(function () {
+    Route::get('/settings/pagbank-connect/callback', [PagBankConnectController::class, 'callback'])
+        ->name('settings.pagbank-connect.callback');
     Route::prefix('events')->name('events.')->group(function () {
         Route::get('/', [EventController::class, 'index'])->name('index');
         Route::get('/create', [EventController::class, 'create'])->name('create');
@@ -82,7 +85,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/reports/export/payments-xls', [ReportController::class, 'exportPaymentsXls'])->name('reports.export-payments-xls');
     Route::get('/reports/payments/{payment}/pagbank-homologation/{artifact}', [ReportController::class, 'downloadPagBankHomologationArtifact'])
-        ->where('artifact', 'request|response')
+        ->where('artifact', 'request|response|paid-webhook-request|paid-webhook-response')
         ->name('reports.payments.pagbank-homologation');
     Route::get('/admin/conversation-context-search', [ConversationContextSearchController::class, 'index'])->name('admin.conversation-context-search.index');
     Route::get('/admin/conversation-context-search/export/xls', [ConversationContextSearchController::class, 'exportXls'])->name('admin.conversation-context-search.export-xls');
@@ -104,6 +107,8 @@ Route::middleware('auth')->group(function () {
         Route::put('/{department}', [DepartmentSettingsController::class, 'update'])->name('update');
         Route::post('/{department}/test-payment-provider', [DepartmentSettingsController::class, 'testPaymentProvider'])->name('test-payment-provider');
         Route::post('/{department}/test-payment-card', [DepartmentSettingsController::class, 'testPaymentCard'])->name('test-payment-card');
+        Route::get('/{department}/pagbank-connect', [PagBankConnectController::class, 'redirect'])->name('pagbank-connect.redirect');
+        Route::delete('/{department}/pagbank-connect', [PagBankConnectController::class, 'disconnect'])->name('pagbank-connect.disconnect');
     });
     Route::prefix('settings/students')->name('settings.students.')->group(function () {
         Route::get('/', [StudentSettingsController::class, 'index'])->name('index');

@@ -76,6 +76,21 @@ return [
         'base_url' => env('PAGBANK_BASE_URL', 'https://api.pagseguro.com'),
         'sandbox_base_url' => env('PAGBANK_SANDBOX_BASE_URL', 'https://sandbox.api.pagseguro.com'),
         'sdk_url' => env('PAGBANK_SDK_URL', 'https://assets.pagseguro.com.br/checkout-sdk-js/rc/dist/browser/pagseguro.min.js'),
+        'connect_redirect_uri' => env('PAGBANK_CONNECT_REDIRECT_URI'),
+        'connect' => [
+            'sandbox' => [
+                'client_id' => env('PAGBANK_CONNECT_SANDBOX_CLIENT_ID'),
+                'client_secret' => env('PAGBANK_CONNECT_SANDBOX_CLIENT_SECRET'),
+                'platform_token' => env('PAGBANK_CONNECT_SANDBOX_PLATFORM_TOKEN'),
+                'authorize_url' => env('PAGBANK_CONNECT_SANDBOX_AUTHORIZE_URL', 'https://connect.sandbox.pagbank.com.br/oauth2/authorize'),
+            ],
+            'production' => [
+                'client_id' => env('PAGBANK_CONNECT_PRODUCTION_CLIENT_ID'),
+                'client_secret' => env('PAGBANK_CONNECT_PRODUCTION_CLIENT_SECRET'),
+                'platform_token' => env('PAGBANK_CONNECT_PRODUCTION_PLATFORM_TOKEN'),
+                'authorize_url' => env('PAGBANK_CONNECT_PRODUCTION_AUTHORIZE_URL', 'https://connect.pagbank.com.br/oauth2/authorize'),
+            ],
+        ],
     ],
 
 ];
