@@ -32,6 +32,12 @@ class AbacatePayWebhookController extends Controller
                 'success' => false,
                 'message' => 'Evento nao informado.',
                 'reason' => 'payload_format_unrecognized',
+                'diagnostics' => [
+                    'content_type' => $request->header('Content-Type'),
+                    'content_encoding' => $request->header('Content-Encoding'),
+                    'content_length' => strlen($request->getContent()),
+                    'input_keys' => array_keys($request->all()),
+                ],
             ], 422);
         }
 
@@ -165,7 +171,23 @@ class AbacatePayWebhookController extends Controller
 
         $candidate = preg_replace('/^\xEF\xBB\xBF/', '', trim($candidate)) ?? trim($candidate);
         $candidate = html_entity_decode($candidate, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        if (str_starts_with($candidate, '```')) {
+            $candidate = preg_replace('/^```(?:json|js)?\s*/i', '', $candidate) ?? $candidate;
+            $candidate = preg_replace('/\s*```$/', '', $candidate) ?? $candidate;
+        }
+
         $decoded = json_decode($candidate, true);
+
+        if ($decoded === null && json_last_error() !== JSON_ERROR_NONE) {
+            $urlDecoded = urldecode($candidate);
+            $decoded = json_decode($urlDecoded, true);
+        }
+
+        if ($decoded === null && json_last_error() !== JSON_ERROR_NONE) {
+            $normalizedEscapes = preg_replace('/\\\\([^"\\\\\/bfnrtu])/', '$1', $candidate) ?? $candidate;
+            $decoded = json_decode($normalizedEscapes, true);
+        }
 
         if (is_string($decoded)) {
             $decoded = json_decode($decoded, true);
