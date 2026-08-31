@@ -747,6 +747,156 @@ class EventTableSalesTest extends TestCase
             ->assertSee('R$ 600,00');
     }
 
+    public function test_pagbank_canceled_webhook_reverses_paid_event_sale_and_notifies_customer_once(): void
+    {
+        Storage::fake('local');
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $department = Department::query()->findOrFail($conversation->current_department_id);
+        $department->update([
+            'payment_provider' => 'pagbank',
+            'payment_settings' => array_merge($department->payment_settings ?? [], [
+                'webhook_secret' => 'pagbank-cancel-secret',
+            ]),
+        ]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'contact_id' => $conversation->contact_id,
+            'source' => 'event_table_sale',
+            'event_cart_id' => $cart->id,
+            'provider' => 'pagbank',
+            'status' => 'pending',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'quantity' => 1,
+            'provider_payment_id' => 'ORDE_CANCELED_AFTER_PAID',
+            'external_reference' => 'event-cart-'.$cart->id,
+            'expires_at' => now()->addHour(),
+            'provider_payload' => [],
+        ]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+        app(EventPaymentLifecycleService::class)->markPaid($payment, ['charges' => [['status' => 'PAID']]]);
+        $table = $sector->tables()->firstOrFail();
+        $this->assertSame($payment->id, $table->fresh()->sold_payment_id);
+
+        Http::fake([
+            'https://example.test/message/sendText/*' => Http::response([
+                'key' => ['id' => 'pagbank-canceled-message'],
+            ], 200),
+        ]);
+        $payload = [
+            'id' => 'ORDE_CANCELED_AFTER_PAID',
+            'reference_id' => 'event-cart-'.$cart->id,
+            'charges' => [[
+                'id' => 'CHAR_CANCELED_AFTER_PAID',
+                'status' => 'CANCELED',
+            ]],
+        ];
+
+        $this->postJson('/webhooks/pagbank?secret=pagbank-cancel-secret', $payload)
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+
+        $this->assertSame('refunded', $payment->fresh()->status);
+        $this->assertSame(EventCart::STATUS_CANCELED, $cart->fresh()->status);
+        $this->assertNull($cart->fresh()->completed_at);
+        $this->assertNull($table->fresh()->sold_payment_id);
+        $this->assertNull($table->fresh()->sold_at);
+        $this->assertDatabaseHas('event_table_locks', [
+            'event_cart_id' => $cart->id,
+            'status' => EventTableLock::STATUS_RELEASED,
+            'release_reason' => 'payment_refunded_by_provider',
+        ]);
+        $conversation->refresh();
+        $this->assertSame('waiting', $conversation->status);
+        $this->assertTrue((bool) ($conversation->metadata['canceled_purchase_action_active'] ?? false));
+        $body = "O pagamento foi cancelado ou estornado no PagBank. O pedido foi cancelado e as mesas foram liberadas.\n\nO que deseja fazer?\n1. Iniciar uma nova compra\n2. Encerrar o atendimento";
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'body' => $body,
+        ]);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'event.payment.refunded',
+        ]);
+        $messageCount = ConversationMessage::query()->where('conversation_id', $conversation->id)->where('body', $body)->count();
+
+        $this->postJson('/webhooks/pagbank?secret=pagbank-cancel-secret', $payload)->assertOk();
+
+        $this->assertSame($messageCount, ConversationMessage::query()->where('conversation_id', $conversation->id)->where('body', $body)->count());
+        $homologation = $payment->fresh()->provider_payload['local_homologation'] ?? [];
+        $canceledArtifact = collect($homologation['webhooks'] ?? [])
+            ->filter(fn ($artifact) => ($artifact['status'] ?? null) === 'CANCELED')
+            ->last();
+        $this->assertNotNull($canceledArtifact);
+        Storage::disk('local')->assertExists($canceledArtifact['request_path']);
+        Storage::disk('local')->assertExists($canceledArtifact['response_path']);
+    }
+
+    public function test_pagbank_canceled_webhook_cancels_pending_cart_and_releases_reservation(): void
+    {
+        Storage::fake('local');
+        [$conversation, $event, $sector] = $this->scenario([1]);
+        $department = Department::query()->findOrFail($conversation->current_department_id);
+        $department->update([
+            'payment_provider' => 'pagbank',
+            'payment_settings' => array_merge($department->payment_settings ?? [], [
+                'webhook_secret' => 'pagbank-pending-cancel-secret',
+            ]),
+        ]);
+        $cart = app(EventCartService::class)->findOrCreate($conversation, $event);
+        app(EventTableAllocator::class)->allocate($cart, $sector, 1);
+        $cart = app(EventPaymentLifecycleService::class)->beginCheckout($cart);
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'contact_id' => $conversation->contact_id,
+            'source' => 'event_table_sale',
+            'event_cart_id' => $cart->id,
+            'provider' => 'pagbank',
+            'status' => 'pending',
+            'amount' => 60000,
+            'currency' => 'BRL',
+            'quantity' => 1,
+            'provider_payment_id' => 'ORDE_PENDING_CANCELED',
+            'external_reference' => 'event-cart-'.$cart->id,
+            'expires_at' => now()->addHour(),
+            'provider_payload' => [],
+        ]);
+        app(EventPaymentLifecycleService::class)->markAwaitingPayment($cart, $payment);
+        Http::fake([
+            'https://example.test/message/sendText/*' => Http::response([
+                'key' => ['id' => 'pagbank-pending-canceled-message'],
+            ], 200),
+        ]);
+
+        $this->postJson('/webhooks/pagbank?secret=pagbank-pending-cancel-secret', [
+            'id' => 'ORDE_PENDING_CANCELED',
+            'reference_id' => 'event-cart-'.$cart->id,
+            'charges' => [['status' => 'CANCELED']],
+        ])->assertOk();
+
+        $this->assertSame('canceled', $payment->fresh()->status);
+        $this->assertSame(EventCart::STATUS_CANCELED, $cart->fresh()->status);
+        $this->assertDatabaseHas('event_table_locks', [
+            'event_cart_id' => $cart->id,
+            'status' => EventTableLock::STATUS_RELEASED,
+            'release_reason' => 'payment_canceled',
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'conversation_id' => $conversation->id,
+            'sender_type' => 'system',
+            'body' => "O pedido foi cancelado no PagBank e as mesas foram liberadas. O PIX anterior não deve mais ser pago.\n\nO que deseja fazer?\n1. Iniciar uma nova compra\n2. Encerrar o atendimento",
+        ]);
+        $this->assertTrue((bool) ($conversation->fresh()->metadata['canceled_purchase_action_active'] ?? false));
+    }
+
     private function scenario(array $sequences): array
     {
         $organization = Organization::query()->create(['name' => 'Organizacao', 'timezone' => 'America/Sao_Paulo', 'is_active' => true]);

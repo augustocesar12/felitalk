@@ -6,7 +6,10 @@ use App\Models\Department;
 use App\Services\Payments\PagBankConnectService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 class PagBankConnectController extends Controller
@@ -94,27 +97,66 @@ class PagBankConnectController extends Controller
             return back()->with('error', 'Selecione e salve o PagBank antes de registrar a aplicação Connect.');
         }
 
+        $application = $this->connectService->applicationSummary($department);
+        if (($application['source'] ?? null) === 'database' && filled($application['client_id'] ?? null)) {
+            return back()->with('success', 'A aplicação Connect deste ambiente já está registrada. O Client ID existente foi mantido.');
+        }
+
         $validated = $request->validate([
-            'pagbank_application_name' => ['required', 'string', 'max:80'],
+            'pagbank_application_name' => ['nullable', 'string', 'max:80'],
             'pagbank_application_description' => ['nullable', 'string', 'max:255'],
-            'pagbank_application_site' => ['required', 'url:https', 'max:255'],
-            'pagbank_application_logo' => ['required', 'url:https', 'max:255'],
-            'pagbank_platform_token' => ['required', 'string', 'max:4000'],
+            'pagbank_application_site' => ['nullable', 'url:https', 'max:255'],
+            'pagbank_application_logo' => ['nullable', 'url:https', 'max:255'],
+            'pagbank_platform_token' => ['nullable', 'string', 'max:4000'],
         ]);
 
+        $platformToken = trim((string) ($validated['pagbank_platform_token'] ?? ''));
+        if ($platformToken === '') {
+            $platformToken = trim((string) (($department->payment_settings ?? [])['api_key'] ?? ''));
+        }
+
+        if ($platformToken === '') {
+            throw ValidationException::withMessages([
+                'pagbank_platform_token' => 'Informe o token PagBank ou salve primeiro o token nas configurações do provedor.',
+            ]);
+        }
+
         try {
-            $this->connectService->createApplication($department, [
-                'name' => $validated['pagbank_application_name'],
+            $this->connectService->createApplicationFromToken($department, $platformToken, [
+                'name' => $validated['pagbank_application_name'] ?? null,
                 'description' => $validated['pagbank_application_description'] ?? '',
-                'site' => $validated['pagbank_application_site'],
-                'logo' => $validated['pagbank_application_logo'],
-                'platform_token' => $validated['pagbank_platform_token'],
+                'site' => $validated['pagbank_application_site'] ?? null,
+                'logo' => $validated['pagbank_application_logo'] ?? null,
             ]);
 
-            return back()->with('success', 'Aplicação PagBank Connect registrada e credenciais armazenadas com segurança.');
+            return back()->with('success', 'Client ID e Client Secret obtidos no PagBank e armazenados com segurança. Agora conecte a conta vendedora.');
         } catch (Throwable $exception) {
             return back()->withInput()->with('error', $exception->getMessage());
         }
+    }
+
+    public function downloadHomologationArtifact(Request $request, Department $department, string $artifact): StreamedResponse
+    {
+        $this->authorizeDepartment($request, $department);
+        $allowed = [
+            'application-request',
+            'application-response',
+            'authorization-redirect',
+            'token-request',
+            'token-response',
+            'refresh-request',
+            'refresh-response',
+        ];
+        abort_unless(in_array($artifact, $allowed, true), 404);
+
+        $path = $this->connectService->homologationArtifactPath($department, $artifact);
+        abort_unless($path !== null && Storage::disk('local')->exists($path), 404);
+
+        return Storage::disk('local')->download(
+            $path,
+            'pagbank-connect-'.$department->id.'-'.$artifact.'.json',
+            ['Content-Type' => 'application/json; charset=UTF-8']
+        );
     }
 
     private function authorizeDepartment(Request $request, Department $department): void

@@ -9,6 +9,7 @@ use App\Services\Payments\PagBankConnectService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class PagBankConnectTest extends TestCase
@@ -17,6 +18,7 @@ class PagBankConnectTest extends TestCase
 
     public function test_admin_connects_a_pagbank_seller_account_and_tokens_are_encrypted(): void
     {
+        Storage::fake('local');
         $this->configureConnect();
         [$admin, $department] = $this->adminAndDepartment();
 
@@ -66,6 +68,25 @@ class PagBankConnectTest extends TestCase
         $this->assertSame('seller-refresh-token', Crypt::decryptString($settings['connect_refresh_token']));
         $this->assertSame('seller-access-token', app(PagBankConnectService::class)->accessToken($department));
 
+        $homologation = $settings['connect_homologation'] ?? [];
+        Storage::disk('local')->assertExists($homologation['authorization_redirect']['request_path']);
+        Storage::disk('local')->assertExists($homologation['authorization_code']['request_path']);
+        Storage::disk('local')->assertExists($homologation['authorization_code']['response_path']);
+        $redirectLog = Storage::disk('local')->get($homologation['authorization_redirect']['request_path']);
+        $tokenRequestLog = Storage::disk('local')->get($homologation['authorization_code']['request_path']);
+        $tokenResponseLog = Storage::disk('local')->get($homologation['authorization_code']['response_path']);
+        $this->assertStringContainsString('state=[REMOVIDO]', $redirectLog);
+        $this->assertStringNotContainsString((string) $query['state'], $redirectLog);
+        $this->assertStringNotContainsString('single-use-code', $tokenRequestLog);
+        $this->assertStringNotContainsString('sandbox-client-secret', $tokenRequestLog);
+        $this->assertStringNotContainsString('sandbox-platform-token', $tokenRequestLog);
+        $this->assertStringNotContainsString('seller-access-token', $tokenResponseLog);
+        $this->assertStringNotContainsString('seller-refresh-token', $tokenResponseLog);
+
+        $this->get(route('settings.departments.pagbank-connect.homologation', [$department, 'token-response']))
+            ->assertOk()
+            ->assertDownload('pagbank-connect-'.$department->id.'-token-response.json');
+
         Http::assertSent(fn ($request) => $request->url() === 'https://sandbox.api.pagseguro.com/oauth2/token'
             && $request->hasHeader('X_CLIENT_ID', 'sandbox-client-id')
             && $request->hasHeader('X_CLIENT_SECRET', 'sandbox-client-secret')
@@ -75,6 +96,7 @@ class PagBankConnectTest extends TestCase
 
     public function test_expired_pagbank_connect_token_is_refreshed_automatically(): void
     {
+        Storage::fake('local');
         $this->configureConnect();
         [, $department] = $this->adminAndDepartment();
         $settings = $department->payment_settings;
@@ -96,12 +118,19 @@ class PagBankConnectTest extends TestCase
 
         $department->refresh();
         $this->assertSame('renewed-refresh-token', Crypt::decryptString($department->payment_settings['connect_refresh_token']));
+        $homologation = $department->payment_settings['connect_homologation']['refresh'] ?? [];
+        Storage::disk('local')->assertExists($homologation['request_path']);
+        Storage::disk('local')->assertExists($homologation['response_path']);
+        $this->assertStringNotContainsString('old-refresh-token', Storage::disk('local')->get($homologation['request_path']));
+        $this->assertStringNotContainsString('renewed-access-token', Storage::disk('local')->get($homologation['response_path']));
+        $this->assertStringNotContainsString('renewed-refresh-token', Storage::disk('local')->get($homologation['response_path']));
         Http::assertSent(fn ($request) => $request->url() === 'https://sandbox.api.pagseguro.com/oauth2/refresh'
             && $request['refresh_token'] === 'old-refresh-token');
     }
 
     public function test_pagbank_modal_registers_application_and_saves_encrypted_credentials(): void
     {
+        Storage::fake('local');
         config([
             'services.pagbank.connect_redirect_uri' => null,
             'services.pagbank.connect.sandbox' => [
@@ -124,7 +153,7 @@ class PagBankConnectTest extends TestCase
         $this->actingAs($admin)
             ->get(route('settings.departments.edit', $department))
             ->assertOk()
-            ->assertSee('Registrar aplicação no PagBank e salvar');
+            ->assertSee('Obter Client ID e salvar');
 
         $this->post(route('settings.departments.pagbank-connect.application.store', $department), [
             'pagbank_application_name' => 'Plataforma ETEC',
@@ -141,13 +170,83 @@ class PagBankConnectTest extends TestCase
         $this->assertSame('created-client-secret', Crypt::decryptString($application['client_secret']));
         $this->assertSame('platform-token-from-modal', Crypt::decryptString($application['platform_token']));
         $this->assertTrue(app(PagBankConnectService::class)->isConfigured($department->fresh()));
+        Storage::disk('local')->assertExists($application['local_homologation']['request_path']);
+        Storage::disk('local')->assertExists($application['local_homologation']['response_path']);
+        $applicationRequest = Storage::disk('local')->get($application['local_homologation']['request_path']);
+        $applicationResponse = Storage::disk('local')->get($application['local_homologation']['response_path']);
+        $this->assertStringNotContainsString('platform-token-from-modal', $applicationRequest);
+        $this->assertStringNotContainsString('created-client-secret', $applicationResponse);
+
+        $this->get(route('settings.departments.edit', $department))
+            ->assertOk()
+            ->assertSee('Homologação Connect:')
+            ->assertSee('Aplicação request')
+            ->assertSee('Aplicação response');
 
         $this->get(route('settings.departments.pagbank-connect.redirect', $department))
             ->assertRedirectContains('client_id=created-client-id');
 
+        $this->post(route('settings.departments.pagbank-connect.application.store', $department), [
+            'pagbank_platform_token' => 'token-that-must-not-create-another-application',
+        ])
+            ->assertRedirect()
+            ->assertSessionHas('success', 'A aplicação Connect deste ambiente já está registrada. O Client ID existente foi mantido.');
+
         Http::assertSent(fn ($request) => $request->url() === 'https://sandbox.api.pagseguro.com/oauth2/application'
             && $request->hasHeader('Authorization', 'Bearer platform-token-from-modal')
             && $request['redirect_uri'] === route('settings.pagbank-connect.callback'));
+        Http::assertSentCount(1);
+    }
+
+    public function test_system_creates_connect_application_from_saved_pagbank_token_with_automatic_metadata(): void
+    {
+        Storage::fake('local');
+        config([
+            'app.name' => 'Plataforma ETEC',
+            'app.url' => 'https://atendimento.example.com',
+            'services.pagbank.connect_redirect_uri' => null,
+            'services.pagbank.connect.sandbox' => [
+                'client_id' => null,
+                'client_secret' => null,
+                'platform_token' => null,
+                'authorize_url' => 'https://connect.sandbox.pagbank.com.br/oauth2/authorize',
+            ],
+        ]);
+        [$admin, $department] = $this->adminAndDepartment();
+        $settings = $department->payment_settings;
+        $settings['api_key'] = 'saved-pagbank-platform-token';
+        $department->forceFill(['payment_settings' => $settings])->save();
+
+        Http::fake([
+            'https://sandbox.api.pagseguro.com/oauth2/application' => Http::response([
+                'client_id' => 'automatic-client-id',
+                'client_secret' => 'automatic-client-secret',
+                'account_id' => 'automatic-platform-account-id',
+            ], 201),
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('settings.departments.pagbank-connect.application.store', $department))
+            ->assertRedirect()
+            ->assertSessionHas('success', 'Client ID e Client Secret obtidos no PagBank e armazenados com segurança. Agora conecte a conta vendedora.');
+
+        $application = $department->organization->fresh()->settings['payment_providers']['pagbank']['applications']['sandbox'];
+        $this->assertSame('automatic-client-id', $application['client_id']);
+        $this->assertSame('automatic-client-secret', Crypt::decryptString($application['client_secret']));
+        $this->assertSame('saved-pagbank-platform-token', Crypt::decryptString($application['platform_token']));
+        $this->assertSame('Plataforma ETEC', $application['name']);
+        $this->assertSame('https://atendimento.example.com', $application['site']);
+        $this->assertSame('https://atendimento.example.com/images/pagbank-connect-logo.svg', $application['logo']);
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://sandbox.api.pagseguro.com/oauth2/application'
+            && $request->hasHeader('Authorization', 'Bearer saved-pagbank-platform-token')
+            && $request['name'] === 'Plataforma ETEC'
+            && $request['site'] === 'https://atendimento.example.com'
+            && $request['logo'] === 'https://atendimento.example.com/images/pagbank-connect-logo.svg');
+
+        $this->get(route('settings.departments.edit', $department))
+            ->assertOk()
+            ->assertSee('Client ID: automatic-client-id');
     }
 
     private function configureConnect(): void
