@@ -101,7 +101,7 @@ class EventPaymentLifecycleService
     {
         return DB::transaction(function () use ($payment, $status, $payload) {
             $payment = ConversationPayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
-            if (in_array($payment->status, ['paid', 'expired', 'canceled', 'refunded'], true)) {
+            if (in_array($payment->status, ['paid', 'failed', 'expired', 'canceled', 'refunded'], true)) {
                 return false;
             }
             $payment->update(['status' => $status, 'provider_payload' => array_merge($payment->provider_payload ?? [], ['last_webhook' => $payload])]);
@@ -109,9 +109,57 @@ class EventPaymentLifecycleService
                 return true;
             }
             $cart = EventCart::query()->whereKey($payment->event_cart_id)->lockForUpdate()->firstOrFail();
+
+            if ($status === 'failed' && $cart->expires_at->isFuture()) {
+                $cart->update([
+                    'status' => EventCart::STATUS_OPEN,
+                    'checkout_at' => null,
+                ]);
+                $cart->locks()
+                    ->where('status', EventTableLock::STATUS_AWAITING_PAYMENT)
+                    ->where('expires_at', '>', now())
+                    ->update(['status' => EventTableLock::STATUS_ACTIVE]);
+                $this->audit->record($cart, 'event.payment.failed', 'Pagamento recusado; carrinho preservado para nova tentativa.', ['payment_id' => $payment->id]);
+
+                return true;
+            }
+
             $cart->update(['status' => $status === 'expired' ? EventCart::STATUS_EXPIRED : EventCart::STATUS_CANCELED, 'canceled_at' => $status === 'expired' ? null : now()]);
             $cart->locks()->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->update(['status' => EventTableLock::STATUS_RELEASED, 'released_at' => now(), 'release_reason' => 'payment_'.$status]);
             $this->audit->record($cart, 'event.payment.'.$status, 'Cobranca encerrada e mesas liberadas.', ['payment_id' => $payment->id]);
+
+            return true;
+        });
+    }
+
+    public function reopenCheckoutAfterImmediateDecline(EventCart $cart): bool
+    {
+        return DB::transaction(function () use ($cart) {
+            $cart = EventCart::query()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
+
+            if ($cart->expires_at->isPast()) {
+                $cart->update(['status' => EventCart::STATUS_EXPIRED]);
+                $cart->locks()->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->update([
+                    'status' => EventTableLock::STATUS_RELEASED,
+                    'released_at' => now(),
+                    'release_reason' => 'payment_declined_after_expiration',
+                ]);
+
+                return false;
+            }
+
+            if (! in_array($cart->status, [EventCart::STATUS_CHECKOUT, EventCart::STATUS_AWAITING_PAYMENT], true)) {
+                return $cart->status === EventCart::STATUS_OPEN;
+            }
+
+            $cart->update([
+                'status' => EventCart::STATUS_OPEN,
+                'checkout_at' => null,
+            ]);
+            $cart->locks()->where('status', EventTableLock::STATUS_AWAITING_PAYMENT)->update([
+                'status' => EventTableLock::STATUS_ACTIVE,
+            ]);
+            $this->audit->record($cart, 'event.payment.immediate_decline', 'Pagamento recusado antes da criacao local da cobranca; carrinho preservado.');
 
             return true;
         });

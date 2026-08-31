@@ -2,6 +2,7 @@
 
 namespace App\Services\Payments;
 
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class PaymentProviderChargeException extends RuntimeException
@@ -31,7 +32,7 @@ class PaymentProviderChargeException extends RuntimeException
 
     public function invalidCustomerField(): ?string
     {
-        $message = \Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii((string) ($this->providerMessage ?? $this->getMessage())));
+        $message = Str::lower(Str::ascii((string) ($this->providerMessage ?? $this->getMessage())));
 
         return match (true) {
             str_contains($message, 'taxid'), str_contains($message, 'cpf'), str_contains($message, 'document') => 'cpf',
@@ -40,5 +41,20 @@ class PaymentProviderChargeException extends RuntimeException
             str_contains($message, 'customer name'), str_contains($message, 'name invalid'), str_contains($message, 'nome') => 'payer_name',
             default => null,
         };
+    }
+
+    public function isDeclined(): bool
+    {
+        $charges = is_array($this->body) ? ($this->body['charges'] ?? []) : [];
+
+        if (collect($charges)->contains(fn ($charge) => is_array($charge) && strtoupper((string) ($charge['status'] ?? '')) === 'DECLINED')) {
+            return true;
+        }
+
+        $message = Str::lower(Str::ascii((string) ($this->providerMessage ?? $this->getMessage())));
+
+        return str_contains($message, 'declined')
+            || str_contains($message, 'recusad')
+            || str_contains($message, 'negad');
     }
 }
