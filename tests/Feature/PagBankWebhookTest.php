@@ -8,6 +8,7 @@ use App\Models\Department;
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class PagBankWebhookTest extends TestCase
@@ -16,6 +17,7 @@ class PagBankWebhookTest extends TestCase
 
     public function test_pagbank_webhook_is_not_blocked_by_csrf_and_marks_payment_as_paid(): void
     {
+        Storage::fake('local');
         $organization = Organization::query()->create([
             'name' => 'ETEC',
             'timezone' => 'America/Sao_Paulo',
@@ -85,5 +87,16 @@ class PagBankWebhookTest extends TestCase
         $payment->refresh();
 
         $this->assertSame('paid', $payment->status);
+        $homologation = $payment->provider_payload['local_homologation'] ?? [];
+        Storage::disk('local')->assertExists($homologation['paid_webhook_request_path']);
+        Storage::disk('local')->assertExists($homologation['paid_webhook_response_path']);
+        $savedRequest = Storage::disk('local')->get($homologation['paid_webhook_request_path']);
+        $savedResponse = Storage::disk('local')->get($homologation['paid_webhook_response_path']);
+        $this->assertStringContainsString('"status": "PAID"', $savedRequest);
+        $this->assertStringContainsString('secret=[REMOVIDO]', $savedRequest);
+        $this->assertStringNotContainsString('secret=etec', $savedRequest);
+        $this->assertStringContainsString('"http_status": 200', $savedResponse);
+        $this->assertStringContainsString('"ok": true', $savedResponse);
+        $this->assertStringContainsString('"payment_status_after_processing": "paid"', $savedResponse);
     }
 }

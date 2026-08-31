@@ -7,6 +7,7 @@ use App\Models\DepartmentBusinessHour;
 use App\Models\DepartmentPaymentProduct;
 use App\Models\Organization;
 use App\Services\Payments\AbacatePayService;
+use App\Services\Payments\PagBankConnectService;
 use App\Services\Payments\PagBankService;
 use App\Services\Payments\PaymentProviderChargeException;
 use App\Support\BrazilianMoney;
@@ -24,6 +25,7 @@ class DepartmentSettingsController extends Controller
     public function __construct(
         private readonly AbacatePayService $abacatePayService,
         private readonly PagBankService $pagBankService,
+        private readonly PagBankConnectService $pagBankConnectService,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -68,6 +70,7 @@ class DepartmentSettingsController extends Controller
             'businessHours' => $this->defaultBusinessHours(),
             'isEdit' => false,
             'scopedDepartmentEditorAccess' => false,
+            'pagBankConnectConfigured' => false,
         ]);
     }
 
@@ -104,6 +107,7 @@ class DepartmentSettingsController extends Controller
             'businessHours' => $this->existingBusinessHours($department),
             'isEdit' => true,
             'scopedDepartmentEditorAccess' => $scopedDepartmentEditorAccess,
+            'pagBankConnectConfigured' => $this->pagBankConnectServiceConfigured($department),
         ]);
     }
 
@@ -462,6 +466,23 @@ class DepartmentSettingsController extends Controller
             );
         }
 
+        if ($provider === 'pagbank'
+            && $existingProvider === 'pagbank'
+            && ($settings['environment'] ?? null) !== ($existingSettings['environment'] ?? null)) {
+            foreach ([
+                'connect_status',
+                'connect_access_token',
+                'connect_refresh_token',
+                'connect_token_expires_at',
+                'connect_account_id',
+                'connect_connected_at',
+                'connect_refreshed_at',
+                'connect_scopes',
+            ] as $key) {
+                unset($mergedSettings[$key]);
+            }
+        }
+
         return $mergedSettings;
     }
 
@@ -499,6 +520,14 @@ class DepartmentSettingsController extends Controller
                 'last_card_test_at',
                 'last_card_test_message',
                 'last_card_test_charge_status',
+                'connect_status',
+                'connect_access_token',
+                'connect_refresh_token',
+                'connect_token_expires_at',
+                'connect_account_id',
+                'connect_connected_at',
+                'connect_refreshed_at',
+                'connect_scopes',
             ],
             default => [],
         };
@@ -543,6 +572,11 @@ class DepartmentSettingsController extends Controller
         }
 
         return false;
+    }
+
+    private function pagBankConnectServiceConfigured(Department $department): bool
+    {
+        return $this->pagBankConnectService->isConfigured($department->paymentEnvironment());
     }
 
     private function hasScopedDepartmentEditorAccess(Request $request, Department $department, int $organizationId): bool

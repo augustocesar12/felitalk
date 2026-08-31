@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ConversationPayment;
+use App\Services\Payments\PagBankService;
 use App\Services\Payments\PaymentFlowService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,6 +13,7 @@ class PagBankWebhookController extends Controller
 {
     public function __construct(
         private readonly PaymentFlowService $paymentFlowService,
+        private readonly PagBankService $pagBankService,
     ) {}
 
     public function handle(Request $request): JsonResponse
@@ -71,6 +73,7 @@ class PagBankWebhookController extends Controller
             );
         }
 
+        $responsePayload = ['ok' => true];
         Log::info('PagBank webhook processed.', [
             'payment_id' => $payment->id,
             'conversation_id' => $payment->conversation_id,
@@ -79,8 +82,18 @@ class PagBankWebhookController extends Controller
             'received_status' => $status,
             'payment_status' => $payment->fresh()->status,
         ]);
+        $this->pagBankService->storeWebhookHomologationArtifacts(
+            $payment,
+            $request->method(),
+            $request->fullUrl(),
+            $request->headers->all(),
+            $payload,
+            200,
+            $responsePayload,
+            $status
+        );
 
-        return response()->json(['ok' => true]);
+        return response()->json($responsePayload);
     }
 
     private function resolvePayment(array $payload): ?ConversationPayment

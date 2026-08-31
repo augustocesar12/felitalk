@@ -400,6 +400,42 @@
                     <div class="alert-erpro alert-info-erpro" style="margin-bottom:16px;">
                         <i class="bi bi-info-circle"></i> Salve o departamento apos ajustar as credenciais. O teste usa os dados ja salvos.
                     </div>
+                    @if($department->payment_provider === 'pagbank')
+                        @php
+                            $pagBankConnected = ($paymentSettings['connect_status'] ?? null) === 'connected';
+                        @endphp
+                        <div style="padding:14px;border:1px solid {{ $pagBankConnected ? '#86efac' : '#cbd5e1' }};border-radius:10px;background:{{ $pagBankConnected ? '#f0fdf4' : '#f8fafc' }};margin-bottom:16px;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                                <div>
+                                    <strong>PagBank Connect</strong>
+                                    <div style="font-size:12px;color:#64748b;margin-top:3px;">
+                                        @if($pagBankConnected)
+                                            Conta conectada{{ filled($paymentSettings['connect_account_id'] ?? null) ? ' · Conta '.$paymentSettings['connect_account_id'] : '' }}.
+                                            As cobranças usam o token desta conta e a renovação é automática.
+                                        @else
+                                            Conecte a conta recebedora sem copiar tokens manualmente.
+                                        @endif
+                                    </div>
+                                </div>
+                                <div style="display:flex;gap:8px;align-items:center;">
+                                    @if($pagBankConnected)
+                                        <span style="color:#166534;font-weight:700;font-size:13px;">Conectada</span>
+                                        <form method="POST" action="{{ route('settings.departments.pagbank-connect.disconnect', $department) }}" data-swal-confirm="true" data-swal-title="Desconectar conta PagBank?">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="btn-outline-erpro">Desconectar</button>
+                                        </form>
+                                    @elseif($pagBankConnectConfigured)
+                                        <a href="{{ route('settings.departments.pagbank-connect.redirect', $department) }}" class="btn-primary-erpro">
+                                            <i class="bi bi-box-arrow-up-right"></i> Conectar conta PagBank
+                                        </a>
+                                    @else
+                                        <span style="color:#991b1b;font-size:12px;font-weight:700;">Credenciais Connect não configuradas no servidor</span>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+                    @endif
                     <div class="row g-3">
                         <div class="col-md-4">
                             <label class="form-label-erpro">Ambiente</label>
@@ -419,6 +455,9 @@
                         <div class="col-md-6">
                             <label class="form-label-erpro" id="paymentApiKeyLabel">Token / API key</label>
                             <input type="password" name="payment_api_key" id="paymentApiKeyInput" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_api_key') }}" data-saved-placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : '' }}" placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : 'Informe o token ou a API key do provider' }}">
+                            @if($department->payment_provider === 'pagbank')
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Campo legado para integração direta. Quando o Connect estiver ativo, o token autorizado da conta terá prioridade.</div>
+                            @endif
                         </div>
                         <div class="col-md-6">
                             <label class="form-label-erpro">Webhook secret</label>

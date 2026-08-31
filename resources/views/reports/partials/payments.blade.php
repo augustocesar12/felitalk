@@ -192,6 +192,7 @@
                 <th>Provider</th>
                 <th>Valor</th>
                 <th>Datas</th>
+                <th>Homologação PagBank</th>
                 <th>Operacao</th>
             </tr>
         </thead>
@@ -243,28 +244,48 @@
                         <div class="reports-cell-sub">Expira: {{ $payment->expires_at?->format('d/m/Y H:i') ?? '-' }}</div>
                     </td>
                     <td>
+                        @if($payment->provider !== 'pagbank')
+                            <span class="reports-cell-sub">Não se aplica</span>
+                        @elseif(!empty($pagBankHomologation['request_path']) && !empty($pagBankHomologation['response_path']))
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                <a href="{{ route('reports.payments.pagbank-homologation', [$payment, 'request']) }}" class="btn-outline-erpro reports-open-button">
+                                    <i class="bi bi-download"></i> Criação request
+                                </a>
+                                <a href="{{ route('reports.payments.pagbank-homologation', [$payment, 'response']) }}" class="btn-outline-erpro reports-open-button">
+                                    <i class="bi bi-download"></i> Criação response
+                                </a>
+                            </div>
+                            <div class="reports-cell-sub" style="margin-top:5px;">Capturado em {{ !empty($pagBankHomologation['captured_at']) ? \Illuminate\Support\Carbon::parse($pagBankHomologation['captured_at'])->format('d/m/Y H:i') : '-' }}</div>
+                        @else
+                            <strong style="font-size:12px;color:#b45309;">Não capturado</strong>
+                            <div class="reports-cell-sub">Disponível somente para cobranças geradas após a atualização.</div>
+                        @endif
+                        @if(!empty($pagBankHomologation['paid_webhook_request_path']) && !empty($pagBankHomologation['paid_webhook_response_path']))
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                                <a href="{{ route('reports.payments.pagbank-homologation', [$payment, 'paid-webhook-request']) }}" class="btn-outline-erpro reports-open-button">
+                                    <i class="bi bi-download"></i> Webhook PAID request
+                                </a>
+                                <a href="{{ route('reports.payments.pagbank-homologation', [$payment, 'paid-webhook-response']) }}" class="btn-outline-erpro reports-open-button">
+                                    <i class="bi bi-download"></i> Webhook PAID response
+                                </a>
+                            </div>
+                        @elseif($payment->provider === 'pagbank')
+                            <div class="reports-cell-sub" style="margin-top:7px;">Webhook PAID ainda não capturado.</div>
+                        @endif
+                    </td>
+                    <td>
                         @if($conversation)
                             <a href="{{ route('conversations.show', $conversation) }}" class="btn-outline-erpro reports-open-button">
                                 <i class="bi bi-eye"></i> Abrir
                             </a>
-                        @elseif(empty($pagBankHomologation['request_path']) && empty($pagBankHomologation['response_path']))
+                        @else
                             <span class="reports-cell-sub">Sem conversa vinculada</span>
-                        @endif
-                        @if(!empty($pagBankHomologation['request_path']))
-                            <a href="{{ route('reports.payments.pagbank-homologation', [$payment, 'request']) }}" class="btn-outline-erpro reports-open-button" style="margin-top:6px;">
-                                <i class="bi bi-download"></i> Request
-                            </a>
-                        @endif
-                        @if(!empty($pagBankHomologation['response_path']))
-                            <a href="{{ route('reports.payments.pagbank-homologation', [$payment, 'response']) }}" class="btn-outline-erpro reports-open-button" style="margin-top:6px;">
-                                <i class="bi bi-download"></i> Response
-                            </a>
                         @endif
                     </td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="9">Nenhuma cobranca encontrada com os filtros selecionados.</td>
+                    <td colspan="10">Nenhuma cobranca encontrada com os filtros selecionados.</td>
                 </tr>
             @endforelse
         </tbody>

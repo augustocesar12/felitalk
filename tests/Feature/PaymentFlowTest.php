@@ -114,8 +114,12 @@ class PaymentFlowTest extends TestCase
         $conversation = $this->createConversation(true);
         $requestPath = 'pagbank-homologation/org-'.$conversation->organization_id.'/department-'.$conversation->current_department_id.'/request.json';
         $responsePath = 'pagbank-homologation/org-'.$conversation->organization_id.'/department-'.$conversation->current_department_id.'/response.json';
+        $paidWebhookRequestPath = 'pagbank-homologation/org-'.$conversation->organization_id.'/department-'.$conversation->current_department_id.'/paid-webhook-request.json';
+        $paidWebhookResponsePath = 'pagbank-homologation/org-'.$conversation->organization_id.'/department-'.$conversation->current_department_id.'/paid-webhook-response.json';
         Storage::disk('local')->put($requestPath, '{"method":"POST"}');
         Storage::disk('local')->put($responsePath, '{"http_status":201}');
+        Storage::disk('local')->put($paidWebhookRequestPath, '{"status":"PAID"}');
+        Storage::disk('local')->put($paidWebhookResponsePath, '{"ok":true}');
         $payment = ConversationPayment::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -132,6 +136,8 @@ class PaymentFlowTest extends TestCase
                     'disk' => 'local',
                     'request_path' => $requestPath,
                     'response_path' => $responsePath,
+                    'paid_webhook_request_path' => $paidWebhookRequestPath,
+                    'paid_webhook_response_path' => $paidWebhookResponsePath,
                 ],
             ],
         ]);
@@ -141,6 +147,14 @@ class PaymentFlowTest extends TestCase
         ]);
 
         $this->actingAs($admin)
+            ->get(route('reports.index'))
+            ->assertOk()
+            ->assertSee('Homologação PagBank')
+            ->assertSee('Criação request')
+            ->assertSee('Criação response')
+            ->assertSee('Webhook PAID request')
+            ->assertSee('Webhook PAID response');
+        $this->actingAs($admin)
             ->get(route('reports.payments.pagbank-homologation', [$payment, 'request']))
             ->assertOk()
             ->assertHeader('content-disposition', 'attachment; filename=pagbank-homologacao-1-request.json')
@@ -149,6 +163,14 @@ class PaymentFlowTest extends TestCase
             ->get(route('reports.payments.pagbank-homologation', [$payment, 'response']))
             ->assertOk()
             ->assertStreamedContent('{"http_status":201}');
+        $this->actingAs($admin)
+            ->get(route('reports.payments.pagbank-homologation', [$payment, 'paid-webhook-request']))
+            ->assertOk()
+            ->assertStreamedContent('{"status":"PAID"}');
+        $this->actingAs($admin)
+            ->get(route('reports.payments.pagbank-homologation', [$payment, 'paid-webhook-response']))
+            ->assertOk()
+            ->assertStreamedContent('{"ok":true}');
     }
 
     public function test_pagbank_declined_pix_response_is_identified_for_conversation_recovery(): void

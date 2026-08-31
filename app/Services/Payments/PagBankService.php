@@ -15,6 +15,104 @@ use Throwable;
 
 class PagBankService
 {
+    public function __construct(private readonly PagBankConnectService $connectService) {}
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $requestHeaders
+     * @param  array<string, mixed>  $responseBody
+     * @return array<string, string>|null
+     */
+    public function storeWebhookHomologationArtifacts(
+        ConversationPayment $payment,
+        string $method,
+        string $url,
+        array $requestHeaders,
+        array $payload,
+        int $responseStatus,
+        array $responseBody,
+        string $receivedStatus
+    ): ?array {
+        try {
+            $capturedAt = now();
+            $status = Str::slug(Str::lower($receivedStatus)) ?: 'sem-status';
+            $directory = sprintf(
+                'pagbank-homologation/org-%d/department-%d/%s/payment-%d/webhooks/%s-%s',
+                $payment->organization_id,
+                $payment->department_id,
+                $capturedAt->format('Y/m/d'),
+                $payment->id,
+                $status,
+                Str::lower(Str::random(8))
+            );
+            $requestPath = $directory.'/request.json';
+            $responsePath = $directory.'/response.json';
+            $options = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
+            $requestDocument = [
+                'captured_at' => $capturedAt->toISOString(),
+                'direction' => 'PagBank -> sistema',
+                'method' => strtoupper($method),
+                'url' => $this->sanitizeHomologationValue($url),
+                'headers' => $this->sanitizeHomologationValue($requestHeaders),
+                'body' => $this->sanitizeHomologationValue($payload),
+            ];
+            $responseDocument = [
+                'captured_at' => $capturedAt->toISOString(),
+                'direction' => 'sistema -> PagBank',
+                'http_status' => $responseStatus,
+                'headers' => ['Content-Type' => 'application/json'],
+                'body' => $this->sanitizeHomologationValue($responseBody),
+                'payment_status_after_processing' => $payment->fresh()->status,
+            ];
+            $requestStored = Storage::disk('local')->put($requestPath, (string) json_encode($requestDocument, $options));
+            $responseStored = Storage::disk('local')->put($responsePath, (string) json_encode($responseDocument, $options));
+
+            if (! $requestStored || ! $responseStored) {
+                throw new RuntimeException('O disco local recusou a gravacao do webhook de homologacao.');
+            }
+
+            $artifact = [
+                'status' => strtoupper($receivedStatus),
+                'request_path' => $requestPath,
+                'response_path' => $responsePath,
+                'captured_at' => $capturedAt->toISOString(),
+            ];
+            $providerPayload = $payment->fresh()->provider_payload ?? [];
+            $homologation = $providerPayload['local_homologation'] ?? ['disk' => 'local'];
+            $webhooks = is_array($homologation['webhooks'] ?? null) ? $homologation['webhooks'] : [];
+            $webhooks[] = $artifact;
+            $homologation['disk'] = 'local';
+            $homologation['webhooks'] = array_slice($webhooks, -20);
+
+            if (strtoupper($receivedStatus) === 'PAID') {
+                $homologation['paid_webhook_request_path'] = $requestPath;
+                $homologation['paid_webhook_response_path'] = $responsePath;
+                $homologation['paid_webhook_captured_at'] = $capturedAt->toISOString();
+            }
+
+            $providerPayload['local_homologation'] = $homologation;
+            $payment->forceFill(['provider_payload' => $providerPayload])->save();
+
+            Log::info('PagBank webhook homologation artifacts stored.', [
+                'payment_id' => $payment->id,
+                'received_status' => strtoupper($receivedStatus),
+                'request_path' => $requestPath,
+                'response_path' => $responsePath,
+            ]);
+
+            return $artifact;
+        } catch (Throwable $exception) {
+            Log::warning('PagBank webhook homologation artifacts could not be stored.', [
+                'payment_id' => $payment->id,
+                'received_status' => strtoupper($receivedStatus),
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
     public function createPixCharge(
         Department $department,
         Conversation $conversation,
@@ -378,11 +476,13 @@ class PagBankService
         $defaultBaseUrl = $environment === 'sandbox'
             ? (string) config('services.pagbank.sandbox_base_url', 'https://sandbox.api.pagseguro.com')
             : (string) config('services.pagbank.base_url', 'https://api.pagseguro.com');
+        $connectToken = $this->connectService->accessToken($department);
 
         return [
             'environment' => $environment,
             'base_url' => rtrim((string) ($settings['base_url'] ?? $defaultBaseUrl), '/'),
-            'api_key' => trim((string) ($settings['api_key'] ?? '')),
+            'api_key' => filled($connectToken) ? $connectToken : trim((string) ($settings['api_key'] ?? '')),
+            'credential_mode' => filled($connectToken) ? 'connect' : 'direct',
             'webhook_secret' => trim((string) ($settings['webhook_secret'] ?? '')),
             'expires_in' => max(300, (int) ($settings['expires_in'] ?? 3600)),
             'default_amount' => max(0, (int) ($settings['default_amount'] ?? 0)),
@@ -682,8 +782,20 @@ class PagBankService
                 'transport_error' => $transportError,
             ];
             $options = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
-            Storage::disk('local')->put($requestPath, (string) json_encode($requestDocument, $options));
-            Storage::disk('local')->put($responsePath, (string) json_encode($responseDocument, $options));
+            $requestStored = Storage::disk('local')->put($requestPath, (string) json_encode($requestDocument, $options));
+            $responseStored = Storage::disk('local')->put($responsePath, (string) json_encode($responseDocument, $options));
+
+            if (! $requestStored || ! $responseStored) {
+                throw new RuntimeException('O disco local recusou a gravacao dos arquivos de homologacao.');
+            }
+
+            Log::info('PagBank homologation artifacts stored.', [
+                'organization_id' => $organizationId,
+                'department_id' => $department->id,
+                'reference_id' => $payload['reference_id'] ?? null,
+                'request_path' => $requestPath,
+                'response_path' => $responsePath,
+            ]);
 
             return [
                 'disk' => 'local',
@@ -712,7 +824,11 @@ class PagBankService
             'x-api-key',
             'token',
             'access_token',
+            'refresh_token',
+            'client_secret',
+            'x_client_secret',
             'webhook_secret',
+            'x-webhook-secret',
             'encrypted',
             'security_code',
             'cookie',
