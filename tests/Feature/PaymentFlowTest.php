@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use App\Models\ConversationPayment;
 use App\Models\Department;
 use App\Models\DepartmentBusinessHour;
 use App\Models\DepartmentPaymentProduct;
@@ -26,6 +27,7 @@ class PaymentFlowTest extends TestCase
 
     public function test_pagbank_pix_creation_continues_when_qr_png_download_fails(): void
     {
+        Storage::fake('local');
         $conversation = $this->createConversation(true);
         $department = $conversation->currentDepartment;
         $department->update([
@@ -82,6 +84,17 @@ class PaymentFlowTest extends TestCase
         $this->assertSame('ORDE_TEST', $response['id']);
         $this->assertSame('pix-copy-and-paste-code', $response['local_pix_copy_paste']);
         $this->assertNull($response['local_qr_code_base64']);
+        $homologation = $response['local_homologation'];
+        Storage::disk('local')->assertExists($homologation['request_path']);
+        Storage::disk('local')->assertExists($homologation['response_path']);
+        $savedRequest = Storage::disk('local')->get($homologation['request_path']);
+        $savedResponse = Storage::disk('local')->get($homologation['response_path']);
+        $this->assertStringContainsString('Bearer [REMOVIDO]', $savedRequest);
+        $this->assertStringContainsString('secret=[REMOVIDO]', $savedRequest);
+        $this->assertStringNotContainsString('sandbox-token', $savedRequest);
+        $this->assertStringNotContainsString('webhook-secret', $savedRequest);
+        $this->assertStringContainsString('"http_status": 201', $savedResponse);
+        $this->assertStringContainsString('ORDE_TEST', $savedResponse);
         Http::assertSent(function ($request) {
             if ($request->url() !== 'https://sandbox.api.pagseguro.com/orders') {
                 return false;
@@ -93,6 +106,49 @@ class PaymentFlowTest extends TestCase
                 && ($payload['charges'][0]['reference_id'] ?? null) === 'event-cart-5'
                 && ! array_key_exists('qr_codes', $payload);
         });
+    }
+
+    public function test_admin_can_download_pagbank_homologation_request_and_response(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation(true);
+        $requestPath = 'pagbank-homologation/org-'.$conversation->organization_id.'/department-'.$conversation->current_department_id.'/request.json';
+        $responsePath = 'pagbank-homologation/org-'.$conversation->organization_id.'/department-'.$conversation->current_department_id.'/response.json';
+        Storage::disk('local')->put($requestPath, '{"method":"POST"}');
+        Storage::disk('local')->put($responsePath, '{"http_status":201}');
+        $payment = ConversationPayment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'provider' => 'pagbank',
+            'status' => 'pending',
+            'amount' => 10000,
+            'currency' => 'BRL',
+            'external_reference' => 'homologacao-1',
+            'provider_payment_id' => 'ORDE_HOMOLOGATION',
+            'provider_payload' => [
+                'local_homologation' => [
+                    'disk' => 'local',
+                    'request_path' => $requestPath,
+                    'response_path' => $responsePath,
+                ],
+            ],
+        ]);
+        $admin = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('reports.payments.pagbank-homologation', [$payment, 'request']))
+            ->assertOk()
+            ->assertHeader('content-disposition', 'attachment; filename=pagbank-homologacao-1-request.json')
+            ->assertStreamedContent('{"method":"POST"}');
+        $this->actingAs($admin)
+            ->get(route('reports.payments.pagbank-homologation', [$payment, 'response']))
+            ->assertOk()
+            ->assertStreamedContent('{"http_status":201}');
     }
 
     public function test_pagbank_declined_pix_response_is_identified_for_conversation_recovery(): void

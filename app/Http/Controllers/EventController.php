@@ -57,7 +57,13 @@ class EventController extends Controller
     public function show(Request $request, Event $event): View
     {
         $this->authorizeEvent($request, $event);
-        $event->load(['departments', 'sectors.tables.locks' => fn ($query) => $query->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->where('expires_at', '>', now()), 'carts.payment']);
+        $event->load([
+            'departments',
+            'sectors.tables.locks' => fn ($query) => $query->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->where('expires_at', '>', now()),
+            'sectors.tables.soldPayment.contact',
+            'sectors.tables.soldPayment.conversation.contact',
+            'carts.payment',
+        ]);
         $tables = $event->sectors->flatMap->tables;
         $stats = [
             'total' => $tables->count(),

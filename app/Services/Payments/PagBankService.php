@@ -556,6 +556,9 @@ class PagBankService
         array $context
     ): array {
         $settings = $this->settings($department);
+        $idempotencyKey = filled($payload['reference_id'] ?? null)
+            ? substr(hash('sha256', (string) $payload['reference_id']), 0, 64)
+            : (string) Str::uuid();
 
         try {
             $response = Http::withToken($settings['api_key'])
@@ -564,12 +567,22 @@ class PagBankService
                 ->connectTimeout(10)
                 ->timeout(30)
                 ->withHeaders([
-                    'x-idempotency-key' => filled($payload['reference_id'] ?? null)
-                        ? substr(hash('sha256', (string) $payload['reference_id']), 0, 64)
-                        : (string) Str::uuid(),
+                    'x-idempotency-key' => $idempotencyKey,
                 ])
                 ->post($endpoint, $payload);
         } catch (Throwable $exception) {
+            $this->storeHomologationArtifacts(
+                $department,
+                $organizationId,
+                $endpoint,
+                $payload,
+                $idempotencyKey,
+                null,
+                [],
+                null,
+                $exception->getMessage()
+            );
+
             throw new PaymentProviderChargeException(
                 'Nao foi possivel criar a cobranca no provider.',
                 null,
@@ -580,6 +593,20 @@ class PagBankService
         }
 
         $body = $response->json() ?? ['raw' => $response->body()];
+        $homologationArtifacts = $this->storeHomologationArtifacts(
+            $department,
+            $organizationId,
+            $endpoint,
+            $payload,
+            $idempotencyKey,
+            $response->status(),
+            $response->headers(),
+            $body
+        );
+
+        if ($homologationArtifacts !== null) {
+            $body['local_homologation'] = $homologationArtifacts;
+        }
 
         if (! $response->successful() || blank($body['id'] ?? null)) {
             Log::warning('PagBank order creation failed.', array_merge($context, [
@@ -602,6 +629,113 @@ class PagBankService
         }
 
         return $body;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $responseHeaders
+     * @param  array<string, mixed>|null  $responseBody
+     * @return array<string, string>|null
+     */
+    private function storeHomologationArtifacts(
+        Department $department,
+        ?int $organizationId,
+        string $endpoint,
+        array $payload,
+        string $idempotencyKey,
+        ?int $responseStatus,
+        array $responseHeaders,
+        ?array $responseBody,
+        ?string $transportError = null
+    ): ?array {
+        try {
+            $capturedAt = now();
+            $reference = Str::slug((string) ($payload['reference_id'] ?? 'sem-referencia')) ?: 'sem-referencia';
+            $directory = sprintf(
+                'pagbank-homologation/org-%d/department-%d/%s/%s-%s',
+                (int) ($organizationId ?? $department->organization_id),
+                $department->id,
+                $capturedAt->format('Y/m/d'),
+                $reference,
+                Str::lower(Str::random(8))
+            );
+            $requestPath = $directory.'/request.json';
+            $responsePath = $directory.'/response.json';
+            $requestDocument = [
+                'captured_at' => $capturedAt->toISOString(),
+                'environment' => $this->settings($department)['environment'],
+                'method' => 'POST',
+                'url' => $endpoint,
+                'headers' => [
+                    'Authorization' => 'Bearer [REMOVIDO]',
+                    'Accept' => 'application/json',
+                    'Content-Type' => 'application/json',
+                    'x-idempotency-key' => $idempotencyKey,
+                ],
+                'body' => $this->sanitizeHomologationValue($payload),
+            ];
+            $responseDocument = [
+                'captured_at' => $capturedAt->toISOString(),
+                'http_status' => $responseStatus,
+                'headers' => $this->sanitizeHomologationValue($responseHeaders),
+                'body' => $this->sanitizeHomologationValue($responseBody),
+                'transport_error' => $transportError,
+            ];
+            $options = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
+            Storage::disk('local')->put($requestPath, (string) json_encode($requestDocument, $options));
+            Storage::disk('local')->put($responsePath, (string) json_encode($responseDocument, $options));
+
+            return [
+                'disk' => 'local',
+                'request_path' => $requestPath,
+                'response_path' => $responsePath,
+                'captured_at' => $capturedAt->toISOString(),
+            ];
+        } catch (Throwable $exception) {
+            Log::warning('PagBank homologation artifacts could not be stored.', [
+                'organization_id' => $organizationId,
+                'department_id' => $department->id,
+                'reference_id' => $payload['reference_id'] ?? null,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    private function sanitizeHomologationValue(mixed $value, ?string $key = null): mixed
+    {
+        $sensitiveKeys = [
+            'authorization',
+            'api_key',
+            'x-api-key',
+            'token',
+            'access_token',
+            'webhook_secret',
+            'encrypted',
+            'security_code',
+            'cookie',
+            'set-cookie',
+        ];
+
+        if ($key !== null && in_array(Str::lower($key), $sensitiveKeys, true)) {
+            return '[REMOVIDO]';
+        }
+
+        if (is_array($value)) {
+            return collect($value)
+                ->mapWithKeys(fn ($item, $itemKey) => [
+                    $itemKey => $this->sanitizeHomologationValue($item, is_string($itemKey) ? $itemKey : null),
+                ])
+                ->all();
+        }
+
+        if (is_string($value)) {
+            return preg_replace('/([?&]secret=)[^&]+/i', '$1[REMOVIDO]', $value) ?? $value;
+        }
+
+        return $value;
     }
 
     private function summarizeFailedTestResponse(int $status, mixed $body): string

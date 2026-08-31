@@ -81,6 +81,9 @@ Route::middleware('auth')->group(function () {
     Route::post('/tutorials/{tutorialKey}/progress', [TutorialProgressController::class, 'update'])->name('tutorials.progress.update');
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/reports/export/payments-xls', [ReportController::class, 'exportPaymentsXls'])->name('reports.export-payments-xls');
+    Route::get('/reports/payments/{payment}/pagbank-homologation/{artifact}', [ReportController::class, 'downloadPagBankHomologationArtifact'])
+        ->where('artifact', 'request|response')
+        ->name('reports.payments.pagbank-homologation');
     Route::get('/admin/conversation-context-search', [ConversationContextSearchController::class, 'index'])->name('admin.conversation-context-search.index');
     Route::get('/admin/conversation-context-search/export/xls', [ConversationContextSearchController::class, 'exportXls'])->name('admin.conversation-context-search.export-xls');
     Route::post('/admin/conversation-context-search/ocr-batches', [ConversationContextSearchController::class, 'queueOcrBatch'])->name('admin.conversation-context-search.ocr-batches.store');
