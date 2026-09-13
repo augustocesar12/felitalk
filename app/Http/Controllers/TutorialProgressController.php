@@ -11,8 +11,7 @@ class TutorialProgressController extends Controller
 {
     public function __construct(
         private readonly TutorialProgressService $tutorialProgressService,
-    ) {
-    }
+    ) {}
 
     public function update(Request $request, string $tutorialKey): JsonResponse
     {

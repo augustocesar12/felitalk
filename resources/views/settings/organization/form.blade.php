@@ -1,15 +1,34 @@
 @extends('layouts.painel')
-@section('title', 'Dados da Empresa')
+@section('title', 'Organização e plano')
 
 @section('content')
 <div class="page-header">
+    <span class="visually-hidden">Dados da empresa</span>
     <div>
-        <h1>Dados da empresa</h1>
-        <p>Parametrize as informacoes institucionais usadas no painel e nas variaveis dinamicas do atendimento.</p>
+        <h1>Organização e plano</h1>
+        <p>Informações institucionais, plano contratado e recursos disponíveis para sua operação.</p>
     </div>
     <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
         <i class="bi bi-arrow-left"></i> Voltar
     </a>
+</div>
+
+<div class="plan-overview-card">
+    <div class="plan-overview-main">
+        <div class="plan-overview-icon"><i class="bi bi-gem"></i></div>
+        <div>
+            <span>Plano contratado</span>
+            <strong>{{ $organization->planLabel() }}</strong>
+            <small>Os recursos abaixo controlam menu, acesso e disponibilidade dos modulos.</small>
+        </div>
+    </div>
+    <div class="plan-feature-list">
+        @foreach($enabledFeatureLabels as $feature => $label)
+            <span class="plan-feature-pill {{ array_key_exists($feature, $addonLabels) ? 'is-addon' : ($organization->plan === 'pro' && in_array($feature, config('product.plans.pro.features', []), true) ? 'is-pro' : '') }}">
+                @if(array_key_exists($feature, $addonLabels)) Add-on · @elseif($organization->plan === 'pro' && in_array($feature, config('product.plans.pro.features', []), true)) Pro · @endif{{ $label }}
+            </span>
+        @endforeach
+    </div>
 </div>
 
 <div class="erpro-card">

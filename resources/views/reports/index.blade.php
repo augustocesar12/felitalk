@@ -1,5 +1,5 @@
 @extends('layouts.painel')
-@section('title', 'Relatorios e SLA')
+@section('title', 'Visão geral')
 
 @php
     $slaStatusLabels = [
@@ -63,10 +63,11 @@
 
 @section('content')
 <div class="page-header reports-page-header">
+    <span class="visually-hidden">Relatorios e SLA</span>
     <div>
-        <h1>Relatorios e SLA</h1>
+        <h1>Visão geral</h1>
         <p>
-            Visao operacional e financeira dos atendimentos,
+            Indicadores operacionais e comerciais para acompanhar a qualidade do atendimento,
             @if($reportScope === 'department_manager')
                 limitada aos departamentos sob sua gestao.
             @else
@@ -84,6 +85,8 @@
     </div>
 </div>
 
+<details class="reports-filter-disclosure">
+    <summary><span><i class="bi bi-sliders"></i> Período e filtros</span><small>{{ \Carbon\Carbon::parse($dateFrom)->format('d/m/Y') }} a {{ \Carbon\Carbon::parse($dateTo)->format('d/m/Y') }}</small></summary>
 <div id="reportsFilterCard" class="erpro-card reports-filter-card">
     <form method="GET" action="{{ route('reports.index') }}" class="row g-3 align-items-end">
         <div class="col-sm-6 col-lg-2">
@@ -195,6 +198,7 @@
         </div>
     </form>
 </div>
+</details>
 
 <div id="reportsKpiGrid" class="reports-kpi-grid">
     <div class="reports-kpi reports-kpi-primary">
@@ -217,6 +221,11 @@
         <div class="reports-kpi-value">{{ $summary['unassigned'] }}</div>
         <div class="reports-kpi-note">Media sem dono: {{ $formatMinutes($summary['avg_unassigned_minutes']) }}.</div>
     </div>
+</div>
+
+<details class="reports-more-metrics">
+    <summary>Ver mais indicadores <i class="bi bi-chevron-down"></i></summary>
+    <div class="reports-kpi-grid reports-kpi-grid-secondary">
     <div class="reports-kpi">
         <div class="reports-kpi-label">Atendimentos</div>
         <div class="reports-kpi-value">{{ $summary['total'] }}</div>
@@ -278,6 +287,7 @@
         <div class="reports-kpi-note">{{ $formatNumber($summary['api_input_tokens'] ?? 0) }} entrada / {{ $formatNumber($summary['api_output_tokens'] ?? 0) }} saida.</div>
     </div>
 </div>
+</details>
 
 <div class="reports-split-grid">
     <div class="erpro-card reports-action-card">

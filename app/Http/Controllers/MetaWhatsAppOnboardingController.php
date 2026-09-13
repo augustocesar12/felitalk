@@ -1,0 +1,102 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\PlatformAuditLog;
+use App\Models\WhatsappInstance;
+use App\Services\WhatsApp\MetaEmbeddedSignupService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+class MetaWhatsAppOnboardingController extends Controller
+{
+    public function configuration(Request $request, MetaEmbeddedSignupService $meta): JsonResponse
+    {
+        abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+
+        try {
+            $configuration = $meta->publicConfiguration();
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 503);
+        }
+
+        $nonce = Str::random(64);
+        $request->session()->put('meta_embedded_signup', [
+            'nonce_hash' => hash('sha256', $nonce),
+            'organization_id' => $request->user()->organization_id,
+            'expires_at' => now()->addMinutes(10)->timestamp,
+        ]);
+
+        return response()->json($configuration + ['onboarding_token' => $nonce])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function connect(Request $request, MetaEmbeddedSignupService $meta): JsonResponse
+    {
+        abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+        $data = $request->validate([
+            'code' => ['required', 'string', 'max:5000'],
+            'waba_id' => ['required', 'string', 'regex:/^[0-9]+$/', 'max:40'],
+            'phone_number_id' => ['required', 'string', 'regex:/^[0-9]+$/', 'max:40'],
+            'onboarding_token' => ['required', 'string', 'size:64'],
+        ]);
+
+        $state = $request->session()->pull('meta_embedded_signup');
+        if (! is_array($state)
+            || (int) ($state['organization_id'] ?? 0) !== (int) $request->user()->organization_id
+            || (int) ($state['expires_at'] ?? 0) < now()->timestamp
+            || ! hash_equals((string) ($state['nonce_hash'] ?? ''), hash('sha256', $data['onboarding_token']))) {
+            return response()->json(['message' => 'Esta autorização expirou. Inicie novamente a conexão com a Meta.'], 419);
+        }
+
+        try {
+            $instance = $meta->connect($request->user()->organization, $data);
+            PlatformAuditLog::query()->create([
+                'actor_id' => $request->user()->id,
+                'organization_id' => $request->user()->organization_id,
+                'action' => 'whatsapp.meta.connected',
+                'route' => $request->route()?->getName(),
+                'ip_address' => $request->ip(),
+                'metadata' => ['whatsapp_instance_id' => $instance->id, 'phone_number_id_suffix' => substr($data['phone_number_id'], -4)],
+            ]);
+
+            return response()->json([
+                'message' => 'WhatsApp conectado diretamente à Meta com sucesso.',
+                'instance_id' => $instance->id,
+                'redirect_url' => route('settings.whatsapp-instances.index'),
+            ]);
+        } catch (Throwable $exception) {
+            Log::warning('Meta Embedded Signup connection failed.', [
+                'organization_id' => $request->user()->organization_id,
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function disconnect(Request $request, WhatsappInstance $instance, MetaEmbeddedSignupService $meta): RedirectResponse
+    {
+        abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+        abort_unless($instance->organization_id === $request->user()->organization_id && $instance->isCloudApiProvider(), 404);
+        $request->validate(['confirmation' => ['required', 'in:disconnect']]);
+
+        $meta->disconnect($instance);
+        PlatformAuditLog::query()->create([
+            'actor_id' => $request->user()->id,
+            'organization_id' => $request->user()->organization_id,
+            'action' => 'whatsapp.meta.disconnected',
+            'route' => $request->route()?->getName(),
+            'ip_address' => $request->ip(),
+            'metadata' => ['whatsapp_instance_id' => $instance->id],
+        ]);
+
+        return back()->with('success', 'Conexão local removida e credencial apagada. Para revogar a autorização na Meta, remova também o aplicativo nas Integrações Comerciais da Meta.');
+    }
+}

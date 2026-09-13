@@ -121,7 +121,7 @@ class MessageVariableService
         $custom = collect($this->customVariables($conversation->whatsappInstance, $conversation->currentDepartment))
             ->map(fn (string $value, string $alias) => [
                 'alias' => $alias,
-                'token' => '{{' . $alias . '}}',
+                'token' => '{{'.$alias.'}}',
                 'label' => 'Variavel personalizada',
                 'value' => $value,
             ]);
@@ -142,11 +142,11 @@ class MessageVariableService
                 $canonicalKey = trim($canonicalToken, '{}');
 
                 return array_filter([
-                    '{{' . $item['alias'] . '}}' => $resolvedValue,
-                    '{' . $item['alias'] . '}' => $resolvedValue,
+                    '{{'.$item['alias'].'}}' => $resolvedValue,
+                    '{'.$item['alias'].'}' => $resolvedValue,
                     $canonicalToken !== '' ? $canonicalToken : null => $resolvedValue,
-                    $canonicalKey !== '' ? '{' . $canonicalKey . '}' : null => $resolvedValue,
-                ], fn (string|null $key) => $key !== null, ARRAY_FILTER_USE_KEY);
+                    $canonicalKey !== '' ? '{'.$canonicalKey.'}' : null => $resolvedValue,
+                ], fn (?string $key) => $key !== null, ARRAY_FILTER_USE_KEY);
             })
             ->merge(
                 collect($extra)->mapWithKeys(function (mixed $value, string $alias) {
@@ -158,8 +158,8 @@ class MessageVariableService
                     }
 
                     return [
-                        '{{' . $normalizedAlias . '}}' => $resolvedValue,
-                        '{' . $normalizedAlias . '}' => $resolvedValue,
+                        '{{'.$normalizedAlias.'}}' => $resolvedValue,
+                        '{'.$normalizedAlias.'}' => $resolvedValue,
                     ];
                 })
             )
@@ -224,7 +224,7 @@ class MessageVariableService
     }
 
     /**
-     * @param array<int, string> $lines
+     * @param  array<int, string>  $lines
      * @return array{0: string, 1: int}
      */
     private function resolveVariableValue(string $value, array $lines, int $currentIndex): array
@@ -252,6 +252,7 @@ class MessageVariableService
 
                 if ($closingPosition === false) {
                     $buffer[] = $candidate;
+
                     continue;
                 }
 

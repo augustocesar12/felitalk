@@ -11,14 +11,21 @@ class PrivacyRequest extends Model
     use HasFactory;
 
     public const TYPE_ACCESS = 'access';
+
     public const TYPE_CORRECTION = 'correction';
+
     public const TYPE_ANONYMIZATION = 'anonymization';
+
     public const TYPE_DELETION = 'deletion';
+
     public const TYPE_OBJECTION = 'objection';
 
     public const STATUS_OPEN = 'open';
+
     public const STATUS_IN_REVIEW = 'in_review';
+
     public const STATUS_RESOLVED = 'resolved';
+
     public const STATUS_REJECTED = 'rejected';
 
     protected $fillable = [

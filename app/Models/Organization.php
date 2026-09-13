@@ -2,13 +2,19 @@
 
 namespace App\Models;
 
+use App\Services\Billing\PlanFeatureService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Organization extends Model
 {
     use HasFactory;
+
+    public const PLAN_ESSENTIAL = 'essential';
+
+    public const PLAN_PRO = 'pro';
 
     protected $fillable = [
         'name',
@@ -17,6 +23,8 @@ class Organization extends Model
         'email',
         'phone',
         'timezone',
+        'plan',
+        'enabled_addons',
         'settings',
         'is_active',
     ];
@@ -25,6 +33,7 @@ class Organization extends Model
     {
         return [
             'settings' => 'array',
+            'enabled_addons' => 'array',
             'is_active' => 'boolean',
         ];
     }
@@ -54,6 +63,11 @@ class Organization extends Model
         return $this->hasMany(Conversation::class);
     }
 
+    public function crmOpportunities(): HasMany
+    {
+        return $this->hasMany(CrmOpportunity::class);
+    }
+
     public function conversationMessages(): HasMany
     {
         return $this->hasMany(ConversationMessage::class);
@@ -79,13 +93,41 @@ class Organization extends Model
         return $this->hasMany(AutomationWebhook::class);
     }
 
+    public function license(): HasOne
+    {
+        return $this->hasOne(OrganizationLicense::class);
+    }
+
     public function apiUsageLogs(): HasMany
     {
         return $this->hasMany(ApiUsageLog::class);
     }
 
+    public function domains(): HasMany
+    {
+        return $this->hasMany(OrganizationDomain::class);
+    }
+
     public function tutorialsEnabled(): bool
     {
         return (bool) (($this->settings ?? [])['tutorials_enabled'] ?? true);
+    }
+
+    public function hasFeature(string $feature): bool
+    {
+        return app(PlanFeatureService::class)->organizationHasFeature($this, $feature);
+    }
+
+    public function planLabel(): string
+    {
+        return (string) config("product.plans.{$this->plan}.label", ucfirst((string) $this->plan));
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function enabledFeatureLabels(): array
+    {
+        return app(PlanFeatureService::class)->enabledFeatureLabels($this);
     }
 }

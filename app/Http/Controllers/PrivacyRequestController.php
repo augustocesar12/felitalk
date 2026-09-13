@@ -15,8 +15,7 @@ class PrivacyRequestController extends Controller
 {
     public function __construct(
         private readonly ContactAnonymizationService $contactAnonymizationService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View
     {
@@ -85,7 +84,7 @@ class PrivacyRequestController extends Controller
             $this->contactAnonymizationService->anonymize(
                 $privacyRequest->contact,
                 $request->user(),
-                'Solicitação LGPD #' . $privacyRequest->id
+                'Solicitação LGPD #'.$privacyRequest->id
             );
         }
 

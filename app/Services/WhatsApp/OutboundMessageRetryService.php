@@ -24,8 +24,7 @@ class OutboundMessageRetryService
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
         private readonly ConversationAttachmentService $attachmentService,
-    ) {
-    }
+    ) {}
 
     public function scheduleIfEligible(ConversationMessage $message, array $failurePayload, string $eventType = 'message.auto_retry.scheduled'): bool
     {
@@ -158,7 +157,7 @@ class OutboundMessageRetryService
     }
 
     /**
-     * @param array<string, mixed> $failurePayload
+     * @param  array<string, mixed>  $failurePayload
      */
     private function shouldAutoRetry(array $failurePayload): bool
     {

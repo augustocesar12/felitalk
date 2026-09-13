@@ -1,0 +1,321 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\MetaEmbeddedSignupSetting;
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class MetaEmbeddedSignupTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_super_admin_configures_global_meta_application_with_encrypted_secrets(): void
+    {
+        $admin = User::factory()->create(['is_platform_admin' => true, 'organization_id' => null]);
+
+        $this->actingAs($admin)->put(route('platform.meta.update'), [
+            'app_id' => '123456789012345',
+            'app_secret' => 'meta-app-secret-with-safe-length',
+            'configuration_id' => '998877665544332',
+            'business_id' => '112233445566778',
+            'system_user_token' => 'system-user-token-with-safe-length',
+            'graph_version' => 'v23.0',
+            'is_active' => '1',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $setting = MetaEmbeddedSignupSetting::query()->firstOrFail();
+        $this->assertSame('meta-app-secret-with-safe-length', $setting->app_secret);
+        $this->assertSame('system-user-token-with-safe-length', $setting->system_user_token);
+        $this->assertTrue($setting->is_active);
+        $this->assertSame(64, strlen($setting->verify_token));
+
+        $raw = DB::table('meta_embedded_signup_settings')->first();
+        $this->assertStringNotContainsString('meta-app-secret-with-safe-length', $raw->app_secret);
+        $this->assertStringNotContainsString('system-user-token-with-safe-length', $raw->system_user_token);
+    }
+
+    public function test_client_receives_only_public_signup_configuration(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+
+        $response = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))
+            ->assertOk()
+            ->assertJsonPath('app_id', '123456789012345')
+            ->assertJsonPath('configuration_id', '998877665544332')
+            ->assertJsonStructure(['graph_version', 'onboarding_token']);
+
+        $response->assertJsonMissing(['app_secret' => 'meta-app-secret-with-safe-length']);
+        $this->assertSame(64, strlen($response->json('onboarding_token')));
+    }
+
+    public function test_super_admin_manually_registers_platform_phone_for_meta_review(): void
+    {
+        $admin = User::factory()->create(['is_platform_admin' => true, 'organization_id' => null]);
+        $setting = $this->metaSetting();
+        $setting->update(['system_user_token' => 'platform-system-user-token-with-safe-length']);
+
+        Http::fake([
+            'https://graph.facebook.com/v23.0/112233445566778/owned_whatsapp_business_accounts*' => Http::response(['data' => [[
+                'id' => '445566778899',
+                'name' => 'ERPro WhatsApp',
+            ]]]),
+            'https://graph.facebook.com/v23.0/445566778899/phone_numbers*' => Http::response(['data' => [[
+                'id' => '998800112233',
+                'display_phone_number' => '+55 11 99999-0000',
+                'verified_name' => 'ERPro',
+                'quality_rating' => 'GREEN',
+                'code_verification_status' => 'VERIFIED',
+            ]]]),
+            'https://graph.facebook.com/v23.0/998800112233/verify_code*' => Http::response(['success' => true]),
+            'https://graph.facebook.com/v23.0/998800112233/register*' => Http::response(['success' => true]),
+            'https://graph.facebook.com/v23.0/445566778899/subscribed_apps*' => Http::response(['success' => true]),
+        ]);
+
+        $this->actingAs($admin)->post(route('platform.meta.platform-phone.register'), [
+            'waba_id' => '445566778899',
+            'phone_number_id' => '998800112233',
+            'verification_code' => '482731',
+            'two_step_pin' => '739201',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $setting->refresh();
+        $this->assertSame('445566778899', $setting->platform_waba_id);
+        $this->assertSame('998800112233', $setting->platform_phone_number_id);
+        $this->assertSame('5511999990000', $setting->platform_phone_number);
+        $this->assertSame('ERPro', $setting->platform_verified_name);
+        $this->assertSame('739201', $setting->platform_two_step_pin);
+        $this->assertSame('success', $setting->platform_phone_last_status);
+        $this->assertNotNull($setting->platform_phone_registered_at);
+
+        $rawPin = DB::table('meta_embedded_signup_settings')->where('id', $setting->id)->value('platform_two_step_pin');
+        $this->assertStringNotContainsString('739201', $rawPin);
+        $this->assertDatabaseHas('platform_audit_logs', ['action' => 'meta.platform_phone.registered']);
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://graph.facebook.com/v23.0/998800112233/register'
+            && $request['messaging_product'] === 'whatsapp'
+            && $request['pin'] === '739201');
+        Http::assertSent(fn ($request) => $request->url() === 'https://graph.facebook.com/v23.0/998800112233/verify_code'
+            && $request['code'] === '482731');
+    }
+
+    public function test_super_admin_requests_platform_phone_verification_by_sms(): void
+    {
+        $admin = User::factory()->create(['is_platform_admin' => true, 'organization_id' => null]);
+        $setting = $this->metaSetting();
+        $setting->update(['system_user_token' => 'platform-system-user-token-with-safe-length']);
+
+        Http::fake([
+            'https://graph.facebook.com/v23.0/112233445566778/owned_whatsapp_business_accounts*' => Http::response([
+                'data' => [['id' => '445566778899', 'name' => 'ERPro WhatsApp']],
+            ]),
+            'https://graph.facebook.com/v23.0/445566778899/phone_numbers*' => Http::response(['data' => [[
+                'id' => '998800112233',
+                'display_phone_number' => '+55 11 99999-0000',
+                'verified_name' => 'ERPro',
+                'quality_rating' => 'UNKNOWN',
+                'code_verification_status' => 'NOT_VERIFIED',
+            ]]]),
+            'https://graph.facebook.com/v23.0/998800112233/request_code*' => Http::response(['success' => true]),
+        ]);
+
+        $this->actingAs($admin)->post(route('platform.meta.platform-phone.request-code'), [
+            'waba_id' => '445566778899',
+            'phone_number_id' => '998800112233',
+            'code_method' => 'SMS',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $setting->refresh();
+        $this->assertSame('verification_pending', $setting->platform_phone_last_status);
+        $this->assertSame('998800112233', $setting->platform_phone_number_id);
+        $this->assertDatabaseHas('platform_audit_logs', ['action' => 'meta.platform_phone.verification_requested']);
+        Http::assertSent(fn ($request) => $request->url() === 'https://graph.facebook.com/v23.0/998800112233/request_code'
+            && $request['code_method'] === 'SMS'
+            && $request['locale'] === 'pt_BR');
+    }
+
+    public function test_manual_registration_rejects_waba_not_owned_by_platform_business(): void
+    {
+        $admin = User::factory()->create(['is_platform_admin' => true, 'organization_id' => null]);
+        $setting = $this->metaSetting();
+        $setting->update(['system_user_token' => 'platform-system-user-token-with-safe-length']);
+
+        Http::fake([
+            'https://graph.facebook.com/v23.0/112233445566778/owned_whatsapp_business_accounts*' => Http::response([
+                'data' => [['id' => '111111111111']],
+            ]),
+        ]);
+
+        $this->actingAs($admin)->post(route('platform.meta.platform-phone.register'), [
+            'waba_id' => '445566778899',
+            'phone_number_id' => '998800112233',
+            'two_step_pin' => '739201',
+        ])->assertRedirect()->assertSessionHasErrors('platform_phone');
+
+        $this->assertSame('failed', $setting->fresh()->platform_phone_last_status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_client_connects_meta_account_without_pasting_credentials(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        Http::fake([
+            'https://graph.facebook.com/v23.0/oauth/access_token*' => Http::response([
+                'access_token' => 'customer-authorized-access-token',
+                'expires_in' => 5184000,
+            ]),
+            'https://graph.facebook.com/v23.0/445566778899/phone_numbers*' => Http::response(['data' => [[
+                'id' => '998800112233',
+                'display_phone_number' => '+55 11 99999-0000',
+                'verified_name' => 'Cliente Exemplo',
+                'quality_rating' => 'GREEN',
+                'code_verification_status' => 'VERIFIED',
+            ]]]),
+            'https://graph.facebook.com/v23.0/998800112233/register*' => Http::response(['success' => true]),
+            'https://graph.facebook.com/v23.0/445566778899/subscribed_apps*' => Http::response(['success' => true]),
+        ]);
+
+        $token = $this->actingAs($user)
+            ->getJson(route('settings.whatsapp.meta.configuration'))
+            ->json('onboarding_token');
+
+        $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), [
+            'code' => 'one-time-authorization-code',
+            'waba_id' => '445566778899',
+            'phone_number_id' => '998800112233',
+            'onboarding_token' => $token,
+        ])->assertOk()->assertJsonPath('message', 'WhatsApp conectado diretamente à Meta com sucesso.');
+
+        $instance = WhatsappInstance::query()->firstOrFail();
+        $this->assertSame($user->organization_id, $instance->organization_id);
+        $this->assertSame('whatsapp_cloud_api', $instance->provider);
+        $this->assertSame('connected', $instance->status);
+        $this->assertSame('customer-authorized-access-token', $instance->cloudApiAccessToken());
+        $this->assertSame('998800112233', $instance->cloudApiPhoneNumberId());
+        $this->assertSame('445566778899', $instance->cloudApiBusinessAccountId());
+        $this->assertSame('embedded_signup', $instance->settings['cloud_api_connection_mode']);
+        $this->assertSame('completed', $user->organization->fresh()->settings['onboarding_status']);
+
+        $raw = DB::table('whatsapp_instances')->where('id', $instance->id)->value('settings');
+        $this->assertStringNotContainsString('customer-authorized-access-token', $raw);
+    }
+
+    public function test_signup_nonce_is_single_use(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $payload = ['code' => 'code', 'waba_id' => '123', 'phone_number_id' => '456', 'onboarding_token' => $token];
+
+        Http::fake(['*' => Http::response(['error' => ['message' => 'invalid']], 400)]);
+        $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertStatus(422);
+        $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertStatus(419);
+    }
+
+    public function test_meta_managed_credentials_are_hidden_and_preserved_when_editing_preferences(): void
+    {
+        $user = $this->tenantAdmin();
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $user->organization_id,
+            'name' => 'WhatsApp Meta',
+            'provider' => 'whatsapp_cloud_api',
+            'instance_key' => 'meta-managed',
+            'base_url' => 'https://graph.facebook.com',
+            'api_key' => '',
+            'phone_number' => '5511999990000',
+            'status' => 'connected',
+            'is_active' => true,
+            'settings' => [
+                'cloud_api_connection_mode' => 'embedded_signup',
+                'cloud_api_access_token' => 'enc::'.Crypt::encryptString('protected-access-token'),
+                'cloud_api_app_secret' => 'enc::'.Crypt::encryptString('protected-app-secret'),
+                'cloud_api_verify_token' => 'protected-verify-token',
+                'cloud_api_phone_number_id' => '998800112233',
+                'cloud_api_business_account_id' => '445566778899',
+                'cloud_api_version' => 'v23.0',
+            ],
+        ]);
+
+        $this->actingAs($user)->get(route('settings.whatsapp-instances.edit', $instance))
+            ->assertOk()
+            ->assertSee('Conexão gerenciada pela Meta')
+            ->assertDontSee('protected-verify-token')
+            ->assertDontSee('protected-access-token');
+
+        $this->actingAs($user)->put(route('settings.whatsapp-instances.update', $instance), [
+            'name' => 'Canal oficial',
+            'provider' => 'evolution_go',
+            'instance_key' => 'tampered-key',
+            'base_url' => 'https://attacker.example.test',
+            'api_key' => 'tampered-secret',
+            'phone_number' => '5500000000000',
+            'status' => 'error',
+            'is_active' => '0',
+            'cloud_api_access_token' => 'tampered-token',
+            'cloud_api_phone_number_id' => '111',
+            'cloud_api_business_account_id' => '222',
+            'cloud_api_verify_token' => 'tampered-verify',
+            'cloud_api_app_secret' => 'tampered-app-secret',
+        ])->assertRedirect(route('settings.whatsapp-instances.index'));
+
+        $instance->refresh();
+        $this->assertSame('Canal oficial', $instance->name);
+        $this->assertSame('whatsapp_cloud_api', $instance->provider);
+        $this->assertSame('meta-managed', $instance->instance_key);
+        $this->assertSame('https://graph.facebook.com', $instance->base_url);
+        $this->assertSame('5511999990000', $instance->phone_number);
+        $this->assertSame('connected', $instance->status);
+        $this->assertTrue($instance->is_active);
+        $this->assertSame('protected-access-token', $instance->cloudApiAccessToken());
+        $this->assertSame('998800112233', $instance->cloudApiPhoneNumberId());
+        $this->assertSame('445566778899', $instance->cloudApiBusinessAccountId());
+        $this->assertSame('protected-verify-token', $instance->cloudApiVerifyToken());
+    }
+
+    public function test_global_verify_token_validates_webhook_before_first_client_connection(): void
+    {
+        $setting = $this->metaSetting();
+
+        $this->get(route('webhooks.whatsapp-cloud-api', [
+            'hub_mode' => 'subscribe',
+            'hub_verify_token' => $setting->verify_token,
+            'hub_challenge' => 'challenge-123',
+        ]))->assertOk()->assertSeeText('challenge-123');
+    }
+
+    private function tenantAdmin(): User
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Cliente Exemplo',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        return User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+    }
+
+    private function metaSetting(): MetaEmbeddedSignupSetting
+    {
+        return MetaEmbeddedSignupSetting::query()->create([
+            'app_id' => '123456789012345',
+            'app_secret' => 'meta-app-secret-with-safe-length',
+            'configuration_id' => '998877665544332',
+            'business_id' => '112233445566778',
+            'verify_token' => str_repeat('v', 64),
+            'graph_version' => 'v23.0',
+            'is_active' => true,
+        ]);
+    }
+}

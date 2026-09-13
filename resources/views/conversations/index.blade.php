@@ -1,80 +1,65 @@
 @extends('layouts.painel')
 @section('title', 'Central WhatsApp')
+@section('body-class', 'conversation-index-workspace')
+
+@push('head-scripts')
+@vite('resources/js/app.js', 'realtime-build')
+@endpush
 
 @section('content')
-<div class="page-header">
-    <div>
-        <h1>Central de Atendimento</h1>
-        <p>Atendimentos recebidos pelo WhatsApp, organizados por departamento.</p>
-    </div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        @auth
-            @if(! auth()->user()->isViewer())
-                @if($canStartConversation)
-                    <button type="button" class="btn-primary-erpro" data-bs-toggle="modal" data-bs-target="#startConversationModal">
-                        <i class="bi bi-chat-dots"></i> Nova conversa
-                    </button>
+@php
+    $workspaceStats = [
+        'all' => $conversations->total(),
+        'unread' => $stats['unread'],
+        'mine' => $stats['mine'],
+        'waiting' => $stats['waiting'],
+    ];
+@endphp
+<div class="atende-workspace is-empty">
+    <span class="visually-hidden">Central de Atendimento · Meus atendimentos · Interno portal · Sem responsavel</span>
+    @include('conversations.partials.workspace-list', ['activeConversationId' => null])
+
+    <section class="atende-chat atende-chat-empty">
+        @if(!$whatsappConnected)
+            <div style="width:min(520px,calc(100% - 40px));background:#fff;border:1px solid #dce5e8;border-radius:18px;padding:28px;box-shadow:0 14px 40px rgba(15,59,54,.08);text-align:left;">
+                <div style="width:52px;height:52px;border-radius:16px;background:#dff6f0;color:#087f6d;display:grid;place-items:center;font-size:24px;margin-bottom:18px;"><i class="bi bi-whatsapp"></i></div>
+                <div style="font-size:12px;font-weight:800;letter-spacing:.08em;color:#087f6d;text-transform:uppercase;margin-bottom:7px;">Primeiro passo</div>
+                <h2 style="margin:0 0 8px;">Conecte o WhatsApp da empresa</h2>
+                <p style="margin:0 0 20px;max-width:440px;">Autorize sua empresa diretamente no ambiente seguro da Meta. Nenhuma senha, chave ou token será solicitado pelo FeliTalk.</p>
+                @if($canManageWhatsappOnboarding)
+                    <div style="display:flex;gap:9px;flex-wrap:wrap;">
+                        <a href="{{ route('settings.whatsapp-instances.index') }}" class="atende-primary-action" style="text-decoration:none;">
+                            <i class="bi bi-facebook"></i> Conectar com a Meta
+                        </a>
+                        <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal">
+                            <i class="bi bi-qr-code"></i> Conectar por QR
+                        </button>
+                    </div>
+                @else
+                    <div style="font-size:13px;color:#64748b;background:#f3f6f8;border-radius:10px;padding:12px 14px;">Solicite ao administrador da empresa que conclua esta conexao.</div>
                 @endif
-                <a href="{{ route('internal-requests.create') }}" class="btn-primary-erpro">
-                    <i class="bi bi-building-add"></i> Nova solicitacao interna
-                </a>
+            </div>
+        @else
+            <div class="atende-empty-chat-mark"><i class="bi bi-chat-heart"></i></div>
+            <h2>Central de atendimento</h2>
+            <p>Selecione uma conversa para atender, consultar o historico e acessar o contexto do contato.</p>
+            @if($canStartConversation)
+                <button type="button" class="atende-primary-action" data-bs-toggle="modal" data-bs-target="#startConversationModal">
+                    <i class="bi bi-plus-lg"></i> Novo atendimento
+                </button>
             @endif
-        @endauth
-        <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
-            <i class="bi bi-arrow-clockwise"></i> Atualizar
-        </a>
-    </div>
+        @endif
+    </section>
+
+    <aside class="atende-context atende-context-empty">
+        <header><strong>Contexto do atendimento</strong></header>
+        <div><i class="bi bi-person-vcard"></i><span>Os dados do contato aparecerao aqui.</span></div>
+    </aside>
 </div>
 
-<div id="conversationStats">
-    @include('conversations.partials.stats-cards')
-</div>
-
-<div id="myConversationsBlock">
-    @include('conversations.partials.my-conversations')
-</div>
-
-<div id="conversationFiltersBlock" class="erpro-card mb-3">
-    <form method="GET" action="{{ route('conversations.index') }}" class="row g-3 align-items-end">
-        <div class="col-md-4">
-            <label class="form-label-erpro">Buscar</label>
-            <input type="text" name="search" value="{{ $search }}" class="form-control-erpro" placeholder="Nome, telefone ou ultima mensagem">
-        </div>
-        <div class="col-md-3">
-            <label class="form-label-erpro">Filtro</label>
-            <select name="filter" class="form-control-erpro">
-                <option value="all" @selected($filter === 'all')>Todos</option>
-                <option value="mine" @selected($filter === 'mine')>Meus atendimentos</option>
-                <option value="waiting" @selected($filter === 'waiting')>Aguardando</option>
-                <option value="open" @selected($filter === 'open')>Abertas</option>
-                <option value="closed" @selected($filter === 'closed')>Encerradas</option>
-                <option value="internal" @selected($filter === 'internal')>Interno portal</option>
-                <option value="external" @selected($filter === 'external')>Externo</option>
-                <option value="tickets" @selected($filter === 'tickets')>Chamados / tickets</option>
-                <option value="unassigned" @selected($filter === 'unassigned')>Sem responsavel</option>
-                <option value="outside_hours" @selected($filter === 'outside_hours')>Fora do horario</option>
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label-erpro">Departamento</label>
-            <select name="department_id" class="form-control-erpro">
-                <option value="">Todos</option>
-                @foreach($departments as $department)
-                    <option value="{{ $department->id }}" @selected((int) $departmentId === $department->id)>{{ $department->name }}</option>
-                @endforeach
-            </select>
-        </div>
-        <div class="col-md-2 d-flex gap-2">
-            <button type="submit" class="btn-primary-erpro w-100 justify-content-center">
-                <i class="bi bi-search"></i> Filtrar
-            </button>
-        </div>
-    </form>
-</div>
-
-<div id="conversationListBlock">
-    @include('conversations.partials.conversation-list', ['conversations' => $conversations])
-</div>
+@if(!$whatsappConnected && $canManageWhatsappOnboarding)
+    @include('settings.whatsapp-instances.partials.qr-onboarding')
+@endif
 
 @if($canStartConversation)
     <div class="modal fade" id="startConversationModal" tabindex="-1" aria-labelledby="startConversationModalLabel" aria-hidden="true">
@@ -162,6 +147,7 @@
     const statsBlock = document.getElementById('conversationStats');
     const mineBlock = document.getElementById('myConversationsBlock');
     const listBlock = document.getElementById('conversationListBlock');
+    const realtimeOrganizationChannel = @json('organizations.'.$realtimeOrganizationId.'.conversations');
     let lastInteractionAt = Date.now();
 
     currentParams.forEach((value, key) => refreshUrl.searchParams.set(key, value));
@@ -210,7 +196,44 @@
         }
     }
 
-    setInterval(refreshConversationIndex, 15000);
+    let conversationFallbackTimer = null;
+
+    function startConversationFallback() {
+        if (conversationFallbackTimer) return;
+        conversationFallbackTimer = window.setInterval(refreshConversationIndex, 60000);
+    }
+
+    function stopConversationFallback() {
+        if (!conversationFallbackTimer) return;
+        window.clearInterval(conversationFallbackTimer);
+        conversationFallbackTimer = null;
+    }
+
+    let conversationIndexRealtimeInitialized = false;
+
+    function initializeConversationIndexRealtime() {
+        if (conversationIndexRealtimeInitialized || !window.Echo || !realtimeOrganizationChannel) return;
+        conversationIndexRealtimeInitialized = true;
+
+        window.Echo.private(realtimeOrganizationChannel)
+            .listen('.conversation.changed', () => refreshConversationIndex());
+
+        const websocket = window.Echo.connector?.pusher?.connection;
+        websocket?.bind('connected', () => {
+            stopConversationFallback();
+            refreshConversationIndex();
+        });
+        websocket?.bind('disconnected', startConversationFallback);
+        websocket?.bind('unavailable', startConversationFallback);
+    }
+
+    startConversationFallback();
+    initializeConversationIndexRealtime();
+    window.addEventListener('felitalk:realtime-ready', initializeConversationIndexRealtime, { once: true });
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) refreshConversationIndex();
+    });
 
     const startConversationContactId = document.getElementById('startConversationContactId');
     const startConversationContactName = document.getElementById('startConversationContactName');

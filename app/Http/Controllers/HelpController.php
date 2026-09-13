@@ -11,8 +11,7 @@ class HelpController extends Controller
 {
     public function __construct(
         private readonly TutorialTrailService $tutorialTrailService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View
     {

@@ -1,0 +1,6 @@
+# Exemplo; substituir a URL pela Server URL exibida no n8n.
+# Preferencia: OAuth com codex mcp add + codex mcp login.
+[mcp_servers.n8n]
+url = "https://SEU-N8N/mcp-server/http"
+bearer_token_env_var = "N8N_MCP_TOKEN"
+tool_timeout_sec = 60

@@ -7,6 +7,7 @@ use App\Models\DepartmentBusinessHour;
 use App\Models\DepartmentPaymentProduct;
 use App\Models\Organization;
 use App\Services\Payments\AbacatePayService;
+use App\Services\Payments\AsaasService;
 use App\Services\Payments\PagBankConnectService;
 use App\Services\Payments\PagBankService;
 use App\Services\Payments\PaymentProviderChargeException;
@@ -18,12 +19,14 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class DepartmentSettingsController extends Controller
 {
     public function __construct(
         private readonly AbacatePayService $abacatePayService,
+        private readonly AsaasService $asaasService,
         private readonly PagBankService $pagBankService,
         private readonly PagBankConnectService $pagBankConnectService,
     ) {}
@@ -157,6 +160,7 @@ class DepartmentSettingsController extends Controller
         $provider = (string) ($department->payment_provider ?? '');
 
         $result = match ($provider) {
+            'asaas' => $this->asaasService->testConnection($department),
             'abacatepay' => $this->abacatePayService->testConnection($department),
             'pagbank' => $this->pagBankService->testConnection($department),
             default => null,
@@ -204,6 +208,26 @@ class DepartmentSettingsController extends Controller
                 ? 'Comunicacao com o provider de pagamento validada com sucesso.'
                 : 'Falha ao validar a comunicacao com o provider de pagamento. '.($result['message'] ?? '')
         );
+    }
+
+    public function configurePaymentWebhook(Request $request, Department $department): RedirectResponse
+    {
+        $organization = $this->resolveAuthorizedOrganization($request);
+        abort_unless($department->organization_id === $organization->id && $request->user()?->hasGlobalManagementAccess(), 403);
+        abort_unless($department->payment_provider === 'asaas', 422);
+
+        try {
+            $result = $this->asaasService->configureWebhook($department);
+        } catch (\RuntimeException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
+
+        $settings = $department->payment_settings ?? [];
+        $settings['webhook_id'] = $result['id'];
+        $settings['webhook_configured_at'] = now()->toIso8601String();
+        $department->update(['payment_settings' => $settings]);
+
+        return back()->with('success', 'Confirmação automática de pagamentos configurada com sucesso.');
     }
 
     public function testPaymentCard(Request $request, Department $department): RedirectResponse
@@ -320,7 +344,7 @@ class DepartmentSettingsController extends Controller
             'show_attendant_name_on_messages' => ['nullable', 'boolean'],
             'payment_enabled' => ['nullable', 'boolean'],
             'event_table_sales_enabled' => ['nullable', 'boolean'],
-            'payment_provider' => ['nullable', Rule::in(['abacatepay', 'pagbank'])],
+            'payment_provider' => ['nullable', Rule::in(['abacatepay', 'pagbank', 'asaas'])],
             'payment_api_key' => ['nullable', 'string', 'max:4000'],
             'payment_webhook_secret' => ['nullable', 'string', 'max:255'],
             'payment_base_url' => ['nullable', 'url', 'max:255'],
@@ -331,6 +355,12 @@ class DepartmentSettingsController extends Controller
             'payment_initial_message' => ['nullable', 'string', 'max:2000'],
             'payment_pix_enabled' => ['nullable', 'boolean'],
             'payment_credit_card_enabled' => ['nullable', 'boolean'],
+            'payment_boleto_enabled' => ['nullable', 'boolean'],
+            'payment_fiscal_enabled' => ['nullable', 'boolean'],
+            'payment_fiscal_service_code' => ['nullable', 'string', 'max:50'],
+            'payment_fiscal_service_name' => ['nullable', 'string', 'max:255'],
+            'payment_fiscal_service_description' => ['nullable', 'string', 'max:1000'],
+            'payment_fiscal_observations' => ['nullable', 'string', 'max:1000'],
             'payment_credit_card_capture' => ['nullable', 'boolean'],
             'payment_credit_card_installments_max' => ['nullable', 'integer', 'min:1', 'max:12'],
             'payment_credit_card_soft_descriptor' => ['nullable', 'string', 'max:22'],
@@ -366,15 +396,35 @@ class DepartmentSettingsController extends Controller
         $validated['payment_enabled'] = $request->boolean('payment_enabled');
         $validated['event_table_sales_enabled'] = $request->boolean('event_table_sales_enabled');
         $validated['payment_provider'] = $validated['payment_enabled']
-            ? ($validated['payment_provider'] ?? null)
+            ? ($validated['payment_provider'] ?? $department?->payment_provider ?? config('services.payments.default_provider', 'asaas'))
             : null;
+        if ($request->boolean('payment_fiscal_enabled')) {
+            if ($validated['payment_provider'] !== 'asaas') {
+                throw ValidationException::withMessages(['payment_fiscal_enabled' => 'A emissão fiscal automática exige o processamento automático recomendado.']);
+            }
+            foreach (['payment_fiscal_service_code', 'payment_fiscal_service_name', 'payment_fiscal_service_description'] as $field) {
+                if (blank($validated[$field] ?? null)) {
+                    throw ValidationException::withMessages([$field => 'Preencha os dados municipais obrigatórios antes de ativar a NFS-e.']);
+                }
+            }
+        }
         $defaultAmountInCents = BrazilianMoney::parseToCents($validated['payment_default_amount'] ?? null);
         $existingPaymentSettings = $department?->payment_settings ?? [];
-        $apiKey = filled($validated['payment_api_key'] ?? null) ? trim((string) $validated['payment_api_key']) : ($existingPaymentSettings['api_key'] ?? null);
-        $webhookSecret = filled($validated['payment_webhook_secret'] ?? null) ? trim((string) $validated['payment_webhook_secret']) : ($existingPaymentSettings['webhook_secret'] ?? null);
+        $existingCredentials = $department?->payment_credentials ?? [];
+        $existingConnectionSettings = array_merge($existingPaymentSettings, $existingCredentials);
+        $apiKey = filled($validated['payment_api_key'] ?? null) ? trim((string) $validated['payment_api_key']) : ($existingCredentials['api_key'] ?? $existingPaymentSettings['api_key'] ?? null);
+        $webhookSecret = filled($validated['payment_webhook_secret'] ?? null) ? trim((string) $validated['payment_webhook_secret']) : ($existingCredentials['webhook_secret'] ?? $existingPaymentSettings['webhook_secret'] ?? null);
         $provider = $validated['payment_provider'] ?? $department?->payment_provider;
         $environment = $validated['payment_environment'] ?? ($existingPaymentSettings['environment'] ?? 'production');
         $baseUrl = trim((string) ($validated['payment_base_url'] ?? $this->defaultPaymentBaseUrl($provider, $environment)));
+        $allowedPaymentHosts = collect([
+            parse_url($this->defaultPaymentBaseUrl($provider, 'production'), PHP_URL_HOST),
+            parse_url($this->defaultPaymentBaseUrl($provider, 'sandbox'), PHP_URL_HOST),
+        ])->filter()->unique();
+        if (! in_array(parse_url($baseUrl, PHP_URL_SCHEME), ['https'], true)
+            || ! $allowedPaymentHosts->contains(parse_url($baseUrl, PHP_URL_HOST))) {
+            throw ValidationException::withMessages(['payment_base_url' => 'A URL da conta de recebimento não pertence ao serviço e ambiente configurados.']);
+        }
         $expiresIn = (int) ($validated['payment_expires_in'] ?? 3600);
         $defaultDescription = trim((string) ($validated['payment_default_description'] ?? ''));
         $initialMessage = trim((string) ($validated['payment_initial_message'] ?? ''));
@@ -383,8 +433,6 @@ class DepartmentSettingsController extends Controller
             ? $this->buildPaymentSettings(
                 $validated['payment_provider'],
                 [
-                    'api_key' => $apiKey,
-                    'webhook_secret' => $webhookSecret,
                     'base_url' => $baseUrl,
                     'environment' => $environment,
                     'expires_in' => $expiresIn,
@@ -393,17 +441,26 @@ class DepartmentSettingsController extends Controller
                     'initial_message' => $initialMessage !== '' ? $initialMessage : null,
                     'pix_enabled' => $request->boolean('payment_pix_enabled', true),
                     'credit_card_enabled' => $request->boolean('payment_credit_card_enabled'),
+                    'boleto_enabled' => $request->boolean('payment_boleto_enabled'),
+                    'fiscal_enabled' => $request->boolean('payment_fiscal_enabled'),
+                    'fiscal_service_code' => trim((string) ($validated['payment_fiscal_service_code'] ?? '')),
+                    'fiscal_service_name' => trim((string) ($validated['payment_fiscal_service_name'] ?? '')),
+                    'fiscal_service_description' => trim((string) ($validated['payment_fiscal_service_description'] ?? '')),
+                    'fiscal_observations' => trim((string) ($validated['payment_fiscal_observations'] ?? '')),
                     'credit_card_capture' => $request->boolean('payment_credit_card_capture', true),
                     'credit_card_installments_max' => (int) ($validated['payment_credit_card_installments_max'] ?? 1),
                     'credit_card_soft_descriptor' => filled($validated['payment_credit_card_soft_descriptor'] ?? null)
                         ? trim((string) $validated['payment_credit_card_soft_descriptor'])
                         : null,
                 ],
-                $existingPaymentSettings,
+                $existingConnectionSettings,
                 $department?->payment_provider,
                 $validated['payment_enabled'],
                 (bool) ($department?->payment_enabled ?? false)
             )
+            : null;
+        $validated['payment_credentials'] = $validated['payment_enabled']
+            ? array_filter(['api_key' => $apiKey, 'webhook_secret' => $webhookSecret], fn ($value) => filled($value))
             : null;
         $validated['custom_message_variables'] = filled($validated['custom_message_variables'] ?? null)
             ? trim((string) $validated['custom_message_variables'])
@@ -433,6 +490,12 @@ class DepartmentSettingsController extends Controller
             $validated['payment_initial_message'],
             $validated['payment_pix_enabled'],
             $validated['payment_credit_card_enabled'],
+            $validated['payment_boleto_enabled'],
+            $validated['payment_fiscal_enabled'],
+            $validated['payment_fiscal_service_code'],
+            $validated['payment_fiscal_service_name'],
+            $validated['payment_fiscal_service_description'],
+            $validated['payment_fiscal_observations'],
             $validated['payment_credit_card_capture'],
             $validated['payment_credit_card_installments_max'],
             $validated['payment_credit_card_soft_descriptor']
@@ -496,8 +559,6 @@ class DepartmentSettingsController extends Controller
     private function filterPaymentSettingsForProvider(?string $provider, array $settings): array
     {
         $commonKeys = [
-            'api_key',
-            'webhook_secret',
             'base_url',
             'expires_in',
             'default_amount',
@@ -514,6 +575,19 @@ class DepartmentSettingsController extends Controller
 
         $providerKeys = match ($provider) {
             'abacatepay' => [],
+            'asaas' => [
+                'environment',
+                'pix_enabled',
+                'credit_card_enabled',
+                'boleto_enabled',
+                'fiscal_enabled',
+                'fiscal_service_code',
+                'fiscal_service_name',
+                'fiscal_service_description',
+                'fiscal_observations',
+                'webhook_id',
+                'webhook_configured_at',
+            ],
             'pagbank' => [
                 'environment',
                 'pix_enabled',
@@ -549,6 +623,9 @@ class DepartmentSettingsController extends Controller
     private function defaultPaymentBaseUrl(?string $provider, ?string $environment = null): string
     {
         return match ($provider) {
+            'asaas' => ($environment === 'sandbox')
+                ? (string) config('services.asaas.sandbox_base_url', 'https://api-sandbox.asaas.com/v3')
+                : (string) config('services.asaas.base_url', 'https://api.asaas.com/v3'),
             'pagbank' => ($environment === 'sandbox')
                 ? (string) config('services.pagbank.sandbox_base_url', 'https://sandbox.api.pagseguro.com')
                 : (string) config('services.pagbank.base_url', 'https://api.pagseguro.com'),

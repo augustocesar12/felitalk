@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AbacatePayWebhookController;
 use App\Http\Controllers\AdminServerMetricsController;
+use App\Http\Controllers\AsaasWebhookController;
 use App\Http\Controllers\AttendantSettingsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ContactSettingsController;
@@ -10,19 +11,24 @@ use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationContextSearchController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
+use App\Http\Controllers\CrmOpportunityController;
 use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EvolutionGoWebhookController;
 use App\Http\Controllers\HelpController;
 use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\MessageTemplateController;
+use App\Http\Controllers\MetaWhatsAppOnboardingController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrganizationSettingsController;
 use App\Http\Controllers\PagBankConnectController;
 use App\Http\Controllers\PagBankWebhookController;
 use App\Http\Controllers\PasswordResetController;
+use App\Http\Controllers\PlatformBillingController;
+use App\Http\Controllers\PlatformBillingWebhookController;
 use App\Http\Controllers\PrivacyRequestController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\RegistrationController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StaffMemberSettingsController;
 use App\Http\Controllers\StudentSettingsController;
@@ -30,24 +36,65 @@ use App\Http\Controllers\TicketController;
 use App\Http\Controllers\TutorialProgressController;
 use App\Http\Controllers\WhatsAppCloudApiWebhookController;
 use App\Http\Controllers\WhatsappInstanceController;
+use App\Http\Controllers\WhatsAppOnboardingController;
+use Illuminate\Foundation\Auth\EmailVerificationRequest;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+
+require __DIR__.'/embed.php';
+require __DIR__.'/platform.php';
 
 Route::get('/', function () {
     return auth()->check()
-        ? redirect()->route('conversations.index')
+        ? redirect()->route(auth()->user()->isSuperAdmin() ? 'platform.dashboard' : 'conversations.index')
         : redirect()->route('login');
 });
 
 Route::get('/login', [AuthController::class, 'showLogin'])->middleware('guest')->name('login');
-Route::post('/login', [AuthController::class, 'login'])->middleware('guest')->name('login.store');
+Route::post('/login', [AuthController::class, 'login'])->middleware(['guest', 'throttle:30,1'])->name('login.store');
+Route::get('/register', [RegistrationController::class, 'create'])->middleware('guest')->name('register');
+Route::post('/register', [RegistrationController::class, 'store'])->middleware(['guest', 'throttle:5,1'])->name('register.store');
 Route::get('/forgot-password', [PasswordResetController::class, 'showForgotForm'])->middleware('guest')->name('password.request');
-Route::post('/forgot-password', [PasswordResetController::class, 'sendResetLink'])->middleware('guest')->name('password.email');
+Route::post('/forgot-password', [PasswordResetController::class, 'sendResetLink'])->middleware(['guest', 'throttle:30,1'])->name('password.email');
 Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->middleware('guest')->name('password.reset.form');
-Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middleware('guest')->name('password.update');
+Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middleware(['guest', 'throttle:30,1'])->name('password.update');
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
+Route::get('/email/verify', fn () => view('auth.verify-email'))
+    ->middleware('auth')
+    ->name('verification.notice');
+Route::get('/email/verify/{id}/{hash}', function (EmailVerificationRequest $request) {
+    $request->fulfill();
+
+    $organization = $request->user()->organization;
+    $settings = $organization?->settings ?? [];
+    $settings['onboarding_status'] = 'whatsapp_pending';
+    $settings['email_verified_at'] = now()->toIso8601String();
+    $organization?->forceFill(['settings' => $settings])->save();
+
+    return redirect()->route('conversations.index')->with('success', 'E-mail confirmado. Agora conecte o WhatsApp da sua empresa.');
+})->middleware(['auth', 'signed'])->name('verification.verify');
+Route::post('/email/verification-notification', function (Request $request) {
+    if ($request->user()->hasVerifiedEmail()) {
+        return redirect()->route('conversations.index');
+    }
+
+    try {
+        $request->user()->sendEmailVerificationNotification();
+    } catch (Throwable $exception) {
+        report($exception);
+
+        return back()->with('email_delivery_error', true);
+    }
+
+    return back()->with('status', 'verification-link-sent');
+})->middleware(['auth', 'throttle:6,1'])->name('verification.send');
 
 Route::post('/webhooks/evolution-go', [EvolutionGoWebhookController::class, 'handle'])
     ->name('webhooks.evolution-go');
+Route::post('/webhooks/evolution-go/{instance}/{secret}', [EvolutionGoWebhookController::class, 'handle'])
+    ->whereNumber('instance')
+    ->where('secret', '[A-Za-z0-9]{32,128}')
+    ->name('webhooks.evolution-go.instance');
 Route::post('/webhooks/abacatepay', [AbacatePayWebhookController::class, 'handle'])
     ->name('webhooks.abacatepay');
 Route::post('/webhooks/abacatepay/{webhookSecret}', [AbacatePayWebhookController::class, 'handle'])
@@ -55,11 +102,32 @@ Route::post('/webhooks/abacatepay/{webhookSecret}', [AbacatePayWebhookController
     ->name('webhooks.abacatepay.with-secret');
 Route::post('/webhooks/pagbank', [PagBankWebhookController::class, 'handle'])
     ->name('webhooks.pagbank');
+Route::post('/webhooks/asaas', [AsaasWebhookController::class, 'handle'])->name('webhooks.asaas');
+Route::post('/webhooks/platform-billing/pagbank', [PlatformBillingWebhookController::class, 'handle'])->name('webhooks.platform-billing.pagbank');
+Route::post('/webhooks/platform-billing/asaas', [PlatformBillingWebhookController::class, 'handleAsaas'])->name('webhooks.platform-billing.asaas');
+Route::get('/pay/{invoice}', [PlatformBillingController::class, 'pay'])->middleware('signed')->name('billing.pay');
 Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'verify'])
     ->name('webhooks.whatsapp-cloud-api');
 Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle']);
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
+    Route::post('/onboarding/whatsapp/connect', [WhatsAppOnboardingController::class, 'connect'])
+        ->middleware('throttle:10,1')
+        ->name('onboarding.whatsapp.connect');
+    Route::get('/onboarding/whatsapp/status', [WhatsAppOnboardingController::class, 'status'])
+        ->middleware('throttle:30,1')
+        ->name('onboarding.whatsapp.status');
+    Route::get('/settings/whatsapp/meta/configuration', [MetaWhatsAppOnboardingController::class, 'configuration'])
+        ->middleware('throttle:10,1')
+        ->name('settings.whatsapp.meta.configuration');
+    Route::post('/settings/whatsapp/meta/connect', [MetaWhatsAppOnboardingController::class, 'connect'])
+        ->middleware('throttle:5,1')
+        ->name('settings.whatsapp.meta.connect');
+    Route::middleware('feature:crm')->prefix('crm')->name('crm.')->group(function () {
+        Route::get('/', [CrmOpportunityController::class, 'index'])->name('index');
+        Route::post('/opportunities', [CrmOpportunityController::class, 'store'])->name('opportunities.store');
+        Route::patch('/opportunities/{opportunity}/stage', [CrmOpportunityController::class, 'updateStage'])->name('opportunities.stage');
+    });
     Route::get('/settings/pagbank-connect/callback', [PagBankConnectController::class, 'callback'])
         ->name('settings.pagbank-connect.callback');
     Route::prefix('events')->name('events.')->group(function () {
@@ -106,6 +174,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{department}/edit', [DepartmentSettingsController::class, 'edit'])->name('edit');
         Route::put('/{department}', [DepartmentSettingsController::class, 'update'])->name('update');
         Route::post('/{department}/test-payment-provider', [DepartmentSettingsController::class, 'testPaymentProvider'])->name('test-payment-provider');
+        Route::post('/{department}/configure-payment-webhook', [DepartmentSettingsController::class, 'configurePaymentWebhook'])->middleware('throttle:10,1')->name('configure-payment-webhook');
         Route::post('/{department}/test-payment-card', [DepartmentSettingsController::class, 'testPaymentCard'])->name('test-payment-card');
         Route::get('/{department}/pagbank-connect', [PagBankConnectController::class, 'redirect'])->name('pagbank-connect.redirect');
         Route::post('/{department}/pagbank-connect/application', [PagBankConnectController::class, 'storeApplication'])->name('pagbank-connect.application.store');
@@ -182,6 +251,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/conversations/{conversation}/transfer-user', [ConversationController::class, 'transferUser'])->name('conversations.transfer-user');
     Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close'])->name('conversations.close');
     Route::post('/conversations/{conversation}/reopen', [ConversationController::class, 'reopen'])->name('conversations.reopen');
+    Route::delete('/conversations/{conversation}', [ConversationController::class, 'destroy'])->name('conversations.destroy');
     Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store'])->name('conversations.messages.store');
     Route::put('/conversations/{conversation}/messages/{message}', [ConversationMessageController::class, 'update'])->name('conversations.messages.update');
     Route::delete('/conversations/{conversation}/messages/{message}', [ConversationMessageController::class, 'destroy'])->name('conversations.messages.destroy');
@@ -201,5 +271,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{instance}/test-portal-notification', [WhatsappInstanceController::class, 'testPortalNotification'])->name('test-portal-notification');
         Route::post('/{instance}/test-transfer-notification', [WhatsappInstanceController::class, 'testTransferNotification'])->name('test-transfer-notification');
         Route::post('/{instance}/test-ai-summary', [WhatsappInstanceController::class, 'testAiSummary'])->name('test-ai-summary');
+        Route::post('/{instance}/disconnect-meta', [MetaWhatsAppOnboardingController::class, 'disconnect'])
+            ->middleware('throttle:5,1')->name('disconnect-meta');
     });
 });

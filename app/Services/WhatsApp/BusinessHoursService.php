@@ -57,7 +57,7 @@ class BusinessHoursService
             return 'Sem horario cadastrado';
         }
 
-        return 'Segunda a sexta, ' . implode(', ', $firstOpenDay);
+        return 'Segunda a sexta, '.implode(', ', $firstOpenDay);
     }
 
     public function isUserAvailable(User $user, ?CarbonInterface $dateTime = null): bool
@@ -117,7 +117,7 @@ class BusinessHoursService
             return 'Sem horario cadastrado';
         }
 
-        return 'Segunda a sexta, ' . implode(', ', $firstOpenDay);
+        return 'Segunda a sexta, '.implode(', ', $firstOpenDay);
     }
 
     private function intervalLabels(iterable $items, string $startKey, string $endKey, string $closedKey): array
@@ -136,7 +136,7 @@ class BusinessHoursService
                 continue;
             }
 
-            $labels[] = substr($start, 0, 5) . ' as ' . substr($end, 0, 5);
+            $labels[] = substr($start, 0, 5).' as '.substr($end, 0, 5);
         }
 
         return $labels;
@@ -149,7 +149,7 @@ class BusinessHoursService
         }
 
         if (is_string($value) && $value !== '') {
-            return strlen($value) === 5 ? $value . ':00' : $value;
+            return strlen($value) === 5 ? $value.':00' : $value;
         }
 
         return null;

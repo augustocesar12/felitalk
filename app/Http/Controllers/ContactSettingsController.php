@@ -7,8 +7,8 @@ use App\Models\Contact;
 use App\Models\Organization;
 use App\Models\Student;
 use App\Models\Tag;
-use App\Services\WhatsApp\ContactCatalogService;
 use App\Services\Privacy\ContactAnonymizationService;
+use App\Services\WhatsApp\ContactCatalogService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -19,8 +19,7 @@ class ContactSettingsController extends Controller
     public function __construct(
         private readonly ContactCatalogService $contactCatalogService,
         private readonly ContactAnonymizationService $contactAnonymizationService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View|RedirectResponse
     {

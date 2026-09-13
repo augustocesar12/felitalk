@@ -103,7 +103,7 @@ class DepartmentHierarchySettingsTest extends TestCase
             ->assertSee('Novo departamento')
             ->assertSee('Departamento pai')
             ->assertSee('Horario do departamento')
-            ->assertSee('Adicionar intervalo');
+            ->assertSee('Aplicar seg-sex, 08h-18h');
 
         $this->actingAs($user)
             ->get('/settings/attendants/create')
@@ -113,7 +113,7 @@ class DepartmentHierarchySettingsTest extends TestCase
             ->assertSee('Pode ver historico de subordinados')
             ->assertSee('WhatsApp para notificacoes')
             ->assertSee('Horario do atendente')
-            ->assertSee('Adicionar intervalo');
+            ->assertSee('Aplicar seg-sex, 08h-18h');
     }
 
     public function test_manager_can_create_attendant_with_department_memberships(): void

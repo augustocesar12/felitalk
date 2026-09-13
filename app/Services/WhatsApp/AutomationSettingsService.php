@@ -8,34 +8,56 @@ use App\Models\WhatsappInstance;
 class AutomationSettingsService
 {
     public const DEFAULT_AUTO_REPLY_ENABLED = true;
+
     public const DEFAULT_AUTO_REPLY_MESSAGE = 'Olá {contact_name}! Recebemos sua mensagem para {department}. Em breve um atendente da {organization_name} irá te responder.';
+
     public const DEFAULT_AUTO_REPLY_COOLDOWN_MINUTES = 360;
+
     public const DEFAULT_CLOSING_MESSAGE_ENABLED = true;
+
     public const DEFAULT_CLOSING_MESSAGE = 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.';
+
     public const DEFAULT_REOPEN_DEPARTMENT_MENU_ENABLED = true;
+
     public const DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO = 'Olá! Para iniciar um novo atendimento, escolha o departamento desejado:';
+
     public const DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE = 'Atendimento direcionado para {department}. Em breve um atendente irá te responder.';
+
     public const DEFAULT_KEYWORD_ROUTING_ENABLED = false;
+
     public const DEFAULT_KEYWORD_ROUTING_RULES = '';
+
     public const DEFAULT_INTERNAL_SERVICE_ENABLED = false;
+
     public const DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT = "Antes de continuar, preciso identificar seu atendimento:\n1. Atendimento interno\n2. Atendimento externo";
+
     public const DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT = 'Perfeito. Informe sua matrícula ou código interno para continuar.';
+
     public const DEFAULT_INTERNAL_SERVICE_INVALID_REGISTRATION_MESSAGE = 'Não localizei esse cadastro interno. Confira a matrícula e envie novamente, ou responda 0 para seguir como atendimento externo.';
+
     public const DEFAULT_INTERNAL_SERVICE_MENU_INTRO = 'Atendimento interno identificado. Escolha o departamento desejado:';
+
     public const DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE = 'Atendimento interno direcionado para {department}. Em breve o setor responsável fará o retorno.';
+
     public const DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_ENABLED = false;
+
     public const DEFAULT_CUSTOMER_DEPARTMENT_TRANSFER_NOTIFICATION_MESSAGE = 'Seu atendimento foi encaminhado para {department}. Em breve o novo setor dara continuidade.';
+
     public const DEFAULT_AI_SUMMARY_ENABLED = false;
+
     public const DEFAULT_AI_SUMMARY_TRIGGER = 'on_transfer';
+
     public const DEFAULT_AI_SUMMARY_MODEL = 'gpt-5-nano';
+
     public const DEFAULT_SEND_TIMEOUT_SECONDS = 20;
+
     public const DEFAULT_CUSTOM_MESSAGE_VARIABLES = MessageVariableService::DEFAULT_CUSTOM_VARIABLES;
+
     public const DEFAULT_TEMPLATE_PROFILE = 'generic';
 
     public function __construct(
         private readonly MessageVariableService $messageVariableService,
-    ) {
-    }
+    ) {}
 
     /**
      * @return array<string, mixed>

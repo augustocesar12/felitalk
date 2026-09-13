@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\Mail\InstanceMailService;
+use App\Services\Mail\PlatformBrevoMailService;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,8 +20,8 @@ class PasswordResetController extends Controller
 {
     public function __construct(
         private readonly InstanceMailService $instanceMailService,
-    ) {
-    }
+        private readonly PlatformBrevoMailService $platformMailService,
+    ) {}
 
     public function showForgotForm(): View
     {
@@ -37,6 +38,10 @@ class PasswordResetController extends Controller
             ->where('email', $validated['email'])
             ->where('is_active', true)
             ->first();
+        $domainOrganization = $request->attributes->get('domain_organization');
+        if ($user && $domainOrganization && $user->organization_id !== $domainOrganization->id) {
+            $user = null;
+        }
 
         if (! $user) {
             Log::info('Password reset requested for unknown or inactive user.', [
@@ -53,7 +58,9 @@ class PasswordResetController extends Controller
                 'email' => $user->email,
             ]);
 
-            $sent = $this->instanceMailService->sendPasswordResetForUser($user, $resetUrl);
+            $sent = $this->platformMailService->isConfigured()
+                ? (bool) $this->platformMailService->sendPasswordReset($user, $resetUrl)
+                : $this->instanceMailService->sendPasswordResetForUser($user, $resetUrl);
 
             Log::info('Password reset email processed.', [
                 'user_id' => $user->id,

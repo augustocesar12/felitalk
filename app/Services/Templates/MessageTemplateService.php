@@ -19,8 +19,7 @@ class MessageTemplateService
 {
     public function __construct(
         private readonly MessageVariableService $messageVariableService,
-    ) {
-    }
+    ) {}
 
     /**
      * @return array<string, array<string, string>>
@@ -116,8 +115,8 @@ class MessageTemplateService
                 $value = $value instanceof HtmlString ? $value->toHtml() : (string) $value;
 
                 return [
-                    '{{' . $key . '}}' => $value,
-                    '{' . $key . '}' => $value,
+                    '{{'.$key.'}}' => $value,
+                    '{'.$key.'}' => $value,
                 ];
             })
             ->all();
@@ -231,7 +230,7 @@ class MessageTemplateService
                 'summary' => $mailable->summary,
                 'actor_name' => $mailable->actor?->name ?? 'Sistema',
                 'reason' => $mailable->reason ?? '',
-                'reason_line' => filled($mailable->reason) ? 'Motivo: ' . $mailable->reason : '',
+                'reason_line' => filled($mailable->reason) ? 'Motivo: '.$mailable->reason : '',
                 'portal_url' => $mailable->portalUrl,
             ];
         }
@@ -246,7 +245,7 @@ class MessageTemplateService
         }
 
         if (str_contains((string) $recipient, '@')) {
-            return '***@' . Str::of((string) $recipient)->after('@')->toString();
+            return '***@'.Str::of((string) $recipient)->after('@')->toString();
         }
 
         return Str::of((string) $recipient)->replaceMatches('/\d(?=\d{4})/', '*')->toString();

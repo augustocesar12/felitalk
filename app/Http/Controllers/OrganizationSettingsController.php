@@ -21,6 +21,8 @@ class OrganizationSettingsController extends Controller
 
         return view('settings.organization.form', [
             'organization' => $organization,
+            'enabledFeatureLabels' => $organization->enabledFeatureLabels(),
+            'addonLabels' => config('product.addons', []),
             'organizationSettings' => array_merge([
                 'website' => '',
                 'tutorials_enabled' => true,

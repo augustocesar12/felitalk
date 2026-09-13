@@ -33,6 +33,7 @@ class Department extends Model
         'event_table_sales_enabled',
         'payment_provider',
         'payment_settings',
+        'payment_credentials',
         'custom_message_variables',
         'sla_department_first_response_minutes',
         'sla_attendant_first_response_minutes',
@@ -53,6 +54,7 @@ class Department extends Model
             'payment_enabled' => 'boolean',
             'event_table_sales_enabled' => 'boolean',
             'payment_settings' => 'array',
+            'payment_credentials' => 'encrypted:array',
             'sla_department_first_response_minutes' => 'integer',
             'sla_attendant_first_response_minutes' => 'integer',
             'sla_notify_responsible_after_minutes' => 'integer',
@@ -177,8 +179,14 @@ class Department extends Model
         return match ($normalizedMethod) {
             'pix' => (bool) ($settings['pix_enabled'] ?? true),
             'credit_card', 'card' => (bool) ($settings['credit_card_enabled'] ?? false),
+            'boleto' => (bool) ($settings['boleto_enabled'] ?? false),
             default => false,
         };
+    }
+
+    public function hasAnyPaymentMethodEnabled(): bool
+    {
+        return collect(['pix', 'credit_card', 'boleto'])->contains(fn (string $method) => $this->paymentMethodEnabled($method));
     }
 
     public function paymentEnvironment(): string

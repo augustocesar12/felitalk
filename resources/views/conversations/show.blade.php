@@ -1,230 +1,123 @@
-@extends('layouts.painel')
+@extends(($embeddedGrant ?? null) ? 'layouts.embedded' : 'layouts.painel')
 @section('title', 'Atendimento')
+@section('body-class', 'conversation-workspace')
+
+@push('head-scripts')
+@vite('resources/js/app.js', 'realtime-build')
+@endpush
 
 @section('content')
-<div class="page-header">
-    <div>
-        <h1>{{ $displayName }}</h1>
-        <p>
-            {{ $displaySubtitle }}
-            @if($internalReferenceCode)
-                - Código {{ $internalReferenceCode }}
+@php
+    $workspaceStats = [
+        'all' => $conversations->count(),
+        'unread' => $conversations->sum('unread_count'),
+        'mine' => $conversations->where('assigned_user_id', auth()->id())->count(),
+        'waiting' => $conversations->where('status', 'waiting')->count(),
+    ];
+    $contactInitials = collect(preg_split('/\s+/', trim($displayName)))
+        ->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->implode('');
+@endphp
+
+<div class="atende-workspace">
+    <span class="visually-hidden">Visibilidade do historico do atendimento</span>
+    @if(! $embeddedGrant)
+    @include('conversations.partials.workspace-list', [
+        'activeConversationId' => $conversation->id,
+        'canStartConversation' => false,
+        'search' => '',
+        'filter' => 'all',
+    ])
+    @endif
+
+    <section class="atende-chat" aria-label="Conversa com {{ $displayName }}">
+        <header class="atende-chat-header">
+            <span class="atende-avatar tone-2">{{ $contactInitials ?: 'C' }}</span>
+            <div class="atende-chat-heading">
+                <strong>{{ $displayName }}</strong>
+                <span>{{ $conversation->assignedUser?->name ? 'Responsavel: ' . $conversation->assignedUser->name : 'Aguardando responsavel' }} · {{ $conversation->currentDepartment?->name }}</span>
+            </div>
+            <span id="conversationStatusBadge" class="atende-sla" data-status-code="{{ $conversation->status }}">{{ $conversation->status === 'waiting' ? 'Aguardando' : \App\Models\Conversation::statusLabel($conversation->status) }}</span>
+            @if(! $embeddedGrant)
+            <button type="button" class="atende-icon-button" aria-label="Ligar" title="Ligar"><i class="bi bi-telephone"></i></button>
+            <button type="button" class="atende-icon-button" aria-label="Buscar na conversa" title="Buscar na conversa"><i class="bi bi-search"></i></button>
+            @else
+            <button type="button" class="atende-icon-button" id="embedContextToggle" aria-label="Contexto do cliente" aria-expanded="false"><i class="bi bi-person-lines-fill"></i></button>
             @endif
-        </p>
-    </div>
-    <div class="conversation-actions">
-        <a href="{{ route('conversations.index') }}" class="btn-outline-erpro">
-            <i class="bi bi-arrow-left"></i> Voltar
-        </a>
-        @if($canAssign)
-            <form method="POST"
-                  action="{{ route('conversations.assign', $conversation) }}"
-                  data-swal-confirm="true"
-                  data-swal-icon="question"
-                  data-swal-title="Assumir atendimento?"
-                  data-swal-text="Você passará a ser o atendente responsável por esta conversa."
-                  data-swal-confirm-button="Sim, assumir">
-                @csrf
-                <button type="submit" class="btn-primary-erpro">
-                    <i class="bi bi-person-check"></i> Assumir atendimento
-                </button>
-            </form>
-        @endif
-        <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#transferModal" data-transfer-tab="department" @disabled(! $canTransfer)>
-            <i class="bi bi-diagram-3"></i> Encaminhar departamento
-        </button>
-        <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#transferModal" data-transfer-tab="user" @disabled(! $canTransfer)>
-            <i class="bi bi-person-arrows"></i> Transferir atendente
-        </button>
-        @if($conversation->status === 'closed')
-            <form method="POST"
-                  action="{{ route('conversations.reopen', $conversation) }}"
-                  data-swal-confirm="true"
-                  data-swal-icon="question"
-                  data-swal-title="Reabrir atendimento?"
-                  data-swal-text="A conversa voltará para a fila ativa e poderá receber novas mensagens."
-                  data-swal-confirm-button="Sim, reabrir">
-                @csrf
-                <button type="submit" class="btn-outline-erpro" @disabled(! $canReopen)>
-                    <i class="bi bi-arrow-counterclockwise"></i> Reabrir
-                </button>
-            </form>
-        @else
-            <form method="POST"
-                  action="{{ route('conversations.close', $conversation) }}"
-                  data-swal-confirm="true"
-                  data-swal-icon="warning"
-                  data-swal-title="Encerrar atendimento?"
-                  data-swal-text="O atendimento será encerrado e o cliente precisará enviar nova mensagem para reabrir o fluxo."
-                  data-swal-confirm-button="Sim, encerrar"
-                  data-swal-confirm-color="#dc2626">
-                @csrf
-                <button type="submit" class="btn-outline-erpro" @disabled(! $canClose)>
-                    <i class="bi bi-check2-circle"></i> Encerrar
-                </button>
-            </form>
-        @endif
-        @unless($isInternalPortal)
-            <a href="#contactDetailsCard" class="btn-outline-erpro">
-                <i class="bi bi-eye"></i> Ver cliente
-            </a>
-        @endunless
-        @if($canEditContact)
-            <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#contactEditModal">
-                <i class="bi bi-pencil-square"></i> Editar contato
-            </button>
-        @endif
-    </div>
-</div>
-
-<div class="chat-shell">
-    <aside class="erpro-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-            <strong style="font-size:13.5px;">Conversas abertas</strong>
-            <a href="{{ route('conversations.index') }}" style="font-size:12px;text-decoration:none;">Ver todas</a>
-        </div>
-        <div class="conversation-mini-list">
-            @forelse($conversations as $item)
-                <a href="{{ route('conversations.show', $item) }}" class="conversation-mini-item {{ $item->id === $conversation->id ? 'active' : '' }}">
-                    <div style="display:flex;justify-content:space-between;gap:8px;">
-                        <strong style="font-size:13px;">{{ $item->origin === 'internal_portal' ? ($item->internalReferenceCode() . ' · ' . ($item->subject ?: 'Solicitação interna')) : ($item->contact?->name ?: $item->contact?->phone) }}</strong>
-                        @if($item->unread_count)
-                            <span class="badge-erpro badge-red">{{ $item->unread_count }}</span>
-                        @endif
-                    </div>
-                    <div style="font-size:12px;color:#6b7280;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                        {{ $item->last_message ?: 'Sem mensagem' }}
-                    </div>
-                </a>
-            @empty
-                <div style="font-size:13px;color:#9ca3af;">Nenhuma conversa aberta.</div>
-            @endforelse
-        </div>
-    </aside>
-
-    <section class="erpro-card">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px;">
-            <div>
-                <div style="font-size:18px;font-weight:700;color:#111827;">{{ $displayName }}</div>
-                <div style="font-size:13px;color:#6b7280;">
-                    {{ $displaySubtitle }}
-                    @if($internalReferenceCode)
-                        · {{ $internalReferenceCode }}
-                    @endif
-                </div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-                <span class="badge-erpro badge-blue">{{ $conversation->currentDepartment?->name }}</span>
-                <span id="conversationStatusBadge" class="badge-erpro {{ $conversation->status === 'closed' ? 'badge-gray' : 'badge-green' }}" data-status-code="{{ $conversation->status }}">{{ \App\Models\Conversation::statusLabel($conversation->status) }}</span>
-                <span class="badge-erpro {{ $isDepartmentOpen ? 'badge-green' : 'badge-yellow' }}">
-                    {{ $isDepartmentOpen ? 'Dentro do horário' : 'Fora do horário' }}
-                </span>
-            </div>
-        </div>
-
-        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px;">
-            <div style="padding:10px 12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;min-width:220px;">
-                <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b;">Fila atual</div>
-                <div style="font-size:13px;color:#0f172a;margin-top:4px;">
-                    {{ $conversation->currentDepartment?->name }} · {{ $conversation->assignedUser?->name ?? 'Aguardando atribuição' }}
-                </div>
-            </div>
-            <div style="padding:10px 12px;border:1px solid #e5e7eb;border-radius:12px;background:#f8fafc;flex:1 1 260px;">
-                <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b;">Visibilidade do histórico</div>
-                <div style="font-size:13px;color:#0f172a;margin-top:4px;">
-                    O histórico exibido respeita o departamento do atendimento e a hierarquia do usuário logado.
-                </div>
-            </div>
-        </div>
+            @if($canTransfer)
+            <button type="button" class="atende-icon-button" data-bs-toggle="modal" data-bs-target="#transferModal" data-transfer-tab="department" aria-label="Mais acoes" title="Mais acoes"><i class="bi bi-three-dots"></i></button>
+            @endif
+        </header>
 
         <div class="message-thread" id="messageThread">
+            <div class="atende-day-divider">Hoje</div>
             @forelse($visibleMessages as $message)
                 @if($lastViewedInboundMessageId && $message->id === $lastViewedInboundMessageId)
-                    <div class="viewed-marker" id="lastViewedInboundMarker" data-viewed-after-message-id="{{ $message->id }}" style="display:flex;align-items:center;gap:10px;margin:14px 0;color:#2563eb;font-size:12px;font-weight:700;">
-                        <span style="height:1px;background:#bfdbfe;flex:1;"></span>
-                        <span>Última mensagem do cliente visualizada</span>
-                        <span style="height:1px;background:#bfdbfe;flex:1;"></span>
+                    <div class="viewed-marker" id="lastViewedInboundMarker" data-viewed-after-message-id="{{ $message->id }}">
+                        <span>Mensagens visualizadas</span>
                     </div>
                 @endif
-                @include('conversations.partials.message-bubble', ['message' => $message])
+                @include($embeddedGrant ? 'embed.message' : 'conversations.partials.message-bubble', ['message' => $message])
             @empty
-                <div style="text-align:center;color:#9ca3af;padding:40px 0;">
-                    <i class="bi bi-chat-dots" style="font-size:32px;display:block;margin-bottom:8px;"></i>
-                    Nenhuma mensagem salva.
-                </div>
+                <div class="atende-empty-messages"><i class="bi bi-chat-dots"></i><span>Nenhuma mensagem salva.</span></div>
             @endforelse
         </div>
 
-        <div id="chatFeedback" style="display:none;margin-top:12px;"></div>
+        <div id="chatFeedback" class="atende-chat-feedback" style="display:none;"></div>
 
-        <form id="replyForm" method="POST" action="{{ route('conversations.messages.store', $conversation) }}" style="margin-top:16px;">
+        <form id="replyForm" method="POST" action="{{ \App\Support\ConversationRoutes::url('conversations.messages.store', $conversation) }}">
             @csrf
-            <label class="form-label-erpro">Resposta</label>
-            <div style="position:relative;">
-            <textarea id="replyBody" name="body" rows="3" class="form-control-erpro" placeholder="Digite sua resposta..." @disabled(! $canReply)>{{ old('body') }}</textarea>
-                <div id="messageVariableMenu" style="display:none;position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:20;background:#fff;border:1px solid #dbe3f0;border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.16);padding:8px;max-height:220px;overflow:auto;"></div>
-                <div id="manualTemplateMenu" style="display:none;position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:21;background:#fff;border:1px solid #dbe3f0;border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.16);padding:8px;max-height:280px;overflow:auto;"></div>
-            </div>
+            <span class="visually-hidden">Digite <code>/</code> para inserir variáveis.</span>
+            @php($workspaceQuickReplies = ($conversation->currentDepartment?->quickReplies ?? collect())->take(3))
+            @if($workspaceQuickReplies->isNotEmpty() || $manualMessageTemplates->isNotEmpty())
+                <div class="atende-quick-replies">
+                    @foreach($workspaceQuickReplies as $reply)
+                        <button type="button" data-quick-reply="{{ $reply->body }}">/{{ \Illuminate\Support\Str::slug($reply->title) }}</button>
+                    @endforeach
+                    @if($manualMessageTemplates->isNotEmpty())
+                        <button id="replyTemplateButton" type="button" @disabled(! $canReply)>+ Respostas rapidas</button>
+                    @endif
+                </div>
+            @else
+                <button id="replyTemplateButton" type="button" class="d-none" disabled>Respostas rapidas</button>
+            @endif
             <input type="hidden" id="replyTemplateId" name="message_template_id" value="">
             <input type="file" id="replyAttachment" name="attachment" accept="{{ $attachmentAccept }}" style="display:none;" @disabled(! $canReply)>
-            <div id="replyTemplateInfo" style="display:none;margin-top:10px;padding:10px 12px;border:1px dashed #bfdbfe;border-radius:12px;background:#eff6ff;color:#1d4ed8;font-size:12px;">
+            <div class="atende-composer-wrap">
+                <button type="button" class="atende-icon-button" aria-label="Emoji" title="Emoji"><i class="bi bi-emoji-smile"></i></button>
+                <button id="replyAttachButton" type="button" class="atende-icon-button" aria-label="Anexar" title="Anexar" @disabled(! $canReply)><i class="bi bi-paperclip"></i></button>
+                <div class="atende-composer-field">
+                    <textarea id="replyBody" name="body" rows="1" placeholder="Digite uma mensagem" aria-label="Mensagem" @disabled(! $canReply)>{{ old('body') }}</textarea>
+                    <div id="messageVariableMenu" class="atende-composer-menu" style="display:none;"></div>
+                    <div id="manualTemplateMenu" class="atende-composer-menu" style="display:none;"></div>
+                </div>
+                <button id="replySubmitButton" type="submit" class="atende-send-button" aria-label="Enviar" title="Enviar" @disabled(! $canReply)><i class="bi bi-send-fill"></i></button>
+            </div>
+            <div id="replyTemplateInfo" class="atende-composer-info" style="display:none;">
                 Template aplicado: <strong id="replyTemplateName"></strong>
-                <button type="button" id="clearReplyTemplate" style="border:0;background:transparent;color:#1d4ed8;font-weight:700;margin-left:8px;">remover vínculo</button>
+                <button type="button" id="clearReplyTemplate">remover</button>
             </div>
-            <div id="replyAttachmentInfo" style="display:none;margin-top:10px;padding:10px 12px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;">
-                <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;">
-                    <div style="min-width:0;">
-                        <strong style="display:block;font-size:13px;color:#0f172a;">Arquivo selecionado</strong>
-                        <span id="replyAttachmentName" style="display:block;font-size:12px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
-                    </div>
-                    <button type="button" id="clearReplyAttachment" class="btn-outline-erpro" style="padding:5px 9px;font-size:12px;">
-                        <i class="bi bi-x-lg"></i> Remover
-                    </button>
-                </div>
-                <div style="font-size:12px;color:#64748b;margin-top:8px;">
-                    {{ $attachmentRulesSummary }}
-                </div>
+            <div id="replyAttachmentInfo" class="atende-composer-info" style="display:none;">
+                <i class="bi bi-paperclip"></i> <span id="replyAttachmentName"></span>
+                <button type="button" id="clearReplyAttachment">remover</button>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;">
-                <div style="font-size:12px;color:#6b7280;">
-                    @if($canReply)
-                        Enter envia. Shift + Enter pula linha. Digite <code>/</code> para inserir variáveis.
-                    @else
-                        Você não pode responder este atendimento no momento.
-                    @endif
-                </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                    <button id="replyTemplateButton" type="button" class="btn-outline-erpro" @disabled(! $canReply || $manualMessageTemplates->isEmpty())>
-                        <i class="bi bi-chat-square-text"></i> Templates
-                    </button>
-                    <button id="replyAttachButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
-                        <i class="bi bi-paperclip"></i> Anexar
-                    </button>
-                    @if($conversation->currentDepartment?->paymentMethodEnabled('pix'))
-                        <button id="quickChargeButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
-                            <i class="bi bi-qr-code"></i> Gerar PIX
-                        </button>
-                    @endif
-                    @if($conversation->currentDepartment?->event_table_sales_enabled && $conversation->currentDepartment?->paymentMethodEnabled('pix'))
-                        <button id="eventSaleButton" type="button" class="btn-outline-erpro" @disabled(! $canReply)>
-                            <i class="bi bi-grid-3x3-gap"></i> Venda de evento
-                        </button>
-                    @endif
-                    <button id="replySubmitButton" type="submit" class="btn-primary-erpro" @disabled(! $canReply)>
-                        <i class="bi bi-send"></i> Enviar
-                    </button>
-                </div>
-            </div>
+            @if(auth()->user()->hasFeature('payments') && $conversation->currentDepartment?->paymentMethodEnabled('pix'))
+                <button id="quickChargeButton" type="button" class="d-none" @disabled(! $canReply)>Gerar PIX</button>
+            @endif
+            @if(auth()->user()->hasFeature('events') && $conversation->currentDepartment?->event_table_sales_enabled && $conversation->currentDepartment?->paymentMethodEnabled('pix'))
+                <button id="eventSaleButton" type="button" class="d-none" @disabled(! $canReply)>Venda de evento</button>
+            @endif
         </form>
     </section>
 
-@include('conversations.partials.contact-sidebar')
+    @include($embeddedGrant ? 'embed.context' : 'conversations.partials.contact-sidebar')
 </div>
 
 @if($canEditContact)
 @include('conversations.partials.contact-edit-modal')
 @endif
+@if($canTransfer)
 @include('conversations.partials.transfer-modal')
+@endif
 @endsection
 
 @push('scripts')
@@ -234,7 +127,8 @@
 
     const renderedMessages = thread ? Array.from(thread.querySelectorAll('[data-message-id]')) : [];
     let lastMessageId = Number(renderedMessages.at(-1)?.dataset.messageId || 0);
-    const latestMessagesUrl = @json(route('conversations.messages.latest', $conversation));
+    const latestMessagesUrl = @json(\App\Support\ConversationRoutes::url('conversations.messages.latest', $conversation));
+    const realtimeChannel = @json('organizations.'.$conversation->organization_id.'.conversations.'.$conversation->id);
     const statusBadge = document.getElementById('conversationStatusBadge');
     const replyForm = document.getElementById('replyForm');
     const replyBody = document.getElementById('replyBody');
@@ -257,10 +151,19 @@
     const clearReplyTemplate = document.getElementById('clearReplyTemplate');
     const quickChargeButton = document.getElementById('quickChargeButton');
     const eventSaleButton = document.getElementById('eventSaleButton');
-    const attachmentStoreUrl = @json(route('conversations.attachments.store', $conversation));
+    const attachmentStoreUrl = @json(\App\Support\ConversationRoutes::url('conversations.attachments.store', $conversation));
     let activeVariableIndex = 0;
     let filteredVariables = [];
     let currentVariableMatch = null;
+
+    document.querySelectorAll('[data-quick-reply]').forEach((button) => {
+        button.addEventListener('click', function () {
+            if (!replyBody) return;
+            replyBody.value = this.dataset.quickReply || '';
+            replyBody.focus();
+            replyBody.setSelectionRange(replyBody.value.length, replyBody.value.length);
+        });
+    });
 
     function appendMessage(message) {
         if (!thread || !message?.id || thread.querySelector(`[data-message-id="${message.id}"]`)) return;
@@ -287,7 +190,7 @@
 
         chatFeedback.style.display = 'flex';
         chatFeedback.className = `alert-erpro ${type === 'error' ? 'alert-error-erpro' : 'alert-success-erpro'}`;
-        chatFeedback.innerHTML = `<i class="bi ${type === 'error' ? 'bi-exclamation-circle-fill' : 'bi-check-circle-fill'}"></i> ${text}`;
+        chatFeedback.innerHTML = `<i class="bi ${type === 'error' ? 'bi-exclamation-circle-fill' : 'bi-check-circle-fill'}"></i> ${escapeHtml(text)}`;
 
         window.setTimeout(() => {
             chatFeedback.style.display = 'none';
@@ -295,10 +198,10 @@
     }
 
     async function fetchLatestMessages() {
-        if (!thread || document.hidden) return;
+        if (!thread || document.hidden || window.etecEmbedEnded) return;
 
         try {
-            const watchIds = Array.from(thread.querySelectorAll('[data-message-status="pending"], [data-message-status="failed"]'))
+            const watchIds = Array.from(thread.querySelectorAll('[data-message-status="pending"], [data-message-status="sending"], [data-message-status="sent"], [data-message-status="failed"]'))
                 .map((element) => element.dataset.messageId)
                 .filter(Boolean)
                 .slice(0, 50);
@@ -315,6 +218,7 @@
                 },
             });
 
+            window.checkEmbeddedAccess?.(response);
             if (!response.ok) return;
 
             const data = await response.json();
@@ -344,7 +248,44 @@
         }
     }
 
-    setInterval(fetchLatestMessages, 3000);
+    let realtimeFallbackTimer = null;
+
+    function startRealtimeFallback() {
+        if (realtimeFallbackTimer) return;
+        realtimeFallbackTimer = window.setInterval(fetchLatestMessages, 30000);
+    }
+
+    function stopRealtimeFallback() {
+        if (!realtimeFallbackTimer) return;
+        window.clearInterval(realtimeFallbackTimer);
+        realtimeFallbackTimer = null;
+    }
+
+    let conversationRealtimeInitialized = false;
+
+    function initializeConversationRealtime() {
+        if (conversationRealtimeInitialized || !window.Echo || window.etecEmbedEnded) return;
+        conversationRealtimeInitialized = true;
+
+        window.Echo.private(realtimeChannel)
+            .listen('.conversation.changed', () => fetchLatestMessages());
+
+        const websocket = window.Echo.connector?.pusher?.connection;
+        websocket?.bind('connected', () => {
+            stopRealtimeFallback();
+            fetchLatestMessages();
+        });
+        websocket?.bind('disconnected', startRealtimeFallback);
+        websocket?.bind('unavailable', startRealtimeFallback);
+    }
+
+    startRealtimeFallback();
+    initializeConversationRealtime();
+    window.addEventListener('felitalk:realtime-ready', initializeConversationRealtime, { once: true });
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) fetchLatestMessages();
+    });
 
     function escapeHtml(value) {
         return String(value)
@@ -607,6 +548,7 @@
                     });
                 }
 
+                window.checkEmbeddedAccess?.(response);
                 const data = await response.json();
 
                 if (data.message) {

@@ -12,7 +12,7 @@ use Illuminate\Support\Str;
 class ContactCatalogService
 {
     /**
-     * @param array<string, mixed> $validated
+     * @param  array<string, mixed>  $validated
      */
     public function save(Contact $contact, int $organizationId, array $validated): Contact
     {
@@ -64,7 +64,7 @@ class ContactCatalogService
     }
 
     /**
-     * @param array<int, int|string> $ids
+     * @param  array<int, int|string>  $ids
      * @return array<int, array<string, int>>
      */
     private function syncPayload(int $organizationId, array $ids): array
@@ -78,7 +78,7 @@ class ContactCatalogService
     }
 
     /**
-     * @param array<int, int|string> $selectedIds
+     * @param  array<int, int|string>  $selectedIds
      * @return array<int, int>
      */
     private function mergeStudentIds(int $organizationId, array $selectedIds, string $newStudents): array
@@ -105,7 +105,7 @@ class ContactCatalogService
     }
 
     /**
-     * @param array<int, int|string> $selectedIds
+     * @param  array<int, int|string>  $selectedIds
      * @return array<int, int>
      */
     private function mergeClassroomIds(int $organizationId, array $selectedIds, string $newClassrooms): array
@@ -130,7 +130,7 @@ class ContactCatalogService
     }
 
     /**
-     * @param array<int, int|string> $selectedIds
+     * @param  array<int, int|string>  $selectedIds
      * @return array<int, int>
      */
     private function mergeTagIds(int $organizationId, array $selectedIds, string $newTags): array
@@ -199,7 +199,7 @@ class ContactCatalogService
             ->where('organization_id', $organizationId)
             ->where('slug', $slug)
             ->exists()) {
-            $slug = $baseSlug . '-' . $suffix;
+            $slug = $baseSlug.'-'.$suffix;
             $suffix++;
         }
 

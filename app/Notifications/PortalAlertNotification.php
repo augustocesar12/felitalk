@@ -16,8 +16,7 @@ class PortalAlertNotification extends Notification
         private readonly string $category = 'operacional',
         private readonly string $tone = 'blue',
         private readonly array $meta = [],
-    ) {
-    }
+    ) {}
 
     public function via(object $notifiable): array
     {

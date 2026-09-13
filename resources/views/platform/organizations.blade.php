@@ -1,0 +1,7 @@
+@extends('layouts.platform')
+@section('title', 'Empresas')
+@section('description', 'Acompanhe as contas e abra a operação com as permissões de um usuário da empresa.')
+@section('content')
+<form class="toolbar"><label for="q">Buscar empresa</label><input id="q" name="q" value="{{ $search }}" placeholder="Nome da empresa"><button type="submit">Buscar</button></form>
+<section class="panel"><div class="table-scroll"><table><thead><tr><th>Empresa</th><th>Situação</th><th>Usuários</th><th>WhatsApps</th><th>Conversas</th><th></th></tr></thead><tbody>@forelse($organizations as $organization)<tr><td><strong>{{ $organization->name }}</strong><small>#{{ $organization->id }} · {{ $organization->created_at->format('d/m/Y') }}</small></td><td><span class="badge {{ $organization->is_active ? '' : 'warn' }}">{{ $organization->is_active ? 'Ativa' : 'Inativa' }}</span></td><td>{{ $organization->users_count }}</td><td>{{ $organization->whatsapp_instances_count }}</td><td>{{ $organization->conversations_count }}</td><td><a href="{{ route('platform.organization',$organization) }}">Abrir empresa →</a></td></tr>@empty<tr><td colspan="6" class="empty">Nenhuma empresa encontrada.</td></tr>@endforelse</tbody></table></div><div class="pagination">@if($organizations->previousPageUrl())<a href="{{ $organizations->previousPageUrl() }}">← Anterior</a>@endif<span>{{ $organizations->currentPage() }} / {{ $organizations->lastPage() }}</span>@if($organizations->nextPageUrl())<a href="{{ $organizations->nextPageUrl() }}">Próxima →</a>@endif</div></section>
+@endsection

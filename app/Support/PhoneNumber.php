@@ -13,7 +13,7 @@ class PhoneNumber
         }
 
         if (preg_match('/^\d{10,11}$/', $digits) === 1) {
-            return '55' . $digits;
+            return '55'.$digits;
         }
 
         return $digits;

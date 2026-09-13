@@ -44,6 +44,7 @@ class PaymentFlowService
         private readonly EvolutionGoService $evolutionGoService,
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly AbacatePayService $abacatePayService,
+        private readonly AsaasService $asaasService,
         private readonly PagBankService $pagBankService,
         private readonly EventPaymentLifecycleService $eventPaymentLifecycle,
         private readonly EventCartService $eventCartService,
@@ -58,8 +59,8 @@ class PaymentFlowService
             throw new RuntimeException('O departamento atual nao possui cobranca habilitada.');
         }
 
-        if (! $department->paymentMethodEnabled('pix')) {
-            throw new RuntimeException('O departamento atual nao possui cobranca PIX habilitada.');
+        if (! $department->hasAnyPaymentMethodEnabled()) {
+            throw new RuntimeException('O departamento atual não possui uma forma de pagamento habilitada.');
         }
 
         if (! $department->paymentFlowAvailableForConversation($conversation)) {
@@ -112,10 +113,10 @@ class PaymentFlowService
         ])->save();
 
         $message = $products->isNotEmpty()
-            ? "Vamos montar sua cobranca PIX.\n\n".$this->buildProductSelectionMessage($department)
+            ? "Vamos montar sua cobrança.\n\n".$this->buildProductSelectionMessage($department)
             : ($savedCustomer
                 ? $this->buildExistingContactMessage($savedCustomer)
-                : 'Vamos gerar sua cobranca PIX.'."\n\n".'Informe o nome completo do solicitante.');
+                : 'Vamos gerar sua cobrança.'."\n\n".'Informe o nome completo do solicitante.');
 
         $this->sendTextToCustomer(
             $conversation,
@@ -878,6 +879,7 @@ class PaymentFlowService
                 'source' => $eventCart ? 'event_table_sale' : 'standard_sale',
                 'event_cart_id' => $eventCart?->id,
                 'provider' => (string) $department->payment_provider,
+                'payment_method' => $normalizedCharge['payment_method'],
                 'status' => 'pending',
                 'amount' => $amount,
                 'currency' => 'BRL',
@@ -889,6 +891,7 @@ class PaymentFlowService
                 'external_reference' => $externalReference,
                 'description' => $description,
                 'pix_copy_paste' => $normalizedCharge['pix_copy_paste'],
+                'payment_url' => $normalizedCharge['payment_url'],
                 'qr_code_base64' => $normalizedCharge['qr_code_base64'],
                 'expires_at' => $normalizedCharge['expires_at'],
                 'payer_snapshot' => [
@@ -962,6 +965,15 @@ class PaymentFlowService
         ];
 
         return match ((string) $department->payment_provider) {
+            'asaas' => $this->asaasService->createCharge(
+                $department,
+                $conversation,
+                $payer,
+                $amount,
+                $description,
+                $externalReference,
+                $cartItems
+            ),
             'pagbank' => $this->pagBankService->createPixCharge(
                 $department,
                 $conversation,
@@ -986,9 +998,20 @@ class PaymentFlowService
     private function normalizeProviderChargeResponse(Department $department, array $providerResponse): array
     {
         return match ((string) $department->payment_provider) {
+            'asaas' => [
+                'provider_payment_id' => $providerResponse['id'] ?? null,
+                'provider_customer_id' => $providerResponse['local_customer_id'] ?? $providerResponse['customer'] ?? null,
+                'payment_method' => $providerResponse['local_payment_method'] ?? strtolower((string) ($providerResponse['billingType'] ?? 'undefined')),
+                'payment_url' => $providerResponse['invoiceUrl'] ?? $providerResponse['bankSlipUrl'] ?? null,
+                'pix_copy_paste' => $providerResponse['local_pix_copy_paste'] ?? null,
+                'qr_code_base64' => $providerResponse['local_qr_code_base64'] ?? null,
+                'expires_at' => $providerResponse['local_pix_expiration_date'] ?? $providerResponse['local_expiration_date'] ?? null,
+            ],
             'pagbank' => [
                 'provider_payment_id' => $providerResponse['id'] ?? null,
                 'provider_customer_id' => $providerResponse['customer']['id'] ?? null,
+                'payment_method' => 'pix',
+                'payment_url' => null,
                 'pix_copy_paste' => $providerResponse['local_pix_copy_paste']
                     ?? $providerResponse['charges'][0]['qr_code']['text']
                     ?? $providerResponse['qr_codes'][0]['text']
@@ -1002,6 +1025,8 @@ class PaymentFlowService
             default => [
                 'provider_payment_id' => $providerResponse['data']['id'] ?? null,
                 'provider_customer_id' => $providerResponse['data']['customer']['id'] ?? null,
+                'payment_method' => 'pix',
+                'payment_url' => null,
                 'pix_copy_paste' => $providerResponse['data']['brCode'] ?? null,
                 'qr_code_base64' => $providerResponse['data']['brCodeBase64'] ?? null,
                 'expires_at' => $providerResponse['data']['expiresAt'] ?? null,
@@ -1108,6 +1133,24 @@ class PaymentFlowService
 
     private function sendPixMessages(Conversation $conversation, ConversationPayment $payment): void
     {
+        if (filled($payment->payment_url)) {
+            $methods = match ($payment->payment_method) {
+                'pix' => 'PIX',
+                'credit_card' => 'cartão',
+                'boleto' => 'boleto',
+                default => 'PIX, cartão ou boleto',
+            };
+            $this->sendTextToCustomer(
+                $conversation,
+                "Pagamento gerado com sucesso. Escolha {$methods} no ambiente seguro de pagamento:\n\n{$payment->payment_url}",
+                'payment.checkout_link_sent'
+            );
+        }
+
+        if (blank($payment->pix_copy_paste)) {
+            return;
+        }
+
         $this->sendTextToCustomer(
             $conversation,
             "Pagamento gerado com sucesso.\n\nEnviei o codigo PIX em uma mensagem separada para facilitar a copia.\n\nTambem enviei o QR Code nesta conversa.",

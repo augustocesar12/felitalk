@@ -40,7 +40,7 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 240),
             'after_commit' => false,
         ],
 
@@ -71,6 +71,36 @@ return [
             'retry_after' => (int) env('REDIS_QUEUE_RETRY_AFTER', 90),
             'block_for' => null,
             'after_commit' => false,
+        ],
+
+        'rabbitmq' => [
+            'driver' => 'rabbitmq',
+            'queue' => env('RABBITMQ_QUEUE', 'default'),
+            'hosts' => [
+                [
+                    'host' => env('RABBITMQ_HOST', '127.0.0.1'),
+                    'port' => (int) env('RABBITMQ_PORT', 5672),
+                    'user' => env('RABBITMQ_USER', 'guest'),
+                    'password' => env('RABBITMQ_PASSWORD', 'guest'),
+                    'vhost' => env('RABBITMQ_VHOST', '/'),
+                ],
+            ],
+            'options' => [
+                'heartbeat' => (int) env('RABBITMQ_HEARTBEAT', 30),
+                'connection_timeout' => (float) env('RABBITMQ_CONNECTION_TIMEOUT', 3),
+                'read_timeout' => (float) env('RABBITMQ_READ_TIMEOUT', 65),
+                'write_timeout' => (float) env('RABBITMQ_WRITE_TIMEOUT', 3),
+                // Avoid an unbounded AMQP RPC wait, which is also incompatible
+                // with stream_select() on supported PHP versions.
+                'channel_rpc_timeout' => (float) env('RABBITMQ_CHANNEL_RPC_TIMEOUT', 3),
+                'queue' => [
+                    'durable' => true,
+                    'auto_delete' => false,
+                    'quorum' => env('RABBITMQ_QUORUM', false),
+                ],
+            ],
+            'worker' => env('RABBITMQ_WORKER', 'default'),
+            'after_commit' => true,
         ],
 
         'deferred' => [

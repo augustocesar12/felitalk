@@ -97,52 +97,13 @@
             </div>
 
             <div class="col-12">
-                @foreach($weekDays as $day => $label)
-                    @php
-                        $row = $businessHours[$day] ?? ['is_unavailable' => false, 'intervals' => []];
-                        $intervals = old("business_hours.$day.intervals", $row['intervals']);
-                        if (empty($intervals)) {
-                            $intervals = [['starts_at' => null, 'ends_at' => null]];
-                        }
-                    @endphp
-                    <div class="erpro-card" style="padding:16px;margin-bottom:12px;">
-                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
-                            <div>
-                                <strong style="display:block;font-size:15px;">{{ $label }}</strong>
-                                <div style="font-size:12px;color:#6b7280;">Voce pode definir mais de um periodo no mesmo dia.</div>
-                            </div>
-                            <div style="display:flex;align-items:center;gap:8px;">
-                                <input type="hidden" name="business_hours[{{ $day }}][is_unavailable]" value="0">
-                                <label style="display:flex;align-items:center;gap:8px;font-size:14px;">
-                                    <input type="checkbox" class="js-user-day-unavailable-toggle" name="business_hours[{{ $day }}][is_unavailable]" value="1" @checked(old("business_hours.$day.is_unavailable", $row['is_unavailable'] ? '1' : '0') === '1')>
-                                    <span>Indisponivel neste dia</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <div class="js-user-day-intervals" data-day="{{ $day }}" style="margin-top:12px;">
-                            @foreach($intervals as $index => $interval)
-                                <div class="js-user-interval-row" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:10px;">
-                                    <div style="min-width:180px;flex:1 1 180px;">
-                                        <label class="form-label-erpro">Inicio</label>
-                                        <input type="time" name="business_hours[{{ $day }}][intervals][{{ $index }}][starts_at]" class="form-control-erpro" value="{{ $interval['starts_at'] ?? null }}">
-                                    </div>
-                                    <div style="min-width:180px;flex:1 1 180px;">
-                                        <label class="form-label-erpro">Fim</label>
-                                        <input type="time" name="business_hours[{{ $day }}][intervals][{{ $index }}][ends_at]" class="form-control-erpro" value="{{ $interval['ends_at'] ?? null }}">
-                                    </div>
-                                    <button type="button" class="btn-outline-erpro js-user-remove-interval" style="padding:9px 12px;">
-                                        <i class="bi bi-trash"></i>
-                                    </button>
-                                </div>
-                            @endforeach
-                        </div>
-
-                        <button type="button" class="btn-outline-erpro js-user-add-interval" data-day="{{ $day }}" style="margin-top:4px;">
-                            <i class="bi bi-plus-lg"></i> Adicionar intervalo
-                        </button>
-                    </div>
-                @endforeach
+                @include('settings.partials.business-hours-editor', [
+                    'editorId' => 'attendant-business-hours',
+                    'closedKey' => 'is_unavailable',
+                    'startKey' => 'starts_at',
+                    'endKey' => 'ends_at',
+                    'closedLabel' => 'Indisponivel',
+                ])
             </div>
 
             <div class="col-12">
@@ -251,77 +212,3 @@
     </form>
 </div>
 @endsection
-
-@push('scripts')
-<script>
-    function bindUserIntervalActions() {
-        document.querySelectorAll('.js-user-add-interval').forEach((button) => {
-            button.addEventListener('click', function () {
-                const day = this.dataset.day;
-                const container = document.querySelector(`.js-user-day-intervals[data-day="${day}"]`);
-                if (!container) return;
-
-                const index = container.querySelectorAll('.js-user-interval-row').length;
-                const wrapper = document.createElement('div');
-                wrapper.className = 'js-user-interval-row';
-                wrapper.style.cssText = 'display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:10px;';
-                wrapper.innerHTML = `
-                    <div style="min-width:180px;flex:1 1 180px;">
-                        <label class="form-label-erpro">Inicio</label>
-                        <input type="time" name="business_hours[${day}][intervals][${index}][starts_at]" class="form-control-erpro">
-                    </div>
-                    <div style="min-width:180px;flex:1 1 180px;">
-                        <label class="form-label-erpro">Fim</label>
-                        <input type="time" name="business_hours[${day}][intervals][${index}][ends_at]" class="form-control-erpro">
-                    </div>
-                    <button type="button" class="btn-outline-erpro js-user-remove-interval" style="padding:9px 12px;">
-                        <i class="bi bi-trash"></i>
-                    </button>
-                `;
-                container.appendChild(wrapper);
-                bindUserRemoveButtons(wrapper);
-            });
-        });
-
-        document.querySelectorAll('.js-user-day-unavailable-toggle').forEach((toggle) => {
-            const dayCard = toggle.closest('.erpro-card');
-            const intervals = dayCard?.querySelector('.js-user-day-intervals');
-            const addButton = dayCard?.querySelector('.js-user-add-interval');
-
-            const refresh = () => {
-                const disabled = toggle.checked;
-                intervals?.querySelectorAll('input[type="time"]').forEach((input) => input.disabled = disabled);
-                if (addButton) addButton.disabled = disabled;
-            };
-
-            toggle.addEventListener('change', refresh);
-            refresh();
-        });
-    }
-
-    function bindUserRemoveButtons(scope = document) {
-        scope.querySelectorAll('.js-user-remove-interval').forEach((button) => {
-            if (button.dataset.bound === '1') return;
-            button.dataset.bound = '1';
-
-            button.addEventListener('click', function () {
-                const container = this.closest('.js-user-day-intervals');
-                const row = this.closest('.js-user-interval-row');
-                if (!container || !row) return;
-
-                if (container.querySelectorAll('.js-user-interval-row').length === 1) {
-                    row.querySelectorAll('input').forEach((input) => input.value = '');
-                    return;
-                }
-
-                row.remove();
-            });
-        });
-    }
-
-    document.addEventListener('DOMContentLoaded', function () {
-        bindUserIntervalActions();
-        bindUserRemoveButtons();
-    });
-</script>
-@endpush

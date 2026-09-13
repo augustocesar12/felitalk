@@ -1,9 +1,14 @@
 <?php
 
+require __DIR__.'/event-engine.php';
+require __DIR__.'/platform-console.php';
+
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
 use App\Models\ConversationAttachment;
+use App\Models\IntegrationApplication;
 use App\Models\Organization;
+use App\Models\User;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\Events\EventCartService;
@@ -12,10 +17,59 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Artisan::command('integrations:create {organization} {name} {origin} {--manage}', function () {
+    $organization = Organization::findOrFail($this->argument('organization'));
+    $origin = rtrim($this->argument('origin'), '/');
+    $valid = preg_match('~^https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$~D', $origin)
+        || (app()->environment('local', 'testing') && preg_match('~^http://(localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$~D', $origin));
+    if (! $valid) {
+        $this->error('Informe uma origem HTTPS exata, sem caminho ou curingas.');
+
+        return 1;
+    }
+    $secret = Str::random(64);
+    $client = IntegrationApplication::create([
+        'organization_id' => $organization->id,
+        'name' => $this->argument('name'),
+        'client_id' => (string) Str::uuid(),
+        'secret_hash' => hash('sha256', $secret),
+        'allowed_origins' => [$origin],
+        'permissions' => $this->option('manage') ? ['read', 'reply', 'manage'] : ['read', 'reply'],
+    ]);
+    $this->info('Client ID: '.$client->client_id);
+    $this->warn('Guarde o segredo no backend do sistema externo. Ele será exibido somente agora.');
+    $this->line('Secret: '.$secret);
+})->purpose('Cadastra uma aplicacao externa autorizada a incorporar atendimentos.');
+
+Artisan::command('integrations:link-user {client_id} {external_user_id} {user_id}', function () {
+    $app = IntegrationApplication::where('client_id', $this->argument('client_id'))->firstOrFail();
+    $user = User::where('organization_id', $app->organization_id)->where('is_active', true)->findOrFail($this->argument('user_id'));
+    $externalId = $this->argument('external_user_id');
+    if (mb_strlen($externalId) > 150) {
+        $this->error('Identificador externo muito longo.');
+
+        return 1;
+    }
+    $existing = $app->identities()->where('external_user_id', $externalId)->first();
+    if ($existing && $existing->user_id !== $user->id) {
+        $this->error('Identificador já vinculado a outro usuário.');
+
+        return 1;
+    }
+    $app->identities()->firstOrCreate(['external_user_id' => $externalId], ['user_id' => $user->id]);
+    $this->info('Usuário vinculado com as permissões existentes no ETEC-Pro.');
+})->purpose('Vincula uma identidade externa a um usuario existente, sem elevar privilegios.');
+
+Artisan::command('integrations:revoke {client_id}', function () {
+    IntegrationApplication::where('client_id', $this->argument('client_id'))->firstOrFail()->update(['is_active' => false]);
+    $this->info('Aplicação revogada. As sessões incorporadas também perderam o acesso.');
+})->purpose('Revoga uma aplicacao e suas sessoes incorporadas.');
 
 Artisan::command('events:expire-carts', function (EventCartService $service) {
     $count = $service->expireDue();

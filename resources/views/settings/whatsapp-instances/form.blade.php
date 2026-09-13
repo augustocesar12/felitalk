@@ -1,11 +1,11 @@
 @extends('layouts.painel')
-@section('title', $isEdit ? 'Editar Instância WhatsApp' : 'Nova Instância WhatsApp')
+@section('title', $isEdit ? 'Preferências do WhatsApp' : 'Configuração técnica do WhatsApp')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>{{ $isEdit ? 'Editar instância WhatsApp' : 'Nova instância WhatsApp' }}</h1>
-        <p>A chave da API fica criptografada e não é exibida após salvar.</p>
+        <h1>{{ $isEdit ? 'Preferências do WhatsApp' : 'Configuração técnica do WhatsApp' }}</h1>
+        <p>{{ $isEdit ? 'Ajuste o nome e o comportamento das mensagens automáticas.' : 'Área avançada para uso da equipe de suporte ou integrações especiais.' }}</p>
     </div>
     <a href="{{ route('settings.whatsapp-instances.index') }}" class="btn-outline-erpro">
         <i class="bi bi-arrow-left"></i> Voltar
@@ -35,37 +35,59 @@
             $defaultBrevoPort = config('services.brevo.smtp_port');
             $defaultBrevoScheme = config('services.brevo.smtp_scheme');
             $defaultBrevoApiUrl = config('services.brevo.api_url');
+            $isMetaManaged = ($instance->settings['cloud_api_connection_mode'] ?? null) === 'embedded_signup';
+            $showTechnical = ! $isEdit || request()->boolean('advanced');
         @endphp
 
         <div class="row g-3">
             <div class="col-md-6">
-                <label class="form-label-erpro">Nome</label>
+                <label class="form-label-erpro">Nome deste canal</label>
                 <input type="text" name="name" class="form-control-erpro" value="{{ old('name', $instance->name) }}" required>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Exemplo: Atendimento principal ou Secretaria.</div>
             </div>
-            <div class="col-md-6">
+            @if($isEdit && ! $isMetaManaged && ! $showTechnical)
+                <div class="col-md-6" style="display:flex;align-items:end;">
+                    <a href="{{ route('settings.whatsapp-instances.edit', ['instance' => $instance, 'advanced' => 1]) }}" class="btn-outline-erpro"><i class="bi bi-lock"></i> Configuração técnica</a>
+                </div>
+            @endif
+            <div class="col-md-6" @if($isMetaManaged || ! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Provider</label>
-                <select name="provider" class="form-control-erpro" required>
+                @if($isMetaManaged)
+                    <input type="hidden" name="provider" value="whatsapp_cloud_api">
+                @endif
+                <select name="provider" class="form-control-erpro" required @disabled($isMetaManaged)>
                     @foreach(['evolution_go' => 'Evolution Go', 'evolution_api' => 'Evolution API', 'whatsapp_cloud_api' => 'WhatsApp Cloud API'] as $value => $label)
                         <option value="{{ $value }}" @selected(old('provider', $instance->provider) === $value)>{{ $label }}</option>
                     @endforeach
                 </select>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if($isMetaManaged || ! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Instance key</label>
                 <input type="text" name="instance_key" class="form-control-erpro" value="{{ old('instance_key', $instance->instance_key) }}" required>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if($isMetaManaged || ! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Base URL</label>
                 <input type="url" name="base_url" class="form-control-erpro" value="{{ old('base_url', $instance->base_url) }}" placeholder="https://evolution.seudominio.com" required>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if($isMetaManaged || ! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">API key</label>
                 <input type="password" name="api_key" class="form-control-erpro" value="" autocomplete="new-password" @required(! $isEdit)>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
                     {{ $isEdit ? 'Deixe em branco para manter a chave atual.' : 'A chave sera salva criptografada.' }}
                 </div>
             </div>
+            @if($isMetaManaged)
             <div class="col-12">
+                <div style="padding:14px 16px;border:1px solid #bbf7d0;border-radius:14px;background:#f0fdf4;">
+                    <div style="font-weight:700;color:#14532d;margin-bottom:4px;">Conexão gerenciada pela Meta</div>
+                    <div style="font-size:12px;color:#166534;line-height:1.6;">
+                        Número {{ $instance->phone_number ?: 'conectado' }} · WABA final {{ substr((string) ($instance->settings['cloud_api_business_account_id'] ?? ''), -4) }}.
+                        Tokens, assinatura, PIN e identificadores são protegidos pela plataforma e não podem ser editados nesta tela.
+                    </div>
+                </div>
+            </div>
+            @else
+            <div class="col-12" @if(! $showTechnical) hidden @endif>
                 <div style="padding:14px 16px;border:1px solid #dbeafe;border-radius:14px;background:#f8fbff;">
                     <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">WhatsApp Cloud API</div>
                     <div style="font-size:12px;color:#475569;line-height:1.6;">
@@ -73,45 +95,46 @@
                     </div>
                 </div>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if(! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Cloud API access token</label>
                 <input type="password" name="cloud_api_access_token" class="form-control-erpro" value="" autocomplete="new-password">
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
                     {{ $isEdit ? 'Opcional. Deixe em branco para manter o token atual salvo nesta instancia.' : 'Obrigatorio para provider WhatsApp Cloud API.' }}
                 </div>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if(! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Cloud API phone number ID</label>
                 <input type="text" name="cloud_api_phone_number_id" class="form-control-erpro" value="{{ old('cloud_api_phone_number_id', $instance->settings['cloud_api_phone_number_id'] ?? '') }}" placeholder="123456789012345">
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if(! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Cloud API business account ID</label>
                 <input type="text" name="cloud_api_business_account_id" class="form-control-erpro" value="{{ old('cloud_api_business_account_id', $instance->settings['cloud_api_business_account_id'] ?? '') }}" placeholder="109876543210987">
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if(! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Cloud API verify token</label>
                 <input type="text" name="cloud_api_verify_token" class="form-control-erpro" value="{{ old('cloud_api_verify_token', $instance->settings['cloud_api_verify_token'] ?? '') }}" placeholder="token-de-verificacao">
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if(! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Cloud API app secret</label>
                 <input type="password" name="cloud_api_app_secret" class="form-control-erpro" value="" autocomplete="new-password">
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
                     {{ $isEdit ? 'Obrigatorio se a instancia ainda nao tiver app secret salvo. Deixe em branco para manter o atual.' : 'Obrigatorio para validar a assinatura do webhook da Cloud API.' }}
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-3" @if(! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Cloud API version</label>
                 <input type="text" name="cloud_api_version" class="form-control-erpro" value="{{ old('cloud_api_version', $instance->settings['cloud_api_version'] ?? 'v23.0') }}" placeholder="v23.0">
             </div>
-            <div class="col-md-9">
+            <div class="col-md-9" @if(! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Cloud API webhook URL</label>
                 <input type="url" name="cloud_api_webhook_url" class="form-control-erpro" value="{{ old('cloud_api_webhook_url', $instance->settings['cloud_api_webhook_url'] ?? route('webhooks.whatsapp-cloud-api')) }}" placeholder="{{ route('webhooks.whatsapp-cloud-api') }}">
             </div>
-            <div class="col-md-6">
+            @endif
+            <div class="col-md-6" @if($isMetaManaged || ! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Telefone</label>
                 <input type="text" name="phone_number" class="form-control-erpro" value="{{ old('phone_number', $instance->phone_number) }}" placeholder="5511999999999">
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if($isMetaManaged || ! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Status</label>
                 <select name="status" class="form-control-erpro" required>
                     @foreach(['pending' => 'Pendente', 'connected' => 'Conectada', 'disconnected' => 'Desconectada', 'error' => 'Erro'] as $value => $label)
@@ -119,18 +142,18 @@
                     @endforeach
                 </select>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" @if($isMetaManaged || ! $showTechnical) hidden @endif>
                 <label class="form-label-erpro">Ativa</label>
                 <select name="is_active" class="form-control-erpro">
                     <option value="1" @selected((string) old('is_active', (int) $instance->is_active) === '1')>Sim</option>
                     <option value="0" @selected((string) old('is_active', (int) $instance->is_active) === '0')>Não</option>
                 </select>
             </div>
-            <div class="col-md-6">
-                <label class="form-label-erpro">Timeout de envio para Evolution</label>
+            <div class="col-md-6" @if(! $showTechnical) hidden @endif>
+                <label class="form-label-erpro">Timeout de envio ao WhatsApp</label>
                 <input type="number" min="5" max="120" name="send_timeout_seconds" class="form-control-erpro" value="{{ old('send_timeout_seconds', $automationSettings['send_timeout_seconds']) }}" required>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                    Em segundos. Aumente se a Evolution responder lentamente ao <code>sendText</code>.
+                    Em segundos. Ajuste somente se o serviço de mensagens estiver respondendo lentamente.
                 </div>
             </div>
 

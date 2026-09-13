@@ -7,8 +7,8 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
-use App\Services\Notifications\PortalNotificationService;
 use App\Services\Notifications\DepartmentMailNotificationService;
+use App\Services\Notifications\PortalNotificationService;
 use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,8 +21,7 @@ class InternalRequestController extends Controller
     public function __construct(
         private readonly PortalNotificationService $portalNotificationService,
         private readonly DepartmentMailNotificationService $departmentMailNotificationService,
-    ) {
-    }
+    ) {}
 
     public function create(Request $request): View|RedirectResponse
     {
@@ -232,7 +231,7 @@ class InternalRequestController extends Controller
         $this->portalNotificationService->notifyUsers(
             $recipients,
             $validated['request_type'] === 'ticket' ? 'Novo chamado interno' : 'Nova solicitacao interna',
-            $validated['subject'] . ' foi direcionado para ' . $destinationDepartment->name . '.',
+            $validated['subject'].' foi direcionado para '.$destinationDepartment->name.'.',
             route('conversations.show', $conversation),
             $validated['request_type'] === 'ticket' ? 'chamado' : 'solicitacao',
             $validated['request_type'] === 'ticket' ? 'yellow' : 'blue',

@@ -471,7 +471,9 @@ class WhatsappInstanceSettingsTest extends TestCase
         $this->actingAs($user)
             ->get('/settings/whatsapp-instances')
             ->assertOk()
-            ->assertSee('WhatsApp Secretaria');
+            ->assertSee('WhatsApp Secretaria')
+            ->assertSee('Conectar por QR Code')
+            ->assertSee('Gerar QR Code');
 
         $this->actingAs($user)
             ->get("/settings/whatsapp-instances/{$instance->id}/edit")

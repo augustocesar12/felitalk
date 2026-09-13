@@ -467,6 +467,7 @@ class PagBankService
     public function settings(Department $department): array
     {
         $settings = $department->payment_settings ?? [];
+        $credentials = $department->payment_credentials ?? [];
         $environment = strtolower(trim((string) ($settings['environment'] ?? 'production')));
         $environment = in_array($environment, ['sandbox', 'production'], true)
             ? $environment
@@ -474,12 +475,13 @@ class PagBankService
         $defaultBaseUrl = $environment === 'sandbox'
             ? (string) config('services.pagbank.sandbox_base_url', 'https://sandbox.api.pagseguro.com')
             : (string) config('services.pagbank.base_url', 'https://api.pagseguro.com');
+
         return [
             'environment' => $environment,
             'base_url' => rtrim((string) ($settings['base_url'] ?? $defaultBaseUrl), '/'),
-            'api_key' => trim((string) ($settings['api_key'] ?? '')),
+            'api_key' => trim((string) ($credentials['api_key'] ?? $settings['api_key'] ?? '')),
             'credential_mode' => 'direct',
-            'webhook_secret' => trim((string) ($settings['webhook_secret'] ?? '')),
+            'webhook_secret' => trim((string) ($credentials['webhook_secret'] ?? $settings['webhook_secret'] ?? '')),
             'expires_in' => max(300, (int) ($settings['expires_in'] ?? 3600)),
             'default_amount' => max(0, (int) ($settings['default_amount'] ?? 0)),
             'default_description' => trim((string) ($settings['default_description'] ?? '')),
@@ -542,7 +544,7 @@ class PagBankService
     private function webhookUrl(Department $department): string
     {
         $baseUrl = route('webhooks.pagbank');
-        $secret = trim((string) (($department->payment_settings ?? [])['webhook_secret'] ?? ''));
+        $secret = $this->settings($department)['webhook_secret'];
 
         if ($secret === '') {
             return $baseUrl;

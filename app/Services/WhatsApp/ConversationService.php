@@ -132,7 +132,7 @@ class ConversationService
     }
 
     /**
-     * @param array<int, int> $visibleDepartmentIds
+     * @param  array<int, int>  $visibleDepartmentIds
      */
     public function findOrCreateForOutgoingMessage(
         Contact $contact,

@@ -28,7 +28,7 @@
                     <div class="tab-content">
                         <div class="tab-pane fade show active" id="departmentTransferTab" role="tabpanel">
                             <form method="POST"
-                                  action="{{ route('conversations.transfer-department', $conversation) }}"
+                                  action="{{ \App\Support\ConversationRoutes::url('conversations.transfer-department', $conversation) }}"
                                   data-swal-confirm="true"
                                   data-swal-icon="question"
                                   data-swal-title="Encaminhar para outro departamento?"
@@ -78,7 +78,7 @@
 
                         <div class="tab-pane fade" id="userTransferTab" role="tabpanel">
                             <form method="POST"
-                                  action="{{ route('conversations.transfer-user', $conversation) }}"
+                                  action="{{ \App\Support\ConversationRoutes::url('conversations.transfer-user', $conversation) }}"
                                   data-swal-confirm="true"
                                   data-swal-icon="question"
                                   data-swal-title="Transferir para outro atendente?"

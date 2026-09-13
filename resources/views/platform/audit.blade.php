@@ -1,0 +1,6 @@
+@extends('layouts.platform')
+@section('title', 'Auditoria de acessos')
+@section('description', 'Quem acessou, qual empresa foi consultada e quais ações foram bloqueadas.')
+@section('content')
+<section class="panel"><div class="table-scroll"><table><thead><tr><th>Quando</th><th>Operador</th><th>Empresa / usuário</th><th>Ação</th><th>Detalhe</th></tr></thead><tbody>@forelse($logs as $log)<tr><td>{{ $log->created_at->format('d/m/Y H:i:s') }}</td><td>{{ $log->actor?->name ?? 'Conta #'.$log->actor_id }}<small>{{ $log->ip_address ?? 'Terminal' }}</small></td><td>{{ $log->organization?->name ?? 'Plataforma' }}<small>{{ $log->target?->name }}</small></td><td><span class="badge {{ $log->action==='view.blocked' ? 'warn' : 'neutral' }}">{{ $log->action }}</span></td><td>{{ $log->metadata['reason'] ?? $log->route ?? '—' }}<small>{{ $log->http_status ? 'HTTP '.$log->http_status : '' }}</small></td></tr>@empty<tr><td colspan="5" class="empty">Nenhum acesso registrado.</td></tr>@endforelse</tbody></table></div><div class="pagination">@if($logs->previousPageUrl())<a href="{{ $logs->previousPageUrl() }}">← Anterior</a>@endif<span>{{ $logs->currentPage() }} / {{ $logs->lastPage() }}</span>@if($logs->nextPageUrl())<a href="{{ $logs->nextPageUrl() }}">Próxima →</a>@endif</div></section>
+@endsection

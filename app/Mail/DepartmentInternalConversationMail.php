@@ -26,7 +26,7 @@ class DepartmentInternalConversationMail extends Mailable
         public readonly ?string $portalUrl = null,
     ) {
         $this->referenceCode = $conversation->internalReferenceCode();
-        $this->subject($headline . ' · ' . $this->referenceCode);
+        $this->subject($headline.' · '.$this->referenceCode);
     }
 
     public function build(): static

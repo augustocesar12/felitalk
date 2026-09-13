@@ -6,7 +6,9 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Messaging\DomainEventBus;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class MessageService
 {
@@ -149,8 +151,9 @@ class MessageService
 
     public function markAsSent(ConversationMessage $message, array $response): void
     {
+        $message->refresh();
         $message->forceFill([
-            'status' => 'sent',
+            'status' => $message->status === 'read' ? 'read' : 'sent',
             'external_message_id' => $response['external_message_id'] ?? $message->external_message_id,
             'payload' => array_merge($message->payload ?? [], [
                 'send_mode' => 'real',
@@ -241,7 +244,19 @@ class MessageService
             $attributes['status'] = 'sent';
         }
 
-        $message->forceFill($attributes)->save();
+        if ($message->status === 'read' && ($attributes['status'] ?? null) === 'sent') {
+            $attributes['status'] = 'read';
+        }
+        if ($status !== null) {
+            unset($attributes['payload']['delivery_uncertain']);
+        }
+        DB::transaction(function () use ($message, $attributes, $status) {
+            $message->forceFill($attributes)->save();
+            if (config('event_engine.enabled') && $status !== null) {
+                app(DomainEventBus::class)->record($message->organization_id, $message->conversation_id,
+                    'message.status_changed', ['message_id' => $message->id, 'status' => $message->status], 'status:'.$message->id.':'.$status);
+            }
+        });
 
         return $message->refresh();
     }

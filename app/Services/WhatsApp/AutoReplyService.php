@@ -15,8 +15,7 @@ class AutoReplyService
         private readonly MessageService $messageService,
         private readonly AutomationSettingsService $settingsService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
-    ) {
-    }
+    ) {}
 
     public function sendForIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage, array $messageData): void
     {

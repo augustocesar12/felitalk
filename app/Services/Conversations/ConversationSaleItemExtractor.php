@@ -41,7 +41,7 @@ class ConversationSaleItemExtractor
     }
 
     /**
-     * @param Collection<int, ConversationMessage> $messages
+     * @param  Collection<int, ConversationMessage>  $messages
      * @return array{items: array<string, int>, summary: string, evidence: array<int, string>}
      */
     public function extractFromMessages(Collection $messages): array
@@ -56,7 +56,7 @@ class ConversationSaleItemExtractor
     }
 
     /**
-     * @param Collection<int, ConversationMessage> $messages
+     * @param  Collection<int, ConversationMessage>  $messages
      * @return array{items: array<string, int>, summary: string, evidence: array<int, string>}
      */
     private function extractFromTimeline(Collection $messages): array
@@ -223,7 +223,7 @@ class ConversationSaleItemExtractor
         $remaining = $normalized;
         $number = '(?<qty>\d{1,2}|uma|um|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez)?';
         $seats = '(?<seats>\d{1,2}|quatro|cinco|seis|sete|oito|nove|dez)';
-        $pattern = '/\b' . $number . '\s*(?:mesa|mesas)\s+(?:de|com|para)\s+' . $seats . '\s+lugar(?:es)?\b/u';
+        $pattern = '/\b'.$number.'\s*(?:mesa|mesas)\s+(?:de|com|para)\s+'.$seats.'\s+lugar(?:es)?\b/u';
 
         if (preg_match_all($pattern, $normalized, $matches, PREG_SET_ORDER) === false) {
             return [$items, $remaining];
@@ -272,22 +272,22 @@ class ConversationSaleItemExtractor
 
         return [
             'mesa' => [
-                '/\b' . $intent . '\s*' . $number . '\s+(?:mesa|mesas)\b/u',
-                '/\b' . $intent . '\s*(?:mesa|mesas)\b/u',
+                '/\b'.$intent.'\s*'.$number.'\s+(?:mesa|mesas)\b/u',
+                '/\b'.$intent.'\s*(?:mesa|mesas)\b/u',
             ],
             'cadeira' => [
-                '/\b' . $intent . '\s*' . $number . '\s+(?:cadeira|cadeiras|adicional|adicionais)\b/u',
-                '/\b' . $intent . '\s*(?:cadeira|cadeiras|adicional|adicionais)\b/u',
+                '/\b'.$intent.'\s*'.$number.'\s+(?:cadeira|cadeiras|adicional|adicionais)\b/u',
+                '/\b'.$intent.'\s*(?:cadeira|cadeiras|adicional|adicionais)\b/u',
             ],
             'bingao' => [
-                '/\b' . $intent . '\s*' . $number . '\s+(?:bingao|bingo|cartela|cartelas)\b/u',
-                '/\b' . $intent . '\s*(?:bingao|bingo|cartela|cartelas)\b/u',
+                '/\b'.$intent.'\s*'.$number.'\s+(?:bingao|bingo|cartela|cartelas)\b/u',
+                '/\b'.$intent.'\s*(?:bingao|bingo|cartela|cartelas)\b/u',
             ],
         ];
     }
 
     /**
-     * @param array<string, string> $match
+     * @param  array<string, string>  $match
      */
     private function quantityFromMatch(array $match, string $itemKey): int
     {
@@ -336,7 +336,7 @@ class ConversationSaleItemExtractor
     }
 
     /**
-     * @param array<string, string> $match
+     * @param  array<string, string>  $match
      */
     private function resolveMatchMode(array $match): string
     {
@@ -369,10 +369,10 @@ class ConversationSaleItemExtractor
     }
 
     /**
-     * @param array<string, int> $segmentItems
-     * @param array<int, string> $segmentEvidence
-     * @param array<string, int> $items
-     * @param array<int, string> $evidence
+     * @param  array<string, int>  $segmentItems
+     * @param  array<int, string>  $segmentEvidence
+     * @param  array<string, int>  $items
+     * @param  array<int, string>  $evidence
      */
     private function flushSegmentIfConfirmed(
         array &$segmentItems,
@@ -381,8 +381,7 @@ class ConversationSaleItemExtractor
         bool &$segmentHasAttendantConfirmation,
         array &$items,
         array &$evidence
-    ): void
-    {
+    ): void {
         if ($segmentItems === []) {
             $segmentHasReceipt = false;
             $segmentHasAttendantConfirmation = false;
@@ -409,7 +408,7 @@ class ConversationSaleItemExtractor
     }
 
     /**
-     * @param array<string, int> $items
+     * @param  array<string, int>  $items
      */
     private function summary(array $items): string
     {
@@ -427,7 +426,7 @@ class ConversationSaleItemExtractor
 
         foreach ($items as $key => $quantity) {
             $label = $labels[$key][$quantity === 1 ? 0 : 1] ?? $key;
-            $parts[] = $quantity . ' ' . $label;
+            $parts[] = $quantity.' '.$label;
         }
 
         return implode(', ', $parts);
@@ -445,7 +444,7 @@ class ConversationSaleItemExtractor
     }
 
     /**
-     * @param array<string, int> $currentSegmentItems
+     * @param  array<string, int>  $currentSegmentItems
      * @return array<string, int>
      */
     private function extractItemsFromAttendantConfirmation(string $text, array $currentSegmentItems): array

@@ -244,7 +244,7 @@ class PaymentFlowTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'sender_type' => 'system',
-            'body' => "Vamos gerar sua cobranca PIX.\n\nInforme o nome completo do solicitante.",
+            'body' => "Vamos gerar sua cobrança.\n\nInforme o nome completo do solicitante.",
             'status' => 'sent',
         ]);
     }
@@ -297,7 +297,7 @@ class PaymentFlowTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'sender_type' => 'system',
-            'body' => "Vamos gerar sua cobranca PIX.\n\nInforme o nome completo do solicitante.",
+            'body' => "Vamos gerar sua cobrança.\n\nInforme o nome completo do solicitante.",
             'status' => 'sent',
         ]);
     }

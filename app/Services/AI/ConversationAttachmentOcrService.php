@@ -5,10 +5,10 @@ namespace App\Services\AI;
 use App\Models\ApiUsageLog;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -287,7 +287,7 @@ class ConversationAttachmentOcrService
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
     private function normalizeExtractedData(array $data): array
@@ -314,7 +314,7 @@ class ConversationAttachmentOcrService
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      */
     private function buildSearchableText(string $rawText, array $data): string
     {
@@ -323,6 +323,7 @@ class ConversationAttachmentOcrService
         foreach (Arr::flatten($data) as $value) {
             if (is_bool($value)) {
                 $parts[] = $value ? 'sim true verdadeiro' : 'nao false falso';
+
                 continue;
             }
 

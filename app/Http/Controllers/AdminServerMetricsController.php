@@ -5,8 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Collection;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\View\View;
@@ -77,7 +77,7 @@ class AdminServerMetricsController extends Controller
                 'path' => $rootPath,
             ],
             'server' => [
-                'os' => PHP_OS_FAMILY . ' / ' . php_uname('s'),
+                'os' => PHP_OS_FAMILY.' / '.php_uname('s'),
                 'cpu_percent' => $cpuPercent,
                 'memory_total_gb' => $serverMemory['total_gb'],
                 'memory_used_gb' => $serverMemory['used_gb'],
@@ -253,7 +253,7 @@ class AdminServerMetricsController extends Controller
     }
 
     /**
-     * @param Collection<int, int> $activityByUser
+     * @param  Collection<int, int>  $activityByUser
      * @param array{
      *     web_sessions_total:int,
      *     recently_active_total:int,
@@ -368,7 +368,7 @@ class AdminServerMetricsController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $attributes
+     * @param  array<string, mixed>  $attributes
      */
     private function extractUserIdFromSessionAttributes(array $attributes): ?int
     {
@@ -587,7 +587,7 @@ class AdminServerMetricsController extends Controller
         }
 
         try {
-            $output = @shell_exec($command . ' 2>NUL');
+            $output = @shell_exec($command.' 2>NUL');
         } catch (\Throwable) {
             return null;
         }

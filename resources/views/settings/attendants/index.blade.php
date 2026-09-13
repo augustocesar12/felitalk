@@ -1,10 +1,10 @@
 @extends('layouts.painel')
-@section('title', 'Atendentes')
+@section('title', 'Equipe e acessos')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>Atendentes</h1>
+        <h1>Equipe e acessos</h1>
         <p>Cadastre usuarios da operacao e ajuste a hierarquia deles por departamento.</p>
     </div>
     <a href="{{ route('settings.attendants.create') }}" class="btn-primary-erpro">

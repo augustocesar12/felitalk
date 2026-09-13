@@ -1,0 +1,66 @@
+<?php
+
+return [
+    'feature_labels' => [
+        'conversations' => 'Atendimentos',
+        'contacts' => 'Contatos',
+        'crm' => 'CRM de matrículas',
+        'attachments' => 'Anexos',
+        'quick_replies' => 'Respostas rápidas',
+        'message_templates' => 'Templates de mensagens',
+        'business_hours' => 'Horário de atendimento',
+        'sla_basic' => 'SLA essencial',
+        'reports_basic' => 'Relatórios essenciais',
+        'privacy' => 'Privacidade e LGPD',
+        'ai_summary' => 'Resumo por IA',
+        'audio_transcription' => 'Transcrição de áudio',
+        'document_ocr' => 'Leitura de documentos',
+        'context_search' => 'Busca inteligente',
+        'reports_advanced' => 'Relatórios avançados',
+        'automation_advanced' => 'Automações avançadas',
+        'department_hierarchy' => 'Hierarquia de filas',
+        'crm_automation' => 'Automações do CRM',
+        'crm_forecast' => 'Previsão comercial',
+        'audit' => 'Auditoria',
+    ],
+    'plans' => [
+        'essential' => [
+            'label' => 'Essencial',
+            'features' => [
+                'conversations',
+                'contacts',
+                'crm',
+                'attachments',
+                'quick_replies',
+                'message_templates',
+                'business_hours',
+                'sla_basic',
+                'reports_basic',
+                'privacy',
+            ],
+        ],
+        'pro' => [
+            'label' => 'Pro',
+            'features' => [
+                'ai_summary',
+                'audio_transcription',
+                'document_ocr',
+                'context_search',
+                'reports_advanced',
+                'automation_advanced',
+                'department_hierarchy',
+                'crm_automation',
+                'crm_forecast',
+                'audit',
+            ],
+        ],
+    ],
+
+    'addons' => [
+        'internal_requests' => 'Solicitacoes internas',
+        'tickets' => 'Chamados',
+        'inventory' => 'Inventario',
+        'payments' => 'Cobrancas',
+        'events' => 'Eventos e mesas',
+    ],
+];

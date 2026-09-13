@@ -150,8 +150,12 @@ return new class extends Migration
             $table->index(['event_cart_id', 'status']);
         });
 
-        Schema::table('conversation_payments', function (Blueprint $table) {
-            $table->string('source', 50)->default('standard_sale')->after('product_id');
+        $paymentColumnAnchor = Schema::hasColumn('conversation_payments', 'product_id')
+            ? 'product_id'
+            : 'created_by';
+
+        Schema::table('conversation_payments', function (Blueprint $table) use ($paymentColumnAnchor) {
+            $table->string('source', 50)->default('standard_sale')->after($paymentColumnAnchor);
             $table->foreignId('event_cart_id')->nullable()->after('source')->constrained()->nullOnDelete();
             $table->unique('event_cart_id');
             $table->index(['source', 'status']);

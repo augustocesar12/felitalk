@@ -46,15 +46,11 @@ php artisan db:seed
 
 Ela cria:
 
-- uma organizacao ativa
-- um usuario administrador inicial
-- departamentos base para entrada publica e solicitacoes internas
-- horarios padrao de atendimento
-- templates de sistema
-- um template manual de acolhimento
-- uma resposta rapida inicial no departamento padrao
+- somente a conta global de Super Admin configurada no `.env`
+- nenhum cliente, organizacao, departamento ou usuario de cliente
 
-Carga demo com instancia, contatos e conversas:
+Carga demo opcional com organizacao, usuarios, instancia, contatos e conversas
+(execute somente em ambiente de desenvolvimento):
 
 ```bash
 php artisan db:seed --class=SchoolSupportDemoSeeder
@@ -79,23 +75,17 @@ Senha padrao:
 password
 ```
 
-Variaveis opcionais para customizar a seed de implantacao:
+Variaveis obrigatorias da seed de implantacao (`STARTER_ADMIN_PHONE` e opcional):
 
 ```env
-STARTER_ORGANIZATION_NAME="Minha Empresa"
-STARTER_ORGANIZATION_LEGAL_NAME="Minha Empresa LTDA"
-STARTER_ORGANIZATION_DOCUMENT="12.345.678/0001-99"
-STARTER_ORGANIZATION_EMAIL="contato@empresa.com.br"
-STARTER_ORGANIZATION_PHONE="5511999999999"
-STARTER_ORGANIZATION_WEBSITE="https://empresa.com.br"
-STARTER_ADMIN_NAME="Administrador"
-STARTER_ADMIN_EMAIL="admin@empresa.com.br"
-STARTER_ADMIN_PASSWORD="troque-esta-senha"
+STARTER_ADMIN_NAME="Super Admin"
+STARTER_ADMIN_EMAIL="superadmin@empresa.com.br"
+STARTER_ADMIN_PASSWORD="use-uma-senha-forte-e-unica"
 STARTER_ADMIN_PHONE="5511999999999"
-STARTER_DEFAULT_DEPARTMENT_NAME="Secretaria"
-STARTER_SECONDARY_DEPARTMENT_NAME="Financeiro"
-STARTER_INTERNAL_DEPARTMENT_NAME="Solicitacoes internas"
 ```
+
+O seeder le esses valores por `config/initial_setup.php`, portanto funciona tambem
+com `php artisan config:cache`. A carga demo nunca e executada pelo `db:seed` padrao.
 
 ## Webhook Evolution Go
 
@@ -140,7 +130,7 @@ Para transcrever somente quando um usuario clicar no botao da conversa, use uma
 fila exclusiva que inicia pelo cron e encerra quando estiver vazia:
 
 ```env
-QUEUE_CONNECTION=database
+QUEUE_CONNECTION=rabbitmq
 OPENAI_TRANSCRIPTION_ENABLED=true
 OPENAI_TRANSCRIPTION_AUTOMATIC=false
 OPENAI_TRANSCRIPTION_QUEUE=transcriptions
@@ -150,7 +140,7 @@ Adicione ao `crontab` do usuario proprietario do projeto, substituindo os
 caminhos absolutos:
 
 ```cron
-* * * * * flock -n /tmp/atendimento-transcriptions.lock bash -lc 'cd /caminho/absoluto/do/projeto && /caminho/do/php artisan queue:work database --queue=transcriptions --stop-when-empty --tries=3 --timeout=180 --no-interaction' >> /caminho/absoluto/do/projeto/storage/logs/transcription-worker.log 2>&1
+* * * * * flock -n /tmp/atendimento-transcriptions.lock bash -lc 'cd /caminho/absoluto/do/projeto && /caminho/do/php artisan queue:work rabbitmq --queue=transcriptions --stop-when-empty --tries=3 --timeout=180 --no-interaction' >> /caminho/absoluto/do/projeto/storage/logs/transcription-worker.log 2>&1
 ```
 
 O cron pode levar ate um minuto para iniciar. O processo termina assim que nao

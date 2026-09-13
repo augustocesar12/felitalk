@@ -13,13 +13,12 @@ class BrevoTestMail extends Mailable
 
     public function __construct(
         public readonly WhatsappInstance $instance,
-    ) {
-    }
+    ) {}
 
     public function build(): static
     {
         return $this
-            ->subject('Teste de email da instancia ' . $this->instance->name)
+            ->subject('Teste de email da instancia '.$this->instance->name)
             ->view('emails.brevo-test');
     }
 }

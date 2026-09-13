@@ -10,8 +10,7 @@ class ConversationPermissionService
 {
     public function __construct(
         private readonly DepartmentHierarchyService $departmentHierarchyService,
-    ) {
-    }
+    ) {}
 
     public function canView(?User $user, Conversation $conversation): bool
     {
@@ -32,6 +31,9 @@ class ConversationPermissionService
 
     public function canReply(?User $user, Conversation $conversation): bool
     {
+        if (request()->attributes->has('platform_view')) {
+            return false;
+        }
         if ($conversation->status === 'closed') {
             return false;
         }
@@ -76,6 +78,9 @@ class ConversationPermissionService
 
     public function canEditContact(?User $user, Conversation $conversation): bool
     {
+        if (request()->attributes->has('platform_view')) {
+            return false;
+        }
         if (! $user) {
             return true;
         }
@@ -131,6 +136,9 @@ class ConversationPermissionService
 
     public function canTransfer(?User $user, Conversation $conversation): bool
     {
+        if (request()->attributes->has('platform_view')) {
+            return false;
+        }
         if (! $user) {
             return true;
         }
@@ -177,8 +185,32 @@ class ConversationPermissionService
         return $this->canTransfer($user, $conversation) || $this->canReply($user, $conversation);
     }
 
+    public function canDelete(?User $user, Conversation $conversation): bool
+    {
+        if (request()->attributes->has('platform_view') || ! $user) {
+            return false;
+        }
+
+        if (! $this->canView($user, $conversation) || $user->isViewer()) {
+            return false;
+        }
+
+        if ($user->hasGlobalManagementAccess()) {
+            return true;
+        }
+
+        return $user->departments()
+            ->where('departments.id', $conversation->current_department_id)
+            ->wherePivot('is_active', true)
+            ->wherePivotIn('role', ['responsible', 'manager'])
+            ->exists();
+    }
+
     public function canReopen(?User $user, Conversation $conversation): bool
     {
+        if (request()->attributes->has('platform_view')) {
+            return false;
+        }
         if ($conversation->status !== 'closed') {
             return false;
         }

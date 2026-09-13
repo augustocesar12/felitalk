@@ -21,8 +21,7 @@ class ProcessConversationAttachmentOcr implements ShouldQueue
     public function __construct(
         public readonly int $attachmentId,
         public readonly bool $force = false,
-    ) {
-    }
+    ) {}
 
     public function handle(ConversationAttachmentOcrService $ocrService): void
     {

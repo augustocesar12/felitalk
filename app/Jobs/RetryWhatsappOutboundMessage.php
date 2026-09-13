@@ -13,8 +13,7 @@ class RetryWhatsappOutboundMessage implements ShouldQueue
 
     public function __construct(
         public readonly int $messageId,
-    ) {
-    }
+    ) {}
 
     public function handle(OutboundMessageRetryService $retryService): void
     {

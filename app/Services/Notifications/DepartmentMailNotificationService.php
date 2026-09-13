@@ -13,8 +13,7 @@ class DepartmentMailNotificationService
 {
     public function __construct(
         private readonly InstanceMailService $mailService,
-    ) {
-    }
+    ) {}
 
     public function notifyNewInternalConversation(Conversation $conversation, Department $department, ?User $actor = null): bool
     {
@@ -30,7 +29,7 @@ class DepartmentMailNotificationService
             new DepartmentInternalConversationMail(
                 department: $department,
                 conversation: $conversation,
-                headline: 'Nova ' . $typeLabel . ' para ' . $department->name,
+                headline: 'Nova '.$typeLabel.' para '.$department->name,
                 summary: $summary,
                 actor: $actor,
                 reason: null,
@@ -52,7 +51,7 @@ class DepartmentMailNotificationService
             new DepartmentInternalConversationMail(
                 department: $department,
                 conversation: $conversation,
-                headline: 'Solicitação interna encaminhada para ' . $department->name,
+                headline: 'Solicitação interna encaminhada para '.$department->name,
                 summary: $summary,
                 actor: $actor,
                 reason: $reason,

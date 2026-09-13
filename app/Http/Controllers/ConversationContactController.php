@@ -5,8 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
-use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\ContactCatalogService;
+use App\Services\WhatsApp\ConversationPermissionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -16,8 +16,7 @@ class ConversationContactController extends Controller
     public function __construct(
         private readonly ConversationPermissionService $permissionService,
         private readonly ContactCatalogService $contactCatalogService,
-    ) {
-    }
+    ) {}
 
     public function update(Request $request, Conversation $conversation): RedirectResponse
     {

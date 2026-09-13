@@ -17,8 +17,7 @@ class ConversationAiSummaryService
 {
     public function __construct(
         private readonly AutomationSettingsService $automationSettingsService,
-    ) {
-    }
+    ) {}
 
     /**
      * @var array<string, array{input: float, output: float}>
@@ -304,7 +303,7 @@ class ConversationAiSummaryService
     }
 
     /**
-     * @param Collection<int, ConversationMessage> $messages
+     * @param  Collection<int, ConversationMessage>  $messages
      * @return array{summary: string, usage: array<string, mixed>, model: string}|null
      */
     private function requestSummary(Conversation $conversation, Collection $messages, array $settings): ?array
@@ -403,18 +402,18 @@ class ConversationAiSummaryService
     }
 
     /**
-     * @param Collection<int, ConversationMessage> $messages
+     * @param  Collection<int, ConversationMessage>  $messages
      */
     private function buildConversationPrompt(Conversation $conversation, Collection $messages): string
     {
         $lines = [
-            'Atendimento atual ID: ' . $conversation->id,
-            'Responsavel / aluno(a): ' . ($conversation->contact?->name ?: 'Nao identificado'),
-            'Telefone: ' . ($conversation->contact?->phone ?: '-'),
-            'Setor atual: ' . ($conversation->currentDepartment?->name ?: '-'),
-            'Status atual: ' . Conversation::statusLabel($conversation->status),
-            'Assunto: ' . ($conversation->subject ?: '-'),
-            'Total de mensagens consideradas: ' . $messages->count(),
+            'Atendimento atual ID: '.$conversation->id,
+            'Responsavel / aluno(a): '.($conversation->contact?->name ?: 'Nao identificado'),
+            'Telefone: '.($conversation->contact?->phone ?: '-'),
+            'Setor atual: '.($conversation->currentDepartment?->name ?: '-'),
+            'Status atual: '.Conversation::statusLabel($conversation->status),
+            'Assunto: '.($conversation->subject ?: '-'),
+            'Total de mensagens consideradas: '.$messages->count(),
             'Ultimas 3 mensagens do cliente/solicitante:',
         ];
 
@@ -427,14 +426,14 @@ class ConversationAiSummaryService
             $lines[] = '- Nenhuma mensagem recente do cliente/solicitante.';
         } else {
             foreach ($recentCustomerMessages as $message) {
-                $lines[] = '- ' . $this->messageActorLabel($message) . ': ' . $this->messageContentLabel($message);
+                $lines[] = '- '.$this->messageActorLabel($message).': '.$this->messageContentLabel($message);
             }
         }
 
         $lines[] = 'Transcricao do atendimento atual:';
 
         foreach ($messages as $message) {
-            $lines[] = '- ' . $this->messageActorLabel($message) . ': ' . $this->messageContentLabel($message);
+            $lines[] = '- '.$this->messageActorLabel($message).': '.$this->messageContentLabel($message);
         }
 
         return implode("\n", $lines);
@@ -487,6 +486,7 @@ class ConversationAiSummaryService
 
             if (preg_match('/^resumo\s*:\s*(.+)$/iu', $line, $matches) === 1) {
                 $summary = trim($matches[1]);
+
                 continue;
             }
 
@@ -529,8 +529,8 @@ class ConversationAiSummaryService
     {
         return match ($message->sender_type) {
             'contact' => 'Responsavel',
-            'attendant' => $message->senderUser?->name ? 'Atendente ' . $message->senderUser->name : 'Atendente',
-            'requester' => $message->senderUser?->name ? 'Solicitante ' . $message->senderUser->name : 'Solicitante',
+            'attendant' => $message->senderUser?->name ? 'Atendente '.$message->senderUser->name : 'Atendente',
+            'requester' => $message->senderUser?->name ? 'Solicitante '.$message->senderUser->name : 'Solicitante',
             default => $message->senderUser?->name ?: 'Sistema',
         };
     }
@@ -540,16 +540,16 @@ class ConversationAiSummaryService
         $body = trim((string) $message->body);
         $message->loadMissing('attachments');
         $attachmentLabels = $message->attachments
-            ->map(fn ($attachment) => $attachment->display_name ?: $attachment->original_name ?: ('Anexo #' . $attachment->id))
+            ->map(fn ($attachment) => $attachment->display_name ?: $attachment->original_name ?: ('Anexo #'.$attachment->id))
             ->filter()
             ->values();
 
         if ($attachmentLabels->isNotEmpty()) {
-            $attachmentText = 'Anexo(s): ' . $attachmentLabels->implode(', ');
+            $attachmentText = 'Anexo(s): '.$attachmentLabels->implode(', ');
 
             return $body !== ''
-                ? $body . ' [' . $attachmentText . ']'
-                : '[' . $attachmentText . ']';
+                ? $body.' ['.$attachmentText.']'
+                : '['.$attachmentText.']';
         }
 
         return $body;
