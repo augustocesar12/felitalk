@@ -116,8 +116,7 @@ class MessageTemplateController extends Controller
         Organization $organization,
         ?MessageTemplate $template = null,
         ?array $manageableDepartmentIds = null
-    ): array
-    {
+    ): array {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'system_key' => [

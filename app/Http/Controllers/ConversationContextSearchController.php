@@ -4,26 +4,26 @@ namespace App\Http\Controllers;
 
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationSaleAnalysis;
+use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
 use App\Models\ConversationAttachmentTranscription;
-use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationSaleContextAiService;
 use App\Services\Conversations\ConversationContextReportService;
 use App\Services\Conversations\ConversationSaleItemExtractor;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
-use Illuminate\Support\Carbon;
-use Symfony\Component\HttpFoundation\Response;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 
 class ConversationContextSearchController extends Controller
 {
@@ -32,8 +32,7 @@ class ConversationContextSearchController extends Controller
         private readonly ConversationContextReportService $contextReportService,
         private readonly ConversationAttachmentOcrService $ocrService,
         private readonly ConversationSaleContextAiService $saleContextAiService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View
     {
@@ -97,11 +96,11 @@ class ConversationContextSearchController extends Controller
             'generatedAt' => now(),
         ])->render();
 
-        $filename = 'busca-contexto-completa-' . now()->format('Ymd-His') . '.xls';
+        $filename = 'busca-contexto-completa-'.now()->format('Ymd-His').'.xls';
 
         return response($content, 200, [
             'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
         ]);
     }
 
@@ -176,7 +175,7 @@ class ConversationContextSearchController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => count($conversationIds) . ' atendimento(s) elegiveis enviados para analise de vendas por IA.',
+            'message' => count($conversationIds).' atendimento(s) elegiveis enviados para analise de vendas por IA.',
             'batch_key' => $batchKey,
             'queued' => count($conversationIds),
             'filtered_total' => $conversations->count(),
@@ -333,7 +332,7 @@ class ConversationContextSearchController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => count($attachmentIds) . ' anexo(s) enviados para a fila OCR.',
+            'message' => count($attachmentIds).' anexo(s) enviados para a fila OCR.',
             'batch_key' => $batchKey,
             'queued' => count($attachmentIds),
         ]);
@@ -417,7 +416,7 @@ class ConversationContextSearchController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $filters
+     * @param  array<string, mixed>  $filters
      */
     private function applyFilters(Builder $query, array $filters): void
     {
@@ -448,7 +447,7 @@ class ConversationContextSearchController extends Controller
                         ->whereHas('messages', function (Builder $messageQuery) use ($term, $filters) {
                             $messageQuery
                                 ->whereNull('deleted_at')
-                                ->where('body', 'like', '%' . $term . '%')
+                                ->where('body', 'like', '%'.$term.'%')
                                 ->when(
                                     in_array($filters['direction'], ['inbound', 'outbound'], true),
                                     fn (Builder $builder) => $builder->where('direction', $filters['direction'])
@@ -457,12 +456,12 @@ class ConversationContextSearchController extends Controller
                         ->orWhereHas('attachments.ocrResult', function (Builder $ocrQuery) use ($normalizedTerm) {
                             $ocrQuery
                                 ->where('status', ConversationAttachmentOcrResult::STATUS_COMPLETED)
-                                ->where('searchable_text', 'like', '%' . $normalizedTerm . '%');
+                                ->where('searchable_text', 'like', '%'.$normalizedTerm.'%');
                         })
                         ->orWhereHas('attachments.transcription', function (Builder $transcriptionQuery) use ($normalizedTerm) {
                             $transcriptionQuery
                                 ->where('status', ConversationAttachmentTranscription::STATUS_COMPLETED)
-                                ->where('searchable_text', 'like', '%' . $normalizedTerm . '%');
+                                ->where('searchable_text', 'like', '%'.$normalizedTerm.'%');
                         });
                 });
             }
@@ -512,8 +511,8 @@ class ConversationContextSearchController extends Controller
     }
 
     /**
-     * @param Collection<int, Conversation> $conversations
-     * @param array<string, mixed> $filters
+     * @param  Collection<int, Conversation>  $conversations
+     * @param  array<string, mixed>  $filters
      * @return array<int, array{source:string,text:string,meta:?string}>
      */
     private function buildMatchSummaries(Collection $conversations, array $filters): array
@@ -528,7 +527,7 @@ class ConversationContextSearchController extends Controller
     }
 
     /**
-     * @param Collection<int, Conversation> $conversations
+     * @param  Collection<int, Conversation>  $conversations
      * @return array<int, array{items: array<string, int>, summary: string, evidence: array<int, string>, source: string}>
      */
     private function buildSaleSummaries(Collection $conversations): array
@@ -540,6 +539,7 @@ class ConversationContextSearchController extends Controller
 
             if ($cachedAiSummary !== null) {
                 $summaries[$conversation->id] = $cachedAiSummary;
+
                 continue;
             }
 
@@ -565,7 +565,7 @@ class ConversationContextSearchController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $filters
+     * @param  array<string, mixed>  $filters
      * @return array{source:string,text:string,meta:?string}
      */
     private function matchSummary(Conversation $conversation, array $filters): array
@@ -579,7 +579,7 @@ class ConversationContextSearchController extends Controller
             );
 
         foreach ($this->searchTerms((string) $filters['context']) as $term) {
-            $messageQuery->where('body', 'like', '%' . $term . '%');
+            $messageQuery->where('body', 'like', '%'.$term.'%');
         }
 
         $matchedMessage = $filters['context'] !== ''
@@ -591,7 +591,7 @@ class ConversationContextSearchController extends Controller
                 'source' => 'Mensagem',
                 'text' => $this->snippet((string) $matchedMessage->body),
                 'meta' => ($matchedMessage->direction === 'inbound' ? 'Cliente' : 'Atendente/sistema')
-                    . ' - ' . ($matchedMessage->created_at?->format('d/m/Y H:i') ?? '-'),
+                    .' - '.($matchedMessage->created_at?->format('d/m/Y H:i') ?? '-'),
             ];
         }
 
@@ -601,7 +601,7 @@ class ConversationContextSearchController extends Controller
             ->where('status', ConversationAttachmentOcrResult::STATUS_COMPLETED);
 
         foreach ($this->searchTerms((string) $filters['context']) as $term) {
-            $ocrQuery->where('searchable_text', 'like', '%' . $this->normalizeSearchText($term) . '%');
+            $ocrQuery->where('searchable_text', 'like', '%'.$this->normalizeSearchText($term).'%');
         }
 
         if ($filters['pix_receipt']) {
@@ -617,7 +617,7 @@ class ConversationContextSearchController extends Controller
                 'source' => 'OCR do anexo',
                 'text' => $this->snippet((string) $matchedOcr->raw_text),
                 'meta' => ($matchedOcr->attachment?->display_name ?: 'Anexo')
-                    . ' - ' . ($matchedOcr->processed_at?->format('d/m/Y H:i') ?? '-'),
+                    .' - '.($matchedOcr->processed_at?->format('d/m/Y H:i') ?? '-'),
             ];
         }
 
@@ -630,7 +630,7 @@ class ConversationContextSearchController extends Controller
             $transcriptionQuery->where(
                 'searchable_text',
                 'like',
-                '%' . $this->normalizeSearchText($term) . '%'
+                '%'.$this->normalizeSearchText($term).'%'
             );
         }
 
@@ -643,7 +643,7 @@ class ConversationContextSearchController extends Controller
                 'source' => 'Transcricao de audio',
                 'text' => $this->snippet((string) $matchedTranscription->transcript),
                 'meta' => ($matchedTranscription->attachment?->display_name ?: 'Audio')
-                    . ' - ' . ($matchedTranscription->processed_at?->format('d/m/Y H:i') ?? '-'),
+                    .' - '.($matchedTranscription->processed_at?->format('d/m/Y H:i') ?? '-'),
             ];
         }
 
@@ -688,16 +688,16 @@ class ConversationContextSearchController extends Controller
 
     private function ocrBatchCacheKey(string $batchKey): string
     {
-        return 'conversation-context-search:ocr-batch:' . $batchKey;
+        return 'conversation-context-search:ocr-batch:'.$batchKey;
     }
 
     private function saleAnalysisBatchCacheKey(string $batchKey): string
     {
-        return 'conversation-context-search:sale-analysis-batch:' . $batchKey;
+        return 'conversation-context-search:sale-analysis-batch:'.$batchKey;
     }
 
     /**
-     * @param array<string, mixed> $filters
+     * @param  array<string, mixed>  $filters
      */
     private function buildFilteredConversationQuery(int $organizationId, array $filters): Builder
     {
@@ -724,7 +724,7 @@ class ConversationContextSearchController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $filters
+     * @param  array<string, mixed>  $filters
      */
     private function hasFilledFilterValue(array $filters, string $key): bool
     {

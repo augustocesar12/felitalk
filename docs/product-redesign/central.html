@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Central de Atendimento — mockup</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="top-accent"></div>
+  <main class="app-frame" aria-label="Mockup da central de atendimento">
+    <nav class="rail" aria-label="Navegação principal">
+      <div class="brand-mark">A</div>
+      <button class="rail-btn active" title="Atendimentos"><span class="rail-badge">8</span><span data-icon="chat"></span></button>
+      <button class="rail-btn" title="CRM" onclick="location.href='crm.html'"><span data-icon="tag"></span></button>
+      <button class="rail-btn" title="Visão gerencial" onclick="location.href='gestao.html'"><span data-icon="chart"></span></button>
+      <button class="rail-btn" title="Contatos"><span data-icon="users"></span></button>
+      <div class="rail-spacer"></div>
+      <button class="rail-btn" title="Ajuda"><span data-icon="help"></span></button>
+      <button class="rail-btn" title="Configurações"><span data-icon="settings"></span></button>
+      <div class="avatar" title="Marina Silva">MS</div>
+    </nav>
+
+    <section class="inbox">
+      <header class="inbox-header">
+        <div class="inbox-title grow">Atendimentos</div>
+        <button class="icon-btn" title="Novo atendimento"><span data-icon="plus"></span></button>
+        <button class="icon-btn" title="Mais opções"><span data-icon="more"></span></button>
+      </header>
+      <div class="search-wrap">
+        <label class="search"><span data-icon="search"></span><input id="searchInput" placeholder="Buscar contato ou mensagem" autocomplete="off"></label>
+        <button class="icon-btn" title="Filtros"><span data-icon="filter"></span></button>
+      </div>
+      <div class="filter-row" role="tablist">
+        <button class="chip active" data-filter="all">Todos 24</button>
+        <button class="chip" data-filter="unread">Não lidos 8</button>
+        <button class="chip" data-filter="mine">Meus 12</button>
+        <button class="chip" data-filter="waiting">Aguardando 5</button>
+      </div>
+      <div class="conversation-list" id="conversationList">
+        <button class="conversation active" data-name="Ana Paula" data-filter="unread mine">
+          <div class="avatar orange">AP</div><div class="conversation-main">
+            <div class="conversation-top"><span class="conversation-name">Ana Paula</span><span class="conversation-time new">10:42</span></div>
+            <div class="conversation-bottom"><span class="conversation-preview">Preciso da segunda via do boleto...</span><span class="count">2</span></div>
+            <span class="mini-tag">Financeiro</span>
+          </div>
+        </button>
+        <button class="conversation" data-name="Rafael Mendes" data-filter="waiting">
+          <div class="avatar blue">RM</div><div class="conversation-main">
+            <div class="conversation-top"><span class="conversation-name">Rafael Mendes</span><span class="conversation-time">10:31</span></div>
+            <div class="conversation-bottom"><span class="conversation-preview">Obrigado, fico no aguardo.</span></div>
+            <span class="mini-tag warn">Secretaria · aguardando</span>
+          </div>
+        </button>
+        <button class="conversation" data-name="Juliana Costa" data-filter="unread">
+          <div class="avatar purple">JC</div><div class="conversation-main">
+            <div class="conversation-top"><span class="conversation-name">Juliana Costa</span><span class="conversation-time new">10:18</span></div>
+            <div class="conversation-bottom"><span class="conversation-preview">Áudio (0:37)</span><span class="count">3</span></div>
+            <span class="mini-tag red">Coordenação · SLA em 4 min</span>
+          </div>
+        </button>
+        <button class="conversation" data-name="Carlos Henrique" data-filter="mine">
+          <div class="avatar red">CH</div><div class="conversation-main">
+            <div class="conversation-top"><span class="conversation-name">Carlos Henrique</span><span class="conversation-time">09:56</span></div>
+            <div class="conversation-bottom"><span class="conversation-preview">✓✓ Encaminhei o comprovante.</span></div>
+            <span class="mini-tag">Financeiro</span>
+          </div>
+        </button>
+        <button class="conversation" data-name="Fernanda Lima" data-filter="waiting">
+          <div class="avatar">FL</div><div class="conversation-main">
+            <div class="conversation-top"><span class="conversation-name">Fernanda Lima</span><span class="conversation-time">09:34</span></div>
+            <div class="conversation-bottom"><span class="conversation-preview">Qual o horário da secretaria?</span></div>
+            <span class="mini-tag warn">Triagem · sem responsável</span>
+          </div>
+        </button>
+        <button class="conversation" data-name="Paulo Nogueira" data-filter="mine">
+          <div class="avatar blue">PN</div><div class="conversation-main">
+            <div class="conversation-top"><span class="conversation-name">Paulo Nogueira</span><span class="conversation-time">Ontem</span></div>
+            <div class="conversation-bottom"><span class="conversation-preview">✓✓ Atendimento encerrado</span></div>
+            <span class="mini-tag">Secretaria</span>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <section class="chat">
+      <header class="chat-header">
+        <div class="avatar orange">AP</div>
+        <div class="grow"><div class="contact-title">Ana Paula</div><div class="contact-subtitle">Responsável por Lucas A. · Financeiro</div></div>
+        <span class="sla">SLA 12 min</span>
+        <button class="icon-btn" title="Ligar"><span data-icon="phone"></span></button>
+        <button class="icon-btn" title="Buscar na conversa"><span data-icon="search"></span></button>
+        <button class="icon-btn" title="Mais opções"><span data-icon="more"></span></button>
+      </header>
+      <div class="messages" id="messages">
+        <div class="day-divider">Hoje</div>
+        <div class="bubble-row"><div class="bubble"><div class="bubble-author">Ana Paula</div>Bom dia! Preciso da segunda via do boleto da mensalidade do Lucas.<span class="bubble-meta">10:37</span></div></div>
+        <div class="bubble-row out"><div class="bubble">Bom dia, Ana! Eu sou a Marina, do Financeiro. Vou localizar para você. Pode confirmar o CPF do responsável?<span class="bubble-meta">10:38 ✓✓</span></div></div>
+        <div class="bubble-row"><div class="bubble">Claro, é 123.***.***-09.<span class="bubble-meta">10:39</span></div></div>
+        <div class="system-note">Atendimento assumido por Marina Silva · 10:39</div>
+        <div class="bubble-row out"><div class="bubble">Encontrei 😊 O boleto vence em 08/09. Vou enviar o PDF aqui e também para seu e-mail.<span class="bubble-meta">10:40 ✓✓</span></div></div>
+        <div class="bubble-row out"><div class="bubble">📄 <strong>Boleto_Setembro_Lucas.pdf</strong><br><small>184 KB · PDF</small><span class="bubble-meta">10:41 ✓✓</span></div></div>
+        <div class="bubble-row"><div class="bubble">Perfeito, muito obrigada!<span class="bubble-meta">10:42</span></div></div>
+      </div>
+      <div class="quick-replies">
+        <button class="quick-reply">/saudação</button><button class="quick-reply">/segunda-via</button><button class="quick-reply">/encerramento</button><button class="quick-reply">+ Respostas rápidas</button>
+      </div>
+      <footer class="composer">
+        <button class="icon-btn" title="Emoji"><span data-icon="smile"></span></button>
+        <button class="icon-btn" title="Anexar"><span data-icon="clip"></span></button>
+        <textarea id="messageInput" aria-label="Mensagem" placeholder="Digite uma mensagem"></textarea>
+        <button class="send-btn" id="sendButton" title="Enviar"><span data-icon="send"></span></button>
+      </footer>
+    </section>
+
+    <aside class="context">
+      <header class="context-header"><div class="context-title grow">Contexto do atendimento</div><button class="icon-btn"><span data-icon="more"></span></button></header>
+      <div class="context-scroll">
+        <div class="profile-card"><div class="avatar orange">AP</div><div class="profile-name">Ana Paula</div><div class="profile-phone">+55 11 99876-5432</div></div>
+        <section class="section"><div class="section-title">Dados do contato <button class="link-btn">Editar</button></div><dl><div class="field"><dt>Tipo</dt><dd>Responsável</dd></div><div class="field"><dt>Aluno</dt><dd>Lucas Andrade</dd></div><div class="field"><dt>Turma</dt><dd>2º ETIM A</dd></div><div class="field"><dt>E-mail</dt><dd>ana@email.com</dd></div></dl></section>
+        <section class="section"><div class="section-title">Organização</div><div class="tags"><span class="tag green">Financeiro</span><span class="tag">Responsável</span><span class="tag amber">Boleto</span></div></section>
+        <section class="section"><div class="section-title">Resumo por IA <button class="link-btn">Atualizar</button></div><div class="summary"><strong>Motivo atual</strong>Solicita segunda via do boleto de setembro. Documento enviado e cliente confirmou o recebimento.</div></section>
+        <section class="section"><div class="section-title">Oportunidade <button class="link-btn" onclick="location.href='crm.html'">Abrir no CRM</button></div><div class="summary"><strong>Matrícula 2027 · R$ 8.400</strong>Etapa: Proposta enviada<br>Próxima ação: retorno em 03/09</div></section>
+        <section class="section"><div class="section-title">Ações</div><div class="action-row"><button class="btn primary">Transferir</button><button class="btn">Agendar retorno</button><button class="btn">Criar oportunidade</button><button class="btn danger">Encerrar</button></div></section>
+      </div>
+    </aside>
+  </main>
+  <script src="icons.js"></script>
+  <script>
+    document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = Icon(el.dataset.icon));
+    const chips = document.querySelectorAll('.chip');
+    const rows = document.querySelectorAll('.conversation');
+    chips.forEach(chip => chip.addEventListener('click', () => {
+      chips.forEach(c => c.classList.remove('active')); chip.classList.add('active');
+      rows.forEach(row => row.hidden = chip.dataset.filter !== 'all' && !row.dataset.filter.includes(chip.dataset.filter));
+    }));
+    document.getElementById('searchInput').addEventListener('input', e => rows.forEach(row => row.hidden = !row.dataset.name.toLowerCase().includes(e.target.value.toLowerCase())));
+    rows.forEach(row => row.addEventListener('click', () => { rows.forEach(r => r.classList.remove('active')); row.classList.add('active'); }));
+    function send(){ const input=document.getElementById('messageInput'); if(!input.value.trim()) return; const row=document.createElement('div'); row.className='bubble-row out'; row.innerHTML=`<div class="bubble">${input.value.replace(/[<>]/g,'')}<span class="bubble-meta">agora ✓</span></div>`; document.getElementById('messages').appendChild(row); input.value=''; row.scrollIntoView({behavior:'smooth'}); }
+    document.getElementById('sendButton').addEventListener('click', send);
+    document.getElementById('messageInput').addEventListener('keydown', e => { if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); send(); }});
+  </script>
+</body>
+</html>

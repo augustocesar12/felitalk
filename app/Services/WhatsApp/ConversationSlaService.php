@@ -70,7 +70,7 @@ class ConversationSlaService
     }
 
     /**
-     * @param Collection<int, Conversation> $conversations
+     * @param  Collection<int, Conversation>  $conversations
      * @return array<string, int>
      */
     public function summarize(Collection $conversations): array
@@ -90,11 +90,11 @@ class ConversationSlaService
             foreach (['department', 'attendant'] as $scope) {
                 $status = $metrics[$scope]['status'];
                 if ($status === 'overdue') {
-                    $summary[$scope . '_overdue']++;
+                    $summary[$scope.'_overdue']++;
                 } elseif ($status === 'late') {
-                    $summary[$scope . '_late']++;
+                    $summary[$scope.'_late']++;
                 } elseif ($status === 'at_risk') {
-                    $summary[$scope . '_at_risk']++;
+                    $summary[$scope.'_at_risk']++;
                 }
             }
         }
@@ -236,7 +236,7 @@ class ConversationSlaService
     }
 
     /**
-     * @param array<string, mixed> $metrics
+     * @param  array<string, mixed>  $metrics
      * @return array<string, mixed>
      */
     private function serializeMetrics(array $metrics): array
@@ -248,7 +248,7 @@ class ConversationSlaService
     }
 
     /**
-     * @param array<string, mixed> $block
+     * @param  array<string, mixed>  $block
      * @return array<string, mixed>
      */
     private function serializeBlock(array $block): array
@@ -263,7 +263,6 @@ class ConversationSlaService
     }
 
     /**
-     * @param mixed $block
      * @return array<string, mixed>
      */
     private function hydrateSnapshotBlock(mixed $block): array

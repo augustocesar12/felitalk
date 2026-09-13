@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Visão gerencial — mockup</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+  <main class="dash-shell">
+    <aside class="dash-nav">
+      <div class="page-brand"><div class="brand-mark">A</div><span>Atende</span></div>
+      <a class="dash-link" href="central.html"><span data-icon="chat"></span><span>Atendimentos</span></a>
+      <a class="dash-link" href="crm.html"><span data-icon="tag"></span><span>CRM</span></a>
+      <a class="dash-link active" href="gestao.html"><span data-icon="chart"></span><span>Visão gerencial</span></a>
+      <a class="dash-link" href="#"><span data-icon="users"></span><span>Contatos</span></a>
+      <div class="dash-label">Administração</div>
+      <a class="dash-link" href="#settings"><span data-icon="settings"></span><span>Configurações</span></a>
+      <a class="dash-link" href="#"><span data-icon="help"></span><span>Central de ajuda</span></a>
+    </aside>
+    <section class="dash-main">
+      <header class="dash-top"><strong class="grow">Colégio Horizonte</strong><button class="icon-btn"><span data-icon="bell"></span></button><div class="avatar">MS</div></header>
+      <div class="dash-content">
+        <div class="dash-heading"><div><h1>Visão geral</h1><p>Indicadores operacionais de hoje, atualizados às 10:45.</p></div><button class="btn">Últimos 7 dias ▾</button></div>
+        <div class="kpis">
+          <div class="kpi"><div class="kpi-label">Aguardando agora</div><div class="kpi-value">5</div><div class="kpi-meta good">↓ 3 desde 09:00</div></div>
+          <div class="kpi"><div class="kpi-label">Tempo de 1ª resposta</div><div class="kpi-value">4m 12s</div><div class="kpi-meta good">Dentro da meta de 5 min</div></div>
+          <div class="kpi"><div class="kpi-label">Resolvidos hoje</div><div class="kpi-value">86</div><div class="kpi-meta good">↑ 14% vs. média</div></div>
+          <div class="kpi"><div class="kpi-label">Satisfação</div><div class="kpi-value">94%</div><div class="kpi-meta">47 avaliações recebidas</div></div>
+        </div>
+        <div class="grid-2">
+          <div class="panel"><div class="panel-head"><div><div class="panel-title">Volume de atendimentos</div><div class="panel-sub">Novos x resolvidos por dia</div></div><div class="tags"><span class="tag green">● Novos</span><span class="tag">● Resolvidos</span></div></div><div class="chart">
+            <div class="bar-group"><i class="bar" style="height:42%"></i><i class="bar alt" style="height:36%"></i></div><div class="bar-group"><i class="bar" style="height:58%"></i><i class="bar alt" style="height:51%"></i></div><div class="bar-group"><i class="bar" style="height:76%"></i><i class="bar alt" style="height:67%"></i></div><div class="bar-group"><i class="bar" style="height:66%"></i><i class="bar alt" style="height:61%"></i></div><div class="bar-group"><i class="bar" style="height:89%"></i><i class="bar alt" style="height:82%"></i></div><div class="bar-group"><i class="bar" style="height:50%"></i><i class="bar alt" style="height:47%"></i></div><div class="bar-group"><i class="bar" style="height:63%"></i><i class="bar alt" style="height:57%"></i></div>
+          </div><div class="chart-labels"><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span></div></div>
+          <div class="panel"><div class="panel-head"><div><div class="panel-title">Filas agora</div><div class="panel-sub">Risco operacional por setor</div></div></div>
+            <div class="queue-item"><div><strong>Financeiro</strong><span>Maior espera: 12 min</span><div class="progress"><i style="width:72%"></i></div></div><div class="queue-number">8</div></div>
+            <div class="queue-item"><div><strong>Secretaria</strong><span>Maior espera: 7 min</span><div class="progress"><i style="width:48%"></i></div></div><div class="queue-number">5</div></div>
+            <div class="queue-item"><div><strong>Coordenação</strong><span>Maior espera: 4 min</span><div class="progress"><i style="width:31%"></i></div></div><div class="queue-number">3</div></div>
+            <div class="queue-item"><div><strong>Triagem</strong><span>Maior espera: 2 min</span><div class="progress"><i style="width:16%"></i></div></div><div class="queue-number">1</div></div>
+          </div>
+        </div>
+        <section class="section-block" id="settings"><h2>Configurações simplificadas</h2><p class="section-lead">Em vez de vários cadastros soltos, agrupar por intenção de negócio.</p><div class="settings-grid">
+          <article class="settings-card"><div class="card-number">01</div><h3>Equipe e acessos</h3><p>Usuários, funções, permissões e horários em um único lugar.</p></article>
+          <article class="settings-card"><div class="card-number">02</div><h3>Canais e filas</h3><p>WhatsApp, departamentos, distribuição, SLA e horário de atendimento.</p></article>
+          <article class="settings-card"><div class="card-number">03</div><h3>Automação e mensagens</h3><p>Respostas rápidas, templates, roteamento e mensagens automáticas.</p></article>
+        </div></section>
+      </div>
+    </section>
+  </main>
+  <script src="icons.js"></script><script>document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = Icon(el.dataset.icon));</script>
+</body></html>

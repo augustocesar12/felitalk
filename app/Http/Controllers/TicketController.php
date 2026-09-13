@@ -26,8 +26,7 @@ class TicketController extends Controller
         private readonly EvolutionGoService $evolutionGoService,
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View|RedirectResponse
     {
@@ -153,7 +152,7 @@ class TicketController extends Controller
                 'sender_type' => 'attendant',
                 'sender_user_id' => $request->user()?->id,
                 'message_type' => 'text',
-                'body' => '[Atualizacao de status] ' . trim((string) $validated['note']),
+                'body' => '[Atualizacao de status] '.trim((string) $validated['note']),
                 'status' => 'sent_simulated',
                 'payload' => ['source' => 'ticket_module'],
                 'sent_at' => now(),
@@ -464,12 +463,12 @@ class TicketController extends Controller
     private function buildStatusNotificationBody(Conversation $ticket, string $newStatus, ?string $note): string
     {
         $lines = [
-            'Atualizacao do chamado ' . $ticket->internalReferenceCode() . ':',
-            'Novo status: ' . Conversation::ticketStatusLabel($newStatus) . '.',
+            'Atualizacao do chamado '.$ticket->internalReferenceCode().':',
+            'Novo status: '.Conversation::ticketStatusLabel($newStatus).'.',
         ];
 
         if (filled($note)) {
-            $lines[] = 'Observacao: ' . trim((string) $note);
+            $lines[] = 'Observacao: '.trim((string) $note);
         }
 
         return implode("\n", $lines);

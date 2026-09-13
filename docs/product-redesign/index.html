@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Proposta de remodelação do produto</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+  <main class="page-shell">
+    <header class="page-top">
+      <div class="page-brand"><div class="brand-mark">A</div><span>Proposta de produto</span></div>
+      <nav class="prototype-nav"><a class="active" href="index.html">Estratégia</a><a href="central.html">Central</a><a href="crm.html">CRM</a><a href="gestao.html">Gestão</a></nav>
+    </header>
+    <section class="hero">
+      <div class="eyebrow">Do MVP para um SaaS comercial</div>
+      <h1>Menos “portal”, mais central de atendimento.</h1>
+      <p>A tela principal deve ser o lugar onde o trabalho acontece: fila à esquerda, conversa no centro e contexto do cliente à direita. Administração e módulos especiais ficam fora do caminho do atendente.</p>
+    </section>
+
+    <section class="section-block">
+      <h2>Três decisões de produto</h2><p class="section-lead">A recomendação é lançar verticalizado para escolas e esconder a complexidade técnica.</p>
+      <div class="cards">
+        <article class="card"><div class="card-number">01</div><h3>Central como produto</h3><p>O atendente entra direto nas conversas. Filtros, busca, assumir, transferir e encerrar ficam próximos da conversa, sem dashboard antes do trabalho.</p></article>
+        <article class="card"><div class="card-number">02</div><h3>Gestão por exceção</h3><p>O gestor vê apenas o que exige decisão: filas crescendo, SLA em risco, desempenho por equipe e satisfação. Nada de métricas do servidor na interface do cliente.</p></article>
+        <article class="card"><div class="card-number">03</div><h3>Módulos sob demanda</h3><p>Chamados, estoque, eventos, pagamentos e IA deixam de disputar espaço no menu principal. Tornam-se add-ons ativados conforme o plano e o perfil da escola.</p></article>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <h2>Arquitetura de navegação proposta</h2><p class="section-lead">Cinco destinos principais. Todo o restante aparece dentro deles, conforme permissão.</p>
+      <div class="cards">
+        <article class="card"><div class="card-number">1</div><h3>Atendimentos</h3><p>Conversas, minhas filas, não lidos, busca, anexos e ações operacionais.</p></article>
+        <article class="card"><div class="card-number">2</div><h3>Visão gerencial</h3><p>SLA, volume, produtividade, satisfação, filas e exportações.</p></article>
+        <article class="card"><div class="card-number">3</div><h3>Contatos e CRM</h3><p>Cadastro 360º, vínculos escolares, oportunidades, etapas do funil e próximas ações.</p></article>
+        <article class="card"><div class="card-number">4</div><h3>Automações</h3><p>Respostas rápidas, templates oficiais, roteamento, horários e mensagens automáticas.</p></article>
+        <article class="card"><div class="card-number">5</div><h3>Configurações</h3><p>Organização, equipe, permissões, filas, canais, integrações, privacidade e plano.</p></article>
+        <article class="card"><div class="card-number">+</div><h3>Aplicativos</h3><p>Chamados, pagamentos, eventos e outros add-ons aparecem somente quando contratados.</p></article>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <h2>O que fazer com cada funcionalidade atual</h2><p class="section-lead">“Fora do núcleo” não significa apagar: significa não impor complexidade a todos os clientes.</p>
+      <div class="matrix"><table>
+        <thead><tr><th>Capacidade atual</th><th>Decisão</th><th>Onde fica</th><th>Motivo</th></tr></thead>
+        <tbody>
+          <tr><td>Conversas WhatsApp</td><td><span class="pill keep">Essencial</span></td><td>Atendimentos</td><td>É o trabalho principal e a promessa comercial.</td></tr>
+          <tr><td>Fila, assumir, transferir, reabrir e encerrar</td><td><span class="pill keep">Essencial</span></td><td>Dentro da conversa</td><td>Fluxo operacional básico de qualquer central.</td></tr>
+          <tr><td>Contatos, tags e vínculos com alunos</td><td><span class="pill keep">Essencial</span></td><td>Painel lateral + Contatos</td><td>Contexto melhora a resolução; cadastros separados viram um registro unificado.</td></tr>
+          <tr><td>Anexos, áudio e respostas rápidas</td><td><span class="pill keep">Essencial</span></td><td>Compositor da mensagem</td><td>Recursos usados durante o atendimento, não páginas principais.</td></tr>
+          <tr><td>Horário de atendimento, SLA e notificações</td><td><span class="pill keep">Essencial</span></td><td>Filas + Automações</td><td>Confiabilidade operacional e percepção profissional.</td></tr>
+          <tr><td>Templates oficiais e instâncias WhatsApp</td><td><span class="pill keep">Essencial</span></td><td>Automações / Canais</td><td>Necessários para operar, mas só administradores devem vê-los.</td></tr>
+          <tr><td>Relatórios de volume e SLA</td><td><span class="pill keep">Essencial</span></td><td>Visão gerencial</td><td>Conjunto curto de KPIs para todos os clientes.</td></tr>
+          <tr><td>CRM: funil, oportunidades e próximas ações</td><td><span class="pill keep">Essencial</span></td><td>CRM + painel da conversa</td><td>Transforma conversas de matrícula, rematrícula e cursos em acompanhamento comercial.</td></tr>
+          <tr><td>CRM: metas, previsão, automações e lead scoring</td><td><span class="pill pro">Pro</span></td><td>CRM avançado</td><td>Gera valor para equipes comerciais maiores e exige mais processamento e configuração.</td></tr>
+          <tr><td>IA: resumo, transcrição e OCR</td><td><span class="pill pro">Pro</span></td><td>Assistente no atendimento</td><td>Tem custo variável e valor percebido alto; ideal para diferenciação de plano.</td></tr>
+          <tr><td>Busca avançada por contexto e análise de vendas</td><td><span class="pill pro">Pro</span></td><td>Busca global / Relatórios</td><td>Recurso sofisticado para gestão, não item de menu administrativo.</td></tr>
+          <tr><td>Relatórios avançados, exportações e auditoria</td><td><span class="pill pro">Pro</span></td><td>Visão gerencial</td><td>Valor para coordenação, compliance e operações maiores.</td></tr>
+          <tr><td>Hierarquia de departamentos e roteamento avançado</td><td><span class="pill pro">Pro</span></td><td>Automações</td><td>Clientes pequenos precisam de filas simples; grandes pagam pela complexidade.</td></tr>
+          <tr><td>Chamados técnicos</td><td><span class="pill module">Add-on</span></td><td>Aplicativo “Chamados”</td><td>É outro fluxo de trabalho. Deve integrar à conversa sem virar o produto principal.</td></tr>
+          <tr><td>Inventário técnico</td><td><span class="pill module">Add-on</span></td><td>Dentro de Chamados</td><td>Só faz sentido para quem contratou service desk.</td></tr>
+          <tr><td>Pagamentos e PagBank</td><td><span class="pill module">Add-on</span></td><td>Aplicativo “Cobranças”</td><td>É uma vertical financeira com regras, risco e suporte próprios.</td></tr>
+          <tr><td>Eventos e mesas</td><td><span class="pill module">Produto separado</span></td><td>Aplicativo independente</td><td>Tem pouca relação com atendimento diário e dilui a mensagem comercial.</td></tr>
+          <tr><td>Solicitações internas</td><td><span class="pill module">Add-on</span></td><td>Chamados / Caixa interna</td><td>Não deve compartilhar a mesma fila por padrão com clientes externos.</td></tr>
+          <tr><td>Alunos, funcionários e contatos em menus separados</td><td><span class="pill cut">Consolidar</span></td><td>Contatos</td><td>Três cadastros aumentam a curva de aprendizado e geram duplicidade.</td></tr>
+          <tr><td>Métricas do servidor e diagnóstico de produção</td><td><span class="pill cut">Fora do cliente</span></td><td>Backoffice interno</td><td>É operação da sua empresa, não funcionalidade do usuário final.</td></tr>
+          <tr><td>Homologação e artefatos técnicos de gateways</td><td><span class="pill cut">Fora do cliente</span></td><td>Backoffice / logs</td><td>Expor detalhes técnicos reduz confiança e aumenta erro operacional.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section class="section-block">
+      <h2>Planos comerciais sugeridos</h2><p class="section-lead">Preço final depende de volume de mensagens, usuários e custo dos provedores.</p>
+      <div class="cards">
+        <article class="card"><div class="card-number">E</div><h3>Essencial</h3><p>WhatsApp, filas, equipe, contatos, respostas rápidas, anexos, SLA básico e visão gerencial resumida.</p></article>
+        <article class="card"><div class="card-number">P</div><h3>Pro</h3><p>Tudo do Essencial + IA, automações avançadas, pesquisa contextual, relatórios completos, auditoria e integrações.</p></article>
+        <article class="card"><div class="card-number">+</div><h3>Add-ons</h3><p>Chamados e inventário, cobranças, eventos, canais extras e implantação com integração ao sistema acadêmico.</p></article>
+      </div>
+      <div class="note"><strong>Recomendação de posicionamento:</strong> vender primeiro como solução vertical para escolas. Os vínculos entre responsáveis, alunos, turmas e setores já são uma vantagem competitiva. Tornar o produto genérico agora faria você competir apenas por preço com plataformas maduras de atendimento.</div>
+    </section>
+  </main>
+</body></html>

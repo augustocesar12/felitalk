@@ -1,0 +1,26 @@
+@extends('layouts.platform')
+@section('title', 'Automações')
+@section('description', 'Políticas globais para conexões com n8n e outros receptores de eventos.')
+@section('content')
+<div class="toolbar"><a class="button secondary" href="{{ route('platform.automations.guide') }}">Abrir guia completo de operação</a></div>
+<div class="cards"><div class="card"><span>Receptores em produção</span><strong>{{ $operations['production_receivers'] }}</strong><small>Ativos e publicados</small></div><div class="card"><span>Sucesso em 24 horas</span><strong>{{ $operations['success_rate'] === null ? '—' : number_format($operations['success_rate'],1,',','.').'%' }}</strong><small>Entregues entre entregas finalizadas</small></div><div class="card"><span>Alertas ativos</span><strong>{{ $operations['open_alerts'] }}</strong><small><a href="{{ route('platform.automations.deliveries') }}">Abrir central operacional</a></small></div><div class="card"><span>Workers</span><strong style="font-size:16px">Eventos: {{ $operations['event_worker'] ? \Illuminate\Support\Carbon::parse($operations['event_worker'])->diffForHumans() : 'sem sinal' }}</strong><small>Automações: {{ $operations['automation_worker'] ? \Illuminate\Support\Carbon::parse($operations['automation_worker'])->diffForHumans() : 'sem sinal' }}</small></div></div>
+<section class="panel help-box">
+    <h2>Para que serve esta tela?</h2>
+    <p>Aqui você define quais servidores n8n podem receber dados do FeliTalk. Esta é uma autorização global de segurança; os fluxos, URLs, eventos e credenciais continuam sendo configurados separadamente dentro de cada empresa.</p>
+</section>
+<section class="panel">
+    <h2>Hosts n8n autorizados</h2>
+    <p>Informe um domínio por linha, sem protocolo ou caminho. Apenas endpoints HTTPS nesses hosts poderão receber dados dos clientes.</p>
+    <form method="POST" action="{{ route('platform.automations.hosts') }}" class="stack-form">@csrf @method('PUT')
+        <label for="hosts">Hosts administrados na plataforma <span class="hint" title="Host é somente o domínio do servidor. Não informe https://, caminho do webhook ou curinga." aria-label="Ajuda: informe somente o domínio, sem protocolo ou caminho">?</span></label>
+        <textarea id="hosts" name="hosts" rows="7" placeholder="n8n.suaempresa.com">{{ old('hosts', implode("\n", $databaseHosts)) }}</textarea>
+        <small class="field-hint">Exemplo correto: <code>n8n.suaempresa.com</code>. Exemplo incorreto: <code>https://n8n.suaempresa.com/webhook/cliente</code>.</small>
+        <button type="submit">Salvar hosts autorizados</button>
+    </form>
+</section>
+<div class="split">
+    <section class="panel"><h2>Política efetiva</h2><p>Lista combinada entre a plataforma e a configuração do ambiente.</p><p class="tag-list">@forelse($effectiveHosts as $host)<span class="badge neutral">{{ $host }}</span>@empty Nenhum host autorizado. @endforelse</p></section>
+    <section class="panel"><h2>Definidos no ambiente</h2><p>Estes hosts continuam válidos e só podem ser removidos alterando <code>AUTOMATION_WEBHOOK_HOSTS</code>.</p><p class="tag-list">@forelse($environmentHosts as $host)<span class="badge neutral">{{ $host }}</span>@empty Nenhum host adicional no ambiente. @endforelse</p></section>
+</div>
+<section class="panel"><h2>Próximo passo</h2><p>Depois de autorizar o domínio, abra <a href="{{ route('platform.organizations') }}">Empresas</a>, selecione o cliente e configure módulo, receptor, credenciais e motor. Mantenha o motor interno até concluir a homologação.</p></section>
+@endsection

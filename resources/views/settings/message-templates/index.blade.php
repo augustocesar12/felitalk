@@ -1,10 +1,10 @@
 @extends('layouts.painel')
-@section('title', 'Templates de mensagens')
+@section('title', 'Automação e mensagens')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>Templates de mensagens</h1>
+        <h1>Automação e mensagens</h1>
         <p>
             @if($limitedDepartmentManagerAccess)
                 Cadastre modelos manuais do seu departamento para agilizar respostas no WhatsApp.

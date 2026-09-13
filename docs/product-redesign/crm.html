@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CRM conversacional — mockup</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+  <main class="dash-shell crm-shell">
+    <aside class="dash-nav">
+      <div class="page-brand"><div class="brand-mark">A</div><span>Atende</span></div>
+      <a class="dash-link" href="central.html"><span data-icon="chat"></span><span>Atendimentos</span></a>
+      <a class="dash-link active" href="crm.html"><span data-icon="tag"></span><span>CRM</span></a>
+      <a class="dash-link" href="gestao.html"><span data-icon="chart"></span><span>Visão gerencial</span></a>
+      <a class="dash-link" href="#"><span data-icon="users"></span><span>Contatos</span></a>
+      <div class="dash-label">Administração</div>
+      <a class="dash-link" href="#"><span data-icon="bolt"></span><span>Automações</span></a>
+      <a class="dash-link" href="#"><span data-icon="settings"></span><span>Configurações</span></a>
+    </aside>
+    <section class="dash-main">
+      <header class="dash-top"><strong class="grow">Colégio Horizonte</strong><button class="icon-btn"><span data-icon="bell"></span></button><div class="avatar">MS</div></header>
+      <div class="dash-content">
+        <div class="dash-heading">
+          <div><h1>CRM de matrículas</h1><p>Oportunidades criadas a partir das conversas e formulários da escola.</p></div>
+          <button class="btn primary" id="newDeal">+ Nova oportunidade</button>
+        </div>
+        <div class="crm-insight">
+          <div><div class="card-number">R$</div><div><strong>R$ 126.800</strong><span>Pipeline aberto</span></div></div>
+          <div><div class="card-number">28</div><div><strong>28 oportunidades</strong><span>7 precisam de ação hoje</span></div></div>
+          <div><div class="card-number">31%</div><div><strong>31% de conversão</strong><span>+4,2 pontos no mês</span></div></div>
+        </div>
+        <div class="crm-toolbar">
+          <input class="crm-search" id="dealSearch" placeholder="Buscar oportunidade ou contato">
+          <button class="btn">Todos os responsáveis ▾</button>
+          <button class="btn">Este mês ▾</button>
+          <div class="grow"></div><button class="btn">Filtros</button>
+        </div>
+        <section class="pipeline" id="pipeline">
+          <div class="stage"><header class="stage-head"><i class="stage-dot"></i><span class="stage-name">Novo contato</span><span class="stage-count">4</span><span class="stage-total">R$ 18,4 mil</span></header><div class="deal-list">
+            <article class="deal" data-title="Curso técnico de informática Beatriz Souza"><div class="deal-title">Curso técnico de Informática</div><div class="deal-contact">Beatriz Souza · WhatsApp</div><div class="deal-value">R$ 4.800</div><div class="deal-meta"><span class="tag green">Novo</span><div class="avatar blue">LS</div></div><div class="deal-next">Hoje, 14:00 · Fazer primeiro contato</div></article>
+            <article class="deal" data-title="Ensino médio Pedro Alves"><div class="deal-title">Ensino Médio 2027</div><div class="deal-contact">Pedro Alves · Formulário</div><div class="deal-value">R$ 9.600</div><div class="deal-meta"><span class="tag">Site</span><div class="avatar purple">CB</div></div><div class="deal-next overdue">Atrasada · Responder sobre bolsas</div></article>
+          </div><button class="stage-add">+ Adicionar</button></div>
+
+          <div class="stage"><header class="stage-head"><i class="stage-dot"></i><span class="stage-name">Qualificação</span><span class="stage-count">7</span><span class="stage-total">R$ 31,2 mil</span></header><div class="deal-list">
+            <article class="deal" data-title="Matrícula 2027 Mariana Oliveira"><div class="deal-title">Matrícula 2027</div><div class="deal-contact">Mariana Oliveira · WhatsApp</div><div class="deal-value">R$ 8.400</div><div class="deal-meta"><span class="tag amber">Bolsa</span><div class="avatar">MS</div></div><div class="deal-next">Hoje, 16:30 · Confirmar documentos</div></article>
+            <article class="deal" data-title="Curso de idiomas Gabriel Lima"><div class="deal-title">Curso de idiomas</div><div class="deal-contact">Gabriel Lima · Indicação</div><div class="deal-value">R$ 2.900</div><div class="deal-meta"><span class="tag">Indicação</span><div class="avatar orange">AP</div></div><div class="deal-next">Amanhã · Entender disponibilidade</div></article>
+          </div><button class="stage-add">+ Adicionar</button></div>
+
+          <div class="stage"><header class="stage-head"><i class="stage-dot"></i><span class="stage-name">Visita agendada</span><span class="stage-count">5</span><span class="stage-total">R$ 27,6 mil</span></header><div class="deal-list">
+            <article class="deal" data-title="Ensino Fundamental Lucas Andrade"><div class="deal-title">Ensino Fundamental</div><div class="deal-contact">Ana Paula · Lucas Andrade</div><div class="deal-value">R$ 10.800</div><div class="deal-meta"><span class="tag green">Visita</span><div class="avatar">MS</div></div><div class="deal-next">03/09, 10:00 · Visita à unidade</div></article>
+            <article class="deal" data-title="Técnico em Administração Larissa Santos"><div class="deal-title">Técnico em Administração</div><div class="deal-contact">Larissa Santos · Instagram</div><div class="deal-value">R$ 4.200</div><div class="deal-meta"><span class="tag">Social</span><div class="avatar blue">LS</div></div><div class="deal-next">04/09, 15:30 · Visita ao laboratório</div></article>
+          </div><button class="stage-add">+ Adicionar</button></div>
+
+          <div class="stage"><header class="stage-head"><i class="stage-dot"></i><span class="stage-name">Proposta enviada</span><span class="stage-count">8</span><span class="stage-total">R$ 38,9 mil</span></header><div class="deal-list">
+            <article class="deal" data-title="Matrícula 2027 Ana Paula"><div class="deal-title">Matrícula 2027</div><div class="deal-contact">Ana Paula · WhatsApp</div><div class="deal-value">R$ 8.400</div><div class="deal-meta"><span class="tag amber">Em negociação</span><div class="avatar">MS</div></div><div class="deal-next">03/09 · Retornar sobre condições</div></article>
+            <article class="deal" data-title="Rematrícula família Costa"><div class="deal-title">Rematrícula · 2 alunos</div><div class="deal-contact">Família Costa · WhatsApp</div><div class="deal-value">R$ 14.600</div><div class="deal-meta"><span class="tag">Rematrícula</span><div class="avatar purple">CB</div></div><div class="deal-next overdue">Atrasada · Revisar desconto</div></article>
+          </div><button class="stage-add">+ Adicionar</button></div>
+
+          <div class="stage"><header class="stage-head"><i class="stage-dot"></i><span class="stage-name">Matrícula concluída</span><span class="stage-count">4</span><span class="stage-total">R$ 10,7 mil</span></header><div class="deal-list">
+            <article class="deal" data-title="Técnico em Enfermagem João Rocha"><div class="deal-title">Técnico em Enfermagem</div><div class="deal-contact">João Rocha · WhatsApp</div><div class="deal-value">R$ 5.100</div><div class="deal-meta"><span class="tag green">Ganho</span><div class="avatar orange">AP</div></div><div class="deal-next">Concluída em 30/08</div></article>
+            <article class="deal" data-title="Ensino Médio Sofia Martins"><div class="deal-title">Ensino Médio 2027</div><div class="deal-contact">Sofia Martins · Site</div><div class="deal-value">R$ 5.600</div><div class="deal-meta"><span class="tag green">Ganho</span><div class="avatar blue">LS</div></div><div class="deal-next">Concluída em 29/08</div></article>
+          </div><button class="stage-add">+ Adicionar</button></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <div class="drawer-backdrop" id="drawer">
+    <aside class="deal-drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+      <div class="drawer-top"><div><h2 id="drawerTitle">Matrícula 2027</h2><p>Ana Paula · Responsável por Lucas Andrade</p></div><button class="icon-btn drawer-close" id="closeDrawer">×</button></div>
+      <div class="drawer-section"><div class="action-row"><button class="btn primary" onclick="location.href='central.html'">Abrir conversa</button><button class="btn">Agendar ação</button></div></div>
+      <div class="drawer-section"><h3>Oportunidade</h3><div class="drawer-fields"><div class="drawer-field"><span>Etapa</span><strong>Proposta enviada</strong></div><div class="drawer-field"><span>Valor</span><strong>R$ 8.400</strong></div><div class="drawer-field"><span>Responsável</span><strong>Marina Silva</strong></div><div class="drawer-field"><span>Origem</span><strong>WhatsApp</strong></div><div class="drawer-field"><span>Curso / série</span><strong>Ensino Fundamental</strong></div><div class="drawer-field"><span>Previsão</span><strong>15/09/2026</strong></div></div></div>
+      <div class="drawer-section"><h3>Próxima ação</h3><div class="summary"><strong>Retornar sobre condições</strong>03/09 às 14:00 · Confirmar interesse e forma de pagamento.</div></div>
+      <div class="drawer-section"><h3>Resumo do relacionamento</h3><div class="summary"><strong>Resumo por IA</strong>A família busca matrícula para 2027. Visitou a escola, demonstrou interesse em período integral e recebeu a proposta comercial pelo WhatsApp.</div></div>
+      <div class="drawer-section"><h3>Histórico</h3><div class="activity">Proposta comercial enviada pelo WhatsApp<small>Hoje, 10:41 · Marina Silva</small></div><div class="activity">Visita à unidade concluída<small>29/08, 14:30 · Carlos Bruno</small></div><div class="activity">Oportunidade criada a partir da conversa<small>27/08, 09:18 · Automação</small></div></div>
+    </aside>
+  </div>
+  <script src="icons.js"></script>
+  <script>
+    document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = Icon(el.dataset.icon));
+    const deals=[...document.querySelectorAll('.deal')], drawer=document.getElementById('drawer');
+    deals.forEach(deal=>deal.addEventListener('click',()=>{document.getElementById('drawerTitle').textContent=deal.querySelector('.deal-title').textContent;drawer.classList.add('open');}));
+    document.getElementById('closeDrawer').addEventListener('click',()=>drawer.classList.remove('open'));
+    drawer.addEventListener('click',e=>{if(e.target===drawer)drawer.classList.remove('open')});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')drawer.classList.remove('open')});
+    document.getElementById('dealSearch').addEventListener('input',e=>deals.forEach(d=>d.hidden=!d.dataset.title.toLowerCase().includes(e.target.value.toLowerCase())));
+    document.getElementById('newDeal').addEventListener('click',()=>{document.getElementById('drawerTitle').textContent='Nova oportunidade';drawer.classList.add('open')});
+  </script>
+</body></html>

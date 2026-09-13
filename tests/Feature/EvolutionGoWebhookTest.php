@@ -14,6 +14,8 @@ use App\Models\Organization;
 use App\Models\StaffMember;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Notifications\PortalAlertNotification;
+use App\Services\WhatsApp\DepartmentSelectionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -167,7 +169,7 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertDatabaseHas('notifications', [
             'notifiable_id' => $user->id,
             'notifiable_type' => User::class,
-            'type' => \App\Notifications\PortalAlertNotification::class,
+            'type' => PortalAlertNotification::class,
         ]);
 
         $notification = $user->notifications()->latest()->first();
@@ -540,7 +542,7 @@ class EvolutionGoWebhookTest extends TestCase
             'status' => 'waiting',
             'priority' => 'normal',
             'origin' => 'whatsapp',
-            'metadata' => \App\Services\WhatsApp\DepartmentSelectionService::awaitingMetadata(),
+            'metadata' => DepartmentSelectionService::awaitingMetadata(),
         ]);
 
         $this->postJson('/webhooks/evolution-go', $this->payload([
@@ -606,7 +608,7 @@ class EvolutionGoWebhookTest extends TestCase
             'priority' => 'normal',
             'origin' => 'whatsapp',
             'metadata' => array_merge(
-                \App\Services\WhatsApp\DepartmentSelectionService::awaitingMetadata(),
+                DepartmentSelectionService::awaitingMetadata(),
                 ['department_selection_prompted_at' => now()->toISOString()]
             ),
         ]);
@@ -1219,6 +1221,33 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertFalse(ConversationEvent::query()->where('event_type', 'auto_reply.sent')->exists());
         $this->assertSame(0, ConversationMessage::query()->where('sender_type', 'system')->count());
         Http::assertNothingSent();
+    }
+
+    public function test_whatsapp_channels_and_broadcasts_never_create_conversations(): void
+    {
+        $this->createWhatsappInstance();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-CHANNEL',
+            'remoteJid' => '120363172867223601@newsletter',
+        ]), $this->headers())->assertOk()->assertJson([
+            'success' => true,
+            'ignored' => true,
+            'reason' => 'channel',
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-STATUS',
+            'remoteJid' => 'status@broadcast',
+        ]), $this->headers())->assertOk()->assertJson([
+            'success' => true,
+            'ignored' => true,
+            'reason' => 'broadcast',
+        ]);
+
+        $this->assertDatabaseCount('contacts', 0);
+        $this->assertDatabaseCount('conversations', 0);
+        $this->assertDatabaseCount('conversation_messages', 0);
     }
 
     public function test_internal_service_can_be_disabled_without_affecting_external_flow(): void
@@ -1916,6 +1945,191 @@ class EvolutionGoWebhookTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_it_ignores_non_message_events_without_a_phone_and_does_not_request_a_retry(): void
+    {
+        $this->createWhatsappInstance();
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Receipt',
+            'instance' => 'school-main',
+            'data' => [
+                'receipt' => ['type' => 'read'],
+            ],
+        ], $this->headers())->assertOk()
+            ->assertJson([
+                'success' => true,
+                'ignored' => true,
+                'reason' => 'unsupported_event',
+            ]);
+
+        $this->assertDatabaseCount('contacts', 0);
+        $this->assertDatabaseCount('conversations', 0);
+        $this->assertDatabaseCount('conversation_messages', 0);
+    }
+
+    public function test_it_ignores_a_malformed_message_without_a_phone_instead_of_returning_500(): void
+    {
+        $this->createWhatsappInstance();
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instance' => 'school-main',
+            'data' => [
+                'Info' => [
+                    'ID' => 'MSG-WITHOUT-PHONE',
+                    'PushName' => 'Contato sem numero',
+                ],
+                'Message' => [
+                    'conversation' => 'Teste sem remetente.',
+                ],
+            ],
+        ], $this->headers())->assertOk()
+            ->assertJson([
+                'success' => true,
+                'ignored' => true,
+                'reason' => 'missing_phone',
+            ]);
+
+        $this->assertDatabaseCount('conversation_messages', 0);
+    }
+
+    public function test_it_processes_the_native_evolution_go_message_payload(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => [
+                'driver' => 'evolution_go_native',
+                'auto_reply_enabled' => false,
+            ],
+        ])->save();
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instanceId' => 'native-instance-123',
+            'instanceName' => 'school-main',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-MSG-001',
+                    'Sender' => '5511987654321:7@s.whatsapp.net',
+                    'PushName' => 'Cliente Native',
+                    'IsFromMe' => false,
+                    'IsGroup' => false,
+                    'Timestamp' => now()->toIso8601String(),
+                ],
+                'Message' => [
+                    'conversation' => 'Mensagem no formato nativo.',
+                ],
+            ],
+        ], $this->headers())->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertDatabaseHas('contacts', [
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511987654321',
+            'name' => 'Cliente Native',
+        ]);
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'external_message_id' => 'NATIVE-MSG-001',
+            'direction' => 'inbound',
+            'body' => 'Mensagem no formato nativo.',
+            'status' => 'received',
+        ]);
+    }
+
+    public function test_native_payload_prefers_phone_jid_over_lid_and_persists_provider_identity(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => ['driver' => 'evolution_go_native', 'auto_reply_enabled' => false],
+        ])->save();
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instanceId' => 'native-instance-123',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-LID-001',
+                    'Sender' => '179667189428316@lid',
+                    'SenderAlt' => '5517997461609@s.whatsapp.net',
+                    'IsFromMe' => false,
+                    'IsGroup' => false,
+                ],
+                'Message' => ['conversation' => 'Ola'],
+            ],
+        ], $this->headers())->assertOk()->assertJson(['success' => true]);
+
+        $contact = Contact::query()->where('organization_id', $instance->organization_id)->firstOrFail();
+
+        $this->assertSame('5517997461609', $contact->phone);
+        $this->assertSame('5517997461609@s.whatsapp.net', $contact->metadata['provider_jid'] ?? null);
+    }
+
+    public function test_native_whatsapp_channel_never_creates_a_conversation(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => ['driver' => 'evolution_go_native'],
+        ])->save();
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instanceId' => 'native-instance-123',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-CHANNEL-001',
+                    'Sender' => '120363172867223601@newsletter',
+                    'Chat' => '120363172867223601@newsletter',
+                    'SenderAlt' => '5517997461609@s.whatsapp.net',
+                    'IsFromMe' => false,
+                    'IsGroup' => false,
+                ],
+                'Message' => ['conversation' => 'Publicacao de canal'],
+            ],
+        ], $this->headers())->assertOk()->assertJson([
+            'success' => true,
+            'ignored' => true,
+            'reason' => 'channel',
+        ]);
+
+        $this->assertDatabaseCount('contacts', 0);
+        $this->assertDatabaseCount('conversations', 0);
+        $this->assertDatabaseCount('conversation_messages', 0);
+    }
+
+    public function test_native_send_uses_preserved_lid_without_reformatting_it_as_a_phone(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => ['driver' => 'evolution_go_native'],
+        ])->save();
+        Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '179667189428316',
+            'contact_type' => 'unknown',
+            'metadata' => ['provider_jid' => '179667189428316@lid'],
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/send/text' => Http::response([
+                'message' => 'success',
+                'data' => ['Info' => ['ID' => 'OUT-LID-001']],
+            ]),
+        ]);
+
+        app(\App\Services\WhatsApp\EvolutionGoService::class)
+            ->sendText($instance, '179667189428316', 'Resposta');
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://evolution.example.test/send/text'
+            && $request['number'] === '179667189428316@lid'
+            && $request['formatJid'] === false
+            && $request['text'] === 'Resposta');
+    }
+
     public function test_it_reconciles_outbound_message_status_from_messages_update_webhook(): void
     {
         $instance = $this->createWhatsappInstance();
@@ -2087,7 +2301,7 @@ class EvolutionGoWebhookTest extends TestCase
             'data' => [
                 'key' => [
                     'id' => $overrides['messageId'] ?? 'MSG-001',
-                    'remoteJid' => $overrides['remoteJid'] ?? $phone . '@s.whatsapp.net',
+                    'remoteJid' => $overrides['remoteJid'] ?? $phone.'@s.whatsapp.net',
                     'fromMe' => $overrides['fromMe'] ?? false,
                 ],
                 'pushName' => 'Maria Silva',

@@ -7,10 +7,11 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Conversation extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'organization_id',
@@ -28,6 +29,7 @@ class Conversation extends Model
         'unread_count',
         'assigned_at',
         'closed_by',
+        'deleted_by',
         'closed_at',
         'first_response_at',
         'ai_summary',
@@ -240,6 +242,11 @@ class Conversation extends Model
         return $this->belongsTo(User::class, 'closed_by');
     }
 
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by');
+    }
+
     public function messages(): HasMany
     {
         return $this->hasMany(ConversationMessage::class)->orderBy('id');
@@ -273,6 +280,11 @@ class Conversation extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(ConversationPayment::class)->latest('id');
+    }
+
+    public function crmOpportunities(): HasMany
+    {
+        return $this->hasMany(CrmOpportunity::class);
     }
 
     public function channelPhoneNumber(): ?string

@@ -6,6 +6,8 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
 use App\Services\Events\EventSalesFlowService;
+use App\Services\Messaging\DomainEventBus;
+use App\Services\Messaging\IncomingMessageProcessor;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Payments\SalesMenuService;
@@ -20,9 +22,11 @@ use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Throwable;
 
 class EvolutionGoWebhookController extends Controller
@@ -53,19 +57,56 @@ class EvolutionGoWebhookController extends Controller
 
         try {
             $payload = $request->all();
-            $eventName = strtolower((string) ($payload['event'] ?? $payload['data']['event'] ?? ''));
+            $eventName = $this->normalizeWebhookEventName(
+                (string) ($payload['event'] ?? $payload['data']['event'] ?? '')
+            );
 
-            if (in_array($eventName, ['messages.update', 'message.update'], true)) {
+            if (in_array($eventName, ['connected', 'disconnected', 'pairsuccess', 'offlinesynccompleted', 'loggedout', 'qrtimeout', 'qrcode', 'qrsuccess'], true)) {
+                return $this->handleNativeGoLifecycleEvent($request, $payload, $eventName);
+            }
+
+            if (in_array($eventName, ['messagesupdate', 'messageupdate'], true)) {
                 return $this->handleMessageStatusWebhook($payload);
             }
 
-            $messageData = $this->evolutionGoService->parseIncomingMessage($payload);
+            if ($eventName !== '' && ! $this->isIncomingMessageEvent($eventName)) {
+                return response()->json([
+                    'success' => true,
+                    'ignored' => true,
+                    'reason' => 'unsupported_event',
+                ]);
+            }
+
+            try {
+                $messageData = $this->evolutionGoService->parseIncomingMessage($payload);
+            } catch (InvalidArgumentException $exception) {
+                Log::warning('Evolution Go webhook ignored because message metadata is incomplete.', [
+                    'event' => $payload['event'] ?? $payload['data']['event'] ?? null,
+                    'reason' => $exception->getMessage(),
+                    'payload_keys' => array_keys($payload),
+                    'data_keys' => is_array($payload['data'] ?? null) ? array_keys($payload['data']) : [],
+                ]);
+
+                return response()->json([
+                    'success' => true,
+                    'ignored' => true,
+                    'reason' => 'missing_phone',
+                ]);
+            }
 
             if (empty($messageData['instance_key']) && empty($messageData['instance_name'])) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Webhook payload does not include an instance identifier.',
                 ], 422);
+            }
+
+            if (($messageData['is_channel'] ?? false) || ($messageData['is_broadcast'] ?? false)) {
+                return response()->json([
+                    'success' => true,
+                    'ignored' => true,
+                    'reason' => ($messageData['is_channel'] ?? false) ? 'channel' : 'broadcast',
+                ]);
             }
 
             if (! $this->evolutionGoService->shouldProcessIncomingMessage($messageData)) {
@@ -76,7 +117,7 @@ class EvolutionGoWebhookController extends Controller
                 ]);
             }
 
-            $instance = $this->findWhatsappInstance($messageData);
+            $instance = $this->routeWhatsappInstance($request) ?? $this->findWhatsappInstance($messageData);
 
             if (! $instance) {
                 Log::warning('Evolution Go webhook received for unknown instance.', [
@@ -112,124 +153,17 @@ class EvolutionGoWebhookController extends Controller
 
                 $this->conversationService->registerMessageReceived($conversation, $message);
 
+                if (config('event_engine.enabled')) {
+                    app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
+                        'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);
+                }
+
                 return compact('contact', 'conversation', 'message');
             });
 
-            if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
+            if (! config('event_engine.enabled')) {
+                app(IncomingMessageProcessor::class)->process($result['message'], $messageData);
             }
-
-            if ($this->departmentSelectionService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->eventSalesFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->salesMenuService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->paymentFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->eventSalesFlowService->promptIfEligible($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->salesMenuService->promptMenuIfEligible($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->keywordRoutingService->routeForIncomingMessage($result['conversation'], $result['message'])) {
-                $routedConversation = $result['conversation']->fresh(['currentDepartment', 'contact', 'whatsappInstance']);
-
-                if ($routedConversation && $this->eventSalesFlowService->promptIfEligible($routedConversation, $result['message'])) {
-                    $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                    return response()->json([
-                        'success' => true,
-                        'contact_id' => $result['contact']->id,
-                        'conversation_id' => $routedConversation->id,
-                        'message_id' => $result['message']->id,
-                    ]);
-                }
-
-                if ($routedConversation && $this->salesMenuService->promptMenuIfEligible($routedConversation, $result['message'])) {
-                    $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                    return response()->json([
-                        'success' => true,
-                        'contact_id' => $result['contact']->id,
-                        'conversation_id' => $routedConversation->id,
-                        'message_id' => $result['message']->id,
-                    ]);
-                }
-            }
-            $this->notifyPortalAboutNewArrivalIfNeeded($result['conversation']);
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-            dispatch(function () use ($result, $messageData) {
-                $conversation = Conversation::query()->find($result['conversation']->id);
-                $message = ConversationMessage::query()->find($result['message']->id);
-
-                if (! $conversation || ! $message) {
-                    return;
-                }
-
-                $this->autoReplyService->sendForIncomingMessage($conversation, $message, $messageData);
-            })->afterResponse();
 
             return response()->json([
                 'success' => true,
@@ -291,8 +225,74 @@ class EvolutionGoWebhookController extends Controller
         ]);
     }
 
+    private function handleNativeGoLifecycleEvent(Request $request, array $payload, string $eventName): JsonResponse
+    {
+        $instance = $this->routeWhatsappInstance($request) ?? $this->findWhatsappInstance([
+            'instance_key' => $payload['instanceId'] ?? null,
+            'instance_name' => null,
+        ]);
+
+        if (! $instance) {
+            return response()->json(['success' => false, 'message' => 'WhatsApp instance not found.'], 404);
+        }
+
+        if (in_array($eventName, ['connected', 'offlinesynccompleted', 'qrsuccess'], true)) {
+            $instance->forceFill([
+                'status' => 'connected',
+                'last_connected_at' => now(),
+                'pairing_expires_at' => null,
+                'provisioning_error' => null,
+            ])->save();
+        } elseif (in_array($eventName, ['disconnected', 'loggedout'], true)) {
+            $instance->forceFill(['status' => 'disconnected'])->save();
+        } elseif ($eventName === 'qrtimeout') {
+            $instance->forceFill(['status' => 'pending'])->save();
+        } elseif ($eventName === 'pairsuccess') {
+            $instance->forceFill(['status' => 'awaiting_pairing'])->save();
+        }
+
+        return response()->json(['success' => true, 'status' => $instance->fresh()->status]);
+    }
+
+    private function normalizeWebhookEventName(string $eventName): string
+    {
+        return str_replace(['.', '_', '-', ' '], '', Str::lower(trim($eventName)));
+    }
+
+    private function isIncomingMessageEvent(string $eventName): bool
+    {
+        return in_array($eventName, [
+            'message',
+            'messageupsert',
+            'messagesupsert',
+            'buttonclick',
+        ], true);
+    }
+
     private function authorizeWebhook(Request $request): JsonResponse|bool
     {
+        $routeInstance = $this->routeWhatsappInstance($request);
+        $routeSecret = (string) ($request->route('secret') ?? '');
+        $storedRouteSecret = (string) (($routeInstance?->settings ?? [])['onboarding_webhook_secret'] ?? '');
+
+        if ($storedRouteSecret !== '') {
+            try {
+                $storedRouteSecret = Crypt::decryptString($storedRouteSecret);
+            } catch (Throwable) {
+                // Compatibilidade com instancias criadas antes da criptografia deste campo.
+            }
+        }
+
+        if (
+            $routeInstance
+            && $routeInstance->is_active
+            && $routeSecret !== ''
+            && $storedRouteSecret !== ''
+            && hash_equals($storedRouteSecret, $routeSecret)
+        ) {
+            return true;
+        }
+
         $expectedSecret = (string) config('services.evolution_go.webhook_secret', '');
 
         if (blank($expectedSecret)) {
@@ -359,7 +359,8 @@ class EvolutionGoWebhookController extends Controller
         return WhatsappInstance::query()
             ->where(function ($query) use ($messageData) {
                 if (! empty($messageData['instance_key'])) {
-                    $query->orWhere('instance_key', $messageData['instance_key']);
+                    $query->orWhere('instance_key', $messageData['instance_key'])
+                        ->orWhere('remote_instance_id', $messageData['instance_key']);
                 }
 
                 if (! empty($messageData['instance_name'])) {
@@ -372,7 +373,22 @@ class EvolutionGoWebhookController extends Controller
 
     private function findWhatsappInstanceFromRequest(Request $request): ?WhatsappInstance
     {
-        return $this->findWhatsappInstanceFromArray($request->all());
+        return $this->routeWhatsappInstance($request) ?? $this->findWhatsappInstanceFromArray($request->all());
+    }
+
+    private function routeWhatsappInstance(Request $request): ?WhatsappInstance
+    {
+        $routeValue = $request->route('instance');
+
+        if ($routeValue instanceof WhatsappInstance) {
+            return $routeValue;
+        }
+
+        if (is_numeric($routeValue)) {
+            return WhatsappInstance::query()->find((int) $routeValue);
+        }
+
+        return null;
     }
 
     private function findWhatsappInstanceFromArray(array $payload): ?WhatsappInstance

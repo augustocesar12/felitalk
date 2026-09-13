@@ -3,6 +3,8 @@
 namespace App\Services\Conversations;
 
 use App\Models\Conversation;
+use App\Models\ConversationAttachment;
+use App\Models\ConversationAttachmentOcrResult;
 use Illuminate\Support\Collection;
 
 class ConversationContextReportService
@@ -15,12 +17,11 @@ class ConversationContextReportService
 
     public function __construct(
         private readonly ConversationSaleItemExtractor $saleItemExtractor,
-    ) {
-    }
+    ) {}
 
     /**
-     * @param Collection<int, Conversation> $conversations
-     * @param array<int, array{items: array<string, int>, summary: string, evidence: array<int, string>, source?: string}> $saleSummaries
+     * @param  Collection<int, Conversation>  $conversations
+     * @param  array<int, array{items: array<string, int>, summary: string, evidence: array<int, string>, source?: string}>  $saleSummaries
      * @return array{
      *     totals: array{
      *         conversations:int,
@@ -80,7 +81,7 @@ class ConversationContextReportService
             $attachments = $conversation->attachments;
             $receipts = $this->collectReceipts($attachments);
             $ocrCompletedCount = $attachments
-                ->filter(fn ($attachment) => $attachment->ocrResult?->status === \App\Models\ConversationAttachmentOcrResult::STATUS_COMPLETED)
+                ->filter(fn ($attachment) => $attachment->ocrResult?->status === ConversationAttachmentOcrResult::STATUS_COMPLETED)
                 ->count();
 
             if ($sale['items'] !== []) {
@@ -190,7 +191,7 @@ class ConversationContextReportService
     }
 
     /**
-     * @param Collection<int, \App\Models\ConversationAttachment> $attachments
+     * @param  Collection<int, ConversationAttachment>  $attachments
      * @return array<int, array{amount:?float,names:array<int,string>,transaction_id:string}>
      */
     private function collectReceipts(Collection $attachments): array
@@ -257,12 +258,12 @@ class ConversationContextReportService
     }
 
     /**
-     * @param array<int,string> $names
+     * @param  array<int,string>  $names
      */
     private function receiptIdentityKey(string $transactionId, int $messageId, ?float $amount, array $names): string
     {
         if ($transactionId !== '') {
-            return 'tx:' . mb_strtolower($transactionId);
+            return 'tx:'.mb_strtolower($transactionId);
         }
 
         $normalizedNames = collect($names)
@@ -271,13 +272,13 @@ class ConversationContextReportService
             ->sort()
             ->implode('|');
 
-        return 'msg:' . $messageId
-            . '|amount:' . ($amount !== null ? number_format($amount, 2, '.', '') : 'null')
-            . '|names:' . $normalizedNames;
+        return 'msg:'.$messageId
+            .'|amount:'.($amount !== null ? number_format($amount, 2, '.', '') : 'null')
+            .'|names:'.$normalizedNames;
     }
 
     /**
-     * @param array<string, int> $items
+     * @param  array<string, int>  $items
      */
     private function expectedAmount(array $items): float
     {
@@ -291,7 +292,7 @@ class ConversationContextReportService
     }
 
     /**
-     * @param array<string, int> $items
+     * @param  array<string, int>  $items
      */
     private function paymentStatus(array $items, float $paidAmount, float $expectedAmount, int $receiptCount): string
     {
@@ -311,7 +312,7 @@ class ConversationContextReportService
     }
 
     /**
-     * @param Collection<int, array<string,mixed>> $rows
+     * @param  Collection<int, array<string,mixed>>  $rows
      * @return array{
      *     totals: array{
      *         conversations:int,
@@ -413,7 +414,7 @@ class ConversationContextReportService
     }
 
     /**
-     * @param array<string,mixed> $row
+     * @param  array<string,mixed>  $row
      */
     private function isEligibleRow(array $row): bool
     {

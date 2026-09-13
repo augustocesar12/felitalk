@@ -38,6 +38,10 @@ return [
     */
 
     'guards' => [
+        'embed' => [
+            'driver' => 'session',
+            'provider' => 'users',
+        ],
         'web' => [
             'driver' => 'session',
             'provider' => 'users',

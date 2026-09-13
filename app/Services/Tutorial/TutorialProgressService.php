@@ -10,8 +10,7 @@ class TutorialProgressService
 {
     public function __construct(
         private readonly TutorialCatalogService $catalogService,
-    ) {
-    }
+    ) {}
 
     public function currentPayload(?User $user, ?string $routeName): ?array
     {

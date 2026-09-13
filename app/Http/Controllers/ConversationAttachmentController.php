@@ -3,23 +3,23 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\ProcessConversationAudioTranscription;
-use App\Models\ConversationAttachmentTranscription;
-use App\Models\Department;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
+use App\Models\ConversationAttachmentTranscription;
+use App\Models\Department;
 use App\Models\User;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\Request;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
-use Symfony\Component\HttpFoundation\Response;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 
 class ConversationAttachmentController extends Controller
 {
@@ -28,8 +28,7 @@ class ConversationAttachmentController extends Controller
         private readonly DepartmentHierarchyService $departmentHierarchyService,
         private readonly ConversationAttachmentService $attachmentService,
         private readonly ConversationAudioTranscriptionService $transcriptionService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View
     {
@@ -279,7 +278,7 @@ class ConversationAttachmentController extends Controller
     }
 
     /**
-     * @param array{media_type:string,department_id:string,sender_user_id:string,search:string,contact_name:string,contact_phone:string,date_from:string,date_to:string} $filters
+     * @param  array{media_type:string,department_id:string,sender_user_id:string,search:string,contact_name:string,contact_phone:string,date_from:string,date_to:string}  $filters
      */
     private function applyFilters(Builder $query, array $filters): void
     {
@@ -298,11 +297,11 @@ class ConversationAttachmentController extends Controller
             )
             ->when(
                 ($filters['contact_name'] ?? '') !== '',
-                fn (Builder $builder) => $builder->whereHas('conversation.contact', fn (Builder $contactQuery) => $contactQuery->where('name', 'like', '%' . $filters['contact_name'] . '%'))
+                fn (Builder $builder) => $builder->whereHas('conversation.contact', fn (Builder $contactQuery) => $contactQuery->where('name', 'like', '%'.$filters['contact_name'].'%'))
             )
             ->when(
                 ($filters['contact_phone'] ?? '') !== '',
-                fn (Builder $builder) => $builder->whereHas('conversation.contact', fn (Builder $contactQuery) => $contactQuery->where('phone', 'like', '%' . $filters['contact_phone'] . '%'))
+                fn (Builder $builder) => $builder->whereHas('conversation.contact', fn (Builder $contactQuery) => $contactQuery->where('phone', 'like', '%'.$filters['contact_phone'].'%'))
             )
             ->when(
                 $filters['date_from'] !== '',
@@ -332,14 +331,14 @@ class ConversationAttachmentController extends Controller
     private function applySearch(Builder $query, string $term): void
     {
         $query->where(function (Builder $nested) use ($term) {
-            $nested->where('display_name', 'like', '%' . $term . '%')
-                ->orWhere('original_name', 'like', '%' . $term . '%')
-                ->orWhere('mime_type', 'like', '%' . $term . '%')
-                ->orWhereHas('department', fn (Builder $departmentQuery) => $departmentQuery->where('name', 'like', '%' . $term . '%'))
-                ->orWhereHas('message.senderUser', fn (Builder $userQuery) => $userQuery->where('name', 'like', '%' . $term . '%'))
+            $nested->where('display_name', 'like', '%'.$term.'%')
+                ->orWhere('original_name', 'like', '%'.$term.'%')
+                ->orWhere('mime_type', 'like', '%'.$term.'%')
+                ->orWhereHas('department', fn (Builder $departmentQuery) => $departmentQuery->where('name', 'like', '%'.$term.'%'))
+                ->orWhereHas('message.senderUser', fn (Builder $userQuery) => $userQuery->where('name', 'like', '%'.$term.'%'))
                 ->orWhereHas('conversation.contact', function (Builder $contactQuery) use ($term) {
-                    $contactQuery->where('name', 'like', '%' . $term . '%')
-                        ->orWhere('phone', 'like', '%' . $term . '%');
+                    $contactQuery->where('name', 'like', '%'.$term.'%')
+                        ->orWhere('phone', 'like', '%'.$term.'%');
                 });
         });
     }
@@ -347,17 +346,17 @@ class ConversationAttachmentController extends Controller
     private function formatBytes(int $bytes): string
     {
         if ($bytes >= 1024 * 1024 * 1024) {
-            return number_format($bytes / 1024 / 1024 / 1024, 1, ',', '.') . ' GB';
+            return number_format($bytes / 1024 / 1024 / 1024, 1, ',', '.').' GB';
         }
 
         if ($bytes >= 1024 * 1024) {
-            return number_format($bytes / 1024 / 1024, 1, ',', '.') . ' MB';
+            return number_format($bytes / 1024 / 1024, 1, ',', '.').' MB';
         }
 
         if ($bytes >= 1024) {
-            return number_format($bytes / 1024, 0, ',', '.') . ' KB';
+            return number_format($bytes / 1024, 0, ',', '.').' KB';
         }
 
-        return $bytes . ' B';
+        return $bytes.' B';
     }
 }

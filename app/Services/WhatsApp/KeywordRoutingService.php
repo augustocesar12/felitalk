@@ -12,8 +12,7 @@ class KeywordRoutingService
 {
     public function __construct(
         private readonly AutomationSettingsService $settingsService,
-    ) {
-    }
+    ) {}
 
     public function routeForIncomingMessage(Conversation $conversation, ConversationMessage $message): bool
     {
@@ -80,7 +79,7 @@ class KeywordRoutingService
     }
 
     /**
-     * @param Collection<int, Department> $departments
+     * @param  Collection<int, Department>  $departments
      */
     private function matchDepartment(Collection $departments, string $rulesText, string $body): ?Department
     {

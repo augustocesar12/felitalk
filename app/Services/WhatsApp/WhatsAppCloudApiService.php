@@ -22,7 +22,7 @@ class WhatsAppCloudApiService
             throw new InvalidArgumentException('Preencha access token e phone number ID da Cloud API.');
         }
 
-        $endpoint = $this->graphEndpoint($instance, '/' . $phoneNumberId);
+        $endpoint = $this->graphEndpoint($instance, '/'.$phoneNumberId);
 
         try {
             $response = $this->request($instance)
@@ -222,7 +222,7 @@ class WhatsAppCloudApiService
 
         try {
             $metadataResponse = $this->request($instance)
-                ->get($this->graphEndpoint($instance, '/' . $mediaId));
+                ->get($this->graphEndpoint($instance, '/'.$mediaId));
         } catch (Throwable $exception) {
             Log::warning('WhatsApp Cloud API media metadata request failed.', [
                 'whatsapp_instance_id' => $instance->id,
@@ -290,7 +290,7 @@ class WhatsAppCloudApiService
             ->connectTimeout(10)
             ->timeout($this->timeoutSeconds($instance))
             ->attach('file', $disk->get($attachment->storage_path), $attachment->display_name)
-            ->post($this->graphEndpoint($instance, '/' . $instance->cloudApiPhoneNumberId() . '/media'), [
+            ->post($this->graphEndpoint($instance, '/'.$instance->cloudApiPhoneNumberId().'/media'), [
                 'messaging_product' => 'whatsapp',
                 'type' => $attachment->mime_type,
             ]);
@@ -369,7 +369,7 @@ class WhatsAppCloudApiService
     }
 
     /**
-     * @param array<int, array{name:string,phone:string,vcard:?string}> $sharedContacts
+     * @param  array<int, array{name:string,phone:string,vcard:?string}>  $sharedContacts
      */
     private function formatSharedContactsSummary(array $sharedContacts): ?string
     {
@@ -382,7 +382,7 @@ class WhatsAppCloudApiService
         foreach ($sharedContacts as $contact) {
             $label = trim((string) ($contact['name'] ?? 'Contato'));
             $phone = trim((string) ($contact['phone'] ?? ''));
-            $lines[] = '- ' . trim($label . ($phone !== '' ? ' - ' . $phone : ''));
+            $lines[] = '- '.trim($label.($phone !== '' ? ' - '.$phone : ''));
         }
 
         return implode("\n", $lines);
@@ -461,7 +461,7 @@ class WhatsAppCloudApiService
             throw new InvalidArgumentException('WhatsApp Cloud API phone number ID not configured.');
         }
 
-        return $this->graphEndpoint($instance, '/' . $phoneNumberId . '/messages');
+        return $this->graphEndpoint($instance, '/'.$phoneNumberId.'/messages');
     }
 
     private function graphEndpoint(WhatsappInstance $instance, string $path): string
@@ -469,7 +469,7 @@ class WhatsAppCloudApiService
         $baseUrl = rtrim((string) ($instance->base_url ?: config('services.whatsapp_cloud_api.base_url', 'https://graph.facebook.com')), '/');
         $version = trim((string) ($instance->cloudApiVersion() ?? config('services.whatsapp_cloud_api.version', 'v23.0')), '/');
 
-        return $baseUrl . '/' . $version . $path;
+        return $baseUrl.'/'.$version.$path;
     }
 
     private function timeoutSeconds(WhatsappInstance $instance): int

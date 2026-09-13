@@ -112,7 +112,7 @@ class PagBankConnectController extends Controller
 
         $platformToken = trim((string) ($validated['pagbank_platform_token'] ?? ''));
         if ($platformToken === '') {
-            $platformToken = trim((string) (($department->payment_settings ?? [])['api_key'] ?? ''));
+            $platformToken = trim((string) (($department->payment_credentials ?? [])['api_key'] ?? ($department->payment_settings ?? [])['api_key'] ?? ''));
         }
 
         if ($platformToken === '') {

@@ -145,7 +145,7 @@ class DepartmentHierarchyService
     }
 
     /**
-     * @param array<int> $messageIds
+     * @param  array<int>  $messageIds
      * @return Collection<int, ConversationMessage>
      */
     public function visibleMessagesByIds(Conversation $conversation, ?User $user, array $messageIds): Collection

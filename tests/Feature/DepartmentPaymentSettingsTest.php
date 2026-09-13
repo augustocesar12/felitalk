@@ -73,8 +73,10 @@ class DepartmentPaymentSettingsTest extends TestCase
         $this->assertTrue($department->payment_enabled);
         $this->assertSame('abacatepay', $department->payment_provider);
         $this->assertSame('https://api.abacatepay.com/v2', $department->payment_settings['base_url'] ?? null);
-        $this->assertSame(self::TEST_ABACATEPAY_API_KEY, $department->payment_settings['api_key'] ?? null);
-        $this->assertSame('new-secret', $department->payment_settings['webhook_secret'] ?? null);
+        $this->assertSame(self::TEST_ABACATEPAY_API_KEY, $department->payment_credentials['api_key'] ?? null);
+        $this->assertSame('new-secret', $department->payment_credentials['webhook_secret'] ?? null);
+        $this->assertStringNotContainsString(self::TEST_ABACATEPAY_API_KEY, (string) $department->getRawOriginal('payment_credentials'));
+        $this->assertArrayNotHasKey('api_key', $department->payment_settings);
         $this->assertSame(7200, $department->payment_settings['expires_in'] ?? null);
         $this->assertSame(25000, $department->payment_settings['default_amount'] ?? null);
         $this->assertSame('Inscricao feira tecnica', $department->payment_settings['default_description'] ?? null);
@@ -216,7 +218,7 @@ class DepartmentPaymentSettingsTest extends TestCase
                 'show_attendant_name_on_messages' => 1,
                 'payment_enabled' => 1,
                 'payment_provider' => 'abacatepay',
-                'payment_base_url' => 'https://sandbox.abacatepay.com/v2',
+                'payment_base_url' => 'https://api.abacatepay.com/v2',
                 'payment_api_key' => self::TEST_ABACATEPAY_API_KEY,
                 'payment_webhook_secret' => 'saved-secret',
                 'payment_expires_in' => 7200,
@@ -414,6 +416,6 @@ class DepartmentPaymentSettingsTest extends TestCase
         $this->assertArrayNotHasKey('credit_card_enabled', $department->payment_settings);
         $this->assertArrayNotHasKey('card_public_key', $department->payment_settings);
         $this->assertSame('https://api.abacatepay.com/v2', $department->payment_settings['base_url'] ?? null);
-        $this->assertSame(self::TEST_ABACATEPAY_API_KEY, $department->payment_settings['api_key'] ?? null);
+        $this->assertSame(self::TEST_ABACATEPAY_API_KEY, $department->payment_credentials['api_key'] ?? null);
     }
 }

@@ -1,10 +1,10 @@
 @extends('layouts.painel')
-@section('title', $scopedDepartmentEditorAccess ? 'Departamento' : 'Departamentos')
+@section('title', $scopedDepartmentEditorAccess ? 'Minha fila' : 'Canais e filas')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>{{ $scopedDepartmentEditorAccess ? 'Departamento' : 'Departamentos' }}</h1>
+        <h1>{{ $scopedDepartmentEditorAccess ? 'Minha fila' : 'Canais e filas' }}</h1>
         <p>
             @if($scopedDepartmentEditorAccess)
                 Edite parametros operacionais dos departamentos sob sua responsabilidade, como horarios, SLA, descricao e exibicao nos menus.

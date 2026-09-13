@@ -129,7 +129,7 @@ class PagBankWebhookController extends Controller
 
     private function passesSharedSecret(Request $request, ConversationPayment $payment): bool
     {
-        $configuredSecret = trim((string) (($payment->department?->payment_settings ?? [])['webhook_secret'] ?? ''));
+        $configuredSecret = $payment->department ? $this->pagBankService->settings($payment->department)['webhook_secret'] : '';
 
         if ($configuredSecret === '') {
             return true;

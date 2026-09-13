@@ -150,7 +150,7 @@
                     <option value="0" @selected((string) old('payment_enabled', (int) ($department->payment_enabled ?? false)) === '0')>Nao</option>
                 </select>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">
-                    Use para eventos, inscricoes e departamentos que precisam cobrar por PIX.
+                    Use para eventos, inscrições e departamentos que precisam cobrar por PIX, cartão ou boleto.
                 </div>
             </div>
             <div class="col-md-6" @if($scopedDepartmentEditorAccess) style="display:none;" @endif>
@@ -162,12 +162,13 @@
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Exige pagamento PIX habilitado e validado para concluir vendas.</div>
             </div>
             <div class="col-md-6" @if($scopedDepartmentEditorAccess) style="display:none;" @endif>
-                <label class="form-label-erpro">Provider de pagamento</label>
+                <label class="form-label-erpro">Processamento do pagamento</label>
                 <div style="display:flex;gap:8px;align-items:center;">
                     <select name="payment_provider" id="departmentPaymentProvider" class="form-control-erpro">
                         <option value="">Selecione</option>
-                        <option value="abacatepay" @selected(old('payment_provider', $department->payment_provider) === 'abacatepay')>Abacate Pay</option>
-                        <option value="pagbank" @selected(old('payment_provider', $department->payment_provider) === 'pagbank')>PagBank</option>
+                        <option value="asaas" @selected(old('payment_provider', $department->payment_provider ?: config('services.payments.default_provider')) === 'asaas')>Automático — recomendado</option>
+                        <option value="abacatepay" @selected(old('payment_provider', $department->payment_provider) === 'abacatepay')>Integração legada A</option>
+                        <option value="pagbank" @selected(old('payment_provider', $department->payment_provider) === 'pagbank')>Integração legada B</option>
                     </select>
                     @if($isEdit)
                         <button type="button" id="paymentProviderModalTrigger" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#paymentProviderModal-{{ $department->payment_provider ?: 'unconfigured' }}">
@@ -330,52 +331,15 @@
             </div>
 
             <div class="col-12">
-                @foreach($weekDays as $day => $label)
-                    @php
-                        $row = $businessHours[$day] ?? ['is_closed' => false, 'intervals' => []];
-                        $intervals = old("business_hours.$day.intervals", $row['intervals']);
-                        if (empty($intervals)) {
-                            $intervals = [['opens_at' => null, 'closes_at' => null]];
-                        }
-                    @endphp
-                    <div class="erpro-card" style="padding:16px;margin-bottom:12px;">
-                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
-                            <div>
-                                <strong style="display:block;font-size:15px;">{{ $label }}</strong>
-                                <div style="font-size:12px;color:#6b7280;">Defina um ou mais intervalos de atendimento para este dia.</div>
-                            </div>
-                            <div style="display:flex;align-items:center;gap:8px;">
-                                <input type="hidden" name="business_hours[{{ $day }}][is_closed]" value="0">
-                                <label style="display:flex;align-items:center;gap:8px;font-size:14px;">
-                                    <input type="checkbox" class="js-day-closed-toggle" name="business_hours[{{ $day }}][is_closed]" value="1" @checked(old("business_hours.$day.is_closed", $row['is_closed'] ? '1' : '0') === '1')>
-                                    <span>Fechado neste dia</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <div class="js-day-intervals" data-day="{{ $day }}" style="margin-top:12px;">
-                            @foreach($intervals as $index => $interval)
-                                <div class="js-interval-row" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:10px;">
-                                    <div style="min-width:180px;flex:1 1 180px;">
-                                        <label class="form-label-erpro">Abre</label>
-                                        <input type="time" name="business_hours[{{ $day }}][intervals][{{ $index }}][opens_at]" class="form-control-erpro" value="{{ $interval['opens_at'] ?? null }}">
-                                    </div>
-                                    <div style="min-width:180px;flex:1 1 180px;">
-                                        <label class="form-label-erpro">Fecha</label>
-                                        <input type="time" name="business_hours[{{ $day }}][intervals][{{ $index }}][closes_at]" class="form-control-erpro" value="{{ $interval['closes_at'] ?? null }}">
-                                    </div>
-                                    <button type="button" class="btn-outline-erpro js-remove-interval" style="padding:9px 12px;">
-                                        <i class="bi bi-trash"></i>
-                                    </button>
-                                </div>
-                            @endforeach
-                        </div>
-
-                        <button type="button" class="btn-outline-erpro js-add-interval" data-day="{{ $day }}" style="margin-top:4px;">
-                            <i class="bi bi-plus-lg"></i> Adicionar intervalo
-                        </button>
-                    </div>
-                @endforeach
+                @include('settings.partials.business-hours-editor', [
+                    'editorId' => 'department-business-hours',
+                    'closedKey' => 'is_closed',
+                    'startKey' => 'opens_at',
+                    'endKey' => 'closes_at',
+                    'closedLabel' => 'Fechado',
+                    'startLabel' => 'Abre',
+                    'endLabel' => 'Fecha',
+                ])
             </div>
         </div>
 
@@ -394,7 +358,7 @@
             <div class="modal-content" style="border-radius:12px;border:1px solid #e9ecf0;">
                 <div class="modal-header">
                     <h5 class="modal-title" style="font-size:16px;font-weight:700;">
-                        {{ $department->payment_provider === 'pagbank' ? 'Configurar PagBank' : 'Configurar Abacate Pay' }}
+                        Configurar conta de recebimento
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
                 </div>
@@ -410,22 +374,22 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label-erpro">Base URL</label>
-                            <input type="url" name="payment_base_url" id="paymentProviderBaseUrl" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_base_url', $department->payment_settings['base_url'] ?? ($department->payment_provider === 'pagbank' ? config('services.pagbank.base_url') : config('services.abacatepay.base_url'))) }}" placeholder="https://api.abacatepay.com/v2">
+                            <input type="url" name="payment_base_url" id="paymentProviderBaseUrl" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_base_url', $department->payment_settings['base_url'] ?? ($department->payment_provider === 'pagbank' ? config('services.pagbank.base_url') : ($department->payment_provider === 'abacatepay' ? config('services.abacatepay.base_url') : config('services.asaas.base_url')))) }}" placeholder="URL segura do processamento">
                         </div>
                         <div class="col-md-2">
                             <label class="form-label-erpro">Expiracao do PIX (segundos)</label>
                             <input type="number" name="payment_expires_in" form="department-settings-form" class="form-control-erpro" min="300" max="86400" value="{{ old('payment_expires_in', $department->payment_settings['expires_in'] ?? 3600) }}">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label-erpro" id="paymentApiKeyLabel">Token / API key</label>
-                            <input type="password" name="payment_api_key" id="paymentApiKeyInput" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_api_key') }}" data-saved-placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : '' }}" placeholder="{{ filled($department->payment_settings['api_key'] ?? null) ? 'Credencial salva. Preencha apenas para trocar.' : 'Informe o token ou a API key do provider' }}">
+                            <label class="form-label-erpro" id="paymentApiKeyLabel">Credencial da conta de recebimento</label>
+                            <input type="password" name="payment_api_key" id="paymentApiKeyInput" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_api_key') }}" data-saved-placeholder="{{ filled(($department->payment_credentials ?? [])['api_key'] ?? ($department->payment_settings ?? [])['api_key'] ?? null) ? 'Credencial salva e criptografada. Preencha apenas para trocar.' : '' }}" placeholder="{{ filled(($department->payment_credentials ?? [])['api_key'] ?? ($department->payment_settings ?? [])['api_key'] ?? null) ? 'Credencial salva e criptografada. Preencha apenas para trocar.' : 'Informe a credencial da conta de recebimento' }}">
                             @if($department->payment_provider === 'pagbank')
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Token da conta PagBank utilizado diretamente na criação e consulta dos pedidos.</div>
                             @endif
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label-erpro">Webhook secret</label>
-                            <input type="text" name="payment_webhook_secret" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_webhook_secret') }}" placeholder="{{ filled($department->payment_settings['webhook_secret'] ?? null) ? 'Secret salvo. Preencha apenas para trocar.' : 'Segredo configurado no provider' }}">
+                            <label class="form-label-erpro">Segredo de confirmação</label>
+                            <input type="password" name="payment_webhook_secret" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_webhook_secret') }}" placeholder="{{ filled(($department->payment_credentials ?? [])['webhook_secret'] ?? ($department->payment_settings ?? [])['webhook_secret'] ?? null) ? 'Segredo salvo. Preencha apenas para trocar.' : 'Use no webhook da conta de recebimento' }}">
                             <div style="font-size:12px;color:#6b7280;margin-top:4px;">
                                 No PagBank, este secret pode ser usado como parametro de seguranca na URL do webhook.
                             </div>
@@ -444,6 +408,19 @@
                                 <option value="0" @selected((string) old('payment_credit_card_enabled', (int) ($paymentSettings['credit_card_enabled'] ?? false)) === '0')>Nao</option>
                             </select>
                         </div>
+                        <div class="col-md-4">
+                            <label class="form-label-erpro">Boleto habilitado</label>
+                            <select name="payment_boleto_enabled" form="department-settings-form" class="form-control-erpro">
+                                <option value="1" @selected((string) old('payment_boleto_enabled', (int) ($paymentSettings['boleto_enabled'] ?? false)) === '1')>Sim</option>
+                                <option value="0" @selected((string) old('payment_boleto_enabled', (int) ($paymentSettings['boleto_enabled'] ?? false)) === '0')>Nao</option>
+                            </select>
+                        </div>
+                        <div class="col-12"><hr><strong>Nota fiscal de serviço (opcional)</strong><div style="font-size:12px;color:#6b7280;">Ative somente após validar os dados municipais com a contabilidade.</div></div>
+                        <div class="col-md-4"><label class="form-label-erpro">Agendar NFS-e após pagamento</label><select name="payment_fiscal_enabled" form="department-settings-form" class="form-control-erpro"><option value="0" @selected(!($paymentSettings['fiscal_enabled'] ?? false))>Não</option><option value="1" @selected($paymentSettings['fiscal_enabled'] ?? false)>Sim</option></select></div>
+                        <div class="col-md-4"><label class="form-label-erpro">Código municipal do serviço</label><input name="payment_fiscal_service_code" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_fiscal_service_code', $paymentSettings['fiscal_service_code'] ?? '') }}"></div>
+                        <div class="col-md-4"><label class="form-label-erpro">Nome municipal do serviço</label><input name="payment_fiscal_service_name" form="department-settings-form" class="form-control-erpro" value="{{ old('payment_fiscal_service_name', $paymentSettings['fiscal_service_name'] ?? '') }}"></div>
+                        <div class="col-md-6"><label class="form-label-erpro">Descrição do serviço na nota</label><textarea name="payment_fiscal_service_description" form="department-settings-form" class="form-control-erpro">{{ old('payment_fiscal_service_description', $paymentSettings['fiscal_service_description'] ?? '') }}</textarea></div>
+                        <div class="col-md-6"><label class="form-label-erpro">Observações da nota</label><textarea name="payment_fiscal_observations" form="department-settings-form" class="form-control-erpro">{{ old('payment_fiscal_observations', $paymentSettings['fiscal_observations'] ?? '') }}</textarea></div>
                         <div class="col-md-4">
                             <label class="form-label-erpro">Captura automatica do cartao</label>
                             <select name="payment_credit_card_capture" form="department-settings-form" class="form-control-erpro">
@@ -545,6 +522,12 @@
                             <i class="bi bi-broadcast"></i> Testar comunicacao
                         </button>
                     </form>
+                    @if($department->payment_provider === 'asaas')
+                        <form method="POST" action="{{ route('settings.departments.configure-payment-webhook', $department) }}">
+                            @csrf
+                            <button type="submit" class="btn-outline-erpro"><i class="bi bi-arrow-repeat"></i> Ativar confirmação automática</button>
+                        </form>
+                    @endif
                     <form method="POST" action="{{ route('settings.departments.test-payment-card', $department) }}" id="payment-provider-card-test-form">
                         @csrf
                         <input type="hidden" name="card_test_encrypted" id="cardTestEncryptedInput" value="{{ old('card_test_encrypted') }}">
@@ -625,74 +608,7 @@
         });
     }
 
-    function bindDepartmentIntervalActions() {
-        document.querySelectorAll('.js-add-interval').forEach((button) => {
-            button.addEventListener('click', function () {
-                const day = this.dataset.day;
-                const container = document.querySelector(`.js-day-intervals[data-day="${day}"]`);
-                if (!container) return;
-
-                const index = container.querySelectorAll('.js-interval-row').length;
-                const wrapper = document.createElement('div');
-                wrapper.className = 'js-interval-row';
-                wrapper.style.cssText = 'display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:10px;';
-                wrapper.innerHTML = `
-                    <div style="min-width:180px;flex:1 1 180px;">
-                        <label class="form-label-erpro">Abre</label>
-                        <input type="time" name="business_hours[${day}][intervals][${index}][opens_at]" class="form-control-erpro">
-                    </div>
-                    <div style="min-width:180px;flex:1 1 180px;">
-                        <label class="form-label-erpro">Fecha</label>
-                        <input type="time" name="business_hours[${day}][intervals][${index}][closes_at]" class="form-control-erpro">
-                    </div>
-                    <button type="button" class="btn-outline-erpro js-remove-interval" style="padding:9px 12px;">
-                        <i class="bi bi-trash"></i>
-                    </button>
-                `;
-                container.appendChild(wrapper);
-                bindDepartmentRemoveButtons(wrapper);
-            });
-        });
-
-        document.querySelectorAll('.js-day-closed-toggle').forEach((toggle) => {
-            const dayCard = toggle.closest('.erpro-card');
-            const intervals = dayCard?.querySelector('.js-day-intervals');
-            const addButton = dayCard?.querySelector('.js-add-interval');
-
-            const refresh = () => {
-                const disabled = toggle.checked;
-                intervals?.querySelectorAll('input[type="time"]').forEach((input) => input.disabled = disabled);
-                if (addButton) addButton.disabled = disabled;
-            };
-
-            toggle.addEventListener('change', refresh);
-            refresh();
-        });
-    }
-
-    function bindDepartmentRemoveButtons(scope = document) {
-        scope.querySelectorAll('.js-remove-interval').forEach((button) => {
-            if (button.dataset.bound === '1') return;
-            button.dataset.bound = '1';
-
-            button.addEventListener('click', function () {
-                const container = this.closest('.js-day-intervals');
-                const row = this.closest('.js-interval-row');
-                if (!container || !row) return;
-
-                if (container.querySelectorAll('.js-interval-row').length === 1) {
-                    row.querySelectorAll('input').forEach((input) => input.value = '');
-                    return;
-                }
-
-                row.remove();
-            });
-        });
-    }
-
     document.addEventListener('DOMContentLoaded', function () {
-        bindDepartmentIntervalActions();
-        bindDepartmentRemoveButtons();
         bindMoneyInputs();
         bindPaymentProductActions();
         refreshPaymentProductEmptyState();
@@ -721,6 +637,15 @@
         const paymentProductsContainer = document.getElementById('paymentProductsContainer');
         let lastSelectedProvider = paymentProvider?.value || '';
         const providerDefaults = {
+            asaas: {
+                baseUrls: {
+                    production: @json(config('services.asaas.base_url')),
+                    sandbox: @json(config('services.asaas.sandbox_base_url')),
+                },
+                keyLabel: 'Credencial da conta de recebimento',
+                keyPlaceholder: 'Informe a credencial segura da conta',
+                basePlaceholder: 'https://api.asaas.com/v3',
+            },
             abacatepay: {
                 baseUrls: {
                     production: @json(config('services.abacatepay.base_url')),

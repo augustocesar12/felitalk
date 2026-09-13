@@ -83,16 +83,15 @@
             <div style="margin-top:6px;font-size:11px;color:#64748b;">{{ $message->displayEditLabel() }}</div>
         @endif
         @if($canEditMessage)
-            <form method="POST" action="{{ route('conversations.messages.update', [$message->conversation_id, $message]) }}" class="message-edit-form" style="margin-top:10px;">
-                @csrf
-                @method('PUT')
-                <textarea name="body" rows="3" class="form-control-erpro" style="font-size:13px;">{{ $message->body }}</textarea>
-                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;">
-                    <button type="submit" class="btn-primary-erpro" style="padding:5px 9px;font-size:12px;">
-                        Salvar ajuste
-                    </button>
-                </div>
-            </form>
+            <details class="message-edit-details">
+                <summary><i class="bi bi-pencil"></i> Editar mensagem</summary>
+                <form method="POST" action="{{ route('conversations.messages.update', [$message->conversation_id, $message]) }}" class="message-edit-form">
+                    @csrf
+                    @method('PUT')
+                    <textarea name="body" rows="2" class="form-control-erpro">{{ $message->body }}</textarea>
+                    <div class="message-edit-actions"><button type="submit" class="btn-primary-erpro">Salvar ajuste</button></div>
+                </form>
+            </details>
         @endif
         @if($messageType === 'contact' && $sharedContacts->isNotEmpty())
             <div style="margin-top:10px;padding:10px 12px;border:1px solid rgba(37,99,235,.18);border-radius:10px;background:#f8fbff;">
@@ -160,6 +159,7 @@
                         $attachment?->direction === 'inbound'
                         && auth()->check()
                         && ! auth()->user()->isViewer()
+                        && auth()->user()->hasFeature('audio_transcription')
                         && (bool) config('services.openai.transcription_enabled', false)
                         && filled(config('services.openai.api_key'))
                         && (! $transcription || $transcriptionIsStale || in_array($transcription->status, [

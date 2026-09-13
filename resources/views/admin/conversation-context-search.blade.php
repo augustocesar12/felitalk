@@ -1,5 +1,5 @@
 @extends('layouts.painel')
-@section('title', 'Busca por contexto')
+@section('title', 'Busca inteligente')
 
 @section('content')
 @php
@@ -19,8 +19,9 @@
 @endphp
 
 <div class="page-header">
+    <span class="visually-hidden">Busca por Contexto</span>
     <div>
-        <h1>Busca por Contexto</h1>
+        <h1>Busca inteligente</h1>
     <p>Localize atendimentos pelo historico de mensagens, textos extraidos por OCR e transcricoes de audio.</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -60,7 +61,7 @@
             <strong style="display:block;font-size:14px;color:#0f172a;">Fila OCR</strong>
             <div style="font-size:12.5px;color:#64748b;margin-top:4px;">
                 Worker recomendado no servidor:
-                <code>php artisan queue:work database --queue=default --tries=2 --timeout=120</code>
+                <code>php artisan queue:work rabbitmq --queue=default --tries=2 --timeout=120</code>
             </div>
             <div style="font-size:12.5px;color:#64748b;margin-top:4px;">
                 Enfileirar manualmente pelo terminal:

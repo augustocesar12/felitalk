@@ -66,6 +66,11 @@ class Contact extends Model
         return $this->hasMany(Conversation::class);
     }
 
+    public function crmOpportunities(): HasMany
+    {
+        return $this->hasMany(CrmOpportunity::class);
+    }
+
     public function students(): BelongsToMany
     {
         return $this->belongsToMany(Student::class, 'contact_student')

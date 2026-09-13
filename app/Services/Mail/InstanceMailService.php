@@ -23,8 +23,7 @@ class InstanceMailService
 {
     public function __construct(
         private readonly MessageTemplateService $messageTemplateService,
-    ) {
-    }
+    ) {}
 
     public function isConfigured(?WhatsappInstance $instance): bool
     {
@@ -152,7 +151,7 @@ class InstanceMailService
         }
 
         $mailer = app('mail.manager')->build([
-            'name' => 'brevo-instance-' . $instance->id,
+            'name' => 'brevo-instance-'.$instance->id,
             'transport' => 'smtp',
             'host' => $instance->mail_host,
             'port' => $instance->mail_port,
@@ -195,7 +194,7 @@ class InstanceMailService
             ]);
 
         if ($response->failed()) {
-            throw new RuntimeException('Falha ao enviar e-mail pela API do Brevo: ' . $response->body());
+            throw new RuntimeException('Falha ao enviar e-mail pela API do Brevo: '.$response->body());
         }
     }
 
@@ -253,13 +252,13 @@ class InstanceMailService
         Log::log($delivered ? 'info' : 'warning', $delivered
             ? 'Email sent by portal mail service.'
             : 'Email routed to non-delivery mail transport.', [
-            'scope' => $scope,
-            'recipient_domain' => $this->domainFromEmail($to),
-            'whatsapp_instance_id' => $instance?->id,
-            'organization_id' => $instance?->organization_id,
-            'transport' => $transport,
-            'delivered' => $delivered,
-        ]);
+                'scope' => $scope,
+                'recipient_domain' => $this->domainFromEmail($to),
+                'whatsapp_instance_id' => $instance?->id,
+                'organization_id' => $instance?->organization_id,
+                'transport' => $transport,
+                'delivered' => $delivered,
+            ]);
     }
 
     private function logFallbackMailer(string $scope, int $organizationId): void

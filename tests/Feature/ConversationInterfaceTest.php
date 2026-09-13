@@ -3874,6 +3874,80 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Atendente: ' . $attendant->name);
     }
 
+    public function test_assigning_the_same_conversation_twice_is_idempotent(): void
+    {
+        $conversation = $this->createConversation();
+        $attendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Atendente responsavel',
+        ]);
+
+        $this->actingAs($attendant)
+            ->post("/conversations/{$conversation->id}/assign")
+            ->assertRedirect("/conversations/{$conversation->id}")
+            ->assertSessionHas('success', 'Atendimento assumido com sucesso.');
+
+        $this->actingAs($attendant)
+            ->post("/conversations/{$conversation->id}/assign")
+            ->assertRedirect("/conversations/{$conversation->id}")
+            ->assertSessionHas('success', 'Este atendimento já está sob sua responsabilidade.');
+
+        $this->assertSame($attendant->id, $conversation->refresh()->assigned_user_id);
+        $this->assertSame(1, $conversation->events()->where('event_type', 'conversation.assigned')->count());
+    }
+
+    public function test_assigning_a_conversation_taken_by_another_attendant_returns_a_warning(): void
+    {
+        $conversation = $this->createConversation();
+        $firstAttendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Primeiro atendente',
+        ]);
+        $secondAttendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Segundo atendente',
+        ]);
+
+        $this->actingAs($firstAttendant)
+            ->post("/conversations/{$conversation->id}/assign")
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $this->actingAs($secondAttendant)
+            ->post("/conversations/{$conversation->id}/assign")
+            ->assertRedirect("/conversations/{$conversation->id}")
+            ->assertSessionHas(
+                'warning',
+                'Este atendimento já foi assumido por Primeiro atendente. A tela foi atualizada.'
+            );
+
+        $this->assertSame($firstAttendant->id, $conversation->refresh()->assigned_user_id);
+        $this->assertSame(1, $conversation->events()->where('event_type', 'conversation.assigned')->count());
+    }
+
+    public function test_viewer_still_cannot_assign_an_available_conversation(): void
+    {
+        $conversation = $this->createConversation();
+        $viewer = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_VIEWER,
+        ]);
+        $conversation->currentDepartment->users()->attach($viewer->id, [
+            'organization_id' => $conversation->organization_id,
+            'role' => 'viewer',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($viewer)
+            ->post("/conversations/{$conversation->id}/assign")
+            ->assertForbidden();
+
+        $this->assertNull($conversation->refresh()->assigned_user_id);
+        $this->assertSame(0, $conversation->events()->where('event_type', 'conversation.assigned')->count());
+    }
+
     public function test_contact_can_be_updated_from_conversation_screen_even_when_conversation_is_closed(): void
     {
         $conversation = $this->createConversation();

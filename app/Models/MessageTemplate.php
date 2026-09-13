@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class MessageTemplate extends Model
 {
     public const CHANNEL_WHATSAPP = 'whatsapp';
+
     public const CHANNEL_EMAIL = 'email';
 
     protected $fillable = [

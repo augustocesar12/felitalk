@@ -6,7 +6,7 @@ class BrazilianMoney
 {
     public static function format(?int $amountInCents): string
     {
-        return 'R$ ' . number_format(((int) $amountInCents) / 100, 2, ',', '.');
+        return 'R$ '.number_format(((int) $amountInCents) / 100, 2, ',', '.');
     }
 
     public static function formatInput(null|string|int|float $value): ?string

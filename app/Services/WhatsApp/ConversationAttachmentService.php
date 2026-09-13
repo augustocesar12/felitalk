@@ -67,8 +67,7 @@ class ConversationAttachmentService
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly ConversationAttachmentOcrService $ocrService,
         private readonly ConversationAudioTranscriptionService $transcriptionService,
-    ) {
-    }
+    ) {}
 
     public function inputAcceptAttribute(): string
     {
@@ -343,7 +342,7 @@ class ConversationAttachmentService
             }
 
             foreach ($definition['mime_prefixes'] as $allowedMime) {
-                if ($mimeType === $allowedMime || str_starts_with($mimeType, $allowedMime . ';')) {
+                if ($mimeType === $allowedMime || str_starts_with($mimeType, $allowedMime.';')) {
                     return $mediaType;
                 }
             }
@@ -443,7 +442,7 @@ class ConversationAttachmentService
         $baseName = preg_replace('/\s+/', ' ', trim($baseName)) ?? '';
 
         if ($baseName === '') {
-            $baseName = ucfirst($defaultBaseName) . ' ' . now()->format('Ymd-His');
+            $baseName = ucfirst($defaultBaseName).' '.now()->format('Ymd-His');
         }
 
         $resolvedExtension = strtolower($extension !== ''
@@ -465,7 +464,7 @@ class ConversationAttachmentService
 
         foreach (self::DEFINITIONS as $definition) {
             foreach ($definition['mime_prefixes'] as $allowedMime) {
-                if ($mimeType === $allowedMime || str_starts_with($mimeType, $allowedMime . ';')) {
+                if ($mimeType === $allowedMime || str_starts_with($mimeType, $allowedMime.';')) {
                     return $definition['default_extension'];
                 }
             }
@@ -477,14 +476,14 @@ class ConversationAttachmentService
     private function formatBytes(int $bytes): string
     {
         if ($bytes >= 1024 * 1024) {
-            return (string) (int) round($bytes / 1024 / 1024) . ' MB';
+            return (string) (int) round($bytes / 1024 / 1024).' MB';
         }
 
         if ($bytes >= 1024) {
-            return (string) (int) round($bytes / 1024) . ' KB';
+            return (string) (int) round($bytes / 1024).' KB';
         }
 
-        return $bytes . ' B';
+        return $bytes.' B';
     }
 
     private function fetchInboundAttachmentBinary(ConversationMessage $message, string $mediaUrl): string

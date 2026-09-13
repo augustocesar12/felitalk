@@ -15,10 +15,5 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $this->call(ProductionStarterSeeder::class);
-
-        if ((bool) env('SEED_DEMO_DATA', false)) {
-            $this->call(SchoolSupportBaseSeeder::class);
-            $this->call(SchoolSupportUserSeeder::class);
-        }
     }
 }

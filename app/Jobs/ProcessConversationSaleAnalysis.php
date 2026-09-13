@@ -21,8 +21,7 @@ class ProcessConversationSaleAnalysis implements ShouldQueue
     public function __construct(
         public readonly int $conversationId,
         public readonly bool $force = false,
-    ) {
-    }
+    ) {}
 
     public function handle(ConversationSaleContextAiService $saleContextAiService): void
     {

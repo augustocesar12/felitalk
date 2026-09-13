@@ -4,22 +4,24 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Portal Escolar - @yield('title', 'Painel')</title>
+    <title>Atende Escola - @yield('title', 'Painel')</title>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.datatables.net/1.13.8/css/dataTables.bootstrap5.min.css" rel="stylesheet">
     <link href="https://cdn.datatables.net/responsive/2.5.0/css/responsive.bootstrap5.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet">
-    <link href="{{ asset('css/painel.css') }}" rel="stylesheet">
+    <link href="{{ asset('css/painel.css') }}?v={{ filemtime(public_path('css/painel.css')) }}" rel="stylesheet">
+    @stack('head-scripts')
     @stack('styles')
 </head>
 @php
-    $activeTutorialPayload = auth()->check()
+    $activeTutorialPayload = auth()->check() && ! request()->attributes->has('platform_view')
         ? app(\App\Services\Tutorial\TutorialProgressService::class)->currentPayload(auth()->user(), request()->route()?->getName())
         : null;
 @endphp
-<body>
+<body class="@yield('body-class') {{ request()->routeIs('reports.*') ? 'reports-workspace' : '' }} {{ request()->routeIs('settings.*', 'profile.*') ? 'settings-workspace' : '' }} {{ request()->routeIs('tickets.*', 'inventory.*', 'conversations.attachments.*', 'admin.conversation-context-search.*') ? 'module-workspace' : '' }}">
+    @include('platform.preview-banner')
     @include('layouts.partials.sidebar')
     <div id="sidebar-overlay" onclick="closeSidebar()"></div>
 
@@ -482,6 +484,12 @@
 
             jQuery(scope).find('.js-erpro-datatable').each(function () {
                 if (! jQuery.fn.DataTable.isDataTable(this)) {
+                    // DataTables nao aceita linhas vazias com colspan no tbody.
+                    // Mantemos a tabela nativa nesses estados para evitar erro no navegador.
+                    if (this.querySelector('tbody td[colspan]')) {
+                        return;
+                    }
+
                     this.style.width = '100%';
                     this.style.minWidth = '0';
                     this.classList.add('nowrap');

@@ -9,8 +9,7 @@ class TutorialTrailService
 {
     public function __construct(
         private readonly TutorialCatalogService $catalogService,
-    ) {
-    }
+    ) {}
 
     /**
      * @return array<int, array<string, mixed>>
@@ -146,7 +145,7 @@ class TutorialTrailService
     }
 
     /**
-     * @param array<string, mixed> $tutorial
+     * @param  array<string, mixed>  $tutorial
      */
     private function routeUrlForTutorial(array $tutorial): ?string
     {

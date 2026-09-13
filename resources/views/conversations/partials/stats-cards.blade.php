@@ -1,58 +1,30 @@
-<div class="row g-3 mb-4">
-    <div class="col-6 col-md-3 col-xl-2">
-        <div class="stat-card">
-            <div class="stat-icon" style="background:#fef3c7;color:#d97706;"><i class="bi bi-hourglass-split"></i></div>
-            <div class="stat-label">Aguardando</div>
-            <div class="stat-value">{{ $stats['waiting'] }}</div>
-        </div>
+<div class="conversation-stat-strip" aria-label="Resumo dos atendimentos">
+    <a href="{{ route('conversations.index', ['filter' => 'waiting']) }}" class="conversation-stat is-warning">
+        <i class="bi bi-hourglass-split"></i><span>Aguardando</span><strong>{{ $stats['waiting'] }}</strong>
+    </a>
+    <a href="{{ route('conversations.index', ['filter' => 'open']) }}" class="conversation-stat is-primary">
+        <i class="bi bi-chat-dots"></i><span>Abertas</span><strong>{{ $stats['open'] }}</strong>
+    </a>
+    <div class="conversation-stat is-danger">
+        <i class="bi bi-envelope-exclamation"></i><span>Nao lidas</span><strong>{{ $stats['unread'] }}</strong>
     </div>
-    <div class="col-6 col-md-3 col-xl-2">
-        <div class="stat-card">
-            <div class="stat-icon" style="background:#dbeafe;color:#1d4ed8;"><i class="bi bi-chat-dots"></i></div>
-            <div class="stat-label">Abertas</div>
-            <div class="stat-value">{{ $stats['open'] }}</div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3 col-xl-2">
-        <div class="stat-card">
-            <div class="stat-icon" style="background:#fee2e2;color:#dc2626;"><i class="bi bi-envelope-exclamation"></i></div>
-            <div class="stat-label">Nao lidas</div>
-            <div class="stat-value">{{ $stats['unread'] }}</div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3 col-xl-2">
-        <div class="stat-card">
-            <div class="stat-icon" style="background:#d1fae5;color:#059669;"><i class="bi bi-person-check"></i></div>
-            <div class="stat-label">Meus atendimentos</div>
-            <div class="stat-value">{{ $stats['mine'] }}</div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3 col-xl-2">
-        <div class="stat-card">
-            <div class="stat-icon" style="background:#ede9fe;color:#7c3aed;"><i class="bi bi-building"></i></div>
-            <div class="stat-label">Interno portal</div>
-            <div class="stat-value">{{ $stats['internal'] }}</div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3 col-xl-2">
-        <div class="stat-card">
-            <div class="stat-icon" style="background:#fef3c7;color:#b45309;"><i class="bi bi-life-preserver"></i></div>
-            <div class="stat-label">Tickets</div>
-            <div class="stat-value">{{ $stats['tickets'] }}</div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3 col-xl-2">
-        <div class="stat-card">
-            <div class="stat-icon" style="background:#fee2e2;color:#dc2626;"><i class="bi bi-person-dash"></i></div>
-            <div class="stat-label">Sem responsavel</div>
-            <div class="stat-value">{{ $stats['unassigned'] }}</div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3 col-xl-2">
-        <div class="stat-card">
-            <div class="stat-icon" style="background:#ffedd5;color:#ea580c;"><i class="bi bi-clock-history"></i></div>
-            <div class="stat-label">Fora do horario</div>
-            <div class="stat-value">{{ $stats['outside_hours'] }}</div>
-        </div>
-    </div>
+    <a href="{{ route('conversations.index', ['filter' => 'mine']) }}" class="conversation-stat is-success">
+        <i class="bi bi-person-check"></i><span>Meus atendimentos</span><strong>{{ $stats['mine'] }}</strong>
+    </a>
+    <a href="{{ route('conversations.index', ['filter' => 'unassigned']) }}" class="conversation-stat">
+        <i class="bi bi-person-dash"></i><span>Sem responsavel</span><strong>{{ $stats['unassigned'] }}</strong>
+    </a>
+    <a href="{{ route('conversations.index', ['filter' => 'outside_hours']) }}" class="conversation-stat">
+        <i class="bi bi-clock-history"></i><span>Fora do horario</span><strong>{{ $stats['outside_hours'] }}</strong>
+    </a>
+    @if(auth()->user()->hasFeature('internal_requests'))
+        <a href="{{ route('conversations.index', ['filter' => 'internal']) }}" class="conversation-stat">
+            <i class="bi bi-building"></i><span>Interno portal</span><strong>{{ $stats['internal'] }}</strong>
+        </a>
+    @endif
+    @if(auth()->user()->hasFeature('tickets'))
+        <a href="{{ route('conversations.index', ['filter' => 'tickets']) }}" class="conversation-stat">
+            <i class="bi bi-life-preserver"></i><span>Tickets</span><strong>{{ $stats['tickets'] }}</strong>
+        </a>
+    @endif
 </div>

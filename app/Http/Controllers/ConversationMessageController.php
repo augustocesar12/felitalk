@@ -7,6 +7,7 @@ use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\MessageTemplate;
 use App\Services\Events\EventSalesFlowService;
+use App\Services\Messaging\DomainEventBus;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Templates\MessageTemplateService;
 use App\Services\WhatsApp\ConversationAttachmentService;
@@ -57,7 +58,7 @@ class ConversationMessageController extends Controller
         $messages = $this->departmentHierarchyService->visibleMessagesAfterId($conversation, $request->user(), $lastMessageId);
         $watchedMessages = $this->departmentHierarchyService->visibleMessagesByIds($conversation, $request->user(), $watchIds);
 
-        if ($messages->where('direction', 'inbound')->isNotEmpty()) {
+        if (! $request->attributes->has('platform_view') && $messages->where('direction', 'inbound')->isNotEmpty()) {
             ConversationMessage::query()
                 ->whereIn('id', $messages->where('direction', 'inbound')->pluck('id'))
                 ->whereNull('read_at')
@@ -129,7 +130,12 @@ class ConversationMessageController extends Controller
             $conversation,
             $this->messageVariableService->render($validated['body'], $conversation, $request->user())
         );
-        $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody);
+        $message = DB::transaction(function () use ($conversation, $request, $outboundBody) {
+            $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody);
+            $this->recordSendEvent($conversation, $message);
+
+            return $message;
+        });
         $this->recordManualTemplateUsage($conversation, $message, $request, $validated['message_template_id'] ?? null);
 
         return $this->attemptSendMessage($request, $conversation, $message, false);
@@ -179,6 +185,8 @@ class ConversationMessageController extends Controller
 
             $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
 
+            $this->recordSendEvent($conversation, $message);
+
             return [$message, $attachment];
         });
 
@@ -200,7 +208,10 @@ class ConversationMessageController extends Controller
         );
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
-        $this->messageService->markAsPendingRetry($message);
+        DB::transaction(function () use ($conversation, $message) {
+            $this->messageService->markAsPendingRetry($message);
+            $this->recordSendEvent($conversation, $message);
+        });
         $this->registerEvent($conversation, $request, 'message.retry', 'Reenvio de mensagem solicitado pelo atendente.', $message);
 
         return $this->attemptSendMessage($request, $conversation, $message, true);
@@ -271,6 +282,16 @@ class ConversationMessageController extends Controller
         );
     }
 
+    private function recordSendEvent(Conversation $conversation, ConversationMessage $message): void
+    {
+        if (config('event_engine.enabled') && $this->shouldSendRealMessage($conversation)) {
+            abort_unless($conversation->organization->hasFeature('conversations'), 403, 'Atendimento indisponivel no plano.');
+            $message->update(['sent_at' => null]);
+            app(DomainEventBus::class)->record($conversation->organization_id, $conversation->id,
+                'message.send_requested', ['message_id' => $message->id], 'send:'.$message->id.':'.($message->payload['retry_count'] ?? 0));
+        }
+    }
+
     private function attemptSendMessage(
         Request $request,
         Conversation $conversation,
@@ -279,6 +300,16 @@ class ConversationMessageController extends Controller
         ?ConversationAttachment $attachment = null
     ): JsonResponse|RedirectResponse {
         if ($this->shouldSendRealMessage($conversation)) {
+            if (config('event_engine.enabled')) {
+                abort_unless($conversation->organization->hasFeature('conversations'), 403, 'Atendimento indisponivel no plano.');
+                DB::transaction(function () use ($conversation, $message) {
+                    app(DomainEventBus::class)->record($conversation->organization_id, $conversation->id,
+                        'message.send_requested', ['message_id' => $message->id], 'send:'.$message->id.':'.($message->payload['retry_count'] ?? 0));
+                });
+                $this->updateConversationAfterOutboundMessage($conversation, $message);
+
+                return $this->messageResponse($request, $conversation, $message, true, 'Mensagem na fila de envio.');
+            }
             $providerLabel = $conversation->whatsappInstance?->isCloudApiProvider()
                 ? 'WhatsApp Cloud API'
                 : 'Evolution Go';
@@ -587,7 +618,7 @@ class ConversationMessageController extends Controller
     {
         $canManageMessage = $this->permissionService->canManageMessage($request->user(), $conversation, $message);
 
-        return view('conversations.partials.message-bubble', [
+        return view($request->attributes->has('embed_grant') ? 'embed.message' : 'conversations.partials.message-bubble', [
             'message' => $message,
             'canEditMessage' => $canManageMessage && $message->canBeEditedFromPanel(),
             'canDeleteMessage' => $canManageMessage && $message->canBeDeletedFromPanel(),
@@ -600,6 +631,9 @@ class ConversationMessageController extends Controller
         string $body
     ): JsonResponse|RedirectResponse|null {
         $normalized = Str::lower(Str::ascii(trim($body)));
+        abort_if($request->attributes->has('embed_grant') && in_array($normalized,
+            ['/cobrar', '/cancelarcobranca', '/vendermesas', '/venderevento'], true), 403,
+            'Comandos comerciais não estão disponíveis na Central incorporada.');
 
         if (in_array($normalized, ['/vendermesas', '/venderevento'], true)) {
             abort_unless(

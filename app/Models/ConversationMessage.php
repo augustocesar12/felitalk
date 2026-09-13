@@ -63,6 +63,7 @@ class ConversationMessage extends Model
     {
         return [
             'pending' => 'Pendente',
+            'sending' => 'Enviando',
             'sent' => 'Enviada',
             'read' => 'Lida',
             'failed' => 'Falhou',
@@ -77,6 +78,9 @@ class ConversationMessage extends Model
 
     public function displayStatusLabel(): string
     {
+        if ($this->payload['delivery_uncertain'] ?? false) {
+            return 'Envio aguardando verificacao';
+        }
         if (($this->payload['source'] ?? null) === 'internal_portal' && $this->status === 'sent_simulated') {
             return 'Enviada internamente';
         }
@@ -149,7 +153,7 @@ class ConversationMessage extends Model
     {
         return $this->direction === 'outbound'
             && $this->sender_type === 'attendant'
-            && in_array($this->status, ['pending', 'failed'], true)
+            && in_array($this->status, config('event_engine.enabled') ? ['failed'] : ['pending', 'failed'], true)
             && $this->deleted_at === null;
     }
 
@@ -173,8 +177,8 @@ class ConversationMessage extends Model
 
         return $this->body
             ?: ($attachmentLabel
-                ? '[' . self::typeLabel($this->message_type) . '] ' . $attachmentLabel
-                : '[' . self::typeLabel($this->message_type) . ']');
+                ? '['.self::typeLabel($this->message_type).'] '.$attachmentLabel
+                : '['.self::typeLabel($this->message_type).']');
     }
 
     public function displayEditLabel(): ?string
@@ -187,6 +191,6 @@ class ConversationMessage extends Model
             return null;
         }
 
-        return 'Editada ' . Str::lower($this->edited_at->format('d/m/Y H:i'));
+        return 'Editada '.Str::lower($this->edited_at->format('d/m/Y H:i'));
     }
 }

@@ -117,6 +117,22 @@
                                         </button>
                                     </form>
                                 @endif
+                                @if($conversation->can_delete ?? false)
+                                    <form method="POST"
+                                          action="{{ route('conversations.destroy', $conversation) }}"
+                                          data-swal-confirm="true"
+                                          data-swal-icon="warning"
+                                          data-swal-title="Excluir atendimento?"
+                                          data-swal-text="O atendimento sairá da central. Mensagens e anexos serão preservados para auditoria."
+                                          data-swal-confirm-button="Sim, excluir"
+                                          data-swal-confirm-color="#dc2626">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;width:100%;color:#dc2626;border-color:#fecaca;">
+                                            <i class="bi bi-trash"></i> Excluir
+                                        </button>
+                                    </form>
+                                @endif
                             </div>
                         </td>
                     </tr>

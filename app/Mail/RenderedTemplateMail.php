@@ -14,8 +14,7 @@ class RenderedTemplateMail extends Mailable
         public readonly string $templateSubject,
         public readonly string $templateHtml,
         public readonly ?string $brandName = null,
-    ) {
-    }
+    ) {}
 
     public function build(): static
     {

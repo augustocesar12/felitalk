@@ -6,10 +6,10 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\ConversationPayment;
 use App\Models\Department;
-use App\Support\BrazilianMoney;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
+use App\Support\BrazilianMoney;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -19,8 +19,7 @@ class SalesMenuService
         private readonly MessageService $messageService,
         private readonly EvolutionGoService $evolutionGoService,
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
-    ) {
-    }
+    ) {}
 
     public function handleIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage): bool
     {
@@ -85,7 +84,7 @@ class SalesMenuService
 
         $this->sendText(
             $conversation,
-            "Opcao invalida.\n\n" . $this->buildMenuMessage($conversation->currentDepartment),
+            "Opcao invalida.\n\n".$this->buildMenuMessage($conversation->currentDepartment),
             'sales_menu.invalid_choice',
             $inboundMessage
         );
@@ -218,7 +217,7 @@ class SalesMenuService
             $lines[] = 'Produtos em destaque:';
 
             foreach ($products->take(5) as $product) {
-                $lines[] = '- ' . $product->name . ' - ' . BrazilianMoney::format($product->amount);
+                $lines[] = '- '.$product->name.' - '.BrazilianMoney::format($product->amount);
             }
         }
 
@@ -249,14 +248,14 @@ class SalesMenuService
         $lines = [
             'Status do seu pedido:',
             '',
-            'Pedido: ' . ($payment->product_name ?: $payment->description ?: 'Pedido sem descricao'),
-            'Valor: ' . $payment->formattedAmount(),
-            'Status: ' . ConversationPayment::statusLabel($payment->status),
-            'Criado em: ' . $payment->created_at?->format('d/m/Y H:i'),
+            'Pedido: '.($payment->product_name ?: $payment->description ?: 'Pedido sem descricao'),
+            'Valor: '.$payment->formattedAmount(),
+            'Status: '.ConversationPayment::statusLabel($payment->status),
+            'Criado em: '.$payment->created_at?->format('d/m/Y H:i'),
         ];
 
         if ($payment->paid_at) {
-            $lines[] = 'Confirmado em: ' . $payment->paid_at->format('d/m/Y H:i');
+            $lines[] = 'Confirmado em: '.$payment->paid_at->format('d/m/Y H:i');
         }
 
         if ($payment->status === 'pending' && filled($payment->pix_copy_paste)) {
@@ -280,7 +279,7 @@ class SalesMenuService
             $line = sprintf('%d. %s - %s', $index + 1, $product->name, BrazilianMoney::format((int) $product->amount));
 
             if (filled($product->description)) {
-                $line .= ' | ' . trim((string) $product->description);
+                $line .= ' | '.trim((string) $product->description);
             }
 
             $lines[] = $line;

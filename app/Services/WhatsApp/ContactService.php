@@ -24,6 +24,7 @@ class ContactService
                 'metadata' => array_filter([
                     'source' => 'whatsapp',
                     'photo_url' => $photoUrl,
+                    'provider_jid' => filled($data['provider_jid'] ?? null) ? trim((string) $data['provider_jid']) : null,
                 ], fn ($value) => $value !== null && $value !== ''),
             ]
         );
@@ -34,13 +35,25 @@ class ContactService
             $attributes['name'] = $data['name'];
         }
 
-        if ($photoUrl) {
-            $metadata = $contact->metadata ?? [];
+        $metadata = $contact->metadata ?? [];
+        $metadataChanged = false;
 
+        if ($photoUrl) {
             if (($metadata['photo_url'] ?? null) !== $photoUrl) {
                 $metadata['photo_url'] = $photoUrl;
-                $attributes['metadata'] = $metadata;
+                $metadataChanged = true;
             }
+        }
+
+        $providerJid = filled($data['provider_jid'] ?? null) ? trim((string) $data['provider_jid']) : null;
+
+        if ($providerJid && ($metadata['provider_jid'] ?? null) !== $providerJid) {
+            $metadata['provider_jid'] = $providerJid;
+            $metadataChanged = true;
+        }
+
+        if ($metadataChanged) {
+            $attributes['metadata'] = $metadata;
         }
 
         if ($attributes !== []) {

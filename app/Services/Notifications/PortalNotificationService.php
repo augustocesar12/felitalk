@@ -9,7 +9,7 @@ use Illuminate\Support\Collection;
 class PortalNotificationService
 {
     /**
-     * @param iterable<int, User> $users
+     * @param  iterable<int, User>  $users
      */
     public function notifyUsers(
         iterable $users,

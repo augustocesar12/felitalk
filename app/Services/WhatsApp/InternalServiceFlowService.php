@@ -20,8 +20,7 @@ class InternalServiceFlowService
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
         private readonly OutboundMessageRetryService $outboundMessageRetryService,
-    ) {
-    }
+    ) {}
 
     public function handleIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage): bool
     {
@@ -161,7 +160,7 @@ class InternalServiceFlowService
         $this->sendSystemMessage(
             $conversation,
             $inboundMessage,
-            "Opcao invalida.\n\n" . $this->buildInternalEntryMenuMessage($conversation, (string) $settings['internal_service_menu_intro']),
+            "Opcao invalida.\n\n".$this->buildInternalEntryMenuMessage($conversation, (string) $settings['internal_service_menu_intro']),
             'internal_service.menu_invalid',
             'Contato respondeu com opcao invalida no menu principal do atendimento interno.',
             ['source' => 'internal_service']
@@ -179,7 +178,7 @@ class InternalServiceFlowService
             $this->sendSystemMessage(
                 $conversation,
                 $inboundMessage,
-                "Opcao invalida.\n\n" . $this->buildMenuMessage($conversation, $departments, 'Solicitacao interna identificada. Escolha o departamento desejado:'),
+                "Opcao invalida.\n\n".$this->buildMenuMessage($conversation, $departments, 'Solicitacao interna identificada. Escolha o departamento desejado:'),
                 'internal_service.department_invalid',
                 'Contato respondeu com opcao invalida no menu interno.',
                 ['source' => 'internal_service']
@@ -240,7 +239,7 @@ class InternalServiceFlowService
             $this->sendSystemMessage(
                 $conversation,
                 $inboundMessage,
-                "Opcao invalida.\n\n" . $this->buildMenuMessage($conversation, $departments, 'Chamado identificado. Escolha o departamento desejado:'),
+                "Opcao invalida.\n\n".$this->buildMenuMessage($conversation, $departments, 'Chamado identificado. Escolha o departamento desejado:'),
                 'internal_service.ticket_department_invalid',
                 'Contato respondeu com opcao invalida no menu de departamentos do chamado.',
                 ['source' => 'internal_service']
@@ -654,7 +653,7 @@ class InternalServiceFlowService
                 );
                 $this->messageService->markAsFailed($message, $errorPayload);
                 $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'internal_service.auto_retry.scheduled');
-                $this->registerFailedEvent($conversation, $message, $eventType . '.failed');
+                $this->registerFailedEvent($conversation, $message, $eventType.'.failed');
 
                 return;
             }
@@ -689,7 +688,7 @@ class InternalServiceFlowService
             );
             $this->messageService->markAsFailed($message, $errorPayload);
             $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'internal_service.auto_retry.scheduled');
-            $this->registerFailedEvent($conversation, $message, $eventType . '.failed');
+            $this->registerFailedEvent($conversation, $message, $eventType.'.failed');
         }
     }
 

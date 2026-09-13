@@ -1,0 +1,18 @@
+@extends('layouts.platform')
+@section('title', 'Entregas e alertas')
+@section('description', 'Acompanhamento, diagnóstico e recuperação segura das integrações externas.')
+@section('content')
+<div class="toolbar"><a href="{{ route('platform.automations') }}">Configurações</a><a href="{{ route('platform.automations.guide') }}">Guia de operação</a></div>
+
+<section class="panel"><h2>Alertas ativos</h2><div class="table-scroll"><table><thead><tr><th>Gravidade</th><th>Empresa</th><th>Alerta</th><th>Quando</th><th></th></tr></thead><tbody>
+@forelse($alerts as $alert)<tr><td><span class="badge danger">{{ $alert->severity }}</span></td><td>@if($alert->organization)<a href="{{ route('platform.organization',$alert->organization) }}#automations">{{ $alert->organization->name }}</a>@else Plataforma @endif</td><td><strong>{{ $alert->title }}</strong><small>{{ $alert->message }}</small></td><td>{{ $alert->created_at->format('d/m/Y H:i') }}</td><td><form method="POST" action="{{ route('platform.automations.alerts.resolve',$alert) }}">@csrf<button class="secondary" type="submit">Marcar resolvido</button></form></td></tr>
+@empty<tr><td colspan="5" class="empty">Nenhum alerta ativo.</td></tr>@endforelse
+</tbody></table></div></section>
+
+<section class="panel"><h2>Histórico de entregas</h2>
+<form method="GET" class="toolbar"><label for="delivery-status">Estado</label><select id="delivery-status" name="status"><option value="">Todos</option>@foreach(['pending'=>'Pendente','delivered'=>'Entregue','failed'=>'Falha final','cancelled'=>'Cancelada'] as $value=>$label)<option value="{{ $value }}" @selected($status===$value)>{{ $label }}</option>@endforeach</select><button type="submit">Filtrar</button></form>
+<div class="table-scroll"><table><thead><tr><th>Evento</th><th>Receptor</th><th>Estado</th><th>Tentativas</th><th>Resposta</th><th>Quando</th><th>Ações</th></tr></thead><tbody>
+@forelse($deliveries as $delivery)<tr><td><strong>{{ $delivery->event?->type ?? 'Evento removido' }}</strong><small>{{ $delivery->event?->event_id }}</small></td><td>{{ $delivery->webhook?->name ?? 'Receptor removido' }}<small>{{ parse_url($delivery->webhook?->webhook_url ?? '', PHP_URL_HOST) }}</small></td><td><span class="badge {{ $delivery->status==='failed' ? 'danger' : ($delivery->status==='pending' ? 'warn' : 'neutral') }}">{{ $delivery->status }}</span><small>{{ $delivery->failure_reason }}</small></td><td>{{ $delivery->attempts }} / 6</td><td>{{ $delivery->http_status ? 'HTTP '.$delivery->http_status : 'Sem HTTP' }}<small>{{ $delivery->response_ms ? $delivery->response_ms.' ms' : '' }}</small></td><td>{{ $delivery->created_at->format('d/m/Y H:i:s') }}</td><td><div class="inline-options">@if(in_array($delivery->status,['failed','cancelled']))<form method="POST" action="{{ route('platform.automations.deliveries.retry',$delivery) }}" onsubmit="return confirm('Reenviar? O n8n deve deduplicar pelo event_id.')">@csrf<button type="submit">Reenviar</button></form>@endif @if(in_array($delivery->status,['pending','failed']))<form method="POST" action="{{ route('platform.automations.deliveries.cancel',$delivery) }}">@csrf<button class="secondary" type="submit">Cancelar</button></form>@endif</div></td></tr>
+@empty<tr><td colspan="7" class="empty">Nenhuma entrega encontrada.</td></tr>@endforelse
+</tbody></table></div><div class="pagination">@if($deliveries->previousPageUrl())<a href="{{ $deliveries->previousPageUrl() }}">← Anterior</a>@endif<span>{{ $deliveries->total() }} entregas · {{ $deliveries->currentPage() }} / {{ $deliveries->lastPage() }}</span>@if($deliveries->nextPageUrl())<a href="{{ $deliveries->nextPageUrl() }}">Próxima →</a>@endif</div></section>
+@endsection

@@ -2,9 +2,11 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Models\Contact;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -16,9 +18,14 @@ class EvolutionGoService
     public function testInstanceConnection(WhatsappInstance $instance): array
     {
         $settings = $instance->settings ?? [];
+        $nativeGo = ($settings['driver'] ?? null) === 'evolution_go_native';
         $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
+        if (($settings['driver'] ?? null) === 'evolution_go_native') {
+            return $this->testNativeGoConnection($instance, $timeoutSeconds);
+        }
+
         $connectionStatePath = $settings['instance_test_path'] ?? '/instance/connectionState/{instance}';
-        $connectionStateEndpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $connectionStatePath);
+        $connectionStateEndpoint = rtrim($instance->base_url, '/').str_replace('{instance}', $instance->instance_key, $connectionStatePath);
 
         try {
             $response = Http::withHeaders([
@@ -55,7 +62,7 @@ class EvolutionGoService
         }
 
         $fallbackPath = $settings['instance_list_path'] ?? '/instance/fetchInstances';
-        $fallbackEndpoint = rtrim($instance->base_url, '/') . $fallbackPath;
+        $fallbackEndpoint = rtrim($instance->base_url, '/').$fallbackPath;
 
         try {
             $fallbackResponse = Http::withHeaders([
@@ -100,19 +107,42 @@ class EvolutionGoService
     public function parseIncomingMessage(array $payload): array
     {
         $data = $payload['data'] ?? $payload;
-        $message = $data['message'] ?? [];
-        $key = $data['key'] ?? $message['key'] ?? [];
 
-        $remoteJid = $key['remoteJid']
-            ?? $data['remoteJid']
-            ?? $data['from']
-            ?? $data['sender']
-            ?? $payload['sender']
-            ?? null;
+        if (! is_array($data)) {
+            $data = [];
+        }
+
+        if (is_array($data['Info'] ?? $data['info'] ?? null)) {
+            return $this->parseNativeGoIncomingMessage($payload, $data);
+        }
+
+        $message = $data['message'] ?? $data['Message'] ?? [];
+        $message = is_array($message) ? $message : [];
+        $key = $data['key'] ?? $message['key'] ?? [];
+        $key = is_array($key) ? $key : [];
+
+        $jidCandidates = [
+            $key['remoteJid'] ?? null,
+            $key['remoteJID'] ?? null,
+            $key['participant'] ?? null,
+            $data['senderAlt'] ?? null,
+            $data['SenderAlt'] ?? null,
+            $data['remoteJid'] ?? null,
+            $data['remoteJID'] ?? null,
+            $data['from'] ?? null,
+            $data['sender'] ?? null,
+            $data['jid'] ?? null,
+            $data['chat'] ?? null,
+            $data['phone'] ?? null,
+            $payload['sender'] ?? null,
+        ];
+        $remoteJid = $this->selectSenderJid($jidCandidates);
 
         $phone = $this->normalizePhone((string) ($remoteJid ?? ''));
+        $isChannel = $this->containsJid($jidCandidates, fn (string $jid) => $this->isChannelJid($jid));
+        $isBroadcast = $this->containsJid($jidCandidates, fn (string $jid) => $this->isBroadcastJid($jid));
 
-        if ($phone === '') {
+        if ($phone === '' && ! $isChannel && ! $isBroadcast) {
             throw new InvalidArgumentException('Incoming message does not include a valid phone number.');
         }
 
@@ -139,12 +169,15 @@ class EvolutionGoService
                 ?? $data['instance_name']
                 ?? null,
             'external_message_id' => $key['id']
+                ?? $key['ID']
                 ?? $data['messageId']
                 ?? $data['message_id']
                 ?? $payload['messageId']
                 ?? null,
             'phone' => $phone,
+            'provider_jid' => $remoteJid,
             'name' => $data['pushName']
+                ?? $data['PushName']
                 ?? $data['senderName']
                 ?? $payload['pushName']
                 ?? null,
@@ -175,9 +208,77 @@ class EvolutionGoService
                 ?? $message['videoMessage']['mimetype']
                 ?? $message['documentMessage']['mimetype']
                 ?? null,
-            'from_me' => (bool) ($key['fromMe'] ?? $data['fromMe'] ?? $payload['fromMe'] ?? false),
-            'is_group' => str_contains((string) ($remoteJid ?? ''), '@g.us'),
+            'from_me' => (bool) ($key['fromMe'] ?? $key['IsFromMe'] ?? $data['fromMe'] ?? $data['IsFromMe'] ?? $payload['fromMe'] ?? false),
+            'is_group' => (bool) ($data['isGroup'] ?? $data['IsGroup'] ?? str_contains((string) ($remoteJid ?? ''), '@g.us')),
+            'is_channel' => $isChannel,
+            'is_broadcast' => $isBroadcast,
             'received_at' => now(),
+            'payload' => $payload,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function parseNativeGoIncomingMessage(array $payload, array $data): array
+    {
+        $info = $data['Info'] ?? $data['info'] ?? [];
+        $message = $data['Message'] ?? $data['message'] ?? [];
+        $message = is_array($message) ? $message : [];
+        $jidCandidates = [
+            $info['SenderAlt'] ?? null,
+            $info['senderAlt'] ?? null,
+            $info['Sender'] ?? null,
+            $info['sender'] ?? null,
+            $info['Chat'] ?? null,
+            $info['chat'] ?? null,
+            $info['RecipientAlt'] ?? null,
+            $info['recipientAlt'] ?? null,
+            $data['jid'] ?? null,
+            $data['chat'] ?? null,
+            $data['phone'] ?? null,
+        ];
+        $sender = $this->selectSenderJid($jidCandidates);
+        $phone = $this->normalizePhone($sender);
+        $isChannel = $this->containsJid($jidCandidates, fn (string $jid) => $this->isChannelJid($jid));
+        $isBroadcast = $this->containsJid($jidCandidates, fn (string $jid) => $this->isBroadcastJid($jid));
+
+        if ($phone === '' && ! $isChannel && ! $isBroadcast) {
+            throw new InvalidArgumentException('Incoming message does not include a valid phone number.');
+        }
+
+        $mediaType = strtolower((string) ($info['MediaType'] ?? $info['mediaType'] ?? ''));
+        $messageType = $mediaType !== '' ? $mediaType : 'text';
+        $mediaNode = $mediaType !== '' ? ($message[$mediaType.'Message'] ?? []) : [];
+        $mimeType = is_array($mediaNode) ? ($mediaNode['mimetype'] ?? null) : null;
+        $base64 = is_string($message['base64'] ?? null) ? $message['base64'] : null;
+        $mediaUrl = $message['mediaUrl'] ?? (is_array($mediaNode) ? ($mediaNode['url'] ?? null) : null);
+
+        if ($base64 && is_string($mimeType)) {
+            $mediaUrl = 'data:'.$mimeType.';base64,'.$base64;
+        }
+
+        return [
+            'event_name' => $payload['event'] ?? null,
+            'instance_key' => $payload['instanceId'] ?? $payload['instance'] ?? null,
+            'instance_name' => $payload['instanceName'] ?? $payload['instance_name'] ?? null,
+            'external_message_id' => $info['ID'] ?? $info['id'] ?? $data['messageId'] ?? null,
+            'phone' => $phone,
+            'provider_jid' => $sender,
+            'name' => $info['PushName'] ?? $info['pushName'] ?? $data['pushName'] ?? null,
+            'photo_url' => null,
+            'body' => $message['conversation']
+                ?? $message['extendedTextMessage']['text']
+                ?? (is_array($mediaNode) ? ($mediaNode['caption'] ?? null) : null),
+            'message_type' => in_array($messageType, ['text', 'image', 'audio', 'video', 'document', 'sticker'], true) ? $messageType : 'unknown',
+            'shared_contacts' => [],
+            'media_url' => $mediaUrl,
+            'media_mime_type' => $mimeType,
+            'from_me' => (bool) ($info['IsFromMe'] ?? $info['isFromMe'] ?? false),
+            'is_group' => (bool) ($info['IsGroup'] ?? $info['isGroup'] ?? str_contains($sender, '@g.us')),
+            'is_channel' => $isChannel,
+            'is_broadcast' => $isBroadcast,
+            'received_at' => isset($info['Timestamp']) || isset($info['timestamp'])
+                ? Carbon::parse($info['Timestamp'] ?? $info['timestamp'])
+                : now(),
             'payload' => $payload,
         ];
     }
@@ -191,36 +292,47 @@ class EvolutionGoService
         $attachment->loadMissing('message');
 
         $settings = $instance->settings ?? [];
+        $nativeGo = ($settings['driver'] ?? null) === 'evolution_go_native';
         $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
-        $normalizedPhone = $this->normalizePhone($phone);
+        $recipient = $this->resolveRecipient($instance, $phone, $nativeGo);
+        $normalizedPhone = $this->normalizePhone($recipient['number']);
         $base64Content = $this->encodeAttachmentAsBase64($attachment);
         $startedAt = microtime(true);
 
         if ($attachment->media_type === 'audio') {
-            $path = $settings['send_audio_path'] ?? '/message/sendWhatsAppAudio/{instance}';
-            $endpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $path);
+            $path = $settings['send_audio_path'] ?? ($nativeGo ? '/send/audio' : '/message/sendWhatsAppAudio/{instance}');
+            $endpoint = rtrim($instance->base_url, '/').($nativeGo ? $path : str_replace('{instance}', $instance->instance_key, $path));
             $payload = [
-                'number' => $normalizedPhone,
+                'number' => $recipient['number'],
                 'audio' => $base64Content,
             ];
+
+            if (! $recipient['format_jid']) {
+                $payload['formatJid'] = false;
+            }
         } else {
-            $path = $settings['send_media_path'] ?? '/message/sendMedia/{instance}';
-            $endpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $path);
+            $path = $settings['send_media_path'] ?? ($nativeGo ? '/send/media' : '/message/sendMedia/{instance}');
+            $endpoint = rtrim($instance->base_url, '/').($nativeGo ? $path : str_replace('{instance}', $instance->instance_key, $path));
             $payload = array_filter([
-                'number' => $normalizedPhone,
+                'number' => $recipient['number'],
                 'mediatype' => $attachment->media_type,
                 'mimetype' => $attachment->mime_type,
                 'caption' => $caption,
                 'media' => $base64Content,
                 'fileName' => $attachment->display_name,
             ], fn ($value) => $value !== null && $value !== '');
+
+            if (! $recipient['format_jid']) {
+                $payload['formatJid'] = false;
+            }
         }
 
         try {
-            $response = Http::withHeaders([
-                'apikey' => $instance->api_key,
+            $response = Http::withHeaders(array_filter([
+                'apikey' => (string) $instance->api_key,
+                'instanceId' => $nativeGo ? $instance->remote_instance_id : null,
                 'Content-Type' => 'application/json',
-            ])
+            ]))
                 ->acceptJson()
                 ->asJson()
                 ->connectTimeout(10)
@@ -260,7 +372,7 @@ class EvolutionGoService
     {
         $settings = $instance->settings ?? [];
         $path = $settings['fetch_media_base64_path'] ?? '/chat/getBase64FromMediaMessage/{instance}';
-        $endpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $path);
+        $endpoint = rtrim($instance->base_url, '/').str_replace('{instance}', $instance->instance_key, $path);
         $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
 
         $payload = [
@@ -328,25 +440,94 @@ class EvolutionGoService
         return preg_replace('/\D+/', '', $phone) ?? '';
     }
 
+    /** @param array<int, mixed> $candidates */
+    private function selectSenderJid(array $candidates): string
+    {
+        $jids = collect($candidates)
+            ->filter(fn ($candidate) => is_string($candidate) && trim($candidate) !== '')
+            ->map(fn (string $candidate) => preg_replace('/:\d+(?=@)/', '', trim($candidate)) ?? trim($candidate));
+
+        return (string) ($jids->first(fn (string $jid) => preg_match('/@(s\.whatsapp\.net|c\.us)$/i', $jid) === 1)
+            ?? $jids->first()
+            ?? '');
+    }
+
+    private function isChannelJid(?string $jid): bool
+    {
+        return str_ends_with(strtolower(trim((string) $jid)), '@newsletter');
+    }
+
+    private function isBroadcastJid(?string $jid): bool
+    {
+        return str_ends_with(strtolower(trim((string) $jid)), '@broadcast');
+    }
+
+    /** @param array<int, mixed> $candidates */
+    private function containsJid(array $candidates, callable $predicate): bool
+    {
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && $predicate($candidate)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array{number: string, format_jid: bool} */
+    private function resolveRecipient(WhatsappInstance $instance, string $phone, bool $nativeGo): array
+    {
+        $normalizedPhone = $this->normalizePhone($phone);
+
+        if (! $nativeGo) {
+            return ['number' => $normalizedPhone, 'format_jid' => true];
+        }
+
+        $providerJid = str_contains($phone, '@') ? trim($phone) : null;
+
+        if (! $providerJid && $normalizedPhone !== '') {
+            $contact = Contact::query()
+                ->where('organization_id', $instance->organization_id)
+                ->where('phone', $normalizedPhone)
+                ->first();
+            $providerJid = filled($contact?->metadata['provider_jid'] ?? null)
+                ? trim((string) $contact->metadata['provider_jid'])
+                : null;
+        }
+
+        if ($providerJid && preg_match('/@(lid|s\.whatsapp\.net|c\.us)$/i', $providerJid) === 1) {
+            return ['number' => $providerJid, 'format_jid' => false];
+        }
+
+        return ['number' => $normalizedPhone, 'format_jid' => true];
+    }
+
     public function sendText(WhatsappInstance $instance, string $phone, string $body): array
     {
         $settings = $instance->settings ?? [];
-        $path = $settings['send_text_path'] ?? '/message/sendText/{instance}';
-        $endpoint = rtrim($instance->base_url, '/') . str_replace('{instance}', $instance->instance_key, $path);
+        $nativeGo = ($settings['driver'] ?? null) === 'evolution_go_native';
+        $path = $settings['send_text_path'] ?? ($nativeGo ? '/send/text' : '/message/sendText/{instance}');
+        $endpoint = rtrim($instance->base_url, '/').($nativeGo ? $path : str_replace('{instance}', $instance->instance_key, $path));
         $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
 
+        $recipient = $this->resolveRecipient($instance, $phone, $nativeGo);
         $payload = [
-            'number' => $this->normalizePhone($phone),
+            'number' => $recipient['number'],
             'text' => $body,
         ];
+
+        if (! $recipient['format_jid']) {
+            $payload['formatJid'] = false;
+        }
 
         $startedAt = microtime(true);
 
         try {
-            $response = Http::withHeaders([
-                'apikey' => $instance->api_key,
+            $response = Http::withHeaders(array_filter([
+                'apikey' => (string) $instance->api_key,
+                'instanceId' => $nativeGo ? $instance->remote_instance_id : null,
                 'Content-Type' => 'application/json',
-            ])
+            ]))
                 ->acceptJson()
                 ->asJson()
                 ->connectTimeout(10)
@@ -381,6 +562,48 @@ class EvolutionGoService
         ];
     }
 
+    private function testNativeGoConnection(WhatsappInstance $instance, int $timeoutSeconds): array
+    {
+        $endpoint = rtrim($instance->base_url, '/').'/instance/status';
+
+        try {
+            $response = Http::withHeaders(array_filter([
+                'apikey' => (string) $instance->api_key,
+                'instanceId' => $instance->remote_instance_id,
+                'Content-Type' => 'application/json',
+            ]))
+                ->acceptJson()
+                ->connectTimeout(10)
+                ->timeout($timeoutSeconds)
+                ->get($endpoint);
+        } catch (Throwable $exception) {
+            Log::warning('Evolution Go native instance status request failed.', [
+                'whatsapp_instance_id' => $instance->id,
+                'remote_instance_id' => $instance->remote_instance_id,
+                'endpoint' => $endpoint,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw $exception;
+        }
+
+        $body = $response->json() ?? $response->body();
+        $connected = (bool) (data_get($body, 'data.loggedIn')
+            ?? data_get($body, 'data.connected')
+            ?? data_get($body, 'loggedIn')
+            ?? data_get($body, 'connected')
+            ?? false);
+
+        return [
+            'ok' => $response->successful(),
+            'status' => $response->status(),
+            'body' => $body,
+            'endpoint' => $endpoint,
+            'instance_status' => $connected ? 'connected' : 'disconnected',
+        ];
+    }
+
     public function sanitizedErrorPayload(string $message, ?int $status = null, mixed $body = null): array
     {
         return array_filter([
@@ -400,6 +623,8 @@ class EvolutionGoService
             ?? $data['text']
             ?? $data['body']
             ?? $data['messageText']
+            ?? $data['buttonText']
+            ?? $data['buttonId']
             ?? null;
     }
 
@@ -437,13 +662,13 @@ class EvolutionGoService
                 ];
             })
             ->filter(fn (array $contact) => $contact['name'] !== '' || $contact['phone'] !== '')
-            ->unique(fn (array $contact) => $contact['name'] . '|' . $contact['phone'])
+            ->unique(fn (array $contact) => $contact['name'].'|'.$contact['phone'])
             ->values()
             ->all();
     }
 
     /**
-     * @param array<int, array{name:string,phone:string,vcard:?string}> $sharedContacts
+     * @param  array<int, array{name:string,phone:string,vcard:?string}>  $sharedContacts
      */
     private function formatSharedContactsSummary(array $sharedContacts): ?string
     {
@@ -456,7 +681,7 @@ class EvolutionGoService
         foreach ($sharedContacts as $contact) {
             $label = trim((string) ($contact['name'] ?? 'Contato'));
             $phone = trim((string) ($contact['phone'] ?? ''));
-            $lines[] = '- ' . trim($label . ($phone !== '' ? ' - ' . $phone : ''));
+            $lines[] = '- '.trim($label.($phone !== '' ? ' - '.$phone : ''));
         }
 
         return implode("\n", $lines);
@@ -481,7 +706,7 @@ class EvolutionGoService
 
         if (is_string($explicitType) && $explicitType !== '') {
             return match ($explicitType) {
-                'conversation', 'extendedTextMessage', 'textMessage' => 'text',
+                'conversation', 'extendedTextMessage', 'textMessage', 'native_flow_response', 'list_response', 'buttons_response', 'template_button_reply' => 'text',
                 'imageMessage', 'image' => 'image',
                 'audioMessage', 'audio' => 'audio',
                 'videoMessage', 'video' => 'video',
@@ -523,20 +748,22 @@ class EvolutionGoService
 
     private function isIgnoredEvent(string $eventName): bool
     {
-        foreach ([
-            'messages.update',
-            'message.update',
-            'chats.update',
-            'chat.update',
-            'contacts.update',
-            'contact.update',
-            'presence.update',
-            'connection.update',
-            'groups.update',
-            'group.update',
-            'call.update',
-            'calls.update',
-        ] as $ignoredPrefix) {
+        foreach (
+            [
+                'messages.update',
+                'message.update',
+                'chats.update',
+                'chat.update',
+                'contacts.update',
+                'contact.update',
+                'presence.update',
+                'connection.update',
+                'groups.update',
+                'group.update',
+                'call.update',
+                'calls.update',
+            ] as $ignoredPrefix
+        ) {
             if (str_starts_with($eventName, $ignoredPrefix)) {
                 return true;
             }

@@ -11,8 +11,11 @@ class UserTutorialProgress extends Model
     use HasFactory;
 
     public const STATUS_NOT_STARTED = 'not_started';
+
     public const STATUS_IN_PROGRESS = 'in_progress';
+
     public const STATUS_COMPLETED = 'completed';
+
     public const STATUS_DISMISSED = 'dismissed';
 
     protected $table = 'user_tutorial_progress';

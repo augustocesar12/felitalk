@@ -1,0 +1,198 @@
+<div class="modal fade" id="whatsappOnboardingModal" tabindex="-1" aria-labelledby="whatsappOnboardingModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border:0;border-radius:18px;overflow:hidden;">
+            <div class="modal-header" style="padding:22px 24px;">
+                <div>
+                    <h5 class="modal-title" id="whatsappOnboardingModalLabel">Conectar pelo aplicativo</h5>
+                    <div style="font-size:12.5px;color:#6b7280;margin-top:3px;">Use o QR Code ou, se preferir, um código numérico.</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body" style="padding:24px;">
+                <form id="whatsappOnboardingForm">
+                    @csrf
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:18px;">
+                        <button type="button" class="btn-primary-erpro whatsapp-pairing-mode" data-mode="qr" style="justify-content:center;">
+                            <i class="bi bi-qr-code"></i> QR Code
+                        </button>
+                        <button type="button" class="btn-outline-erpro whatsapp-pairing-mode" data-mode="pairing_code" style="justify-content:center;">
+                            <i class="bi bi-phone"></i> Código no celular
+                        </button>
+                    </div>
+                    <input type="hidden" name="mode" id="whatsappOnboardingMode" value="qr">
+                    <div id="whatsappOnboardingPhoneBlock" hidden>
+                        <label class="form-label-erpro" for="whatsappOnboardingPhone">Telefone com DDD</label>
+                        <input type="tel" name="phone" id="whatsappOnboardingPhone" class="form-control-erpro" placeholder="(11) 99999-9999" autocomplete="tel">
+                        <div style="font-size:12px;color:#6b7280;margin-top:6px;">No WhatsApp, escolha “Conectar com número de telefone” e informe o código exibido.</div>
+                    </div>
+                    <div id="whatsappOnboardingQrHelp" style="font-size:13px;color:#475569;background:#f4f7f8;border-radius:12px;padding:13px 14px;line-height:1.5;">
+                        No celular, abra o WhatsApp e acesse <strong>Dispositivos conectados</strong> → <strong>Conectar dispositivo</strong>. Depois, escaneie o QR Code que será exibido aqui.
+                    </div>
+                    <button type="submit" id="whatsappOnboardingSubmit" class="btn-primary-erpro" style="width:100%;justify-content:center;margin-top:20px;">
+                        Gerar QR Code <i class="bi bi-arrow-right"></i>
+                    </button>
+                </form>
+
+                <div id="whatsappOnboardingResult" hidden style="text-align:center;">
+                    <div id="whatsappOnboardingSpinner" style="padding:16px 0;">
+                        <div class="spinner-border text-success" role="status"></div>
+                        <div style="font-size:13px;color:#6b7280;margin-top:10px;">Preparando sua conexão...</div>
+                    </div>
+                    <img id="whatsappOnboardingQr" alt="QR Code para conectar o WhatsApp" hidden style="width:280px;max-width:100%;margin:0 auto 14px;border:1px solid #e2e8f0;border-radius:14px;padding:8px;background:#fff;">
+                    <div id="whatsappOnboardingPairing" hidden style="font-size:28px;font-weight:800;letter-spacing:.12em;color:#111827;background:#f4f7f8;border-radius:14px;padding:16px;margin-bottom:14px;"></div>
+                    <h6 id="whatsappOnboardingTitle" style="font-weight:800;margin-bottom:7px;">Finalize no seu WhatsApp</h6>
+                    <p id="whatsappOnboardingMessage" style="font-size:13px;color:#6b7280;line-height:1.55;margin:0;">Aguardando o QR Code...</p>
+                    <button type="button" id="whatsappOnboardingRetry" class="btn-outline-erpro" hidden style="margin:16px auto 0;">
+                        <i class="bi bi-arrow-clockwise"></i> Gerar novamente
+                    </button>
+                </div>
+
+                <div id="whatsappOnboardingError" hidden style="margin-top:16px;background:#fff1f1;color:#b42318;border-radius:10px;padding:12px 14px;font-size:13px;"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@push('scripts')
+<script>
+(() => {
+    const form = document.getElementById('whatsappOnboardingForm');
+    if (!form) return;
+
+    const result = document.getElementById('whatsappOnboardingResult');
+    const errorBox = document.getElementById('whatsappOnboardingError');
+    const qrImage = document.getElementById('whatsappOnboardingQr');
+    const pairingCode = document.getElementById('whatsappOnboardingPairing');
+    const spinner = document.getElementById('whatsappOnboardingSpinner');
+    const modeInput = document.getElementById('whatsappOnboardingMode');
+    const phoneInput = document.getElementById('whatsappOnboardingPhone');
+    const phoneBlock = document.getElementById('whatsappOnboardingPhoneBlock');
+    const qrHelp = document.getElementById('whatsappOnboardingQrHelp');
+    const submit = document.getElementById('whatsappOnboardingSubmit');
+    const retry = document.getElementById('whatsappOnboardingRetry');
+    const title = document.getElementById('whatsappOnboardingTitle');
+    const message = document.getElementById('whatsappOnboardingMessage');
+    let statusTimer = null;
+    let emptyPolls = 0;
+
+    const selectMode = mode => {
+        modeInput.value = mode;
+        phoneBlock.hidden = mode !== 'pairing_code';
+        qrHelp.hidden = mode !== 'qr';
+        phoneInput.required = mode === 'pairing_code';
+        submit.innerHTML = mode === 'qr'
+            ? 'Gerar QR Code <i class="bi bi-arrow-right"></i>'
+            : 'Gerar código <i class="bi bi-arrow-right"></i>';
+        document.querySelectorAll('.whatsapp-pairing-mode').forEach(button => {
+            button.classList.toggle('btn-primary-erpro', button.dataset.mode === mode);
+            button.classList.toggle('btn-outline-erpro', button.dataset.mode !== mode);
+        });
+    };
+
+    const renderPairing = data => {
+        result.hidden = false;
+        spinner.hidden = true;
+        let rendered = false;
+
+        if (data.qr_code) {
+            qrImage.src = data.qr_code;
+            qrImage.hidden = false;
+            pairingCode.hidden = true;
+            title.textContent = 'Escaneie o QR Code';
+            message.textContent = 'No WhatsApp, abra Dispositivos conectados e toque em Conectar dispositivo.';
+            rendered = true;
+        } else if (data.pairing_code) {
+            pairingCode.textContent = data.pairing_code;
+            pairingCode.hidden = false;
+            qrImage.hidden = true;
+            title.textContent = 'Digite este código no WhatsApp';
+            message.textContent = 'Em Dispositivos conectados, escolha Conectar com número de telefone.';
+            rendered = true;
+        }
+
+        if (rendered) {
+            emptyPolls = 0;
+            retry.hidden = true;
+        } else if (++emptyPolls >= 5) {
+            title.textContent = 'O QR Code ainda não ficou disponível';
+            message.textContent = 'Gere novamente. Se continuar, a conexão do WhatsApp pode estar temporariamente indisponível.';
+            retry.hidden = false;
+        }
+    };
+
+    const pollStatus = async () => {
+        try {
+            const response = await fetch(@json(route('onboarding.whatsapp.status')), {
+                headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+                credentials: 'same-origin',
+            });
+            const data = await response.json();
+            if (!response.ok) return;
+
+            if (data.connected) {
+                clearInterval(statusTimer);
+                title.textContent = 'WhatsApp conectado';
+                message.textContent = 'A conexão foi concluída. A página será atualizada agora.';
+                qrImage.hidden = true;
+                pairingCode.hidden = true;
+                retry.hidden = true;
+                setTimeout(() => window.location.reload(), 1200);
+                return;
+            }
+
+            renderPairing(data);
+        } catch (_) {}
+    };
+
+    const startConnection = async () => {
+        errorBox.hidden = true;
+        form.hidden = true;
+        result.hidden = false;
+        spinner.hidden = false;
+        qrImage.hidden = true;
+        pairingCode.hidden = true;
+        retry.hidden = true;
+        emptyPolls = 0;
+        title.textContent = 'Finalize no seu WhatsApp';
+        message.textContent = modeInput.value === 'qr' ? 'Gerando um QR Code seguro...' : 'Gerando o código numérico...';
+
+        try {
+            const response = await fetch(@json(route('onboarding.whatsapp.connect')), {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                credentials: 'same-origin',
+                body: JSON.stringify({mode: modeInput.value, phone: phoneInput.value}),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Não foi possível iniciar a conexão.');
+
+            renderPairing(data);
+            clearInterval(statusTimer);
+            statusTimer = setInterval(pollStatus, 4000);
+            pollStatus();
+        } catch (error) {
+            form.hidden = false;
+            result.hidden = true;
+            errorBox.textContent = error.message;
+            errorBox.hidden = false;
+        }
+    };
+
+    document.querySelectorAll('.whatsapp-pairing-mode').forEach(button => {
+        button.addEventListener('click', () => selectMode(button.dataset.mode));
+    });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        startConnection();
+    });
+    retry.addEventListener('click', startConnection);
+    document.getElementById('whatsappOnboardingModal')?.addEventListener('hidden.bs.modal', () => clearInterval(statusTimer));
+    selectMode('qr');
+})();
+</script>
+@endpush

@@ -2,12 +2,11 @@
 
 namespace Tests\Feature;
 
-use App\Models\MessageTemplate;
 use App\Models\Organization;
-use App\Models\QuickReply;
 use App\Models\User;
-use Database\Seeders\ProductionStarterSeeder;
+use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class ProductionReadinessTest extends TestCase
@@ -46,45 +45,37 @@ class ProductionReadinessTest extends TestCase
             ->assertSee('Historico dos ultimos minutos');
     }
 
-    public function test_production_starter_seeder_creates_admin_departments_templates_and_quick_reply(): void
+    public function test_database_seeder_creates_only_the_super_admin_from_configuration(): void
     {
-        $this->seed(ProductionStarterSeeder::class);
+        config()->set('initial_setup.super_admin', [
+            'name' => 'Super Admin Teste',
+            'email' => 'SUPERADMIN@EXAMPLE.COM',
+            'password' => 'senha-segura-de-teste',
+            'phone' => '5511999999999',
+        ]);
+
+        $this->seed(DatabaseSeeder::class);
 
         $this->assertDatabaseCount('users', 1);
         $this->assertDatabaseHas('users', [
-            'email' => 'admin@portal.local',
+            'organization_id' => null,
+            'name' => 'Super Admin Teste',
+            'email' => 'superadmin@example.com',
+            'phone' => '5511999999999',
             'role' => User::ROLE_ADMIN,
             'is_active' => true,
+            'is_platform_admin' => true,
         ]);
 
-        $organization = Organization::query()->firstOrFail();
+        $superAdmin = User::query()->sole();
 
-        $this->assertDatabaseHas('departments', [
-            'organization_id' => $organization->id,
-            'name' => 'Secretaria',
-            'is_default' => true,
-            'is_public_entry' => true,
-        ]);
-        $this->assertDatabaseHas('departments', [
-            'organization_id' => $organization->id,
-            'name' => 'Solicitacoes internas',
-            'is_internal_entry' => true,
-            'is_ticket_department' => true,
-        ]);
-        $this->assertSame(21, \App\Models\DepartmentBusinessHour::query()->count());
-
-        $this->assertGreaterThanOrEqual(6, MessageTemplate::query()->count());
-        $this->assertDatabaseHas('message_templates', [
-            'system_key' => 'email.password_reset',
-            'channel' => MessageTemplate::CHANNEL_EMAIL,
-            'is_active' => true,
-        ]);
-
-        $this->assertSame(1, QuickReply::query()->count());
-        $this->assertDatabaseHas('quick_replies', [
-            'organization_id' => $organization->id,
-            'title' => 'Acolhimento inicial',
-            'is_active' => true,
-        ]);
+        $this->assertTrue($superAdmin->isSuperAdmin());
+        $this->assertNotNull($superAdmin->email_verified_at);
+        $this->assertTrue(Hash::check('senha-segura-de-teste', $superAdmin->password));
+        $this->assertDatabaseCount('organizations', 0);
+        $this->assertDatabaseCount('departments', 0);
+        $this->assertDatabaseCount('department_business_hours', 0);
+        $this->assertDatabaseCount('message_templates', 0);
+        $this->assertDatabaseCount('quick_replies', 0);
     }
 }

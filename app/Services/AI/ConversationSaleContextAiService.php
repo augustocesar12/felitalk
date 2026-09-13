@@ -2,13 +2,14 @@
 
 namespace App\Services\AI;
 
+use App\Jobs\ProcessConversationSaleAnalysis;
 use App\Models\ApiUsageLog;
 use App\Models\Conversation;
 use App\Models\ConversationAttachmentOcrResult;
 use App\Models\ConversationMessage;
 use App\Services\Conversations\ConversationSaleItemExtractor;
-use Illuminate\Support\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -50,8 +51,7 @@ class ConversationSaleContextAiService
 
     public function __construct(
         private readonly ConversationSaleItemExtractor $saleItemExtractor,
-    ) {
-    }
+    ) {}
 
     public function isConfigured(): bool
     {
@@ -126,7 +126,7 @@ class ConversationSaleContextAiService
 
         $this->scheduledConversationIds[$conversation->id] = true;
 
-        \App\Jobs\ProcessConversationSaleAnalysis::dispatch($conversation->id)->afterResponse();
+        ProcessConversationSaleAnalysis::dispatch($conversation->id)->afterResponse();
     }
 
     /**
@@ -275,7 +275,7 @@ class ConversationSaleContextAiService
                             'text' => implode("\n", [
                                 'Voce analisa conversas de vendas no WhatsApp em portugues do Brasil.',
                                 'Leia o atendimento inteiro enviado no prompt e reconstrua todas as compras feitas ao longo da conversa.',
-                'Considere pedidos, ajustes, complementos, retornos do cliente dias depois, numero de mesa como referencia e comprovantes OCR quando aparecerem.',
+                                'Considere pedidos, ajustes, complementos, retornos do cliente dias depois, numero de mesa como referencia e comprovantes OCR quando aparecerem.',
                                 'Nao some cardapios, tabelas de preco, mensagens automaticas nem informacoes institucionais como se fossem compra.',
                                 'Mesa de 5 lugares significa 1 mesa e 1 cadeira adicional; mesa 65 significa numero da mesa, nao quantidade.',
                                 'Para considerar uma compra como concluida, espere sinal de confirmacao do atendente, como confirmacao da reserva, numero da mesa, confirmacao de pagamento ou mensagem equivalente de fechamento.',
@@ -312,22 +312,22 @@ class ConversationSaleContextAiService
     }
 
     /**
-     * @param Collection<int, ConversationMessage> $messages
+     * @param  Collection<int, ConversationMessage>  $messages
      */
     private function buildConversationPrompt(Conversation $conversation, Collection $messages): string
     {
         $lines = [
-            'Atendimento atual ID: ' . $conversation->id,
-            'Cliente: ' . ($conversation->contact?->name ?: 'Nao identificado'),
-            'Telefone: ' . ($conversation->contact?->phone ?: '-'),
-            'Departamento: ' . ($conversation->currentDepartment?->name ?: '-'),
-            'Sinais estruturados internos: ' . $this->structuredSignalsLabel($conversation),
+            'Atendimento atual ID: '.$conversation->id,
+            'Cliente: '.($conversation->contact?->name ?: 'Nao identificado'),
+            'Telefone: '.($conversation->contact?->phone ?: '-'),
+            'Departamento: '.($conversation->currentDepartment?->name ?: '-'),
+            'Sinais estruturados internos: '.$this->structuredSignalsLabel($conversation),
             'Transcricao completa relevante do atendimento:',
         ];
 
         foreach ($messages as $message) {
             $timestamp = $message->created_at?->format('d/m/Y H:i') ?? '-';
-            $lines[] = '- [' . $timestamp . '] Mensagem #' . $message->id . ' ' . $this->messageActorLabel($message) . ': ' . $this->messageContentLabel($message);
+            $lines[] = '- ['.$timestamp.'] Mensagem #'.$message->id.' '.$this->messageActorLabel($message).': '.$this->messageContentLabel($message);
         }
 
         return implode("\n", $lines);
@@ -339,7 +339,7 @@ class ConversationSaleContextAiService
         $parts = [];
 
         if (($ruleSummary['summary'] ?? '') !== '') {
-            $parts[] = 'regra_local=' . $ruleSummary['summary'];
+            $parts[] = 'regra_local='.$ruleSummary['summary'];
         } else {
             $parts[] = 'regra_local=sem_itens';
         }
@@ -347,7 +347,7 @@ class ConversationSaleContextAiService
         $receiptAmount = $this->completedReceiptAmount($conversation);
 
         if ($receiptAmount > 0) {
-            $parts[] = 'pago_ocr_total=R$ ' . number_format($receiptAmount, 2, ',', '.');
+            $parts[] = 'pago_ocr_total=R$ '.number_format($receiptAmount, 2, ',', '.');
         }
 
         $confirmationSnippets = $conversation->messages
@@ -360,7 +360,7 @@ class ConversationSaleContextAiService
             ->all();
 
         if ($confirmationSnippets !== []) {
-            $parts[] = 'confirmacoes=' . implode(' || ', $confirmationSnippets);
+            $parts[] = 'confirmacoes='.implode(' || ', $confirmationSnippets);
         }
 
         return implode(' | ', $parts);
@@ -371,7 +371,7 @@ class ConversationSaleContextAiService
         return match ($message->sender_type) {
             'contact' => 'Cliente',
             'requester' => 'Cliente',
-            'attendant' => $message->senderUser?->name ? 'Atendente ' . $message->senderUser->name : 'Atendente',
+            'attendant' => $message->senderUser?->name ? 'Atendente '.$message->senderUser->name : 'Atendente',
             default => $message->senderUser?->name ?: 'Sistema',
         };
     }
@@ -388,13 +388,13 @@ class ConversationSaleContextAiService
         }
 
         foreach ($message->attachments as $attachment) {
-            $label = $attachment->display_name ?: $attachment->original_name ?: ('Anexo #' . $attachment->id);
+            $label = $attachment->display_name ?: $attachment->original_name ?: ('Anexo #'.$attachment->id);
             $ocrText = trim((string) ($attachment->ocrResult?->raw_text ?? ''));
 
-            $parts[] = 'Anexo: ' . $label;
+            $parts[] = 'Anexo: '.$label;
 
             if ($ocrText !== '') {
-                $parts[] = 'OCR do anexo: ' . preg_replace('/\s+/', ' ', mb_substr($ocrText, 0, 280));
+                $parts[] = 'OCR do anexo: '.preg_replace('/\s+/', ' ', mb_substr($ocrText, 0, 280));
             }
         }
 
@@ -544,7 +544,7 @@ class ConversationSaleContextAiService
     }
 
     /**
-     * @param array<string, mixed> $payload
+     * @param  array<string, mixed>  $payload
      * @return array{
      *   items: array<string, int>,
      *   summary: string,
@@ -625,7 +625,7 @@ class ConversationSaleContextAiService
             }
 
             $purchases[] = [
-                'label' => trim((string) ($purchase['label'] ?? '')) ?: 'Compra ' . ($index + 1),
+                'label' => trim((string) ($purchase['label'] ?? '')) ?: 'Compra '.($index + 1),
                 'items' => $purchaseItems,
                 'summary' => $purchaseSummary,
                 'evidence' => $purchaseEvidence,
@@ -653,7 +653,7 @@ class ConversationSaleContextAiService
     }
 
     /**
-     * @param array<string,mixed> $rawItems
+     * @param  array<string,mixed>  $rawItems
      * @return array<string,int>
      */
     private function normalizeItemsArray(array $rawItems): array
@@ -673,7 +673,7 @@ class ConversationSaleContextAiService
     }
 
     /**
-     * @param array<string,int> $items
+     * @param  array<string,int>  $items
      */
     private function buildItemsSummary(array $items): string
     {
@@ -686,7 +686,7 @@ class ConversationSaleContextAiService
         $parts = [];
 
         foreach ($items as $key => $quantity) {
-            $parts[] = $quantity . ' ' . ($labels[$key][$quantity === 1 ? 0 : 1] ?? $key);
+            $parts[] = $quantity.' '.($labels[$key][$quantity === 1 ? 0 : 1] ?? $key);
         }
 
         return implode(', ', $parts);
@@ -718,9 +718,9 @@ class ConversationSaleContextAiService
     }
 
     /**
-     * @param array<string,int> $items
-     * @param array<string,mixed> $rawItems
-     * @param array<int,string> $evidence
+     * @param  array<string,int>  $items
+     * @param  array<string,mixed>  $rawItems
+     * @param  array<int,string>  $evidence
      * @return array<string,int>
      */
     private function applyItemSanityHeuristics(array $items, array $rawItems, string $summary, array $evidence): array
@@ -833,8 +833,8 @@ class ConversationSaleContextAiService
             if ($parsedAmount !== null) {
                 $transactionId = trim((string) ($data['transaction_id'] ?? ''));
                 $dedupeKey = $transactionId !== ''
-                    ? 'tx:' . mb_strtolower($transactionId)
-                    : 'msg:' . (int) $ocrResult->conversation_message_id . '|amount:' . number_format($parsedAmount, 2, '.', '');
+                    ? 'tx:'.mb_strtolower($transactionId)
+                    : 'msg:'.(int) $ocrResult->conversation_message_id.'|amount:'.number_format($parsedAmount, 2, '.', '');
 
                 if (isset($seen[$dedupeKey])) {
                     continue;
@@ -849,7 +849,7 @@ class ConversationSaleContextAiService
     }
 
     /**
-     * @param array<string,int> $items
+     * @param  array<string,int>  $items
      */
     private function expectedAmount(array $items): float
     {

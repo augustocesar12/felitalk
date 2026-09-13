@@ -10,6 +10,7 @@ use App\Services\Mail\InstanceMailService;
 use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\Rule;
@@ -20,8 +21,7 @@ class AttendantSettingsController extends Controller
 {
     public function __construct(
         private readonly InstanceMailService $instanceMailService,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View|RedirectResponse
     {
@@ -89,6 +89,7 @@ class AttendantSettingsController extends Controller
 
     public function edit(Request $request, User $user): View|RedirectResponse
     {
+        abort_if($user->is_platform_admin, 403, 'Conta da plataforma protegida. Use o perfil pessoal.');
         $organization = $this->resolveAuthorizedOrganization($request);
         abort_unless($user->organization_id === $organization->id, 403);
 
@@ -104,6 +105,7 @@ class AttendantSettingsController extends Controller
 
     public function update(Request $request, User $user): RedirectResponse
     {
+        abort_if($user->is_platform_admin, 403, 'Conta da plataforma protegida. Use o perfil pessoal.');
         $organization = $this->resolveAuthorizedOrganization($request);
         abort_unless($user->organization_id === $organization->id, 403);
 
@@ -124,6 +126,7 @@ class AttendantSettingsController extends Controller
 
     public function resendWelcome(Request $request, User $user): RedirectResponse
     {
+        abort_if($user->is_platform_admin, 403, 'Conta da plataforma protegida.');
         $organization = $this->resolveAuthorizedOrganization($request);
         abort_unless($user->organization_id === $organization->id, 403);
 
@@ -227,7 +230,7 @@ class AttendantSettingsController extends Controller
     }
 
     /**
-     * @return \Illuminate\Support\Collection<int, Department>
+     * @return Collection<int, Department>
      */
     private function departments(int $organizationId)
     {

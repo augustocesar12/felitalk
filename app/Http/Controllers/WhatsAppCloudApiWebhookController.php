@@ -4,8 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use App\Models\MetaEmbeddedSignupSetting;
 use App\Models\WhatsappInstance;
 use App\Services\Events\EventSalesFlowService;
+use App\Services\Messaging\DomainEventBus;
+use App\Services\Messaging\IncomingMessageProcessor;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Payments\SalesMenuService;
@@ -52,9 +55,12 @@ class WhatsAppCloudApiWebhookController extends Controller
             return response('Invalid verification request.', 403);
         }
 
-        $instance = $this->findInstanceByVerifyToken($token);
+        $platform = MetaEmbeddedSignupSetting::active();
+        $platformTokenMatches = $platform?->isReady()
+            && hash_equals((string) $platform->verify_token, $token);
+        $instance = $platformTokenMatches ? null : $this->findInstanceByVerifyToken($token);
 
-        if (! $instance) {
+        if (! $platformTokenMatches && ! $instance) {
             return response('Verification token not found.', 403);
         }
 
@@ -114,124 +120,17 @@ class WhatsAppCloudApiWebhookController extends Controller
 
                 $this->conversationService->registerMessageReceived($conversation, $message);
 
+                if (config('event_engine.enabled')) {
+                    app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
+                        'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);
+                }
+
                 return compact('contact', 'conversation', 'message');
             });
 
-            if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
+            if (! config('event_engine.enabled')) {
+                app(IncomingMessageProcessor::class)->process($result['message'], $messageData);
             }
-
-            if ($this->departmentSelectionService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->eventSalesFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->salesMenuService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->paymentFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->eventSalesFlowService->promptIfEligible($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->salesMenuService->promptMenuIfEligible($result['conversation'], $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                return response()->json([
-                    'success' => true,
-                    'contact_id' => $result['contact']->id,
-                    'conversation_id' => $result['conversation']->id,
-                    'message_id' => $result['message']->id,
-                ]);
-            }
-
-            if ($this->keywordRoutingService->routeForIncomingMessage($result['conversation'], $result['message'])) {
-                $routedConversation = $result['conversation']->fresh(['currentDepartment', 'contact', 'whatsappInstance']);
-
-                if ($routedConversation && $this->eventSalesFlowService->promptIfEligible($routedConversation, $result['message'])) {
-                    $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                    return response()->json([
-                        'success' => true,
-                        'contact_id' => $result['contact']->id,
-                        'conversation_id' => $routedConversation->id,
-                        'message_id' => $result['message']->id,
-                    ]);
-                }
-
-                if ($routedConversation && $this->salesMenuService->promptMenuIfEligible($routedConversation, $result['message'])) {
-                    $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-                    return response()->json([
-                        'success' => true,
-                        'contact_id' => $result['contact']->id,
-                        'conversation_id' => $routedConversation->id,
-                        'message_id' => $result['message']->id,
-                    ]);
-                }
-            }
-            $this->notifyPortalAboutNewArrivalIfNeeded($result['conversation']);
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
-            dispatch(function () use ($result, $messageData) {
-                $conversation = Conversation::query()->find($result['conversation']->id);
-                $message = ConversationMessage::query()->find($result['message']->id);
-
-                if (! $conversation || ! $message) {
-                    return;
-                }
-
-                $this->autoReplyService->sendForIncomingMessage($conversation, $message, $messageData);
-            })->afterResponse();
 
             return response()->json([
                 'success' => true,
@@ -335,7 +234,7 @@ class WhatsAppCloudApiWebhookController extends Controller
 
     private function isAuthorizedSignature(Request $request, WhatsappInstance $instance): bool
     {
-        $appSecret = $instance->cloudApiAppSecret();
+        $appSecret = MetaEmbeddedSignupSetting::active()?->app_secret ?: $instance->cloudApiAppSecret();
 
         if ($appSecret === null) {
             return true;

@@ -18,10 +18,12 @@ class WhatsappInstance extends Model
         'name',
         'provider',
         'instance_key',
+        'remote_instance_id',
         'base_url',
         'api_key',
         'phone_number',
         'status',
+        'provisioning_error',
         'settings',
         'is_active',
         'mail_notifications_enabled',
@@ -33,6 +35,7 @@ class WhatsappInstance extends Model
         'mail_username',
         'mail_password',
         'last_connected_at',
+        'pairing_expires_at',
         'mail_transport',
         'mail_api_key',
         'mail_api_url',
@@ -55,6 +58,7 @@ class WhatsappInstance extends Model
             'ai_base_url' => 'string',
             'ai_api_key' => 'encrypted',
             'last_connected_at' => 'datetime',
+            'pairing_expires_at' => 'datetime',
         ];
     }
 

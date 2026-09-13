@@ -37,13 +37,19 @@ return [
 
     'evolution_go' => [
         'webhook_secret' => env('EVOLUTION_WEBHOOK_SECRET'),
+        'base_url' => env('EVOLUTION_GO_BASE_URL'),
+        'global_api_key' => env('EVOLUTION_GO_GLOBAL_API_KEY'),
+        'timeout' => (int) env('EVOLUTION_GO_TIMEOUT', 30),
     ],
 
     'brevo' => [
+        'api_key' => env('BREVO_API_KEY'),
         'smtp_host' => env('BREVO_SMTP_HOST', 'smtp-relay.brevo.com'),
         'smtp_port' => env('BREVO_SMTP_PORT', 587),
         'smtp_scheme' => env('BREVO_SMTP_SCHEME', 'smtp'),
         'api_url' => env('BREVO_API_URL', 'https://api.brevo.com/v3/smtp/email'),
+        'from_address' => env('BREVO_FROM_ADDRESS', env('MAIL_FROM_ADDRESS')),
+        'from_name' => env('BREVO_FROM_NAME', env('MAIL_FROM_NAME', env('APP_NAME'))),
     ],
 
     'openai' => [
@@ -70,6 +76,15 @@ return [
 
     'abacatepay' => [
         'base_url' => env('ABACATEPAY_BASE_URL', 'https://api.abacatepay.com/v2'),
+    ],
+
+    'payments' => [
+        'default_provider' => env('PAYMENT_DEFAULT_PROVIDER', 'asaas'),
+    ],
+
+    'asaas' => [
+        'base_url' => env('ASAAS_BASE_URL', 'https://api.asaas.com/v3'),
+        'sandbox_base_url' => env('ASAAS_SANDBOX_BASE_URL', 'https://api-sandbox.asaas.com/v3'),
     ],
 
     'pagbank' => [
