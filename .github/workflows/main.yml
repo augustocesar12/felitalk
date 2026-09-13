@@ -14,10 +14,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      
-
-      - name: Deploy FTP 1
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.4
+      - name: Deploy FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
@@ -25,11 +23,11 @@ jobs:
           port: ${{ secrets.FTP_PORT }}
           local-dir: ./
           server-dir: /
+          state-name: .ftp-deploy-sync-state-felitalk.json
           dangerous-clean-slate: false
           exclude: |
-            .git*
-            node_modules/**
-            vendor/**
-            .env
-
-     
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            **/vendor/**
+            **/.env
