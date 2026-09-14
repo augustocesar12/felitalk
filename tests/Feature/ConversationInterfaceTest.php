@@ -176,6 +176,9 @@ class ConversationInterfaceTest extends TestCase
 
     public function test_sale_analysis_batch_status_requires_new_generation_after_start_time(): void
     {
+        Queue::fake();
+        config()->set('services.openai.sales_analysis_enabled', true);
+        config()->set('services.openai.api_key', 'test-key');
         $conversation = $this->createConversation();
         $conversation->forceFill([
             'metadata' => [
