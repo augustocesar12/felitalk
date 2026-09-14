@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\Organization;
 use App\Models\User;
-use App\Models\UserBusinessHour;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -29,8 +28,8 @@ class ProfileAndHelpTest extends TestCase
             ->get('/help')
             ->assertOk()
             ->assertSee('Central de Ajuda')
-            ->assertSee('Departamentos e hierarquia')
-            ->assertSee('Solicitacoes internas e chamados');
+            ->assertSee('Tela: Departamentos')
+            ->assertSee('Tela: Nova solicitacao interna');
 
         $this->actingAs($user)
             ->get('/profile')

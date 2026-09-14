@@ -29,7 +29,7 @@ class PrivacyRequestManagementTest extends TestCase
         $this->actingAs($manager)
             ->get('/settings/privacy-requests')
             ->assertOk()
-            ->assertSee('Solicitações LGPD');
+            ->assertSee('Solicitacoes LGPD');
 
         $contact = Contact::query()->create([
             'organization_id' => $organization->id,

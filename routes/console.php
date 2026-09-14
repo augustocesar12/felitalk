@@ -1,5 +1,7 @@
 <?php
 
+use App\Services\Operations\ReadinessProbe;
+
 require __DIR__.'/event-engine.php';
 require __DIR__.'/platform-console.php';
 
@@ -15,6 +17,7 @@ use App\Services\Events\EventCartService;
 use App\Services\Privacy\ContactAnonymizationService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -22,6 +25,25 @@ use Illuminate\Support\Str;
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Artisan::command('health:ready {--json}', function (ReadinessProbe $probe): int {
+    $result = $probe->run();
+
+    if ($this->option('json')) {
+        $this->line((string) json_encode([
+            'status' => $result['ready'] ? 'ready' : 'not_ready',
+            'checks' => $result['checks'],
+        ], JSON_UNESCAPED_SLASHES));
+    } else {
+        foreach ($result['checks'] as $name => $check) {
+            $this->line(sprintf('%s: %s (%d ms)', $name, $check['status'], $check['latency_ms']));
+        }
+
+        $this->{$result['ready'] ? 'info' : 'error'}($result['ready'] ? 'READY' : 'NOT READY');
+    }
+
+    return $result['ready'] ? 0 : 1;
+})->purpose('Verifica se as dependencias obrigatorias estao prontas sem expor configuracao sensivel.');
 
 Artisan::command('integrations:create {organization} {name} {origin} {--manage}', function () {
     $organization = Organization::findOrFail($this->argument('organization'));
@@ -77,6 +99,8 @@ Artisan::command('events:expire-carts', function (EventCartService $service) {
 })->purpose('Expira carrinhos de eventos e libera os locks das mesas.');
 
 Schedule::command('events:expire-carts')->everyMinute()->withoutOverlapping();
+Schedule::call(fn () => Cache::forever('health:scheduler:last_seen', now()->toISOString()))
+    ->name('health-scheduler-heartbeat')->everyMinute();
 
 Artisan::command('privacy:anonymize-retained-contacts {--organization_id=} {--days=}', function (ContactAnonymizationService $service) {
     $days = (int) ($this->option('days') ?: env('PRIVACY_CONTACT_RETENTION_DAYS', 365));

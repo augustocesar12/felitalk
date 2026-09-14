@@ -11,6 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class PagBankConnectTest extends TestCase
@@ -213,10 +214,11 @@ class PagBankConnectTest extends TestCase
                 'authorize_url' => 'https://connect.sandbox.pagbank.com.br/oauth2/authorize',
             ],
         ]);
+        URL::forceRootUrl('https://atendimento.example.com');
         [$admin, $department] = $this->adminAndDepartment();
-        $settings = $department->payment_settings;
-        $settings['api_key'] = 'saved-pagbank-platform-token';
-        $department->forceFill(['payment_settings' => $settings])->save();
+        $department->forceFill([
+            'payment_credentials' => ['api_key' => 'saved-pagbank-platform-token'],
+        ])->save();
 
         Http::fake([
             'https://sandbox.api.pagseguro.com/oauth2/application' => Http::response([

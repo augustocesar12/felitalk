@@ -322,10 +322,10 @@ class ReportSlaTest extends TestCase
         ]);
 
         $response = $this->actingAs($admin)->get('/reports?conversation_type=ticket'
-            . '&date_from=' . now()->subDays(2)->format('Y-m-d')
-            . '&date_to=' . now()->format('Y-m-d')
-            . '&department_ids[]=' . $departmentB->id
-            . '&attendant_ids[]=' . $attendantB->id);
+            .'&date_from='.now()->subDays(2)->format('Y-m-d')
+            .'&date_to='.now()->format('Y-m-d')
+            .'&department_ids[]='.$departmentB->id
+            .'&attendant_ids[]='.$attendantB->id);
 
         $response
             ->assertOk()

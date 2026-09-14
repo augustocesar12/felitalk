@@ -9,6 +9,7 @@ use App\Models\EventDelivery;
 use App\Models\PlatformSetting;
 use App\Services\Messaging\IncomingMessageProcessor;
 use App\Services\Messaging\OutboundMessageSender;
+use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
@@ -17,22 +18,37 @@ class ProcessDomainEvent implements ShouldQueue
 {
     use Queueable;
 
-    public $tries = 0;
+    /**
+     * Domain failures are persisted for explicit replay. Automatic retries can
+     * repeat partial provider effects, so a poison event gets one worker try.
+     */
+    public $tries = 1;
 
     public $timeout = 120;
 
-    public function __construct(public int $eventId)
+    public $failOnTimeout = true;
+
+    public function __construct(public int $eventId, public ?int $organizationId = null)
     {
         $this->onConnection(config('event_engine.connection'))->onQueue('events');
     }
 
-    public function handle(): void
+    public function handle(?TenantContext $tenantContext = null): void
     {
+        $tenantContext ??= app(TenantContext::class);
         PlatformSetting::updateOrCreate(['key' => 'event_worker_heartbeat'], ['value' => ['at' => now()->toISOString()]]);
-        $event = DomainEvent::find($this->eventId);
+        $event = DomainEvent::query()
+            ->when($this->organizationId !== null, fn ($query) => $query->where('organization_id', $this->organizationId))
+            ->find($this->eventId);
         if (! $event || $event->status !== 'pending') {
             return;
         }
+
+        $tenantContext->run((int) $event->organization_id, fn () => $this->process($event));
+    }
+
+    private function process(DomainEvent $event): void
+    {
         $lock = Cache::lock('event-conversation:'.$event->organization_id.':'.($event->conversation_id ?? $event->event_id), 180);
         if (! $lock->get()) {
             $this->release(5);

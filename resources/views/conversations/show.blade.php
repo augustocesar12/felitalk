@@ -3,7 +3,7 @@
 @section('body-class', 'conversation-workspace')
 
 @push('head-scripts')
-@vite('resources/js/app.js', 'realtime-build')
+@vite('resources/js/app.js')
 @endpush
 
 @section('content')
@@ -19,7 +19,7 @@
 @endphp
 
 <div class="atende-workspace">
-    <span class="visually-hidden">Visibilidade do historico do atendimento</span>
+    <span class="visually-hidden">Visibilidade do histórico do atendimento</span>
     @if(! $embeddedGrant)
     @include('conversations.partials.workspace-list', [
         'activeConversationId' => $conversation->id,

@@ -20,10 +20,12 @@ use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\MessageTemplateController;
 use App\Http\Controllers\MetaWhatsAppOnboardingController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\OpportunityController;
 use App\Http\Controllers\OrganizationSettingsController;
 use App\Http\Controllers\PagBankConnectController;
 use App\Http\Controllers\PagBankWebhookController;
 use App\Http\Controllers\PasswordResetController;
+use App\Http\Controllers\PipelineController;
 use App\Http\Controllers\PlatformBillingController;
 use App\Http\Controllers\PlatformBillingWebhookController;
 use App\Http\Controllers\PrivacyRequestController;
@@ -127,6 +129,20 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
         Route::get('/', [CrmOpportunityController::class, 'index'])->name('index');
         Route::post('/opportunities', [CrmOpportunityController::class, 'store'])->name('opportunities.store');
         Route::patch('/opportunities/{opportunity}/stage', [CrmOpportunityController::class, 'updateStage'])->name('opportunities.stage');
+    });
+    Route::prefix('opportunities')->name('opportunities.')->group(function () {
+        Route::get('/', [OpportunityController::class, 'index'])->name('index');
+        Route::post('/conversations/{conversation}', [OpportunityController::class, 'storeFromConversation'])->name('from-conversation');
+        Route::patch('/{opportunity}/stage', [OpportunityController::class, 'moveStage'])->name('stage');
+        Route::put('/{opportunity}', [OpportunityController::class, 'update'])->name('update');
+        Route::delete('/{opportunity}', [OpportunityController::class, 'destroy'])->name('destroy');
+        Route::get('/settings/pipelines', [PipelineController::class, 'index'])->name('pipelines.index');
+        Route::post('/settings/pipelines', [PipelineController::class, 'store'])->name('pipelines.store');
+        Route::put('/settings/pipelines/{pipeline}', [PipelineController::class, 'update'])->name('pipelines.update');
+        Route::delete('/settings/pipelines/{pipeline}', [PipelineController::class, 'destroy'])->name('pipelines.destroy');
+        Route::post('/settings/pipelines/{pipeline}/stages', [PipelineController::class, 'storeStage'])->name('pipelines.stages.store');
+        Route::put('/settings/pipelines/{pipeline}/stages/{stage}', [PipelineController::class, 'updateStage'])->name('pipelines.stages.update');
+        Route::delete('/settings/pipelines/{pipeline}/stages/{stage}', [PipelineController::class, 'destroyStage'])->name('pipelines.stages.destroy');
     });
     Route::get('/settings/pagbank-connect/callback', [PagBankConnectController::class, 'callback'])
         ->name('settings.pagbank-connect.callback');

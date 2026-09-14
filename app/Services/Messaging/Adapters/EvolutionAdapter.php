@@ -1,0 +1,54 @@
+<?php
+
+namespace App\Services\Messaging\Adapters;
+
+use App\Services\Messaging\InboundMessageDTO;
+use App\Services\Messaging\MediaReference;
+use App\Services\Messaging\MessagingProvider;
+use App\Services\Messaging\OutboundMessageDTO;
+use App\Services\Messaging\ProviderMessageResult;
+use App\Services\WhatsApp\EvolutionGoService;
+use InvalidArgumentException;
+
+final readonly class EvolutionAdapter implements MessagingProvider
+{
+    public function __construct(private EvolutionGoService $legacy) {}
+
+    public function key(): string
+    {
+        return 'evolution_go';
+    }
+
+    public function parseInbound(array $payload): InboundMessageDTO
+    {
+        return InboundMessageDTO::fromLegacy($this->key(), $this->legacy->parseIncomingMessage($payload));
+    }
+
+    public function shouldProcessInbound(InboundMessageDTO $message): bool
+    {
+        return $this->legacy->shouldProcessIncomingMessage($message->toLegacyArray());
+    }
+
+    public function send(OutboundMessageDTO $message): ProviderMessageResult
+    {
+        $result = $message->media === null
+            ? $this->legacy->sendText($message->instance, $message->recipientIdentity, (string) $message->content)
+            : $this->legacy->sendAttachment(
+                $message->instance,
+                $message->recipientIdentity,
+                $message->media->attachment ?? throw new InvalidArgumentException('Evolution outbound media requires a persisted attachment.'),
+                $message->content,
+            );
+
+        return ProviderMessageResult::fromLegacy($result);
+    }
+
+    public function download(MediaReference $media): ?string
+    {
+        if (! $media->instance || ! $media->inboundMessage) {
+            throw new InvalidArgumentException('Inbound media download requires instance and message references.');
+        }
+
+        return $this->legacy->fetchInboundMediaBinary($media->instance, $media->inboundMessage);
+    }
+}

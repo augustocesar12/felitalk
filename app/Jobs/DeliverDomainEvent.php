@@ -9,6 +9,7 @@ use App\Models\EventDelivery;
 use App\Models\PlatformSetting;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\AutomationOperationsService;
+use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Arr;
@@ -23,14 +24,26 @@ class DeliverDomainEvent implements ShouldQueue
 
     public $timeout = 30;
 
-    public function __construct(public int $deliveryId)
+    public function __construct(public int $deliveryId, public ?int $organizationId = null)
     {
         $this->onConnection(config('event_engine.connection'))->onQueue('automations');
     }
 
-    public function handle(): void
+    public function handle(?TenantContext $tenantContext = null): void
     {
+        $tenantContext ??= app(TenantContext::class);
         PlatformSetting::updateOrCreate(['key' => 'automation_worker_heartbeat'], ['value' => ['at' => now()->toISOString()]]);
+        $delivery = EventDelivery::query()->with('event')->find($this->deliveryId);
+        $event = $delivery?->event;
+        if (! $event || ($this->organizationId !== null && (int) $event->organization_id !== $this->organizationId)) {
+            return;
+        }
+
+        $tenantContext->run((int) $event->organization_id, fn () => $this->deliver());
+    }
+
+    private function deliver(): void
+    {
         $lock = Cache::lock('event-delivery:'.$this->deliveryId, 60);
         if (! $lock->get()) {
             return;

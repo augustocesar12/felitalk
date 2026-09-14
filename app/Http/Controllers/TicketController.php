@@ -85,10 +85,11 @@ class TicketController extends Controller
         $inventoryItems = collect();
 
         if ($inventoryModuleReady) {
-            $ticket->load([
-                'inventoryMovements.item',
-                'inventoryMovements.user',
-            ]);
+            $ticket->setRelation('inventoryMovements', InventoryMovement::query()
+                ->with(['item', 'user'])
+                ->where('organization_id', $organization->id)
+                ->where('conversation_id', $ticket->id)
+                ->get());
 
             $inventoryItems = InventoryItem::query()
                 ->where('organization_id', $organization->id)

@@ -2,14 +2,19 @@
 
 namespace Tests\Feature;
 
-use App\Models\Contact;
+use App\Jobs\ProcessConversationAttachmentOcr;
+use App\Jobs\ProcessConversationAudioTranscription;
+use App\Jobs\ProcessConversationSaleAnalysis;
+use App\Jobs\RetryWhatsappOutboundMessage;
+use App\Legacy\School\SchoolContactCompatibility;
 use App\Models\ApiUsageLog;
+use App\Models\Classroom;
+use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
 use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
-use App\Models\Classroom;
 use App\Models\Department;
 use App\Models\DepartmentBusinessHour;
 use App\Models\MessageTemplate;
@@ -18,18 +23,14 @@ use App\Models\Student;
 use App\Models\Tag;
 use App\Models\User;
 use App\Models\WhatsappInstance;
-use App\Jobs\ProcessConversationAttachmentOcr;
-use App\Jobs\ProcessConversationAudioTranscription;
-use App\Jobs\ProcessConversationSaleAnalysis;
-use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
-use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\AI\ConversationSaleContextAiService;
 use App\Services\Conversations\ConversationSaleItemExtractor;
-use Illuminate\Support\Carbon;
+use App\Services\WhatsApp\ConversationAttachmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -69,7 +70,7 @@ class ConversationInterfaceTest extends TestCase
         Contact::query()->insert(collect(range(1, 500))->map(fn (int $index) => [
             'organization_id' => $conversation->organization_id,
             'name' => sprintf('Contato %03d', $index),
-            'phone' => '5511' . str_pad((string) $index, 9, '0', STR_PAD_LEFT),
+            'phone' => '5511'.str_pad((string) $index, 9, '0', STR_PAD_LEFT),
             'contact_type' => 'parent',
             'is_active' => true,
             'created_at' => $now,
@@ -88,8 +89,12 @@ class ConversationInterfaceTest extends TestCase
             'contact_type' => 'student',
             'is_active' => true,
         ]);
-        $lastContact->students()->attach($student->id, [
+        DB::table('contact_student')->insert([
+            'contact_id' => $lastContact->id,
+            'student_id' => $student->id,
             'organization_id' => $conversation->organization_id,
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
 
         $this->actingAs($user)
@@ -1445,7 +1450,7 @@ class ConversationInterfaceTest extends TestCase
             ->assertOk()
             ->assertSee('Comprovante Pix.png')
             ->assertSee(route('conversations.attachments.show', [$conversation, $attachment]), false)
-            ->assertSee(route('conversations.attachments.show', [$conversation, $attachment]) . '?download=1', false);
+            ->assertSee(route('conversations.attachments.show', [$conversation, $attachment]).'?download=1', false);
     }
 
     public function test_openai_ocr_service_processes_image_attachment_without_real_network(): void
@@ -1591,7 +1596,7 @@ class ConversationInterfaceTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_conversation_index_shows_assign_action_for_eligible_user(): void
+    public function test_conversation_index_shows_unassigned_conversation_for_eligible_user(): void
     {
         $conversation = $this->createConversation();
         $user = User::factory()->create([
@@ -1609,7 +1614,8 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($user)
             ->get('/conversations')
             ->assertOk()
-            ->assertSee('Assumir');
+            ->assertSee('Maria Silva')
+            ->assertSee('sem responsavel');
     }
 
     public function test_admin_can_start_outbound_conversation_with_existing_contact(): void
@@ -1874,7 +1880,7 @@ class ConversationInterfaceTest extends TestCase
             'conversation_id' => $internalConversation->id,
             'direction' => 'outbound',
             'sender_type' => 'attendant',
-            'body' => '*' . $responsible->name . ' - TI* - Estamos verificando o acesso.',
+            'body' => '*'.$responsible->name.' - TI* - Estamos verificando o acesso.',
             'status' => 'sent_simulated',
         ]);
     }
@@ -2045,8 +2051,8 @@ class ConversationInterfaceTest extends TestCase
             ->assertDontSee('Empresa')
             ->assertDontSee('Instancias WhatsApp')
             ->assertDontSee('Solicitacoes LGPD')
-            ->assertSee('Templates')
-            ->assertSee('Variaveis do departamento');
+            ->assertSee('Automacoes e mensagens')
+            ->assertSee('Canais e filas');
     }
 
     public function test_system_manager_with_department_scope_uses_restricted_department_manager_menu(): void
@@ -2070,8 +2076,8 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Anexos')
             ->assertSee('Alunos')
             ->assertSee('Contatos')
-            ->assertSee('Templates')
-            ->assertSee('Variaveis do departamento')
+            ->assertSee('Automacoes e mensagens')
+            ->assertSee('Canais e filas')
             ->assertDontSee('Atendentes')
             ->assertDontSee('Empresa')
             ->assertDontSee('Instancias WhatsApp')
@@ -2096,8 +2102,8 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($departmentManager)
             ->get('/settings/departments')
             ->assertOk()
-            ->assertSee('Variaveis do departamento')
-            ->assertSee('Editar variaveis')
+            ->assertSee('Minha fila')
+            ->assertSee('Editar parametros')
             ->assertDontSee('Novo departamento');
     }
 
@@ -2197,7 +2203,7 @@ class ConversationInterfaceTest extends TestCase
             ])
             ->assertRedirect("/conversations/{$conversation->id}");
 
-        $contact = $conversation->contact()->with(['students', 'classrooms', 'tags'])->firstOrFail();
+        $contact = app(SchoolContactCompatibility::class)->hydrate($conversation->contact()->with(['tags'])->firstOrFail());
 
         $this->assertSame('Samara Felicio', $contact->name);
         $this->assertSame('5517997831152', $contact->phone);
@@ -2251,7 +2257,7 @@ class ConversationInterfaceTest extends TestCase
             ])
             ->assertRedirect("/conversations/{$conversation->id}");
 
-        $contact = $conversation->contact()->with(['students', 'classrooms', 'tags'])->firstOrFail();
+        $contact = app(SchoolContactCompatibility::class)->hydrate($conversation->contact()->with(['tags'])->firstOrFail());
 
         $this->assertSame('candidate', $contact->contact_type);
         $this->assertSame('Juliana Rocha', $contact->name);
@@ -2282,10 +2288,10 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($user)
             ->get("/conversations/{$conversation->id}")
             ->assertOk()
-            ->assertSee('data-prefill-name="' . $student->name . '"', false)
-            ->assertSee('data-prefill-phone="' . $student->phone . '"', false)
-            ->assertSee('data-prefill-email="' . $student->email . '"', false)
-            ->assertSee('data-prefill-type="' . $student->contact_type . '"', false);
+            ->assertSee('data-prefill-name="'.$student->name.'"', false)
+            ->assertSee('data-prefill-phone="'.$student->phone.'"', false)
+            ->assertSee('data-prefill-email="'.$student->email.'"', false)
+            ->assertSee('data-prefill-type="'.$student->contact_type.'"', false);
     }
 
     public function test_conversation_show_renders_transfer_hierarchy_and_timeline_context(): void
@@ -2400,16 +2406,16 @@ class ConversationInterfaceTest extends TestCase
         $response = $this->actingAs($user)
             ->get("/conversations/{$conversation->id}")
             ->assertOk()
-            ->assertSee('Última mensagem do cliente visualizada')
-            ->assertSee('data-viewed-after-message-id="' . $message->id . '"', false);
+            ->assertSee('Mensagens visualizadas')
+            ->assertSee('data-viewed-after-message-id="'.$message->id.'"', false);
 
         $this->assertStringContainsString(
-            'Última mensagem do cliente visualizada',
+            'Mensagens visualizadas',
             $response->getContent()
         );
         $this->assertLessThan(
             strpos($response->getContent(), 'Mensagem para visualizar.'),
-            strpos($response->getContent(), 'Última mensagem do cliente visualizada')
+            strpos($response->getContent(), 'Mensagens visualizadas')
         );
         $this->assertNotNull($message->refresh()->read_at);
         $this->assertSame(0, $conversation->refresh()->unread_count);
@@ -2479,8 +2485,8 @@ class ConversationInterfaceTest extends TestCase
 
         $this->actingAs($user)
             ->post("/conversations/{$conversation->id}/messages", [
-            'body' => 'Ola, vamos ajudar por aqui.',
-        ])->assertRedirect("/conversations/{$conversation->id}");
+                'body' => 'Ola, vamos ajudar por aqui.',
+            ])->assertRedirect("/conversations/{$conversation->id}");
 
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
@@ -3440,7 +3446,7 @@ class ConversationInterfaceTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
-            'body' => '*' . $user->name . ' - Secretaria* - Mensagem local sem envio real.',
+            'body' => '*'.$user->name.' - Secretaria* - Mensagem local sem envio real.',
             'status' => 'sent_simulated',
         ]);
 
@@ -3471,7 +3477,7 @@ class ConversationInterfaceTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
-            'body' => '*' . $user->name . ' - Secretaria* - Tentativa com falha.',
+            'body' => '*'.$user->name.' - Secretaria* - Tentativa com falha.',
             'status' => 'failed',
         ]);
 
@@ -3871,7 +3877,7 @@ class ConversationInterfaceTest extends TestCase
             ->get('/conversations?filter=mine')
             ->assertOk()
             ->assertSee('Maria Silva')
-            ->assertSee('Atendente: ' . $attendant->name);
+            ->assertSee('Meus');
     }
 
     public function test_assigning_the_same_conversation_twice_is_idempotent(): void
@@ -4148,6 +4154,7 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.api_key', 'test-key');
 
         $conversation = $this->createConversation();
+        $conversation->organization()->update(['plan' => 'pro']);
         $conversation->forceFill([
             'status' => 'closed',
             'closed_at' => now()->subMonth(),

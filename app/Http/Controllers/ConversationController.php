@@ -2,7 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Classroom;
+use App\Events\ConversationChanged;
+use App\Legacy\School\SchoolContactCompatibility;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationEvent;
@@ -11,12 +12,12 @@ use App\Models\CrmOpportunity;
 use App\Models\Department;
 use App\Models\MessageTemplate;
 use App\Models\Organization;
-use App\Models\Student;
+use App\Models\Pipeline;
 use App\Models\Tag;
 use App\Models\User;
 use App\Models\WhatsappInstance;
-use App\Events\ConversationChanged;
 use App\Services\AI\ConversationAiSummaryService;
+use App\Services\Conversations\TimelineService;
 use App\Services\Notifications\DepartmentMailNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Payments\SalesMenuService;
@@ -70,6 +71,8 @@ class ConversationController extends Controller
         private readonly MessageTemplateService $messageTemplateService,
         private readonly ConversationAiSummaryService $conversationAiSummaryService,
         private readonly SalesMenuService $salesMenuService,
+        private readonly SchoolContactCompatibility $schoolCompatibility,
+        private readonly TimelineService $timelineService,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -168,8 +171,6 @@ class ConversationController extends Controller
 
         $conversation->load([
             'contact',
-            'contact.students',
-            'contact.classrooms',
             'contact.tags',
             'requesterUser',
             'currentDepartment.businessHours',
@@ -181,6 +182,9 @@ class ConversationController extends Controller
             'events.fromUser',
             'events.toUser',
         ]);
+        if ($conversation->contact) {
+            $this->schoolCompatibility->hydrate($conversation->contact);
+        }
 
         $lastViewedInboundMessageId = $request->attributes->has('platform_view') ? null : $this->markInboundMessagesAsViewed($conversation);
         $visibleMessages = $this->departmentHierarchyService->visibleMessagesForConversation($conversation, $request->user());
@@ -203,12 +207,12 @@ class ConversationController extends Controller
         $isInternalPortal = $conversation->origin === 'internal_portal';
 
         if ($isInternalPortal && ! $conversation->contact) {
-            $conversation->setRelation('contact', new Contact([
+            $conversation->setRelation('contact', $this->schoolCompatibility->hydrate(new Contact([
                 'name' => $conversation->subject ?: 'Solicitacao interna',
                 'phone' => $conversation->requesterUser?->name ?? ($conversation->metadata['requester_name'] ?? 'Solicitante interno'),
                 'contact_type' => 'employee',
                 'notes' => 'Solicitacao interna aberta pelo portal.',
-            ]));
+            ])));
         }
 
         $conversationsQuery = Conversation::query()
@@ -234,7 +238,7 @@ class ConversationController extends Controller
             ->get();
         $departmentTransferOptions = $this->buildDepartmentTransferOptions($departments, $conversation);
         $currentDepartmentUsers = $this->buildCurrentDepartmentUsers($users, $conversation->current_department_id, $conversation->assigned_user_id);
-        $eventTimeline = $this->buildEventTimeline($conversation->events);
+        $eventTimeline = $this->timelineService->forConversation($conversation);
 
         $isDepartmentOpen = $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment);
         $departmentHoursLabel = $this->businessHoursService->departmentHoursLabel($conversation->currentDepartment);
@@ -278,16 +282,9 @@ class ConversationController extends Controller
             ->values();
         $attachmentAccept = $this->attachmentService->inputAcceptAttribute();
         $attachmentRulesSummary = $this->attachmentService->rulesSummary();
-        $contactStudents = Student::query()
-            ->where('organization_id', $conversation->organization_id)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
-        $contactClassrooms = Classroom::query()
-            ->where('organization_id', $conversation->organization_id)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
+        $legacyContactOptions = $this->schoolCompatibility->options($conversation->organization_id);
+        $contactStudents = $legacyContactOptions['students'];
+        $contactClassrooms = $legacyContactOptions['classrooms'];
         $contactTags = Tag::query()
             ->where('organization_id', $conversation->organization_id)
             ->where('is_active', true)
@@ -310,6 +307,13 @@ class ConversationController extends Controller
                 ->latest('id')
                 ->limit(5)
                 ->get()
+            : collect();
+        $opportunityPipelines = $request->user()->hasFeature('opportunities')
+            ? Pipeline::query()->where('organization_id', $conversation->organization_id)
+                ->where('is_active', true)->with(['stages' => fn ($query) => $query->where('is_active', true)])->orderBy('sort_order')->get()
+            : collect();
+        $conversationOpportunities = $request->user()->hasFeature('opportunities')
+            ? $conversation->opportunities()->with(['stage', 'owner'])->latest('id')->get()
             : collect();
 
         return view('conversations.show', compact(
@@ -345,7 +349,9 @@ class ConversationController extends Controller
             'displaySubtitle',
             'isInternalPortal',
             'internalReferenceCode',
-            'crmOpportunities'
+            'crmOpportunities',
+            'opportunityPipelines',
+            'conversationOpportunities'
         ));
     }
 
@@ -828,11 +834,11 @@ class ConversationController extends Controller
         $whatsappConnected = $activeWhatsappInstances->isNotEmpty();
         $canManageWhatsappOnboarding = (bool) $request->user()?->canManageWhatsappInstances();
         $startConversationContacts = Contact::query()
-            ->with('students:id,name')
             ->where('organization_id', $organization->id)
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
+        $this->schoolCompatibility->hydrateMany($startConversationContacts);
         $canStartConversation = $request->user() && ! $request->user()->isViewer() && $activeWhatsappInstances->isNotEmpty() && $startConversationDepartments->isNotEmpty();
         if ($request->attributes->has('platform_view')) {
             $canStartConversation = false;

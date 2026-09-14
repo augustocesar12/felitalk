@@ -2,15 +2,13 @@
 
 namespace Tests\Feature;
 
-use App\Mail\AttendantWelcomeMail;
-use App\Mail\DepartmentInternalConversationMail;
-use App\Mail\PasswordResetMail;
 use App\Mail\RenderedTemplateMail;
 use App\Models\Department;
 use App\Models\MessageTemplate;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Notifications\PortalAlertNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -525,7 +523,7 @@ class NotificationAndAccessTest extends TestCase
             'role' => User::ROLE_ADMIN,
         ]);
 
-        $user->notify(new \App\Notifications\PortalAlertNotification(
+        $user->notify(new PortalAlertNotification(
             title: 'Aviso de teste',
             message: 'Mensagem de teste',
             url: route('conversations.index'),
@@ -551,14 +549,14 @@ class NotificationAndAccessTest extends TestCase
             'role' => User::ROLE_ADMIN,
         ]);
 
-        $user->notify(new \App\Notifications\PortalAlertNotification(
+        $user->notify(new PortalAlertNotification(
             title: 'Novo atendimento',
             message: 'Um novo atendimento chegou para seu setor.',
             url: route('conversations.index'),
         ));
 
         $response = $this->actingAs($user)
-            ->getJson('/notifications/poll?since=' . urlencode(now()->subMinute()->toDateTimeString()));
+            ->getJson('/notifications/poll?since='.urlencode(now()->subMinute()->toDateTimeString()));
 
         $response->assertOk()
             ->assertJsonPath('unread_count', 1)

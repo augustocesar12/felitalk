@@ -10,7 +10,7 @@
         <i class="bi bi-layout-sidebar-inset"></i>
     </button>
     <div class="topbar-breadcrumb">
-        <span>{{ auth()->user()?->organization?->name ?? 'Atende Escola' }}</span>
+        <span>{{ auth()->user()?->organization?->name ?? 'FeliTalk' }}</span>
         <i class="bi bi-chevron-right" style="font-size:10px;"></i>
         <span class="page-title">@yield('title', 'Painel')</span>
     </div>

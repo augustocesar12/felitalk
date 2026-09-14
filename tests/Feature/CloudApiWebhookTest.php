@@ -52,6 +52,30 @@ class CloudApiWebhookTest extends TestCase
         ]);
     }
 
+    public function test_it_treats_a_repeated_cloud_api_delivery_as_idempotent(): void
+    {
+        $instance = $this->createWhatsappCloudInstance();
+
+        Http::fake();
+
+        $this->postJson('/webhooks/whatsapp-cloud-api', $this->payload())
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->postJson('/webhooks/whatsapp-cloud-api', $this->payload())
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'duplicate' => true,
+            ]);
+
+        $this->assertSame(1, ConversationMessage::query()
+            ->where('organization_id', $instance->organization_id)
+            ->where('whatsapp_instance_id', $instance->id)
+            ->where('external_message_id', 'wamid.HBgLMTIzNDU2Nzg5MA==')
+            ->count());
+    }
+
     public function test_it_extracts_interactive_reply_text_from_cloud_api_message(): void
     {
         $instance = $this->createWhatsappCloudInstance();

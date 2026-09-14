@@ -252,7 +252,7 @@ class MessageService
         }
         DB::transaction(function () use ($message, $attributes, $status) {
             $message->forceFill($attributes)->save();
-            if (config('event_engine.enabled') && $status !== null) {
+            if ($status !== null) {
                 app(DomainEventBus::class)->record($message->organization_id, $message->conversation_id,
                     'message.status_changed', ['message_id' => $message->id, 'status' => $message->status], 'status:'.$message->id.':'.$status);
             }

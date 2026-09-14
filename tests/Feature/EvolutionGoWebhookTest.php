@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Notifications\PortalAlertNotification;
 use App\Services\WhatsApp\DepartmentSelectionService;
+use App\Services\WhatsApp\EvolutionGoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -2121,7 +2122,7 @@ class EvolutionGoWebhookTest extends TestCase
             ]),
         ]);
 
-        app(\App\Services\WhatsApp\EvolutionGoService::class)
+        app(EvolutionGoService::class)
             ->sendText($instance, '179667189428316', 'Resposta');
 
         Http::assertSent(fn ($request) => $request->url() === 'https://evolution.example.test/send/text'

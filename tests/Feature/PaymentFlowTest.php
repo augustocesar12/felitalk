@@ -910,12 +910,15 @@ class PaymentFlowTest extends TestCase
             'email' => $withSavedContact ? 'maria@example.test' : null,
             'document' => $withSavedContact ? '529.982.247-25' : null,
             'contact_type' => 'parent',
-            'student_name' => $withSavedContact ? 'Ana Clara' : null,
             'metadata' => $withSavedContact ? [
                 'payment_student_classroom' => '2A',
                 'payment_related_to_student' => true,
             ] : null,
         ]);
+        if ($withSavedContact) {
+            // Frozen school-module compatibility field is intentionally outside Contact fillable data.
+            $contact->forceFill(['student_name' => 'Ana Clara'])->saveQuietly();
+        }
 
         if ($withProducts) {
             DepartmentPaymentProduct::query()->create([

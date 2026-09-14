@@ -11,7 +11,9 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class EmbeddedIntegrationTest extends TestCase
@@ -175,11 +177,11 @@ class EmbeddedIntegrationTest extends TestCase
     public function test_attachment_upload_and_download_remain_scoped(): void
     {
         [, , $conversation] = $this->fixture();
-        \Illuminate\Support\Facades\Storage::fake('local');
-        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['key' => ['id' => 'mock-document']])]);
+        Storage::fake('local');
+        Http::fake(['*' => Http::response(['key' => ['id' => 'mock-document']])]);
         $url = $this->open($conversation);
         $this->postJson($url.'/attachments', [
-            'attachment' => \Illuminate\Http\UploadedFile::fake()->create('Documento.pdf', 10, 'application/pdf'),
+            'attachment' => UploadedFile::fake()->create('Documento.pdf', 10, 'application/pdf'),
         ])->assertOk()->assertJsonPath('success', true);
         $attachment = $conversation->attachments()->firstOrFail();
         $this->get($url.'/attachments/'.$attachment->id)->assertOk()->assertHeader('Content-Type', 'application/pdf');

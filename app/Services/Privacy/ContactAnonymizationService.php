@@ -2,6 +2,7 @@
 
 namespace App\Services\Privacy;
 
+use App\Legacy\School\SchoolContactCompatibility;
 use App\Models\Contact;
 use App\Models\User;
 use Illuminate\Support\Collection;
@@ -9,10 +10,12 @@ use Illuminate\Support\Facades\DB;
 
 class ContactAnonymizationService
 {
+    public function __construct(private readonly SchoolContactCompatibility $schoolCompatibility) {}
+
     public function anonymize(Contact $contact, ?User $actor = null, ?string $reason = null): Contact
     {
         return DB::transaction(function () use ($contact, $actor, $reason) {
-            $contact->loadMissing(['students', 'classrooms', 'tags']);
+            $contact->loadMissing('tags');
 
             $metadata = $contact->metadata ?? [];
             $metadata['anonymized_at'] = now()->toIso8601String();
@@ -31,11 +34,11 @@ class ContactAnonymizationService
                 'notes' => null,
                 'is_active' => false,
                 'metadata' => $metadata,
-            ])->save();
+            ])->saveQuietly();
 
-            $contact->students()->detach();
-            $contact->classrooms()->detach();
+            $this->schoolCompatibility->detach($contact);
             $contact->tags()->detach();
+            $contact->identities()->delete();
 
             return $contact->refresh();
         });

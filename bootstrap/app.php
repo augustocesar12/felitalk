@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\AddRequestCorrelation;
 use App\Http\Middleware\AuthenticateEmbeddedSession;
 use App\Http\Middleware\AuthenticateIntegration;
 use App\Http\Middleware\EnsureFeatureEnabled;
@@ -11,6 +12,7 @@ use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -19,8 +21,16 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
+        then: function (): void {
+            Route::middleware('api')->group(base_path('routes/health.php'));
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->prepend(AddRequestCorrelation::class);
+        $middleware->preventRequestsDuringMaintenance(except: [
+            '/health/live',
+            '/health/ready',
+        ]);
         $middleware->web(append: [
             ResolveOrganizationDomain::class,
             ResolvePlatformView::class,

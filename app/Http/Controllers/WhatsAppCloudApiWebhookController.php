@@ -8,7 +8,7 @@ use App\Models\MetaEmbeddedSignupSetting;
 use App\Models\WhatsappInstance;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Messaging\DomainEventBus;
-use App\Services\Messaging\IncomingMessageProcessor;
+use App\Services\Messaging\MessagingProviderRegistry;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Payments\SalesMenuService;
@@ -31,6 +31,7 @@ class WhatsAppCloudApiWebhookController extends Controller
 {
     public function __construct(
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
+        private readonly MessagingProviderRegistry $messagingProviders,
         private readonly ContactService $contactService,
         private readonly ConversationService $conversationService,
         private readonly MessageService $messageService,
@@ -76,9 +77,10 @@ class WhatsAppCloudApiWebhookController extends Controller
                 return $this->handleStatusWebhook($payload, $request);
             }
 
-            $messageData = $this->whatsAppCloudApiService->parseIncomingMessage($payload);
+            $inboundMessage = $this->messagingProviders->get('whatsapp_cloud_api')->parseInbound($payload);
+            $messageData = $inboundMessage->toLegacyArray();
 
-            if (! $this->whatsAppCloudApiService->shouldProcessIncomingMessage($messageData)) {
+            if (! $this->messagingProviders->get('whatsapp_cloud_api')->shouldProcessInbound($inboundMessage)) {
                 return response()->json([
                     'success' => true,
                     'ignored' => true,
@@ -120,17 +122,11 @@ class WhatsAppCloudApiWebhookController extends Controller
 
                 $this->conversationService->registerMessageReceived($conversation, $message);
 
-                if (config('event_engine.enabled')) {
-                    app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
-                        'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);
-                }
+                app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
+                    'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);
 
                 return compact('contact', 'conversation', 'message');
             });
-
-            if (! config('event_engine.enabled')) {
-                app(IncomingMessageProcessor::class)->process($result['message'], $messageData);
-            }
 
             return response()->json([
                 'success' => true,

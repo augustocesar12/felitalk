@@ -127,22 +127,30 @@
 </div>
 
 <div class="stats-grid" style="margin-bottom:18px;">
+    @if(($eligibleContextReportTotals['totals']['payment_statuses']['matched'] ?? 0) > 0)
     <div class="stat-card compact">
         <span class="stat-label">Valor bateu no filtro</span>
         <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['payment_statuses']['matched'] ?? 0 }}</strong>
     </div>
+    @endif
+    @if(($eligibleContextReportTotals['totals']['payment_statuses']['overpaid'] ?? 0) > 0)
     <div class="stat-card compact">
         <span class="stat-label">Pago a maior no filtro</span>
         <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['payment_statuses']['overpaid'] ?? 0 }}</strong>
     </div>
+    @endif
+    @if(($eligibleContextReportTotals['totals']['payment_statuses']['divergent'] ?? 0) > 0)
     <div class="stat-card compact">
         <span class="stat-label">Divergente para revisar</span>
         <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['payment_statuses']['divergent'] ?? 0 }}</strong>
     </div>
+    @endif
+    @if(($eligibleContextReportTotals['totals']['payment_statuses']['missing_payment'] ?? 0) > 0)
     <div class="stat-card compact">
         <span class="stat-label">Sem pagamento OCR</span>
         <strong class="stat-value">{{ $eligibleContextReportTotals['totals']['payment_statuses']['missing_payment'] ?? 0 }}</strong>
     </div>
+    @endif
 </div>
 
 <div class="erpro-card" style="margin-bottom:18px;padding:16px 18px;">
@@ -156,6 +164,7 @@
         @foreach(['matched', 'overpaid', 'divergent', 'missing_payment'] as $statusKey)
             @php($statusMeta = $paymentStatusLabels[$statusKey])
             @php($statusTotals = $eligibleContextReportTotals['totals']['payment_status_amounts'][$statusKey] ?? ['count' => 0, 'expected_amount' => 0.0, 'paid_amount' => 0.0, 'difference_amount' => 0.0])
+            @continue(($statusTotals['count'] ?? 0) === 0)
             <div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;min-height:172px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
                     <span class="badge-erpro {{ $statusMeta['class'] }}">{{ $statusMeta['label'] }}</span>
@@ -310,6 +319,7 @@
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:14px;">
         @foreach(['matched', 'overpaid', 'divergent', 'missing_payment'] as $statusKey)
             @php($rowsByStatus = $pageContextReport['rows_by_status'][$statusKey] ?? [])
+            @continue(empty($rowsByStatus))
             @php($statusMeta = $paymentStatusLabels[$statusKey])
             <div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;min-height:160px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">

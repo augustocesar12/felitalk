@@ -3,12 +3,15 @@
 namespace App\Http\Middleware;
 
 use App\Models\IntegrationApplication;
+use App\Tenancy\TenantContext;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 
 class AuthenticateIntegration
 {
+    public function __construct(private readonly TenantContext $tenantContext) {}
+
     public function handle(Request $request, Closure $next)
     {
         $app = IntegrationApplication::where('client_id', $request->header('X-Client-Id', ''))->first();
@@ -23,6 +26,10 @@ class AuthenticateIntegration
         $app->update(['last_used_at' => now()]);
         $request->attributes->set('integration_application', $app);
 
-        return $next($request)->header('Cache-Control', 'no-store');
+        return $this->tenantContext->run($app->organization, function () use ($request, $next) {
+            $request->attributes->set('tenant', $this->tenantContext->organization());
+
+            return $next($request)->header('Cache-Control', 'no-store');
+        });
     }
 }
