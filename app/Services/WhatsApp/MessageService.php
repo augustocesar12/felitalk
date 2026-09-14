@@ -31,12 +31,19 @@ class MessageService
     public function createInboundMessage(Conversation $conversation, array $messageData): ConversationMessage
     {
         $payload = $messageData['payload'];
+        $payload['realtime'] = array_filter([
+            'correlation_id' => request()?->attributes->get('correlation_id'),
+            'provider_received_at' => filled($messageData['received_at'] ?? null)
+                ? Carbon::parse($messageData['received_at'])->toISOString()
+                : null,
+            'webhook_received_at' => now()->toISOString(),
+        ]);
 
         if (! empty($messageData['shared_contacts']) && is_array($messageData['shared_contacts'])) {
             $payload['parsed_shared_contacts'] = $messageData['shared_contacts'];
         }
 
-        return ConversationMessage::query()->create([
+        $message = ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
             'department_id' => $conversation->current_department_id,
@@ -53,6 +60,12 @@ class MessageService
             'payload' => $payload,
             'received_at' => $messageData['received_at'],
         ]);
+
+        $payload = $message->payload ?? [];
+        $payload['realtime']['message_persisted_at'] = $message->created_at?->toISOString();
+        $message->forceFill(['payload' => $payload])->saveQuietly();
+
+        return $message;
     }
 
     public function createOutboundMessage(Conversation $conversation, ?User $user, string $body): ConversationMessage

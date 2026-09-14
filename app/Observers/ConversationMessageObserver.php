@@ -2,8 +2,8 @@
 
 namespace App\Observers;
 
-use App\Events\ConversationChanged;
 use App\Models\ConversationMessage;
+use App\Services\Realtime\ConversationChangeRecorder;
 use App\Services\Sla\SlaService;
 use App\Tenancy\TenantContext;
 
@@ -30,11 +30,6 @@ class ConversationMessageObserver
 
     private function broadcast(ConversationMessage $message, string $change): void
     {
-        ConversationChanged::dispatch(
-            (int) $message->organization_id,
-            (int) $message->conversation_id,
-            (int) $message->id,
-            $change,
-        );
+        app(ConversationChangeRecorder::class)->recordMessage($message, $change);
     }
 }

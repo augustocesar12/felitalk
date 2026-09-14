@@ -1,12 +1,14 @@
 <?php
 
 use App\Services\Operations\ReadinessProbe;
+use App\Services\Realtime\RealtimeLatencyReport;
 
 require __DIR__.'/event-engine.php';
 require __DIR__.'/platform-console.php';
 
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
+use App\Jobs\RecordWorkerHeartbeat;
 use App\Models\ConversationAttachment;
 use App\Models\IntegrationApplication;
 use App\Models\Organization;
@@ -44,6 +46,13 @@ Artisan::command('health:ready {--json}', function (ReadinessProbe $probe): int 
 
     return $result['ready'] ? 0 : 1;
 })->purpose('Verifica se as dependencias obrigatorias estao prontas sem expor configuracao sensivel.');
+
+Artisan::command('realtime:latency-report {--hours=24}', function (RealtimeLatencyReport $report): int {
+    $result = $report->generate(max(1, (int) $this->option('hours')));
+    $this->line((string) json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+    return 0;
+})->purpose('Calcula p50, p95 e p99 da cadeia realtime usando telemetria segura.');
 
 Artisan::command('integrations:create {organization} {name} {origin} {--manage}', function () {
     $organization = Organization::findOrFail($this->argument('organization'));
@@ -101,6 +110,11 @@ Artisan::command('events:expire-carts', function (EventCartService $service) {
 Schedule::command('events:expire-carts')->everyMinute()->withoutOverlapping();
 Schedule::call(fn () => Cache::forever('health:scheduler:last_seen', now()->toISOString()))
     ->name('health-scheduler-heartbeat')->everyMinute();
+foreach (['event_worker', 'realtime_worker', 'automation_worker'] as $worker) {
+    Schedule::job(new RecordWorkerHeartbeat($worker))
+        ->name('health-'.$worker.'-heartbeat')
+        ->everyMinute();
+}
 
 Artisan::command('privacy:anonymize-retained-contacts {--organization_id=} {--days=}', function (ContactAnonymizationService $service) {
     $days = (int) ($this->option('days') ?: env('PRIVACY_CONTACT_RETENTION_DAYS', 365));

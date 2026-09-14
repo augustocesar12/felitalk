@@ -20,6 +20,11 @@ class DomainEventBus
             $this->tenantContext->assertOrganization($organizationId);
         }
 
+        $payload = array_merge([
+            'correlation_id' => request()?->attributes->get('correlation_id'),
+            'event_recorded_at' => now()->toISOString(),
+        ], $payload);
+
         return $this->tenantContext->run($organizationId, function () use ($organizationId, $conversationId, $type, $payload, $key): DomainEvent {
             if ($conversationId !== null && ! Conversation::query()
                 ->where('organization_id', $this->tenantContext->id())

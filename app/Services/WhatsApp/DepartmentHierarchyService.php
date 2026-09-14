@@ -116,7 +116,7 @@ class DepartmentHierarchyService
     /**
      * @return Collection<int, ConversationMessage>
      */
-    public function visibleMessagesForConversation(Conversation $conversation, ?User $user): Collection
+    public function visibleMessagesForConversation(Conversation $conversation, ?User $user, int $limit = 50): Collection
     {
         $query = $this->visibleMessagesQuery($conversation, $user);
 
@@ -124,7 +124,27 @@ class DepartmentHierarchyService
             return collect();
         }
 
-        return $query->orderBy('id')->get();
+        return $query->orderByDesc('id')->limit($limit)->get()->sortBy('id')->values();
+    }
+
+    /**
+     * @return Collection<int, ConversationMessage>
+     */
+    public function visibleMessagesBeforeId(Conversation $conversation, ?User $user, int $beforeId, int $limit = 50): Collection
+    {
+        $query = $this->visibleMessagesQuery($conversation, $user);
+
+        if (! $query) {
+            return collect();
+        }
+
+        return $query
+            ->where('id', '<', $beforeId)
+            ->orderByDesc('id')
+            ->limit($limit)
+            ->get()
+            ->sortBy('id')
+            ->values();
     }
 
     /**

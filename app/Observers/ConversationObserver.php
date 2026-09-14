@@ -3,8 +3,8 @@
 namespace App\Observers;
 
 use App\Domain\Conversations\LegacyConversationStatusMapper;
-use App\Events\ConversationChanged;
 use App\Models\Conversation;
+use App\Services\Realtime\ConversationChangeRecorder;
 use App\Services\Sla\SlaService;
 use App\Tenancy\TenantContext;
 
@@ -33,11 +33,11 @@ class ConversationObserver
             ])->saveQuietly();
         }
 
-        ConversationChanged::dispatch(
-            (int) $conversation->organization_id,
-            (int) $conversation->id,
-            null,
-            'conversation.updated',
-        );
+        app(ConversationChangeRecorder::class)->recordConversation($conversation);
+    }
+
+    public function deleted(Conversation $conversation): void
+    {
+        app(ConversationChangeRecorder::class)->recordConversation($conversation, 'conversation.deleted');
     }
 }

@@ -31,15 +31,17 @@
 
     <section class="atende-chat" aria-label="Conversa com {{ $displayName }}">
         <header class="atende-chat-header">
+            @if(! $embeddedGrant)
+            <a href="{{ route('conversations.index') }}" class="atende-icon-button atende-mobile-only" aria-label="Voltar para conversas"><i class="bi bi-arrow-left"></i></a>
+            @endif
             <span class="atende-avatar tone-2">{{ $contactInitials ?: 'C' }}</span>
             <div class="atende-chat-heading">
                 <strong>{{ $displayName }}</strong>
-                <span>{{ $conversation->assignedUser?->name ? 'Responsavel: ' . $conversation->assignedUser->name : 'Aguardando responsavel' }} · {{ $conversation->currentDepartment?->name }}</span>
+                <span id="conversationAssignmentLabel">{{ $conversation->assignedUser?->name ? 'Responsavel: ' . $conversation->assignedUser->name : 'Aguardando responsavel' }} · {{ $conversation->currentDepartment?->name }}</span>
             </div>
             <span id="conversationStatusBadge" class="atende-sla" data-status-code="{{ $conversation->status }}">{{ $conversation->status === 'waiting' ? 'Aguardando' : \App\Models\Conversation::statusLabel($conversation->status) }}</span>
             @if(! $embeddedGrant)
-            <button type="button" class="atende-icon-button" aria-label="Ligar" title="Ligar"><i class="bi bi-telephone"></i></button>
-            <button type="button" class="atende-icon-button" aria-label="Buscar na conversa" title="Buscar na conversa"><i class="bi bi-search"></i></button>
+            <button type="button" id="mobileContextToggle" class="atende-icon-button atende-mobile-only" aria-label="Abrir contexto" aria-expanded="false"><i class="bi bi-person-lines-fill"></i></button>
             @else
             <button type="button" class="atende-icon-button" id="embedContextToggle" aria-label="Contexto do cliente" aria-expanded="false"><i class="bi bi-person-lines-fill"></i></button>
             @endif
@@ -49,6 +51,9 @@
         </header>
 
         <div class="message-thread" id="messageThread">
+            @if($visibleMessages->count() >= 50)
+                <button type="button" id="loadOlderMessages" class="atende-load-older">Carregar mensagens anteriores</button>
+            @endif
             <div class="atende-day-divider">Hoje</div>
             @forelse($visibleMessages as $message)
                 @if($lastViewedInboundMessageId && $message->id === $lastViewedInboundMessageId)
@@ -61,6 +66,9 @@
                 <div class="atende-empty-messages"><i class="bi bi-chat-dots"></i><span>Nenhuma mensagem salva.</span></div>
             @endforelse
         </div>
+
+        <button type="button" id="newMessagesIndicator" class="atende-new-messages" hidden>↓ <span>0</span> novas mensagens</button>
+        <div id="connectionNotice" class="atende-connection-notice" role="status" aria-live="polite" hidden>Conexão instável. Tentando sincronizar.</div>
 
         <div id="chatFeedback" class="atende-chat-feedback" style="display:none;"></div>
 
@@ -128,8 +136,11 @@
     const renderedMessages = thread ? Array.from(thread.querySelectorAll('[data-message-id]')) : [];
     let lastMessageId = Number(renderedMessages.at(-1)?.dataset.messageId || 0);
     const latestMessagesUrl = @json(\App\Support\ConversationRoutes::url('conversations.messages.latest', $conversation));
+    const historyMessagesUrl = @json(route('conversations.messages.history', $conversation));
+    const realtimeTelemetryUrl = @json(route('realtime.telemetry'));
     const realtimeChannel = @json('organizations.'.$conversation->organization_id.'.conversations.'.$conversation->id);
     const statusBadge = document.getElementById('conversationStatusBadge');
+    const assignmentLabel = document.getElementById('conversationAssignmentLabel');
     const replyForm = document.getElementById('replyForm');
     const replyBody = document.getElementById('replyBody');
     const replySubmitButton = document.getElementById('replySubmitButton');
@@ -155,6 +166,16 @@
     let activeVariableIndex = 0;
     let filteredVariables = [];
     let currentVariableMatch = null;
+    let pendingNewMessages = 0;
+    let websocketHealthy = false;
+    let syncInFlight = false;
+    let syncQueued = false;
+    const newMessagesIndicator = document.getElementById('newMessagesIndicator');
+    const connectionNotice = document.getElementById('connectionNotice');
+    const loadOlderMessages = document.getElementById('loadOlderMessages');
+    const mobileContextToggle = document.getElementById('mobileContextToggle');
+    const mobileContextClose = document.getElementById('mobileContextClose');
+    const contextPanel = document.getElementById('contactDetailsCard');
 
     document.querySelectorAll('[data-quick-reply]').forEach((button) => {
         button.addEventListener('click', function () {
@@ -165,12 +186,28 @@
         });
     });
 
-    function appendMessage(message) {
+    function isThreadNearBottom() {
+        return !thread || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 96;
+    }
+
+    function appendMessage(message, shouldScroll = true) {
         if (!thread || !message?.id || thread.querySelector(`[data-message-id="${message.id}"]`)) return;
 
+        thread.querySelector('.atende-empty-messages')?.remove();
         thread.insertAdjacentHTML('beforeend', message.html);
         lastMessageId = Math.max(lastMessageId, Number(message.id));
-        thread.scrollTop = thread.scrollHeight;
+        const inserted = thread.querySelector(`[data-message-id="${message.id}"]`);
+        inserted?.classList.add('is-realtime-new');
+        inserted?.addEventListener('animationend', () => inserted.classList.remove('is-realtime-new'), { once: true });
+        if (shouldScroll) {
+            thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' });
+        } else {
+            pendingNewMessages += 1;
+            if (newMessagesIndicator) {
+                newMessagesIndicator.hidden = false;
+                newMessagesIndicator.querySelector('span').textContent = pendingNewMessages;
+            }
+        }
     }
 
     function replaceMessage(message) {
@@ -197,8 +234,34 @@
         }, 4500);
     }
 
-    async function fetchLatestMessages() {
+    function reportRealtime(event, clientReceivedAt) {
+        if (!event || !csrfToken) return;
+        fetch(realtimeTelemetryUrl, {
+            method: 'POST',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+            body: JSON.stringify({
+                conversation_id: event.conversation_id,
+                message_id: event.message_id,
+                cursor: event.cursor,
+                correlation_id: event.correlation_id,
+                broadcast_dispatched_at: event.broadcast_dispatched_at,
+                client_received_at: clientReceivedAt,
+                ui_rendered_at: new Date().toISOString(),
+                transport: 'websocket',
+            }),
+        }).catch(() => {});
+    }
+
+    async function fetchLatestMessages(realtimeEvent = null) {
         if (!thread || document.hidden || window.etecEmbedEnded) return;
+        if (syncInFlight) {
+            syncQueued = true;
+            return;
+        }
+        syncInFlight = true;
+        const shouldScroll = isThreadNearBottom();
+        const clientReceivedAt = new Date().toISOString();
 
         try {
             const watchIds = Array.from(thread.querySelectorAll('[data-message-status="pending"], [data-message-status="sending"], [data-message-status="sent"], [data-message-status="failed"]'))
@@ -224,7 +287,7 @@
             const data = await response.json();
 
             if (data.messages?.length) {
-                data.messages.forEach(appendMessage);
+                data.messages.forEach((message) => appendMessage(message, shouldScroll));
                 lastMessageId = Math.max(lastMessageId, Number(data.last_message_id || 0));
             }
 
@@ -243,22 +306,29 @@
             if (statusBadge && data.conversation?.status) {
                 statusBadge.textContent = window.erproLabels?.conversationStatuses?.[data.conversation.status] || data.conversation.status;
             }
+            if (assignmentLabel && data.conversation) {
+                const owner = data.conversation.assigned_user_name
+                    ? `Responsavel: ${data.conversation.assigned_user_name}`
+                    : 'Aguardando responsavel';
+                assignmentLabel.textContent = `${owner} · ${data.conversation.department_name || 'Triagem'}`;
+            }
+            reportRealtime(realtimeEvent, clientReceivedAt);
         } catch (error) {
             console.debug('Não foi possível atualizar mensagens agora.', error);
+        } finally {
+            syncInFlight = false;
+            if (syncQueued) {
+                syncQueued = false;
+                window.setTimeout(fetchLatestMessages, 0);
+            }
         }
     }
 
     let realtimeFallbackTimer = null;
 
     function startRealtimeFallback() {
-        if (realtimeFallbackTimer) return;
-        realtimeFallbackTimer = window.setInterval(fetchLatestMessages, 30000);
-    }
-
-    function stopRealtimeFallback() {
-        if (!realtimeFallbackTimer) return;
-        window.clearInterval(realtimeFallbackTimer);
-        realtimeFallbackTimer = null;
+        if (realtimeFallbackTimer) window.clearInterval(realtimeFallbackTimer);
+        realtimeFallbackTimer = window.setInterval(fetchLatestMessages, websocketHealthy ? 10000 : 3000);
     }
 
     let conversationRealtimeInitialized = false;
@@ -268,15 +338,21 @@
         conversationRealtimeInitialized = true;
 
         window.Echo.private(realtimeChannel)
-            .listen('.conversation.changed', () => fetchLatestMessages());
+            .listen('.conversation.changed', (event) => fetchLatestMessages(event));
 
         const websocket = window.Echo.connector?.pusher?.connection;
         websocket?.bind('connected', () => {
-            stopRealtimeFallback();
+            websocketHealthy = true;
+            if (connectionNotice) connectionNotice.hidden = true;
+            startRealtimeFallback();
             fetchLatestMessages();
         });
-        websocket?.bind('disconnected', startRealtimeFallback);
-        websocket?.bind('unavailable', startRealtimeFallback);
+        ['disconnected', 'unavailable', 'failed'].forEach((event) => websocket?.bind(event, () => {
+            websocketHealthy = false;
+            if (connectionNotice) connectionNotice.hidden = false;
+            startRealtimeFallback();
+            fetchLatestMessages();
+        }));
     }
 
     startRealtimeFallback();
@@ -285,6 +361,59 @@
 
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) fetchLatestMessages();
+    });
+    window.addEventListener('online', fetchLatestMessages);
+
+    function syncMobileViewport() {
+        const height = window.visualViewport?.height || window.innerHeight;
+        document.documentElement.style.setProperty('--felitalk-viewport-height', `${height}px`);
+    }
+    window.visualViewport?.addEventListener('resize', syncMobileViewport);
+    window.visualViewport?.addEventListener('scroll', syncMobileViewport);
+    syncMobileViewport();
+
+    newMessagesIndicator?.addEventListener('click', () => {
+        thread?.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' });
+        pendingNewMessages = 0;
+        newMessagesIndicator.hidden = true;
+    });
+
+    thread?.addEventListener('scroll', () => {
+        if (isThreadNearBottom() && newMessagesIndicator) {
+            pendingNewMessages = 0;
+            newMessagesIndicator.hidden = true;
+        }
+    }, { passive: true });
+
+    loadOlderMessages?.addEventListener('click', async () => {
+        const firstMessage = thread?.querySelector('[data-message-id]');
+        if (!firstMessage) return;
+        loadOlderMessages.disabled = true;
+        const previousHeight = thread.scrollHeight;
+        try {
+            const url = new URL(historyMessagesUrl, window.location.origin);
+            url.searchParams.set('before_id', firstMessage.dataset.messageId);
+            const response = await fetch(url, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+            if (!response.ok) throw new Error(`history:${response.status}`);
+            const data = await response.json();
+            const anchor = document.querySelector('.atende-day-divider');
+            anchor?.insertAdjacentHTML('afterend', (data.messages || []).map((message) => message.html).join(''));
+            thread.scrollTop += thread.scrollHeight - previousHeight;
+            loadOlderMessages.hidden = !data.has_more;
+        } catch (error) {
+            showChatFeedback('error', 'Não foi possível carregar mensagens anteriores.');
+        } finally {
+            loadOlderMessages.disabled = false;
+        }
+    });
+
+    mobileContextToggle?.addEventListener('click', () => {
+        const open = contextPanel?.classList.toggle('is-mobile-open') || false;
+        mobileContextToggle.setAttribute('aria-expanded', String(open));
+    });
+    mobileContextClose?.addEventListener('click', () => {
+        contextPanel?.classList.remove('is-mobile-open');
+        mobileContextToggle?.setAttribute('aria-expanded', 'false');
     });
 
     function escapeHtml(value) {

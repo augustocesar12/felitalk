@@ -142,71 +142,138 @@
 
 @push('scripts')
 <script>
-    const refreshUrl = new URL(@json(route('conversations.refresh')), window.location.origin);
+    const syncUrl = new URL(@json(route('conversations.sync')), window.location.origin);
     const currentParams = new URLSearchParams(window.location.search);
-    const statsBlock = document.getElementById('conversationStats');
-    const mineBlock = document.getElementById('myConversationsBlock');
-    const listBlock = document.getElementById('conversationListBlock');
+    const conversationList = document.querySelector('.atende-conversation-list');
+    const realtimeStatus = document.getElementById('realtimeStatus');
     const realtimeOrganizationChannel = @json('organizations.'.$realtimeOrganizationId.'.conversations');
-    let lastInteractionAt = Date.now();
+    let realtimeCursor = Number(@json($realtimeCursor));
+    let globalUnreadTotal = Number(@json($stats['unread']));
+    let syncInFlight = false;
+    let syncQueued = false;
+    let websocketHealthy = false;
+    let reconciliationTimer = null;
+    const telemetryUrl = @json(route('realtime.telemetry'));
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
 
-    currentParams.forEach((value, key) => refreshUrl.searchParams.set(key, value));
+    currentParams.forEach((value, key) => syncUrl.searchParams.set(key, value));
 
-    function markConversationInteraction() {
-        lastInteractionAt = Date.now();
+    function setRealtimeState(state) {
+        if (!realtimeStatus) return;
+        realtimeStatus.dataset.state = state;
+        realtimeStatus.textContent = state === 'connected'
+            ? 'Atualização em tempo real'
+            : (state === 'syncing' ? 'Sincronizando…' : 'Conexão instável. Sincronizando.');
     }
 
-    ['input', 'change', 'focusin', 'keydown', 'submit'].forEach((eventName) => {
-        document.addEventListener(eventName, markConversationInteraction, true);
-    });
+    function updateDocumentUnread() {
+        const cleanTitle = document.title.replace(/^\(\d+\)\s+/, '');
+        document.title = globalUnreadTotal > 0 ? `(${globalUnreadTotal}) ${cleanTitle}` : cleanTitle;
+    }
 
-    function shouldPauseRefresh() {
-        const activeTag = document.activeElement?.tagName?.toLowerCase();
+    function placeConversation(item) {
+        if (!conversationList || !item?.html) return;
+        const template = document.createElement('template');
+        template.innerHTML = item.html.trim();
+        const replacement = template.content.firstElementChild;
+        if (!replacement) return;
 
-        if (['input', 'textarea', 'select'].includes(activeTag || '')) {
-            return true;
+        const current = conversationList.querySelector(`[data-conversation-id="${item.id}"]`);
+        const previousUnread = Number(current?.dataset.unreadCount || 0);
+        globalUnreadTotal = Math.max(0, globalUnreadTotal - previousUnread + Number(item.unread_count || 0));
+        current?.remove();
+        conversationList.querySelector('.atende-empty-list')?.remove();
+
+        const replacementSort = Number(replacement.dataset.sortKey || 0);
+        const before = Array.from(conversationList.querySelectorAll('[data-conversation-id]'))
+            .find((element) => Number(element.dataset.sortKey || 0) < replacementSort);
+        conversationList.insertBefore(replacement, before || null);
+        replacement.classList.add('is-realtime-updated');
+        replacement.addEventListener('animationend', () => replacement.classList.remove('is-realtime-updated'), { once: true });
+        updateDocumentUnread();
+    }
+
+    function removeConversation(conversationId) {
+        const current = conversationList?.querySelector(`[data-conversation-id="${conversationId}"]`);
+        if (!current) return;
+        globalUnreadTotal = Math.max(0, globalUnreadTotal - Number(current.dataset.unreadCount || 0));
+        current.remove();
+        updateDocumentUnread();
+    }
+
+    async function reportRealtime(event, clientReceivedAt, transport) {
+        if (!event || !csrfToken) return;
+        fetch(telemetryUrl, {
+            method: 'POST',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+            body: JSON.stringify({
+                conversation_id: event.conversation_id,
+                message_id: event.message_id,
+                cursor: event.cursor,
+                correlation_id: event.correlation_id,
+                broadcast_dispatched_at: event.broadcast_dispatched_at,
+                client_received_at: clientReceivedAt,
+                ui_rendered_at: new Date().toISOString(),
+                transport,
+            }),
+        }).catch(() => {});
+    }
+
+    async function reconcileConversations(realtimeEvent = null) {
+        if (document.hidden) return;
+        if (syncInFlight) {
+            syncQueued = true;
+            return;
         }
-
-        return Date.now() - lastInteractionAt < 10000;
-    }
-
-    async function refreshConversationIndex() {
-        if (document.hidden || shouldPauseRefresh()) return;
+        syncInFlight = true;
+        const clientReceivedAt = new Date().toISOString();
+        let hasMore = false;
+        setRealtimeState(websocketHealthy ? 'connected' : 'syncing');
 
         try {
-            const response = await fetch(refreshUrl.toString(), {
+            const url = new URL(syncUrl);
+            url.searchParams.set('cursor', realtimeCursor);
+            const knownIds = Array.from(conversationList?.querySelectorAll('[data-conversation-id]') || [])
+                .map((element) => element.dataset.conversationId)
+                .filter(Boolean)
+                .slice(0, 50);
+            if (knownIds.length) url.searchParams.set('known_ids', knownIds.join(','));
+            const response = await fetch(url.toString(), {
                 headers: {
                     'Accept': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                 },
             });
 
-            if (!response.ok) return;
+            if (!response.ok) throw new Error(`sync:${response.status}`);
 
             const data = await response.json();
-
-            if (statsBlock && data.stats_html) statsBlock.innerHTML = data.stats_html;
-            if (mineBlock && data.mine_html) mineBlock.innerHTML = data.mine_html;
-            if (listBlock && data.list_html) {
-                listBlock.innerHTML = data.list_html;
-                window.initializeErproDatatables?.(listBlock);
-            }
+            data.removed?.forEach(removeConversation);
+            data.conversations?.forEach(placeConversation);
+            globalUnreadTotal = Number(data.unread_total ?? globalUnreadTotal);
+            const unreadBadge = document.querySelector('[data-filter-count="unread"] span');
+            if (unreadBadge) unreadBadge.textContent = globalUnreadTotal;
+            updateDocumentUnread();
+            realtimeCursor = Math.max(realtimeCursor, Number(data.cursor || 0));
+            setRealtimeState(websocketHealthy ? 'connected' : 'degraded');
+            hasMore = Boolean(data.has_more);
+            await reportRealtime(realtimeEvent, clientReceivedAt, realtimeEvent ? 'websocket' : 'reconciliation');
         } catch (error) {
-            console.debug('Nao foi possivel atualizar a lista de atendimentos agora.', error);
+            setRealtimeState('degraded');
+            console.debug('Nao foi possivel sincronizar os atendimentos agora.', error);
+        } finally {
+            syncInFlight = false;
+            if (hasMore || syncQueued) {
+                syncQueued = false;
+                window.setTimeout(() => reconcileConversations(), 0);
+            }
         }
     }
 
-    let conversationFallbackTimer = null;
-
-    function startConversationFallback() {
-        if (conversationFallbackTimer) return;
-        conversationFallbackTimer = window.setInterval(refreshConversationIndex, 60000);
-    }
-
-    function stopConversationFallback() {
-        if (!conversationFallbackTimer) return;
-        window.clearInterval(conversationFallbackTimer);
-        conversationFallbackTimer = null;
+    function scheduleReconciliation() {
+        if (reconciliationTimer) window.clearInterval(reconciliationTimer);
+        reconciliationTimer = window.setInterval(reconcileConversations, websocketHealthy ? 10000 : 3000);
     }
 
     let conversationIndexRealtimeInitialized = false;
@@ -216,24 +283,32 @@
         conversationIndexRealtimeInitialized = true;
 
         window.Echo.private(realtimeOrganizationChannel)
-            .listen('.conversation.changed', () => refreshConversationIndex());
+            .listen('.conversation.changed', (event) => reconcileConversations(event));
 
         const websocket = window.Echo.connector?.pusher?.connection;
         websocket?.bind('connected', () => {
-            stopConversationFallback();
-            refreshConversationIndex();
+            websocketHealthy = true;
+            setRealtimeState('connected');
+            scheduleReconciliation();
+            reconcileConversations();
         });
-        websocket?.bind('disconnected', startConversationFallback);
-        websocket?.bind('unavailable', startConversationFallback);
+        ['disconnected', 'unavailable', 'failed'].forEach((event) => websocket?.bind(event, () => {
+            websocketHealthy = false;
+            setRealtimeState('degraded');
+            scheduleReconciliation();
+            reconcileConversations();
+        }));
     }
 
-    startConversationFallback();
+    scheduleReconciliation();
+    updateDocumentUnread();
     initializeConversationIndexRealtime();
     window.addEventListener('felitalk:realtime-ready', initializeConversationIndexRealtime, { once: true });
 
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) refreshConversationIndex();
+        if (!document.hidden) reconcileConversations();
     });
+    window.addEventListener('online', reconcileConversations);
 
     const startConversationContactId = document.getElementById('startConversationContactId');
     const startConversationContactName = document.getElementById('startConversationContactName');

@@ -70,7 +70,7 @@ class ReadinessProbe
             });
         }
 
-        foreach (['event_worker', 'automation_worker'] as $worker) {
+        foreach (['event_worker', 'realtime_worker', 'automation_worker'] as $worker) {
             if (config("health.readiness.{$worker}", false)) {
                 $checks[$worker] = $this->heartbeatCheck($worker.'_heartbeat');
             }

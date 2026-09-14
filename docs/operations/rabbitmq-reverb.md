@@ -6,7 +6,7 @@
 - **Worker Laravel**: processo que consome as filas do RabbitMQ e executa os jobs.
 - **Laravel Reverb**: servidor WebSocket oficial do Laravel. Avisa o navegador imediatamente quando uma conversa mudou.
 - **Laravel Echo**: cliente JavaScript leve que assina os canais privados do Reverb.
-- **`fetch`**: busca o HTML autorizado da mensagem depois do aviso WebSocket. Tambem funciona como fallback a cada 30 ou 60 segundos se o socket cair.
+- **`fetch`**: busca o estado autorizado depois do aviso WebSocket e reconcilia por cursor. Continua a cada 10 segundos com socket saudavel e a cada 3 segundos durante degradacao.
 
 RabbitMQ nao substitui WebSocket. O primeiro comunica processos do backend; o segundo atualiza a tela aberta no navegador.
 
@@ -48,13 +48,15 @@ RABBITMQ_VHOST=felitalk
 Mantenha o worker continuamente ativo pelo gerenciador de processos do aaPanel:
 
 ```bash
-php /www/wwwroot/atendimento.erpro.cloud/artisan queue:work rabbitmq --queue=events,realtime,automations,default,transcriptions --sleep=1 --tries=1 --timeout=180 --max-time=3600
+php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=realtime --sleep=1 --tries=1 --timeout=30 --max-time=3600
+php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=events --sleep=1 --tries=1 --timeout=180 --max-time=3600
+php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=automations --sleep=1 --tries=1 --timeout=180 --max-time=3600
 ```
 
 Hints:
 
 - O Composer executa `scripts/patch-php-amqplib.php` depois da instalacao. O ajuste e idempotente e evita a incompatibilidade do `stream_select()` do cliente AMQP atual com o PHP do servidor.
-- **Processes**: `2` inicialmente. Aumente conforme a fila crescer.
+- Use os exemplos em `deployment/supervisor/`. Realtime possui dois processos dedicados e nunca espera IA, OCR, transcricao ou relatorios.
 - **Auto start** e **auto restart**: habilitados.
 - **Run user**: o mesmo usuario PHP do site (`www`).
 - **Working directory**: `/www/wwwroot/atendimento.erpro.cloud`.
@@ -85,7 +87,7 @@ VITE_REVERB_SCHEME="${REVERB_SCHEME}"
 Processo permanente no aaPanel:
 
 ```bash
-php /www/wwwroot/atendimento.erpro.cloud/artisan reverb:start --host=127.0.0.1 --port=8081
+php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan reverb:start --host=127.0.0.1 --port=8081
 ```
 
 Hints:
@@ -116,4 +118,4 @@ php artisan reverb:restart
 2. Envie uma mensagem do celular.
 3. A nova mensagem deve aparecer sem recarregar a pagina.
 4. Envie pelo painel e acompanhe `Pendente -> Enviando -> Enviada` automaticamente.
-5. Desligue o Reverb por alguns instantes: o fallback deve atualizar a conversa em ate 30 segundos e a lista em ate 60 segundos.
+5. Desligue o Reverb por alguns instantes: a reconciliacao degradada deve atualizar conversa e lista em poucos segundos.
