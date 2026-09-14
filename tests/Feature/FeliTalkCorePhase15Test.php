@@ -162,6 +162,21 @@ class FeliTalkCorePhase15Test extends TestCase
         ])->assertForbidden();
     }
 
+    public function test_opportunity_pages_render_with_the_application_layout(): void
+    {
+        [$organization, $department, $user] = $this->coreFixture();
+
+        $this->actingAs($user)
+            ->get('/opportunities')
+            ->assertOk()
+            ->assertSee('Oportunidades');
+
+        $this->actingAs($user)
+            ->get('/opportunities/settings/pipelines')
+            ->assertOk()
+            ->assertSee('Pipelines');
+    }
+
     public function test_generic_timeline_projects_messages_assignments_and_opportunities(): void
     {
         [$organization, $department, $user, $contact, $conversation] = $this->coreFixture(withConversation: true);
