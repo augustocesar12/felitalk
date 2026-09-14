@@ -3,12 +3,12 @@ name: Deploy HML via FTP
 on:
   push:
     branches:
-      - hml
+      - main
 
 jobs:
   ftp-deploy:
     runs-on: ubuntu-latest
-    environment: hml
+    environment: Prod
 
     steps:
       - name: Checkout
