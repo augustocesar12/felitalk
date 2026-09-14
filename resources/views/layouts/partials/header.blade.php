@@ -63,6 +63,9 @@
                 const shownNotificationsStorageKey = 'erpro.portalNotificationsShownIds';
                 const permissionPromptStorageKey = 'erpro.browserNotificationPromptedAt';
                 const immediateNotificationTest = @json($browserNotificationTest);
+                const notificationChannel = 'BroadcastChannel' in window
+                    ? new BroadcastChannel('felitalk.portal-notifications')
+                    : null;
 
                 if (!list) {
                     return;
@@ -74,23 +77,53 @@
 
                 function readShownNotificationIds() {
                     try {
-                        const parsed = JSON.parse(sessionStorage.getItem(shownNotificationsStorageKey) || '[]');
+                        const parsed = JSON.parse(localStorage.getItem(shownNotificationsStorageKey) || '[]');
 
-                        return Array.isArray(parsed) ? parsed : [];
+                        return Array.isArray(parsed) ? parsed.map(String) : [];
                     } catch (error) {
                         return [];
                     }
                 }
 
-                function rememberShownNotificationId(id) {
+                function claimNotificationIdLocally(id) {
+                    const normalizedId = String(id);
                     const ids = readShownNotificationIds();
 
-                    if (!ids.includes(id)) {
-                        ids.push(id);
+                    if (ids.includes(normalizedId)) {
+                        return false;
                     }
 
-                    sessionStorage.setItem(shownNotificationsStorageKey, JSON.stringify(ids.slice(-50)));
+                    ids.push(normalizedId);
+                    localStorage.setItem(shownNotificationsStorageKey, JSON.stringify(ids.slice(-50)));
+                    notificationChannel?.postMessage({ type: 'shown', id: normalizedId });
+
+                    return true;
                 }
+
+                async function claimNotificationId(id) {
+                    if (navigator.locks?.request) {
+                        return navigator.locks.request(
+                            'felitalk.portal-notification-claim',
+                            () => claimNotificationIdLocally(id),
+                        );
+                    }
+
+                    return claimNotificationIdLocally(id);
+                }
+
+                notificationChannel?.addEventListener('message', (event) => {
+                    if (event.data?.type !== 'shown' || !event.data.id) {
+                        return;
+                    }
+
+                    const ids = readShownNotificationIds();
+                    const normalizedId = String(event.data.id);
+
+                    if (!ids.includes(normalizedId)) {
+                        ids.push(normalizedId);
+                        localStorage.setItem(shownNotificationsStorageKey, JSON.stringify(ids.slice(-50)));
+                    }
+                });
 
                 function escapeHtml(value) {
                     return String(value ?? '')
@@ -192,19 +225,15 @@
                     });
                 }
 
-                function showBrowserNotifications(items, forceToastFallback = false) {
+                async function showBrowserNotifications(items, forceToastFallback = false) {
                     if (!Array.isArray(items)) {
                         return;
                     }
 
-                    const shownIds = readShownNotificationIds();
-
-                    items.forEach((item) => {
-                        if (!item?.id || shownIds.includes(item.id)) {
-                            return;
+                    for (const item of items) {
+                        if (!item?.id || !(await claimNotificationId(item.id))) {
+                            continue;
                         }
-
-                        rememberShownNotificationId(item.id);
 
                         if ('Notification' in window && Notification.permission === 'granted' && !forceToastFallback) {
                             const notification = new Notification(item.title || 'Notificacao', {
@@ -219,11 +248,11 @@
                                 }
                             };
 
-                            return;
+                            continue;
                         }
 
                         showPortalToast(item.title, item.message, item.direct_url);
-                    });
+                    }
                 }
 
                 async function pollNotifications() {

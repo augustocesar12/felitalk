@@ -69,7 +69,7 @@ class ConversationMessageController extends Controller
             ])->save();
         }
 
-        $conversation->refresh();
+        $conversation->refresh()->load(['assignedUser', 'currentDepartment']);
 
         return response()->json([
             'messages' => $messages->map(fn (ConversationMessage $message) => [
@@ -89,7 +89,45 @@ class ConversationMessageController extends Controller
                 'status' => $conversation->status,
                 'unread_count' => $conversation->unread_count,
                 'last_message_at' => $conversation->last_message_at?->format('d/m/Y H:i'),
+                'assigned_user_id' => $conversation->assigned_user_id,
+                'assigned_user_name' => $conversation->assignedUser?->name,
+                'department_id' => $conversation->current_department_id,
+                'department_name' => $conversation->currentDepartment?->name,
+                'priority' => $conversation->priority,
+                'first_response_due_at' => $conversation->first_response_due_at?->toISOString(),
+                'resolution_due_at' => $conversation->resolution_due_at?->toISOString(),
+                'breached_at' => $conversation->breached_at?->toISOString(),
             ],
+        ]);
+    }
+
+    public function history(Request $request, Conversation $conversation): JsonResponse
+    {
+        abort_unless($this->permissionService->canView($request->user(), $conversation), 403);
+
+        $validated = $request->validate([
+            'before_id' => ['required', 'integer', 'min:1'],
+            'limit' => ['nullable', 'integer', 'min:10', 'max:50'],
+        ]);
+        $limit = (int) ($validated['limit'] ?? 40);
+        $messages = $this->departmentHierarchyService->visibleMessagesBeforeId(
+            $conversation,
+            $request->user(),
+            (int) $validated['before_id'],
+            $limit + 1,
+        );
+        $hasMore = $messages->count() > $limit;
+        if ($hasMore) {
+            $messages = $messages->slice(1)->values();
+        }
+
+        return response()->json([
+            'messages' => $messages->map(fn (ConversationMessage $message) => [
+                'id' => (int) $message->id,
+                'html' => $this->renderMessageHtml($request, $conversation, $message),
+            ])->values(),
+            'next_before_id' => $messages->first()?->id,
+            'has_more' => $hasMore,
         ]);
     }
 

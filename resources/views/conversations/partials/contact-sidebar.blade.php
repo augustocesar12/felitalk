@@ -1,7 +1,7 @@
 <aside class="atende-context" id="contactDetailsCard" aria-label="Contexto do atendimento">
     <header class="atende-context-header">
         <strong>Contexto do atendimento</strong>
-        <button type="button" class="atende-icon-button" aria-label="Mais opcoes"><i class="bi bi-three-dots"></i></button>
+        <button type="button" id="mobileContextClose" class="atende-icon-button atende-mobile-only" aria-label="Fechar contexto"><i class="bi bi-x-lg"></i></button>
     </header>
 
     <div class="atende-context-scroll">

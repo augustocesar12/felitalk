@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\AutomationWebhook;
+use App\Models\ConversationChange;
 use App\Models\ConversationMessage;
 use App\Models\DomainEvent;
 use App\Models\EventDelivery;
@@ -13,6 +14,7 @@ use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 class ProcessDomainEvent implements ShouldQueue
 {
@@ -42,6 +44,28 @@ class ProcessDomainEvent implements ShouldQueue
             ->find($this->eventId);
         if (! $event || $event->status !== 'pending') {
             return;
+        }
+
+        if ($event->type === 'message.received') {
+            $jobStartedAt = now();
+            $changeId = ConversationChange::query()
+                ->where('organization_id', $event->organization_id)
+                ->where('message_id', $event->payload['message_id'] ?? 0)
+                ->latest('id')
+                ->value('id');
+            if ($changeId) {
+                ConversationChange::query()->whereKey($changeId)->update(['job_started_at' => $jobStartedAt]);
+            }
+            Log::channel('realtime')->info('Inbound domain event worker started.', [
+                'stage' => 'job_started',
+                'organization_id' => $event->organization_id,
+                'conversation_id' => $event->conversation_id,
+                'message_id' => $event->payload['message_id'] ?? null,
+                'correlation_id' => $event->payload['correlation_id'] ?? null,
+                'event_created_at' => $event->created_at?->toISOString(),
+                'job_started_at' => $jobStartedAt->toISOString(),
+                'queue_lag_ms' => $event->created_at?->diffInMilliseconds($jobStartedAt),
+            ]);
         }
 
         $tenantContext->run((int) $event->organization_id, fn () => $this->process($event));

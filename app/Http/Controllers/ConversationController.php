@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Events\ConversationChanged;
 use App\Legacy\School\SchoolContactCompatibility;
 use App\Models\Contact;
 use App\Models\Conversation;
+use App\Models\ConversationChange;
 use App\Models\ConversationEvent;
 use App\Models\ConversationMessage;
 use App\Models\CrmOpportunity;
@@ -702,8 +702,6 @@ class ConversationController extends Controller
             $conversation->delete();
         });
 
-        ConversationChanged::dispatch($organizationId, $conversationId, null, 'conversation.deleted');
-
         return redirect()
             ->route('conversations.index')
             ->with('success', 'Atendimento excluido com sucesso. O historico foi preservado para auditoria.');
@@ -874,6 +872,9 @@ class ConversationController extends Controller
             ->pluck('id')
             ->all();
         $realtimeOrganizationId = $organization->id;
+        $realtimeCursor = (int) ConversationChange::query()
+            ->where('organization_id', $organization->id)
+            ->max('id');
 
         return compact(
             'conversations',
@@ -892,7 +893,8 @@ class ConversationController extends Controller
             'stats',
             'currentAttendant',
             'outsideHoursConversationIds',
-            'realtimeOrganizationId'
+            'realtimeOrganizationId',
+            'realtimeCursor'
         );
     }
 
@@ -1015,19 +1017,7 @@ class ConversationController extends Controller
             return;
         }
 
-        $query->where('organization_id', $user->organization_id);
-
-        if ($user->hasGlobalManagementAccess()) {
-            return;
-        }
-
-        $departmentIds = $this->departmentHierarchyService->visibleDepartmentIdsForUser($user, $user->organization_id);
-
-        $query->where(function ($q) use ($user, $departmentIds) {
-            $q->where('assigned_user_id', $user->id)
-                ->orWhere('requester_user_id', $user->id)
-                ->orWhereIn('current_department_id', $departmentIds);
-        });
+        $this->permissionService->applyVisibility($query, $user);
     }
 
     private function sendStartedConversationMessage(

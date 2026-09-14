@@ -5,12 +5,31 @@ namespace App\Services\WhatsApp;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 
 class ConversationPermissionService
 {
     public function __construct(
         private readonly DepartmentHierarchyService $departmentHierarchyService,
     ) {}
+
+    public function applyVisibility(Builder $query, User $user): Builder
+    {
+        $query->where('organization_id', $user->organization_id);
+
+        if ($user->hasGlobalManagementAccess()) {
+            return $query;
+        }
+
+        $departmentIds = $this->departmentHierarchyService
+            ->visibleDepartmentIdsForUser($user, $user->organization_id);
+
+        return $query->where(function (Builder $visibility) use ($user, $departmentIds): void {
+            $visibility->where('assigned_user_id', $user->id)
+                ->orWhere('requester_user_id', $user->id)
+                ->orWhereIn('current_department_id', $departmentIds);
+        });
+    }
 
     public function canView(?User $user, Conversation $conversation): bool
     {

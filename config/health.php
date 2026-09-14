@@ -9,10 +9,11 @@ return [
             'HEALTH_QUEUE_REQUIRED',
             env('APP_ENV', 'production') === 'production'
         ),
-        'scheduler' => (bool) env('HEALTH_SCHEDULER_REQUIRED', false),
-        'event_worker' => (bool) env('HEALTH_EVENT_WORKER_REQUIRED', false),
-        'automation_worker' => (bool) env('HEALTH_AUTOMATION_WORKER_REQUIRED', false),
-        'reverb' => (bool) env('HEALTH_REVERB_REQUIRED', false),
+        'scheduler' => (bool) env('HEALTH_SCHEDULER_REQUIRED', env('APP_ENV', 'production') === 'production'),
+        'event_worker' => (bool) env('HEALTH_EVENT_WORKER_REQUIRED', env('APP_ENV', 'production') === 'production'),
+        'realtime_worker' => (bool) env('HEALTH_REALTIME_WORKER_REQUIRED', env('APP_ENV', 'production') === 'production'),
+        'automation_worker' => (bool) env('HEALTH_AUTOMATION_WORKER_REQUIRED', env('APP_ENV', 'production') === 'production'),
+        'reverb' => (bool) env('HEALTH_REVERB_REQUIRED', env('APP_ENV', 'production') === 'production'),
     ],
     'heartbeat_ttl_minutes' => (int) env('HEALTH_HEARTBEAT_TTL_MINUTES', 5),
 ];

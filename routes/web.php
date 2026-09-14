@@ -11,6 +11,7 @@ use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationContextSearchController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
+use App\Http\Controllers\ConversationSyncController;
 use App\Http\Controllers\CrmOpportunityController;
 use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\EventController;
@@ -30,6 +31,7 @@ use App\Http\Controllers\PlatformBillingController;
 use App\Http\Controllers\PlatformBillingWebhookController;
 use App\Http\Controllers\PrivacyRequestController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\RealtimeTelemetryController;
 use App\Http\Controllers\RegistrationController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StaffMemberSettingsController;
@@ -246,6 +248,10 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
 
     Route::get('/conversations', [ConversationController::class, 'index'])->name('conversations.index');
     Route::get('/conversations/refresh', [ConversationController::class, 'refresh'])->name('conversations.refresh');
+    Route::get('/conversations/sync', ConversationSyncController::class)->name('conversations.sync');
+    Route::post('/realtime/telemetry', RealtimeTelemetryController::class)
+        ->middleware('throttle:120,1')
+        ->name('realtime.telemetry');
     Route::post('/conversations/start', [ConversationController::class, 'start'])->name('conversations.start');
     Route::get('/internal-requests/create', [InternalRequestController::class, 'create'])->name('internal-requests.create');
     Route::post('/internal-requests', [InternalRequestController::class, 'store'])->name('internal-requests.store');
@@ -259,6 +265,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/conversations/attachments', [ConversationAttachmentController::class, 'index'])->name('conversations.attachments.index');
     Route::get('/conversations/attachments/data', [ConversationAttachmentController::class, 'data'])->name('conversations.attachments.data');
     Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
+    Route::get('/conversations/{conversation}/messages/history', [ConversationMessageController::class, 'history'])->name('conversations.messages.history');
     Route::get('/conversations/{conversation}/messages/latest', [ConversationMessageController::class, 'latest'])->name('conversations.messages.latest');
     Route::get('/conversations/{conversation}/attachments/{attachment}', [ConversationAttachmentController::class, 'show'])->name('conversations.attachments.show');
     Route::post('/conversations/{conversation}/attachments/{attachment}/transcription', [ConversationAttachmentController::class, 'queueTranscription'])->name('conversations.attachments.transcription.store');
