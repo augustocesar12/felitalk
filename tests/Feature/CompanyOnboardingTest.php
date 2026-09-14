@@ -2,15 +2,15 @@
 
 namespace Tests\Feature;
 
-use App\Models\Organization;
 use App\Models\Department;
+use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Notifications\VerifyEmailViaBrevo;
 use App\Services\WhatsApp\EvolutionGoProvisioningService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
-use App\Notifications\VerifyEmailViaBrevo;
 use Tests\TestCase;
 
 class CompanyOnboardingTest extends TestCase

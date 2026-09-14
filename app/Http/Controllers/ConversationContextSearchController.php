@@ -138,15 +138,15 @@ class ConversationContextSearchController extends Controller
         }
 
         $conversations = $conversationQuery->get();
-        $saleSummaries = $this->buildSaleSummaries($conversations);
-        $report = $this->contextReportService->build($conversations, $saleSummaries);
-        $eligibleReport = $this->contextReportService->eligibleOnly($report);
-        $eligibleConversationIds = collect($eligibleReport['rows'] ?? [])
-            ->map(fn (array $row) => (int) ($row['conversation']->id ?? 0))
-            ->filter()
+        // The analysis job is what determines whether a candidate contains a
+        // confirmed sale. Pre-filtering through the rule summary discarded
+        // unconfirmed candidates before the AI could inspect them.
+        $candidateConversationIds = $conversations
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
             ->values();
 
-        if ($eligibleConversationIds->isEmpty()) {
+        if ($candidateConversationIds->isEmpty()) {
             return response()->json([
                 'success' => true,
                 'message' => 'Nenhum atendimento elegivel encontrado para analisar neste recorte.',
@@ -160,7 +160,7 @@ class ConversationContextSearchController extends Controller
         $conversationIds = [];
         $startedAt = now();
 
-        foreach ($eligibleConversationIds as $conversationId) {
+        foreach ($candidateConversationIds as $conversationId) {
             $conversationIds[] = (int) $conversationId;
             ProcessConversationSaleAnalysis::dispatch((int) $conversationId, $force);
         }
@@ -543,7 +543,10 @@ class ConversationContextSearchController extends Controller
                 continue;
             }
 
-            $fallback = $this->saleItemExtractor->extractFromConversation($conversation);
+            // Search/reporting surfaces show items detected in customer messages,
+            // even before payment confirmation. AI reconciliation keeps using
+            // the extractor's stricter confirmed-only default.
+            $fallback = $this->saleItemExtractor->extractFromConversation($conversation, includeUnconfirmed: true);
             $summaries[$conversation->id] = [
                 ...$fallback,
                 'purchases' => $fallback['items'] !== []

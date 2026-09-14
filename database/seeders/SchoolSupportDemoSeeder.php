@@ -519,7 +519,7 @@ class SchoolSupportDemoSeeder extends Seeder
                     [
                         'organization_id' => $organization->id,
                         'conversation_id' => $conversation->id,
-                        'external_message_id' => 'demo-' . $conversation->id . '-' . ($index + 1),
+                        'external_message_id' => 'demo-'.$conversation->id.'-'.($index + 1),
                     ],
                     [
                         'whatsapp_instance_id' => $instance->id,

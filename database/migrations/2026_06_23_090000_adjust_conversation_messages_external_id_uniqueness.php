@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration
 {
     private const LEGACY_UNIQUE = 'conversation_messages_organization_id_external_message_id_unique';
+
     private const NEW_UNIQUE = 'conv_msg_org_instance_external_unique';
 
     public function up(): void

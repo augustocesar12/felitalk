@@ -3,7 +3,7 @@
 @section('body-class', 'conversation-index-workspace')
 
 @push('head-scripts')
-@vite('resources/js/app.js', 'realtime-build')
+@vite('resources/js/app.js')
 @endpush
 
 @section('content')

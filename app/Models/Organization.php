@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\Billing\PlanFeatureService;
+use App\Services\Features\FeatureManager;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -58,6 +59,16 @@ class Organization extends Model
         return $this->hasMany(Contact::class);
     }
 
+    public function contactIdentities(): HasMany
+    {
+        return $this->hasMany(ContactIdentity::class);
+    }
+
+    public function externalReferences(): HasMany
+    {
+        return $this->hasMany(ExternalReference::class);
+    }
+
     public function conversations(): HasMany
     {
         return $this->hasMany(Conversation::class);
@@ -66,6 +77,51 @@ class Organization extends Model
     public function crmOpportunities(): HasMany
     {
         return $this->hasMany(CrmOpportunity::class);
+    }
+
+    public function pipelines(): HasMany
+    {
+        return $this->hasMany(Pipeline::class);
+    }
+
+    public function opportunities(): HasMany
+    {
+        return $this->hasMany(Opportunity::class);
+    }
+
+    public function automationRules(): HasMany
+    {
+        return $this->hasMany(AutomationRule::class);
+    }
+
+    public function conversationContexts(): HasMany
+    {
+        return $this->hasMany(ConversationContext::class);
+    }
+
+    public function conversationTopics(): HasMany
+    {
+        return $this->hasMany(ConversationTopic::class);
+    }
+
+    public function conversationAssignments(): HasMany
+    {
+        return $this->hasMany(ConversationAssignment::class);
+    }
+
+    public function slaPolicies(): HasMany
+    {
+        return $this->hasMany(SlaPolicy::class);
+    }
+
+    public function auditTrails(): HasMany
+    {
+        return $this->hasMany(AuditTrail::class);
+    }
+
+    public function videoRooms(): HasMany
+    {
+        return $this->hasMany(VideoRoom::class);
     }
 
     public function conversationMessages(): HasMany
@@ -115,6 +171,12 @@ class Organization extends Model
 
     public function hasFeature(string $feature): bool
     {
+        $catalog = config('features.catalog', []);
+
+        if (array_key_exists($feature, $catalog)) {
+            return app(FeatureManager::class)->enabled($this, $feature);
+        }
+
         return app(PlanFeatureService::class)->organizationHasFeature($this, $feature);
     }
 

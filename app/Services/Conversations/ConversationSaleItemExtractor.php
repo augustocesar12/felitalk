@@ -20,7 +20,7 @@ class ConversationSaleItemExtractor
     /**
      * @return array{items: array<string, int>, summary: string, evidence: array<int, string>}
      */
-    public function extractFromConversation(Conversation $conversation): array
+    public function extractFromConversation(Conversation $conversation, bool $includeUnconfirmed = false): array
     {
         $messages = ConversationMessage::query()
             ->where('conversation_id', $conversation->id)
@@ -37,14 +37,14 @@ class ConversationSaleItemExtractor
             ])
             ->get(['id', 'body', 'direction', 'sender_type']);
 
-        return $this->extractFromTimeline($messages);
+        return $this->extractFromTimeline($messages, $includeUnconfirmed);
     }
 
     /**
      * @param  Collection<int, ConversationMessage>  $messages
      * @return array{items: array<string, int>, summary: string, evidence: array<int, string>}
      */
-    public function extractFromMessages(Collection $messages): array
+    public function extractFromMessages(Collection $messages, bool $includeUnconfirmed = false): array
     {
         $normalizedMessages = $messages->map(function (ConversationMessage $message) {
             $message->setRelation('attachments', collect());
@@ -52,14 +52,14 @@ class ConversationSaleItemExtractor
             return $message;
         });
 
-        return $this->extractFromTimeline($normalizedMessages);
+        return $this->extractFromTimeline($normalizedMessages, $includeUnconfirmed);
     }
 
     /**
      * @param  Collection<int, ConversationMessage>  $messages
      * @return array{items: array<string, int>, summary: string, evidence: array<int, string>}
      */
-    private function extractFromTimeline(Collection $messages): array
+    private function extractFromTimeline(Collection $messages, bool $includeUnconfirmed): array
     {
         if ($messages instanceof EloquentCollection) {
             $messages->loadMissing('attachments.ocrResult');
@@ -121,6 +121,20 @@ class ConversationSaleItemExtractor
                 : [];
 
             if ($found !== []) {
+                // A receipt confirms the current purchase, but keep the segment
+                // open for a following attendant confirmation. Only start a new
+                // purchase when the customer actually mentions new items.
+                if ($segmentItems !== [] && $segmentHasReceipt) {
+                    $this->flushSegmentIfConfirmed(
+                        $segmentItems,
+                        $segmentEvidence,
+                        $segmentHasReceipt,
+                        $segmentHasAttendantConfirmation,
+                        $items,
+                        $evidence
+                    );
+                }
+
                 foreach ($found as $key => $payload) {
                     $quantity = (int) ($payload['quantity'] ?? 0);
                     $mode = (string) ($payload['mode'] ?? 'absolute');
@@ -143,16 +157,6 @@ class ConversationSaleItemExtractor
                 $segmentHasReceipt = true;
             }
 
-            if ($segmentItems !== [] && $segmentHasReceipt) {
-                $this->flushSegmentIfConfirmed(
-                    $segmentItems,
-                    $segmentEvidence,
-                    $segmentHasReceipt,
-                    $segmentHasAttendantConfirmation,
-                    $items,
-                    $evidence
-                );
-            }
         }
 
         $this->flushSegmentIfConfirmed(
@@ -163,6 +167,16 @@ class ConversationSaleItemExtractor
             $items,
             $evidence
         );
+
+        if ($includeUnconfirmed && $segmentItems !== []) {
+            foreach ($segmentItems as $key => $quantity) {
+                $items[$key] += $quantity;
+            }
+
+            foreach ($segmentEvidence as $line) {
+                $evidence[] = $line;
+            }
+        }
 
         $items = array_filter($items, fn (int $quantity) => $quantity > 0);
 
@@ -186,6 +200,10 @@ class ConversationSaleItemExtractor
 
         [$items, $normalized] = $this->extractTableSeatConfigurations($normalized);
 
+        // Numbers after the noun identify an assigned table ("mesa 65"), not
+        // a requested quantity. Quantities are expressed before the item.
+        $normalized = preg_replace('/\bmesa\s+(?:(?:numero|n)\s*)?\d{1,3}\b/u', ' ', $normalized) ?? $normalized;
+
         foreach ($this->patterns() as $key => $patterns) {
             foreach ($patterns as $pattern) {
                 if (preg_match_all($pattern, $normalized, $matches, PREG_SET_ORDER) !== false) {
@@ -193,18 +211,11 @@ class ConversationSaleItemExtractor
                         $quantity = $this->quantityFromMatch($match, $key);
                         $mode = $this->resolveMatchMode($match);
 
-                        if ($quantity > 0) {
-                            if (! isset($items[$key]) || $mode === 'additive') {
-                                $items[$key] = [
-                                    'quantity' => $quantity,
-                                    'mode' => $mode,
-                                ];
-                            } else {
-                                $items[$key] = [
-                                    'quantity' => $quantity,
-                                    'mode' => $mode,
-                                ];
-                            }
+                        if ($quantity > 0 && (! isset($items[$key]) || $mode === 'additive')) {
+                            $items[$key] = [
+                                'quantity' => $quantity,
+                                'mode' => $mode,
+                            ];
                         }
                     }
                 }

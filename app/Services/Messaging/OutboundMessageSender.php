@@ -4,13 +4,17 @@ namespace App\Services\Messaging;
 
 use App\Models\ConversationMessage;
 use App\Services\WhatsApp\ConversationAttachmentService;
-use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageService;
-use App\Services\WhatsApp\WhatsAppCloudApiService;
 use Illuminate\Support\Facades\DB;
 
 class OutboundMessageSender
 {
+    public function __construct(
+        private readonly MessagingProviderRegistry $providers,
+        private readonly ConversationAttachmentService $attachments,
+        private readonly MessageService $messages,
+    ) {}
+
     public function send(ConversationMessage $message): void
     {
         $message->refresh();
@@ -24,7 +28,7 @@ class OutboundMessageSender
             throw new \RuntimeException('Inactive WhatsApp instance.');
         }
         if (! $conversation->organization->hasFeature('conversations')) {
-            app(MessageService::class)->markAsFailed($message, ['reason' => 'plan_denied']);
+            $this->messages->markAsFailed($message, ['reason' => 'plan_denied']);
 
             return;
         }
@@ -35,18 +39,19 @@ class OutboundMessageSender
         }
         $message->refresh();
         try {
-            $provider = app($instance->isCloudApiProvider() ? WhatsAppCloudApiService::class : EvolutionGoService::class);
             $phone = (string) ($conversation->contact?->phone ?? $message->contact_phone);
-            $response = $message->message_type === 'text'
-                ? $provider->sendText($instance, $phone, (string) $message->body)
-                : $provider->sendAttachment($instance, $phone, app(ConversationAttachmentService::class)->resolveAttachmentOrFail($message), $message->body);
+            $media = $message->message_type === 'text'
+                ? null
+                : MediaReference::fromAttachment($this->attachments->resolveAttachmentOrFail($message));
+            $outbound = OutboundMessageDTO::fromMessage($message, $instance, $phone, $media);
+            $response = $this->providers->forInstance($instance)->send($outbound)->toArray();
         } catch (\Throwable $e) {
             // Unknown delivery outcome: explicit reconciliation, never automatic retransmission.
             $message->update(['payload' => array_merge($message->payload ?? [], ['delivery_uncertain' => true])]);
             throw $e;
         }
         DB::transaction(function () use ($message, $response, $conversation) {
-            $service = app(MessageService::class);
+            $service = $this->messages;
             if ($response['ok'] ?? false) {
                 $service->markAsSent($message, $response);
                 $message->update(['sent_at' => now()]);

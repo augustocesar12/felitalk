@@ -4,6 +4,8 @@ namespace App\Observers;
 
 use App\Events\ConversationChanged;
 use App\Models\ConversationMessage;
+use App\Services\Sla\SlaService;
+use App\Tenancy\TenantContext;
 
 class ConversationMessageObserver
 {
@@ -11,6 +13,8 @@ class ConversationMessageObserver
 
     public function created(ConversationMessage $message): void
     {
+        app(TenantContext::class)->run((int) $message->organization_id,
+            fn () => app(SlaService::class)->registerFirstResponse($message));
         $this->broadcast($message, 'message.created');
     }
 

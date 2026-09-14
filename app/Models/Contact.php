@@ -20,7 +20,6 @@ class Contact extends Model
         'document',
         'contact_type',
         'is_active',
-        'student_name',
         'relationship',
         'notes',
         'metadata',
@@ -41,8 +40,6 @@ class Contact extends Model
     {
         return [
             'unknown' => 'Nao definido',
-            'student' => 'Aluno',
-            'parent' => 'Responsavel',
             'candidate' => 'Candidato',
             'prospect' => 'Lead / interessado',
             'supplier' => 'Fornecedor',
@@ -66,23 +63,20 @@ class Contact extends Model
         return $this->hasMany(Conversation::class);
     }
 
+    public function identities(): HasMany
+    {
+        return $this->hasMany(ContactIdentity::class);
+    }
+
+    public function externalReferences(): HasMany
+    {
+        return $this->hasMany(ExternalReference::class, 'entity_id')
+            ->where('entity_type', self::class);
+    }
+
     public function crmOpportunities(): HasMany
     {
         return $this->hasMany(CrmOpportunity::class);
-    }
-
-    public function students(): BelongsToMany
-    {
-        return $this->belongsToMany(Student::class, 'contact_student')
-            ->withPivot(['organization_id'])
-            ->withTimestamps();
-    }
-
-    public function classrooms(): BelongsToMany
-    {
-        return $this->belongsToMany(Classroom::class, 'classroom_contact')
-            ->withPivot(['organization_id'])
-            ->withTimestamps();
     }
 
     public function tags(): BelongsToMany

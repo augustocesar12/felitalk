@@ -5,11 +5,10 @@ namespace Tests\Feature;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
-use App\Models\ApiUsageLog;
 use App\Notifications\PortalAlertNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class WhatsappInstanceSettingsTest extends TestCase
@@ -62,15 +61,15 @@ class WhatsappInstanceSettingsTest extends TestCase
 
         $this->actingAs($user)
             ->post('/settings/whatsapp-instances', [
-            'name' => 'WhatsApp Principal',
-            'provider' => 'evolution_go',
-            'instance_key' => 'principal',
-            'base_url' => 'https://evolution.example.test',
-            'api_key' => 'plain-secret',
-            'phone_number' => '5511999999999',
-            'status' => 'pending',
-            'is_active' => '1',
-        ])->assertRedirect('/settings/whatsapp-instances');
+                'name' => 'WhatsApp Principal',
+                'provider' => 'evolution_go',
+                'instance_key' => 'principal',
+                'base_url' => 'https://evolution.example.test',
+                'api_key' => 'plain-secret',
+                'phone_number' => '5511999999999',
+                'status' => 'pending',
+                'is_active' => '1',
+            ])->assertRedirect('/settings/whatsapp-instances');
 
         $instance = WhatsappInstance::query()->firstOrFail();
 
@@ -106,15 +105,15 @@ class WhatsappInstanceSettingsTest extends TestCase
 
         $this->actingAs($user)
             ->put("/settings/whatsapp-instances/{$instance->id}", [
-            'name' => 'WhatsApp Atualizado',
-            'provider' => 'evolution_go',
-            'instance_key' => 'principal',
-            'base_url' => 'https://evolution.example.test',
-            'api_key' => '',
-            'phone_number' => '',
-            'status' => 'connected',
-            'is_active' => '1',
-        ])->assertRedirect('/settings/whatsapp-instances');
+                'name' => 'WhatsApp Atualizado',
+                'provider' => 'evolution_go',
+                'instance_key' => 'principal',
+                'base_url' => 'https://evolution.example.test',
+                'api_key' => '',
+                'phone_number' => '',
+                'status' => 'connected',
+                'is_active' => '1',
+            ])->assertRedirect('/settings/whatsapp-instances');
 
         $instance->refresh();
 

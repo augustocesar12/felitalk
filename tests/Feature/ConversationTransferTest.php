@@ -2,21 +2,21 @@
 
 namespace Tests\Feature;
 
+use App\Mail\RenderedTemplateMail;
 use App\Models\ApiUsageLog;
 use App\Models\Contact;
 use App\Models\Conversation;
+use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\DepartmentBusinessHour;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
-use App\Mail\RenderedTemplateMail;
-use App\Models\ConversationAttachment;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ConversationTransferTest extends TestCase
@@ -210,7 +210,7 @@ class ConversationTransferTest extends TestCase
         $this->assertStringContainsString('Encaminhado para analise pedagogica.', $request['text']);
         $this->assertStringContainsString('Resumo do atendimento:', $request['text']);
         $this->assertStringContainsString('Responsavel: Preciso de ajuda com a matricula do meu filho.', $request['text']);
-        $this->assertStringContainsString('Atendente ' . $assignedUser->name . ': Estou verificando a turma correta para encaminhar voce.', $request['text']);
+        $this->assertStringContainsString('Atendente '.$assignedUser->name.': Estou verificando a turma correta para encaminhar voce.', $request['text']);
         $this->assertStringContainsString('Abrir atendimento:', $request['text']);
 
         $this->assertDatabaseHas('conversation_events', [

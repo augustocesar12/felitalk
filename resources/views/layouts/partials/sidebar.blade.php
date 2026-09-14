@@ -13,7 +13,7 @@
     $canAccessTickets = ($user?->hasFeature('tickets') ?? false) && ($user?->canAccessTicketModule() ?? false);
     $canAccessInventory = ($user?->hasFeature('inventory') ?? false) && $canAccessTickets;
     $canAccessReports = ($user?->hasFeature('reports_basic') ?? false) && ($user?->canAccessReports() ?? false);
-    $canAccessCrm = $user?->hasFeature('crm') ?? false;
+    $canAccessOpportunities = $user?->hasFeature('opportunities') ?? false;
     $canAccessContextSearch = ($user?->hasFeature('context_search') ?? false)
         && ($user?->isAdmin() ?? false)
         && \Illuminate\Support\Facades\Route::has('admin.conversation-context-search.index');
@@ -24,9 +24,9 @@
 @endphp
 
 <aside id="sidebar">
-    <a href="{{ route('conversations.index') }}" class="sidebar-logo" title="Atende">
-        <div class="sidebar-logo-icon">A</div>
-        <div class="sidebar-logo-text">Atende<span> Escola</span></div>
+    <a href="{{ route('conversations.index') }}" class="sidebar-logo" title="FeliTalk">
+        <div class="sidebar-logo-icon">F</div>
+        <div class="sidebar-logo-text">Feli<span>Talk</span></div>
     </a>
 
     <nav class="sidebar-nav" aria-label="Navegacao principal">
@@ -34,9 +34,9 @@
         <a href="{{ route('conversations.index') }}" title="Atendimentos" class="sidebar-link {{ request()->routeIs('conversations.*') && ! request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
             <i class="bi bi-chat-dots"></i><span>Atendimentos</span>
         </a>
-        @if($canAccessCrm)
-            <a href="{{ route('crm.index') }}" title="CRM" class="sidebar-link {{ request()->routeIs('crm.*') ? 'active' : '' }}">
-                <i class="bi bi-kanban"></i><span>CRM</span><span class="sidebar-plan-chip">Essencial</span>
+        @if($canAccessOpportunities)
+            <a href="{{ route('opportunities.index') }}" title="Oportunidades" class="sidebar-link {{ request()->routeIs('opportunities.*') ? 'active' : '' }}">
+                <i class="bi bi-kanban"></i><span>Oportunidades</span>
             </a>
         @endif
         @if($canManageContacts)
@@ -98,7 +98,7 @@
                     @if($canManageCompany)<a href="{{ route('settings.organization.edit') }}" class="sidebar-sublink">Organizacao e plano</a>@endif
                     @if($canManageAttendants)<a href="{{ route('settings.attendants.index') }}" class="sidebar-sublink">Equipe e acessos</a>@endif
                     @if($canManageDepartmentVariables)<a href="{{ route('settings.departments.index') }}" class="sidebar-sublink">Canais e filas</a>@endif
-                    @if($canManageInstances)<a href="{{ route('settings.whatsapp-instances.index') }}" class="sidebar-sublink">WhatsApp</a>@endif
+                    @if($canManageInstances)<a href="{{ route('settings.whatsapp-instances.index') }}" class="sidebar-sublink">Integracoes</a>@endif
                     @if($canManageStudents)<a href="{{ route('settings.students.index') }}" class="sidebar-sublink">Alunos</a>@endif
                     @if($canManageStaffMembers)<a href="{{ route('settings.staff-members.index') }}" class="sidebar-sublink">Pessoas internas</a>@endif
                     @if($canManageCompany)<a href="{{ route('settings.privacy-requests.index') }}" class="sidebar-sublink">Privacidade e LGPD</a>@endif

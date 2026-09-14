@@ -219,7 +219,7 @@ class AdminServerMetricsTest extends TestCase
             'login_web_test' => $attendant->id,
         ], JSON_THROW_ON_ERROR));
 
-        $filePath = $sessionPath . DIRECTORY_SEPARATOR . 'presence-session';
+        $filePath = $sessionPath.DIRECTORY_SEPARATOR.'presence-session';
         File::put($filePath, $payload);
         touch($filePath, now()->subMinute()->timestamp);
 

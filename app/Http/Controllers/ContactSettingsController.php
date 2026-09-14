@@ -2,10 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Classroom;
+use App\Legacy\School\SchoolContactCompatibility;
 use App\Models\Contact;
 use App\Models\Organization;
-use App\Models\Student;
 use App\Models\Tag;
 use App\Services\Privacy\ContactAnonymizationService;
 use App\Services\WhatsApp\ContactCatalogService;
@@ -19,6 +18,7 @@ class ContactSettingsController extends Controller
     public function __construct(
         private readonly ContactCatalogService $contactCatalogService,
         private readonly ContactAnonymizationService $contactAnonymizationService,
+        private readonly SchoolContactCompatibility $schoolCompatibility,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -26,12 +26,12 @@ class ContactSettingsController extends Controller
         $organization = $this->resolveAuthorizedOrganization($request);
 
         return view('settings.contacts.index', [
-            'contacts' => Contact::query()
-                ->with(['students', 'classrooms', 'tags'])
+            'contacts' => $this->schoolCompatibility->hydrateMany(Contact::query()
+                ->with(['tags'])
                 ->where('organization_id', $organization->id)
                 ->orderBy('name')
                 ->orderBy('phone')
-                ->get(),
+                ->get()),
             'contactTypeOptions' => $this->contactTypeOptions(),
         ]);
     }
@@ -40,14 +40,16 @@ class ContactSettingsController extends Controller
     {
         $organization = $this->resolveAuthorizedOrganization($request);
 
+        $legacyOptions = $this->schoolCompatibility->options($organization->id);
+
         return view('settings.contacts.form', [
-            'contact' => new Contact([
+            'contact' => $this->schoolCompatibility->hydrate(new Contact([
                 'contact_type' => 'candidate',
                 'is_active' => true,
-            ]),
+            ])),
             'contactTypeOptions' => $this->contactTypeOptions(),
-            'students' => $this->students($organization->id),
-            'classrooms' => $this->classrooms($organization->id),
+            'students' => $legacyOptions['students'],
+            'classrooms' => $legacyOptions['classrooms'],
             'tags' => $this->tags($organization->id),
             'isEdit' => false,
         ]);
@@ -74,11 +76,13 @@ class ContactSettingsController extends Controller
         $organization = $this->resolveAuthorizedOrganization($request);
         abort_unless($contact->organization_id === $organization->id, 403);
 
+        $legacyOptions = $this->schoolCompatibility->options($organization->id);
+
         return view('settings.contacts.form', [
-            'contact' => $contact->load(['students', 'classrooms', 'tags']),
+            'contact' => $this->schoolCompatibility->hydrate($contact->load(['tags'])),
             'contactTypeOptions' => $this->contactTypeOptions(),
-            'students' => $this->students($organization->id),
-            'classrooms' => $this->classrooms($organization->id),
+            'students' => $legacyOptions['students'],
+            'classrooms' => $legacyOptions['classrooms'],
             'tags' => $this->tags($organization->id),
             'isEdit' => true,
         ]);
@@ -201,24 +205,6 @@ class ContactSettingsController extends Controller
             'employee' => 'Colaborador',
             'community' => 'Comunidade',
         ];
-    }
-
-    private function students(int $organizationId)
-    {
-        return Student::query()
-            ->where('organization_id', $organizationId)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
-    }
-
-    private function classrooms(int $organizationId)
-    {
-        return Classroom::query()
-            ->where('organization_id', $organizationId)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
     }
 
     private function tags(int $organizationId)

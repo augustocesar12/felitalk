@@ -106,6 +106,52 @@
                 <div><dt>Abertura</dt><dd>{{ $conversation->created_at?->format('d/m/Y H:i') }}</dd></div>
             </dl>
         </section>
+
+        @if($internalReferenceCode)
+            <section class="atende-context-section">
+                <div class="atende-section-title"><strong>Referencia interna</strong></div>
+                <div class="atende-summary-box"><strong>{{ $internalReferenceCode }}</strong></div>
+            </section>
+        @endif
+
+        @if($conversationOpportunities->isNotEmpty() || $opportunityPipelines->isNotEmpty())
+            <section class="atende-context-section" aria-label="Oportunidades da conversa">
+                <div class="atende-section-title"><strong>Oportunidades</strong></div>
+                @foreach($conversationOpportunities as $opportunity)
+                    <div class="atende-summary-box">
+                        <strong>{{ $opportunity->title }}</strong>
+                        <span>{{ $opportunity->stage?->name }} · {{ $opportunity->owner?->name ?? 'Sem responsável' }}</span>
+                    </div>
+                @endforeach
+                @if($canEditContact && $opportunityPipelines->flatMap->stages->isNotEmpty())
+                    <form method="POST" action="{{ route('opportunities.from-conversation', $conversation) }}" class="mt-2">
+                        @csrf
+                        <input type="text" name="title" class="form-control-erpro" maxlength="255" required placeholder="Título da oportunidade">
+                        <select name="stage_id" class="form-control-erpro mt-2" required>
+                            @foreach($opportunityPipelines as $pipeline)
+                                @foreach($pipeline->stages as $stage)<option value="{{ $stage->id }}">{{ $pipeline->name }} · {{ $stage->name }}</option>@endforeach
+                            @endforeach
+                        </select>
+                        <button type="submit" class="btn btn-sm btn-primary mt-2">Criar oportunidade</button>
+                    </form>
+                @endif
+            </section>
+        @endif
+
+        @if($eventTimeline->isNotEmpty())
+            <section class="atende-context-section" aria-label="Linha do tempo do atendimento">
+                <div class="atende-section-title"><strong>Linha do tempo</strong></div>
+                @foreach($eventTimeline as $event)
+                    <div class="atende-summary-box">
+                        <strong>{{ $event['title'] }}</strong>
+                        @if($event['description'])<span>{{ $event['description'] }}</span>@endif
+                        @if($event['department_context'])<span>{{ $event['department_context'] }}</span>@endif
+                        @if($event['user_context'])<span>{{ $event['user_context'] }}</span>@endif
+                        <span>{{ $event['created_at']?->format('d/m/Y H:i') }}</span>
+                    </div>
+                @endforeach
+            </section>
+        @endif
     </div>
 </aside>
 

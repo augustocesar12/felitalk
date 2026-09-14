@@ -1,0 +1,139 @@
+<?php
+
+namespace App\Services\Operations;
+
+use App\Models\PlatformSetting;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Throwable;
+
+class ReadinessProbe
+{
+    /**
+     * @return array{ready: bool, checks: array<string, array{status: string, latency_ms: int}>}
+     */
+    public function run(): array
+    {
+        $checks = [];
+
+        if (config('health.readiness.database', true)) {
+            $checks['database'] = $this->check(fn () => DB::select('select 1'));
+        }
+
+        if (config('health.readiness.cache', true)) {
+            $checks['cache'] = $this->check(function (): void {
+                $key = 'health:readiness:'.Str::uuid();
+                Cache::put($key, 'ready', 10);
+
+                try {
+                    if (Cache::get($key) !== 'ready') {
+                        throw new \RuntimeException('Cache round-trip failed.');
+                    }
+                } finally {
+                    Cache::forget($key);
+                }
+            });
+        }
+
+        if (config('health.readiness.storage', true)) {
+            $checks['storage'] = $this->check(function (): void {
+                // Keep the probe in the configured disk root. Some production
+                // Flysystem adapters create new directories with owner-only
+                // permissions, which makes CLI and PHP-FPM disagree about
+                // readiness when they run as different users.
+                $path = 'readiness-'.Str::uuid().'.tmp';
+                $disk = Storage::disk();
+
+                try {
+                    if (! $disk->put($path, 'ready') || ! $disk->exists($path)) {
+                        throw new \RuntimeException('Storage round-trip failed.');
+                    }
+                } finally {
+                    $disk->delete($path);
+                }
+            });
+        }
+
+        if (config('health.readiness.queue', false)) {
+            $checks['queue'] = $this->check(function (): void {
+                $connection = (string) config('queue.default');
+
+                if (in_array($connection, ['sync', 'null'], true)) {
+                    throw new \RuntimeException('An asynchronous queue is required.');
+                }
+
+                Queue::connection($connection)->size((string) config('queue.connections.'.$connection.'.queue', 'default'));
+            });
+        }
+
+        foreach (['event_worker', 'automation_worker'] as $worker) {
+            if (config("health.readiness.{$worker}", false)) {
+                $checks[$worker] = $this->heartbeatCheck($worker.'_heartbeat');
+            }
+        }
+
+        if (config('health.readiness.scheduler', false)) {
+            $checks['scheduler'] = $this->check(function (): void {
+                $lastSeen = Cache::get('health:scheduler:last_seen');
+                if (! $lastSeen || CarbonImmutable::parse($lastSeen)->lt(now()->subMinutes((int) config('health.heartbeat_ttl_minutes', 5)))) {
+                    throw new \RuntimeException('Scheduler heartbeat is stale.');
+                }
+            });
+        }
+
+        if (config('health.readiness.reverb', false)) {
+            $checks['reverb'] = $this->check(function (): void {
+                $host = (string) config('reverb.servers.reverb.host', '127.0.0.1');
+                $port = (int) config('reverb.servers.reverb.port', 8080);
+                $socket = @fsockopen($host === '0.0.0.0' ? '127.0.0.1' : $host, $port, $errorCode, $errorMessage, 1);
+                if (! is_resource($socket)) {
+                    throw new \RuntimeException('Realtime endpoint is unavailable.');
+                }
+                fclose($socket);
+            });
+        }
+
+        return [
+            'ready' => collect($checks)->every(fn (array $check): bool => $check['status'] === 'ok'),
+            'checks' => $checks,
+        ];
+    }
+
+    /** @return array{status: string, latency_ms: int} */
+    private function heartbeatCheck(string $key): array
+    {
+        return $this->check(function () use ($key): void {
+            $at = data_get(PlatformSetting::query()->where('key', $key)->value('value'), 'at');
+            if (! $at || CarbonImmutable::parse($at)->lt(now()->subMinutes((int) config('health.heartbeat_ttl_minutes', 5)))) {
+                throw new \RuntimeException('Worker heartbeat is stale.');
+            }
+        });
+    }
+
+    /**
+     * Deliberately returns only a stable status and timing. Exception messages can
+     * contain hosts, paths, usernames or other deployment details.
+     *
+     * @return array{status: string, latency_ms: int}
+     */
+    private function check(callable $probe): array
+    {
+        $startedAt = hrtime(true);
+
+        try {
+            $probe();
+            $status = 'ok';
+        } catch (Throwable) {
+            $status = 'failed';
+        }
+
+        return [
+            'status' => $status,
+            'latency_ms' => max(0, (int) round((hrtime(true) - $startedAt) / 1_000_000)),
+        ];
+    }
+}

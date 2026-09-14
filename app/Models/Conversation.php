@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Domain\Conversations\ConversationStatus;
+use App\Domain\Conversations\LegacyConversationStatusMapper;
 use App\Support\PhoneNumber;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -21,6 +23,7 @@ class Conversation extends Model
         'current_department_id',
         'assigned_user_id',
         'status',
+        'canonical_status',
         'priority',
         'subject',
         'origin',
@@ -32,6 +35,11 @@ class Conversation extends Model
         'deleted_by',
         'closed_at',
         'first_response_at',
+        'first_response_due_at',
+        'resolution_due_at',
+        'first_responded_at',
+        'resolved_at',
+        'breached_at',
         'ai_summary',
         'ai_suggested_department_id',
         'ai_intent',
@@ -48,6 +56,11 @@ class Conversation extends Model
             'assigned_at' => 'datetime',
             'closed_at' => 'datetime',
             'first_response_at' => 'datetime',
+            'first_response_due_at' => 'datetime',
+            'resolution_due_at' => 'datetime',
+            'first_responded_at' => 'datetime',
+            'resolved_at' => 'datetime',
+            'breached_at' => 'datetime',
             'requires_human' => 'boolean',
             'bot_enabled' => 'boolean',
             'metadata' => 'array',
@@ -77,6 +90,12 @@ class Conversation extends Model
     public static function statusLabel(?string $status): string
     {
         return self::statusOptions()[$status ?? ''] ?? ucfirst((string) $status);
+    }
+
+    public function canonicalStatus(): ConversationStatus
+    {
+        return ConversationStatus::tryFrom((string) $this->canonical_status)
+            ?? app(LegacyConversationStatusMapper::class)->toCanonical($this->status);
     }
 
     /**
@@ -257,19 +276,29 @@ class Conversation extends Model
         return $this->hasMany(ConversationEvent::class);
     }
 
-    public function eventCarts(): HasMany
+    public function contexts(): HasMany
     {
-        return $this->hasMany(EventCart::class);
+        return $this->hasMany(ConversationContext::class);
+    }
+
+    public function topics(): HasMany
+    {
+        return $this->hasMany(ConversationTopic::class);
+    }
+
+    public function assignments(): HasMany
+    {
+        return $this->hasMany(ConversationAssignment::class)->orderBy('assigned_at');
+    }
+
+    public function opportunities(): HasMany
+    {
+        return $this->hasMany(Opportunity::class);
     }
 
     public function attachments(): HasMany
     {
         return $this->hasMany(ConversationAttachment::class);
-    }
-
-    public function inventoryMovements(): HasMany
-    {
-        return $this->hasMany(InventoryMovement::class);
     }
 
     public function apiUsageLogs(): HasMany

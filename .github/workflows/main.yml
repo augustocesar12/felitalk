@@ -1,4 +1,4 @@
-name: Deploy Felitalk
+name: FeliTalk CI
 
 on:
   push:
@@ -6,28 +6,48 @@ on:
       - main
 
 jobs:
-  ftp-deploy:
+  test:
     runs-on: ubuntu-latest
-    environment: Prod
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deploy FTP
-        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
+      - name: PHP 8.3
+        uses: shivammathur/setup-php@v2
         with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          port: ${{ secrets.FTP_PORT }}
-          local-dir: ./
-          server-dir: /
-          state-name: .ftp-deploy-sync-state-felitalk.json
-          dangerous-clean-slate: false
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            **/vendor/**
-            **/.env
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite
+          coverage: none
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          composer install --no-interaction --prefer-dist
+          npm ci
+
+      - name: Prepare application
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Validate formatting and build
+        run: |
+          vendor/bin/pint --test
+          npm run build
+
+      - name: Run test suite
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          CACHE_STORE: array
+          SESSION_DRIVER: array
+          QUEUE_CONNECTION: sync
+          HEALTH_QUEUE_REQUIRED: 'false'
+        run: php artisan test

@@ -52,8 +52,7 @@ class ConversationDeletionTest extends TestCase
             'event_type' => 'conversation.deleted',
         ]);
         $this->actingAs($admin)->get(route('conversations.show', $conversation->id))->assertNotFound();
-        Event::assertDispatched(ConversationChanged::class, fn (ConversationChanged $event) =>
-            $event->conversationId === $conversation->id && $event->change === 'conversation.deleted'
+        Event::assertDispatched(ConversationChanged::class, fn (ConversationChanged $event) => $event->conversationId === $conversation->id && $event->change === 'conversation.deleted'
         );
     }
 

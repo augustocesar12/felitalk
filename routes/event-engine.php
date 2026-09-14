@@ -26,9 +26,12 @@ Artisan::command('messaging:dispatch {--limit=100}', function () {
             ->whereColumn('prior.organization_id', 'domain_events.organization_id')
             ->whereRaw('(prior.conversation_id = domain_events.conversation_id OR (prior.conversation_id IS NULL AND domain_events.conversation_id IS NULL))')
             ->whereColumn('prior.id', '<', 'domain_events.id')->whereIn('prior.status', ['pending', 'processing', 'failed']);
-    })->orderBy('id')->limit($limit)->each(fn ($event) => ProcessDomainEvent::dispatch($event->id));
+    })->orderBy('id')->limit($limit)->each(fn ($event) => ProcessDomainEvent::dispatch($event->id, (int) $event->organization_id));
     EventDelivery::where('status', 'pending')->where(fn ($q) => $q->whereNull('available_at')->orWhere('available_at', '<=', now()))
-        ->orderBy('id')->limit($limit)->each(fn ($delivery) => DeliverDomainEvent::dispatch($delivery->id));
+        ->whereHas('event')->with('event')->orderBy('id')->limit($limit)->each(fn ($delivery) => DeliverDomainEvent::dispatch(
+            $delivery->id,
+            (int) $delivery->event->organization_id,
+        ));
     $this->info('Eventos e entregas pendentes enviados aos workers.');
 });
 Schedule::command('messaging:dispatch')->everyMinute()->withoutOverlapping();
