@@ -1,4 +1,4 @@
-name: Deploy Felitalk via FTP
+name: Deploy HML via FTP
 
 on:
   push:
