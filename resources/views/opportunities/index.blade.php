@@ -1,4 +1,4 @@
-@extends('layouts.portal')
+@extends('layouts.painel')
 
 @section('content')
 <div class="container-erpro">
