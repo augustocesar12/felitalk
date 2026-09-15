@@ -55,7 +55,7 @@ class DeliverDomainEvent implements ShouldQueue
             }
             $hook = AutomationWebhook::find($delivery->automation_webhook_id);
             $event = DomainEvent::find($delivery->domain_event_id);
-            if (! $hook?->is_active || $hook->environment !== 'production' || $hook->release_status !== 'production'
+            if (! $hook?->receivesDomainEvents()
                 || ! $event || $hook->organization_id !== $event->organization_id) {
                 $delivery->update(['status' => 'cancelled']);
 
