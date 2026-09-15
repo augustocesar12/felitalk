@@ -3,6 +3,12 @@ import Echo from 'laravel-echo';
 import Pusher from 'pusher-js';
 window.Pusher = Pusher;
 
+const reverbAppKey = String(import.meta.env.VITE_REVERB_APP_KEY ?? '').trim();
+
+if (!reverbAppKey) {
+    throw new Error('Realtime client configuration is missing.');
+}
+
 const configuredHost = import.meta.env.VITE_REVERB_HOST;
 const configuredPort = Number(import.meta.env.VITE_REVERB_PORT || 0);
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '::1']);
@@ -15,7 +21,7 @@ const defaultPort = forceTLS ? 443 : 80;
 
 window.Echo = new Echo({
     broadcaster: 'reverb',
-    key: import.meta.env.VITE_REVERB_APP_KEY,
+    key: reverbAppKey,
     wsHost: usePageOrigin ? pageHost : configuredHost,
     wsPort: usePageOrigin ? defaultPort : (configuredPort || 80),
     wssPort: usePageOrigin ? defaultPort : (configuredPort || 443),
