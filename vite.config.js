@@ -1,14 +1,8 @@
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import laravel from 'laravel-vite-plugin';
 import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig(({ mode }) => {
-    const env = loadEnv(mode, process.cwd(), '');
-
-    if (mode === 'production' && !env.VITE_REVERB_APP_KEY) {
-        throw new Error('VITE_REVERB_APP_KEY must be configured before building for production.');
-    }
-
+export default defineConfig(() => {
     return {
         plugins: [
             laravel({

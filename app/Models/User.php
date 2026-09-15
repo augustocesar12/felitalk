@@ -38,6 +38,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
         'is_active',
         'show_attendant_name_on_messages',
         'tutorials_enabled',
+        'new_message_sound',
     ];
 
     protected $hidden = [
@@ -59,6 +60,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
             'is_platform_admin' => 'boolean',
             'show_attendant_name_on_messages' => 'boolean',
             'tutorials_enabled' => 'boolean',
+            'new_message_sound' => 'boolean',
         ];
     }
 

@@ -6,6 +6,7 @@ use App\Http\Middleware\AuthenticateIntegration;
 use App\Http\Middleware\EnsureFeatureEnabled;
 use App\Http\Middleware\EnsureOrganizationTenant;
 use App\Http\Middleware\EnsurePlatformAdmin;
+use App\Http\Middleware\MeasureConversationSync;
 use App\Http\Middleware\ResolveOrganizationDomain;
 use App\Http\Middleware\ResolvePlatformView;
 use App\Http\Middleware\SecurityHeaders;
@@ -26,6 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->prepend(MeasureConversationSync::class);
         $middleware->prepend(AddRequestCorrelation::class);
         $middleware->preventRequestsDuringMaintenance(except: [
             '/health/live',

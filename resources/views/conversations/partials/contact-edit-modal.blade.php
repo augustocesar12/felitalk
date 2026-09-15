@@ -40,7 +40,7 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label-erpro">Relacionamento</label>
-                            <input type="text" id="conversationContactRelationship" name="relationship" class="form-control-erpro" value="{{ old('relationship', $conversation->contact?->relationship) }}" placeholder="Ex.: Mae, Pai, Proprio aluno, Responsavel financeiro">
+                            <input type="text" id="conversationContactRelationship" name="relationship" class="form-control-erpro" value="{{ old('relationship', $conversation->contact?->relationship) }}" placeholder="Ex.: Cliente, representante, responsável financeiro">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label-erpro">Tags existentes</label>
@@ -55,6 +55,7 @@
                             <hr style="margin:4px 0;">
                         </div>
 
+                        @if(app(\App\Services\Features\FeatureManager::class)->enabled($conversation->organization, 'school'))
                         <div class="col-md-6">
                             <label class="form-label-erpro">Alunos vinculados</label>
                             <select id="conversationContactStudentIds" name="student_ids[]" class="form-control-erpro" multiple size="6">
@@ -92,6 +93,7 @@
                             <label class="form-label-erpro">Criar novas turmas</label>
                             <textarea name="new_classrooms" rows="4" class="form-control-erpro" placeholder="Um por linha ou separados por virgula">{{ old('new_classrooms') }}</textarea>
                         </div>
+                        @endif
                         <div class="col-md-4">
                             <label class="form-label-erpro">Criar novas tags</label>
                             <textarea name="new_tags" rows="4" class="form-control-erpro" placeholder="Ex.: financeiro, rematricula, prioritario">{{ old('new_tags') }}</textarea>

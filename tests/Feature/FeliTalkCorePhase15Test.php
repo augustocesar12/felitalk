@@ -189,6 +189,44 @@ class FeliTalkCorePhase15Test extends TestCase
         });
     }
 
+    public function test_kanban_ajax_move_is_audited_and_rejects_stale_stage(): void
+    {
+        [$organization, , $user, , $conversation] = $this->coreFixture(withConversation: true);
+        $pipeline = Pipeline::query()->create(['organization_id' => $organization->id, 'name' => 'Sales']);
+        $first = PipelineStage::query()->create(['organization_id' => $organization->id, 'pipeline_id' => $pipeline->id,
+            'name' => 'First', 'key' => 'first', 'default_probability' => 10]);
+        $second = PipelineStage::query()->create(['organization_id' => $organization->id, 'pipeline_id' => $pipeline->id,
+            'name' => 'Second', 'key' => 'second', 'default_probability' => 50]);
+        $opportunity = app(TenantContext::class)->run($organization, fn () => app(OpportunityService::class)
+            ->createFromConversation($conversation, $first, ['title' => 'Test'], $user));
+        $this->actingAs($user)->patchJson(route('opportunities.stage', $opportunity), [
+            'stage_id' => $second->id, 'expected_stage_id' => $first->id,
+        ])->assertOk()->assertJsonPath('stage_id', $second->id);
+        $this->assertSame(1, $opportunity->activities()->where('type', 'stage_changed')->count());
+        $this->patchJson(route('opportunities.stage', $opportunity), [
+            'stage_id' => $first->id, 'expected_stage_id' => $first->id,
+        ])->assertStatus(409);
+        $this->assertSame($second->id, $opportunity->fresh()->pipeline_stage_id);
+        $user->update(['role' => User::ROLE_VIEWER]);
+        $this->patchJson(route('opportunities.stage', $opportunity), ['stage_id' => $first->id])->assertForbidden();
+    }
+
+    public function test_dashboard_counts_only_visible_tenant_and_core_hides_school_fields(): void
+    {
+        [, , $user, , $conversation] = $this->coreFixture(withConversation: true);
+        $this->coreFixture(withConversation: true);
+        $this->actingAs($user)->get('/dashboard')->assertOk()
+            ->assertViewHas('stats', fn ($stats) => (int) $stats->total === 1);
+        $this->get(route('conversations.show', $conversation))->assertOk()
+            ->assertDontSee('Alunos vinculados')->assertDontSee('<dt>Aluno</dt>', false);
+        $conversation->contact->forceFill(['student_name' => 'Historical name'])->saveQuietly();
+        $this->put(route('conversations.contact.update', $conversation), [
+            'name' => 'Updated contact', 'phone' => '5511988887777', 'contact_type' => 'prospect',
+            'email' => null, 'document' => null, 'relationship' => null, 'notes' => null,
+        ])->assertRedirect();
+        $this->assertSame('Historical name', $conversation->contact->fresh()->student_name);
+    }
+
     private function coreFixture(bool $withConversation = false): array
     {
         $organization = $this->organization('Core tenant');

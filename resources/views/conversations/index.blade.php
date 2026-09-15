@@ -2,10 +2,6 @@
 @section('title', 'Central WhatsApp')
 @section('body-class', 'conversation-index-workspace')
 
-@push('head-scripts')
-@vite('resources/js/app.js')
-@endpush
-
 @section('content')
 @php
     $workspaceStats = [
@@ -107,7 +103,7 @@
                                                 ->unique()
                                                 ->implode(', ');
                                         @endphp
-                                        <option value="{{ $contact->id }}" @selected(old('contact_id') == $contact->id)>{{ $contact->name }} - {{ $contact->phone }}@if($linkedStudentNames) - Aluno(s): {{ $linkedStudentNames }}@endif</option>
+                                        <option value="{{ $contact->id }}" @selected(old('contact_id') == $contact->id)>{{ $contact->name }} - {{ $contact->phone }}@if($linkedStudentNames && app(\App\Services\Features\FeatureManager::class)->enabled(auth()->user()->organization, 'school')) - Aluno(s): {{ $linkedStudentNames }}@endif</option>
                                     @endforeach
                                 </select>
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Se selecionar um contato cadastrado, os campos abaixo ficam opcionais.</div>
@@ -141,179 +137,8 @@
 @endsection
 
 @push('scripts')
+@include('conversations.partials.sync-script')
 <script>
-    const syncUrl = new URL(@json(route('conversations.sync')), window.location.origin);
-    const currentParams = new URLSearchParams(window.location.search);
-    const conversationList = document.querySelector('.atende-conversation-list');
-    const realtimeStatus = document.getElementById('realtimeStatus');
-    const realtimeOrganizationChannel = @json('organizations.'.$realtimeOrganizationId.'.conversations');
-    let realtimeCursor = Number(@json($realtimeCursor));
-    let globalUnreadTotal = Number(@json($stats['unread']));
-    let syncInFlight = false;
-    let syncQueued = false;
-    let websocketHealthy = false;
-    let reconciliationTimer = null;
-    const telemetryUrl = @json(route('realtime.telemetry'));
-    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
-
-    currentParams.forEach((value, key) => syncUrl.searchParams.set(key, value));
-
-    function setRealtimeState(state) {
-        if (!realtimeStatus) return;
-        realtimeStatus.dataset.state = state;
-        realtimeStatus.textContent = state === 'connected'
-            ? 'Atualização em tempo real'
-            : (state === 'syncing' ? 'Sincronizando…' : 'Conexão instável. Sincronizando.');
-    }
-
-    function updateDocumentUnread() {
-        const cleanTitle = document.title.replace(/^\(\d+\)\s+/, '');
-        document.title = globalUnreadTotal > 0 ? `(${globalUnreadTotal}) ${cleanTitle}` : cleanTitle;
-    }
-
-    function placeConversation(item) {
-        if (!conversationList || !item?.html) return;
-        const template = document.createElement('template');
-        template.innerHTML = item.html.trim();
-        const replacement = template.content.firstElementChild;
-        if (!replacement) return;
-
-        const current = conversationList.querySelector(`[data-conversation-id="${item.id}"]`);
-        const previousUnread = Number(current?.dataset.unreadCount || 0);
-        globalUnreadTotal = Math.max(0, globalUnreadTotal - previousUnread + Number(item.unread_count || 0));
-        current?.remove();
-        conversationList.querySelector('.atende-empty-list')?.remove();
-
-        const replacementSort = Number(replacement.dataset.sortKey || 0);
-        const before = Array.from(conversationList.querySelectorAll('[data-conversation-id]'))
-            .find((element) => Number(element.dataset.sortKey || 0) < replacementSort);
-        conversationList.insertBefore(replacement, before || null);
-        replacement.classList.add('is-realtime-updated');
-        replacement.addEventListener('animationend', () => replacement.classList.remove('is-realtime-updated'), { once: true });
-        updateDocumentUnread();
-    }
-
-    function removeConversation(conversationId) {
-        const current = conversationList?.querySelector(`[data-conversation-id="${conversationId}"]`);
-        if (!current) return;
-        globalUnreadTotal = Math.max(0, globalUnreadTotal - Number(current.dataset.unreadCount || 0));
-        current.remove();
-        updateDocumentUnread();
-    }
-
-    async function reportRealtime(event, clientReceivedAt, transport) {
-        if (!event || !csrfToken) return;
-        fetch(telemetryUrl, {
-            method: 'POST',
-            keepalive: true,
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
-            body: JSON.stringify({
-                conversation_id: event.conversation_id,
-                message_id: event.message_id,
-                cursor: event.cursor,
-                correlation_id: event.correlation_id,
-                broadcast_dispatched_at: event.broadcast_dispatched_at,
-                client_received_at: clientReceivedAt,
-                ui_rendered_at: new Date().toISOString(),
-                transport,
-            }),
-        }).catch(() => {});
-    }
-
-    async function reconcileConversations(realtimeEvent = null) {
-        if (document.hidden) return;
-        if (syncInFlight) {
-            syncQueued = true;
-            return;
-        }
-        syncInFlight = true;
-        const clientReceivedAt = new Date().toISOString();
-        let hasMore = false;
-        setRealtimeState(websocketHealthy ? 'connected' : 'syncing');
-
-        try {
-            const url = new URL(syncUrl);
-            url.searchParams.set('cursor', realtimeCursor);
-            const knownIds = Array.from(conversationList?.querySelectorAll('[data-conversation-id]') || [])
-                .map((element) => element.dataset.conversationId)
-                .filter(Boolean)
-                .slice(0, 50);
-            if (knownIds.length) url.searchParams.set('known_ids', knownIds.join(','));
-            const response = await fetch(url.toString(), {
-                headers: {
-                    'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-            });
-
-            if (!response.ok) throw new Error(`sync:${response.status}`);
-
-            const data = await response.json();
-            data.removed?.forEach(removeConversation);
-            data.conversations?.forEach(placeConversation);
-            globalUnreadTotal = Number(data.unread_total ?? globalUnreadTotal);
-            const unreadBadge = document.querySelector('[data-filter-count="unread"] span');
-            if (unreadBadge) unreadBadge.textContent = globalUnreadTotal;
-            updateDocumentUnread();
-            realtimeCursor = Math.max(realtimeCursor, Number(data.cursor || 0));
-            setRealtimeState(websocketHealthy ? 'connected' : 'degraded');
-            hasMore = Boolean(data.has_more);
-            await reportRealtime(realtimeEvent, clientReceivedAt, realtimeEvent ? 'websocket' : 'reconciliation');
-        } catch (error) {
-            setRealtimeState('degraded');
-            console.debug('Nao foi possivel sincronizar os atendimentos agora.', error);
-        } finally {
-            syncInFlight = false;
-            if (hasMore || syncQueued) {
-                syncQueued = false;
-                window.setTimeout(() => reconcileConversations(), 0);
-            }
-        }
-    }
-
-    function scheduleReconciliation() {
-        if (reconciliationTimer) window.clearInterval(reconciliationTimer);
-        reconciliationTimer = window.setInterval(reconcileConversations, websocketHealthy ? 10000 : 3000);
-    }
-
-    let conversationIndexRealtimeInitialized = false;
-
-    function initializeConversationIndexRealtime() {
-        if (conversationIndexRealtimeInitialized || !window.Echo || !realtimeOrganizationChannel) return;
-        conversationIndexRealtimeInitialized = true;
-
-        window.Echo.private(realtimeOrganizationChannel)
-            .listen('.conversation.changed', (event) => reconcileConversations(event));
-
-        const websocket = window.Echo.connector?.pusher?.connection;
-        const handleConnected = () => {
-            websocketHealthy = true;
-            setRealtimeState('connected');
-            scheduleReconciliation();
-            reconcileConversations();
-        };
-        websocket?.bind('connected', handleConnected);
-        ['disconnected', 'unavailable', 'failed'].forEach((event) => websocket?.bind(event, () => {
-            websocketHealthy = false;
-            setRealtimeState('degraded');
-            scheduleReconciliation();
-            reconcileConversations();
-        }));
-
-        if (websocket?.state === 'connected') {
-            handleConnected();
-        }
-    }
-
-    scheduleReconciliation();
-    updateDocumentUnread();
-    initializeConversationIndexRealtime();
-    window.addEventListener('felitalk:realtime-ready', initializeConversationIndexRealtime, { once: true });
-
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) reconcileConversations();
-    });
-    window.addEventListener('online', reconcileConversations);
 
     const startConversationContactId = document.getElementById('startConversationContactId');
     const startConversationContactName = document.getElementById('startConversationContactName');

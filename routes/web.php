@@ -13,6 +13,7 @@ use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSyncController;
 use App\Http\Controllers\CrmOpportunityController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EvolutionGoWebhookController;
@@ -127,13 +128,15 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/settings/whatsapp/meta/connect', [MetaWhatsAppOnboardingController::class, 'connect'])
         ->middleware('throttle:5,1')
         ->name('settings.whatsapp.meta.connect');
+    Route::get('/dashboard', DashboardController::class)->middleware('feature:attendance')->name('dashboard');
     Route::middleware('feature:crm')->prefix('crm')->name('crm.')->group(function () {
         Route::get('/', [CrmOpportunityController::class, 'index'])->name('index');
         Route::post('/opportunities', [CrmOpportunityController::class, 'store'])->name('opportunities.store');
         Route::patch('/opportunities/{opportunity}/stage', [CrmOpportunityController::class, 'updateStage'])->name('opportunities.stage');
     });
-    Route::prefix('opportunities')->name('opportunities.')->group(function () {
+    Route::middleware('feature:opportunities')->prefix('opportunities')->name('opportunities.')->group(function () {
         Route::get('/', [OpportunityController::class, 'index'])->name('index');
+        Route::get('/{opportunity}', [OpportunityController::class, 'show'])->whereNumber('opportunity')->name('show');
         Route::post('/conversations/{conversation}', [OpportunityController::class, 'storeFromConversation'])->name('from-conversation');
         Route::patch('/{opportunity}/stage', [OpportunityController::class, 'moveStage'])->name('stage');
         Route::put('/{opportunity}', [OpportunityController::class, 'update'])->name('update');

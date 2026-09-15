@@ -1,0 +1,15 @@
+; Review PHP path and queue configuration before installing.
+[program:felitalk-payments]
+command=/www/server/php/83/bin/php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=payments --sleep=1 --tries=2 --timeout=180 --max-time=3600
+directory=/www/wwwroot/atendimento.erpro.cloud/.current-release
+user=www
+numprocs=1
+autostart=true
+autorestart=true
+stopasgroup=true
+killasgroup=true
+redirect_stderr=true
+stdout_logfile=/www/wwwroot/atendimento.erpro.cloud/storage/logs/payments-worker.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=5
+stopwaitsecs=185

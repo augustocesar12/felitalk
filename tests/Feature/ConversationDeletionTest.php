@@ -20,6 +20,7 @@ class ConversationDeletionTest extends TestCase
 
     public function test_admin_can_soft_delete_a_conversation_without_removing_its_history(): void
     {
+        config()->set('realtime.broadcast_enabled', true);
         Event::fake([ConversationChanged::class]);
         [$conversation, $admin] = $this->conversationAndUser(User::ROLE_ADMIN);
 

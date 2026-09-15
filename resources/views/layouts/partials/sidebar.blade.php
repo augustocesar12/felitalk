@@ -2,7 +2,8 @@
     $user = auth()->user();
     $organization = $user?->organization;
     $canManageDepartmentVariables = $user?->canManageDepartmentVariables() ?? false;
-    $canManageStudents = $user?->canManageStudents() ?? false;
+    $canManageStudents = ($user?->canManageStudents() ?? false) && $organization
+        && app(\App\Services\Features\FeatureManager::class)->enabled($organization, 'school');
     $canManageContacts = $user?->canManageContacts() ?? false;
     $canManageStaffMembers = $user?->canManageStaffMembers() ?? false;
     $canManageAttendants = $user?->canManageAttendants() ?? false;
@@ -31,8 +32,11 @@
 
     <nav class="sidebar-nav" aria-label="Navegacao principal">
         <div class="nav-section-label">Trabalho</div>
+        @if($user?->hasFeature('attendance'))
+            <a href="{{ route('dashboard') }}" class="sidebar-link {{ request()->routeIs('dashboard') ? 'active' : '' }}"><i class="bi bi-grid"></i><span>Dashboard</span></a>
+        @endif
         <a href="{{ route('conversations.index') }}" title="Atendimentos" class="sidebar-link {{ request()->routeIs('conversations.*') && ! request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
-            <i class="bi bi-chat-dots"></i><span>Atendimentos</span>
+            <i class="bi bi-chat-dots"></i><span>Atendimento</span>
         </a>
         @if($canAccessOpportunities)
             <a href="{{ route('opportunities.index') }}" title="Oportunidades" class="sidebar-link {{ request()->routeIs('opportunities.*') ? 'active' : '' }}">
@@ -49,7 +53,7 @@
             <div class="nav-section-label">Gestao</div>
             @if($canAccessReports)
                 <a href="{{ route('reports.index') }}" title="Visao gerencial" class="sidebar-link {{ request()->routeIs('reports.*') ? 'active' : '' }}">
-                    <i class="bi bi-bar-chart"></i><span>Visao gerencial</span>
+                    <i class="bi bi-bar-chart"></i><span>Relatórios</span>
                 </a>
             @endif
             @if($canAccessContextSearch)
@@ -85,9 +89,15 @@
 
         @if($canManageCompany || $canManageInstances || $canManageTemplates || $canManageAttendants || $canManageDepartmentVariables || $canManageStudents || $canManageStaffMembers)
             <div class="nav-section-label">Administracao</div>
+            @if($canManageInstances)
+                <a href="{{ route('settings.whatsapp-instances.index') }}" class="sidebar-link {{ request()->routeIs('settings.whatsapp-instances.*') ? 'active' : '' }}"><i class="bi bi-plug"></i><span>Integrações</span></a>
+            @endif
+            @if($canManageAttendants)
+                <a href="{{ route('settings.attendants.index') }}" class="sidebar-link {{ request()->routeIs('settings.attendants.*') ? 'active' : '' }}"><i class="bi bi-people"></i><span>Equipe</span></a>
+            @endif
             @if($canManageTemplates)
                 <a href="{{ route('settings.message-templates.index') }}" title="Automacoes e mensagens" class="sidebar-link {{ request()->is('settings/message-templates*') ? 'active' : '' }}">
-                    <i class="bi bi-lightning-charge"></i><span>Automacoes e mensagens</span>
+                    <i class="bi bi-lightning-charge"></i><span>Automações</span>
                 </a>
             @endif
             <details class="sidebar-group sidebar-settings-group" @if($settingsActive) open @endif>

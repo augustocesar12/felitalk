@@ -24,8 +24,10 @@
             </div>
             <dl class="atende-details">
                 <div><dt>Tipo</dt><dd>{{ $contactTypeOptions[$conversation->contact?->contact_type ?? 'unknown'] ?? 'Nao definido' }}</dd></div>
+                @if(app(\App\Services\Features\FeatureManager::class)->enabled($conversation->organization, 'school'))
                 <div><dt>Aluno</dt><dd>{{ $conversation->contact?->students->pluck('name')->implode(', ') ?: ($conversation->contact?->student_name ?: '-') }}</dd></div>
                 <div><dt>Turma</dt><dd>{{ $conversation->contact?->classrooms->pluck('name')->implode(', ') ?: '-' }}</dd></div>
+                @endif
                 <div><dt>E-mail</dt><dd>{{ $conversation->contact?->email ?? '-' }}</dd></div>
             </dl>
         </section>
@@ -101,7 +103,9 @@
             <span class="visually-hidden">Operacional</span>
             <div class="atende-section-title"><strong>Detalhes operacionais</strong></div>
             <dl class="atende-details">
-                <div><dt>Status</dt><dd>{{ \App\Models\Conversation::statusLabel($conversation->status) }}</dd></div>
+                <div><dt>Status</dt><dd data-sync-status>{{ \App\Models\Conversation::statusLabel($conversation->status) }}</dd></div>
+                <div><dt>Primeira resposta (SLA)</dt><dd data-sync-sla="first_response_due_at">{{ $conversation->first_response_due_at?->format('d/m/Y H:i') ?? 'Não definido' }}</dd></div>
+                <div><dt>Resolução (SLA)</dt><dd data-sync-sla="resolution_due_at">{{ $conversation->resolution_due_at?->format('d/m/Y H:i') ?? 'Não definido' }}</dd></div>
                 <div><dt>Horario</dt><dd>{{ $isDepartmentOpen ? 'Dentro do horario' : 'Fora do horario' }}</dd></div>
                 <div><dt>Abertura</dt><dd>{{ $conversation->created_at?->format('d/m/Y H:i') }}</dd></div>
             </dl>

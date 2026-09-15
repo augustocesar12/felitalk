@@ -2,10 +2,6 @@
 @section('title', 'Atendimento')
 @section('body-class', 'conversation-workspace')
 
-@push('head-scripts')
-@vite('resources/js/app.js')
-@endpush
-
 @section('content')
 @php
     $workspaceStats = [
@@ -129,6 +125,9 @@
 @endsection
 
 @push('scripts')
+@unless($embeddedGrant ?? null)
+@include('conversations.partials.sync-script')
+@endunless
 <script>
     const thread = document.getElementById('messageThread');
     if (thread) thread.scrollTop = thread.scrollHeight;
@@ -137,8 +136,6 @@
     let lastMessageId = Number(renderedMessages.at(-1)?.dataset.messageId || 0);
     const latestMessagesUrl = @json(\App\Support\ConversationRoutes::url('conversations.messages.latest', $conversation));
     const historyMessagesUrl = @json(route('conversations.messages.history', $conversation));
-    const realtimeTelemetryUrl = @json(route('realtime.telemetry'));
-    const realtimeChannel = @json('organizations.'.$conversation->organization_id.'.conversations.'.$conversation->id);
     const statusBadge = document.getElementById('conversationStatusBadge');
     const assignmentLabel = document.getElementById('conversationAssignmentLabel');
     const replyForm = document.getElementById('replyForm');
@@ -167,9 +164,13 @@
     let filteredVariables = [];
     let currentVariableMatch = null;
     let pendingNewMessages = 0;
-    let websocketHealthy = false;
     let syncInFlight = false;
     let syncQueued = false;
+    let messageFullSync = false;
+    let consecutiveSyncFailures = 0;
+    let realtimeFallbackTimer = null;
+    const activePollingDelay = 2000;
+    const maximumPollingDelay = 15000;
     const newMessagesIndicator = document.getElementById('newMessagesIndicator');
     const connectionNotice = document.getElementById('connectionNotice');
     const loadOlderMessages = document.getElementById('loadOlderMessages');
@@ -234,62 +235,72 @@
         }, 4500);
     }
 
-    function reportRealtime(event, clientReceivedAt) {
-        if (!event || !csrfToken) return;
-        fetch(realtimeTelemetryUrl, {
-            method: 'POST',
-            keepalive: true,
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
-            body: JSON.stringify({
-                conversation_id: event.conversation_id,
-                message_id: event.message_id,
-                cursor: event.cursor,
-                correlation_id: event.correlation_id,
-                broadcast_dispatched_at: event.broadcast_dispatched_at,
-                client_received_at: clientReceivedAt,
-                ui_rendered_at: new Date().toISOString(),
-                transport: 'websocket',
-            }),
-        }).catch(() => {});
+    function pollingDelay() {
+        if (!navigator.onLine) return maximumPollingDelay;
+
+        return Math.min(activePollingDelay * Math.max(1, 2 ** consecutiveSyncFailures), maximumPollingDelay);
     }
 
-    async function fetchLatestMessages(realtimeEvent = null) {
-        if (!thread || document.hidden || window.etecEmbedEnded) return;
+    function scheduleMessagePolling(delay = pollingDelay()) {
+        if (realtimeFallbackTimer) window.clearTimeout(realtimeFallbackTimer);
+        realtimeFallbackTimer = window.setTimeout(fetchLatestMessages, delay);
+    }
+
+    function fetchLatestMessages() {
+        if (!thread || document.hidden || !navigator.onLine || window.etecEmbedEnded) return;
         if (syncInFlight) {
             syncQueued = true;
             return;
         }
         syncInFlight = true;
         const shouldScroll = isThreadNearBottom();
-        const clientReceivedAt = new Date().toISOString();
+        let failed = false;
+        const requestedFullSync = messageFullSync;
+        messageFullSync = false;
 
-        try {
-            const watchIds = Array.from(thread.querySelectorAll('[data-message-status="pending"], [data-message-status="sending"], [data-message-status="sent"], [data-message-status="failed"]'))
-                .map((element) => element.dataset.messageId)
-                .filter(Boolean)
-                .slice(0, 50);
-            const url = new URL(latestMessagesUrl, window.location.origin);
-            url.searchParams.set('after_id', lastMessageId);
-            if (watchIds.length) {
-                url.searchParams.set('watch_ids', watchIds.join(','));
-            }
+        const watchIds = Array.from(thread.querySelectorAll('[data-message-id]'))
+            .map((element) => element.dataset.messageId)
+            .filter(Boolean)
+            .slice(-50);
+        const url = new URL(latestMessagesUrl, window.location.origin);
+        url.searchParams.set('after_id', lastMessageId);
+        if (requestedFullSync) url.searchParams.set('full_sync', '1');
+        if (watchIds.length) url.searchParams.set('watch_ids', watchIds.join(','));
+        const watchVersions = {};
+        watchIds.forEach(id => {
+            const element = thread.querySelector(`[data-message-id="${id}"]`);
+            watchVersions[id] = { updated_at: element.dataset.messageUpdatedAt, status: element.dataset.messageStatus };
+        });
+        url.searchParams.set('watch_versions', JSON.stringify(watchVersions));
 
-            const response = await fetch(url.toString(), {
-                headers: {
-                    'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-            });
-
-            window.checkEmbeddedAccess?.(response);
-            if (!response.ok) return;
-
-            const data = await response.json();
+        window.FeliTalkSync.ajax({
+            url: url.toString(),
+            method: 'GET',
+            dataType: 'json',
+            cache: false,
+            timeout: 10000,
+            headers: { 'Accept': 'application/json' },
+        }).then((data) => {
+            consecutiveSyncFailures = 0;
+            if (connectionNotice) connectionNotice.hidden = true;
 
             if (data.messages?.length) {
-                data.messages.forEach((message) => appendMessage(message, shouldScroll));
+                data.messages.forEach((message) => {
+                    const current = thread.querySelector(`[data-message-id="${message.id}"]`);
+                    if (current && data.full_sync) replaceMessage(message);
+                    else appendMessage(message, shouldScroll);
+                });
                 lastMessageId = Math.max(lastMessageId, Number(data.last_message_id || 0));
             }
+            if (data.has_more) syncQueued = true;
+            window.dispatchEvent(new CustomEvent('felitalk:conversation-state', { detail: data.conversation }));
+            document.querySelectorAll('[data-sync-sla]').forEach(element => {
+                const value = data.conversation?.[element.dataset.syncSla];
+                element.textContent = value ? new Date(value).toLocaleString('pt-BR') : 'Não definido';
+            });
+            document.querySelectorAll('[data-sync-status]').forEach(element => {
+                element.textContent = window.erproLabels?.conversationStatuses?.[data.conversation?.status] || data.conversation?.status || '';
+            });
 
             if (data.watched_messages?.length) {
                 data.watched_messages.forEach((message) => {
@@ -312,62 +323,42 @@
                     : 'Aguardando responsavel';
                 assignmentLabel.textContent = `${owner} · ${data.conversation.department_name || 'Triagem'}`;
             }
-            reportRealtime(realtimeEvent, clientReceivedAt);
-        } catch (error) {
-            console.debug('Não foi possível atualizar mensagens agora.', error);
-        } finally {
-            syncInFlight = false;
-            if (syncQueued) {
-                syncQueued = false;
-                window.setTimeout(fetchLatestMessages, 0);
-            }
-        }
-    }
-
-    let realtimeFallbackTimer = null;
-
-    function startRealtimeFallback() {
-        if (realtimeFallbackTimer) window.clearInterval(realtimeFallbackTimer);
-        realtimeFallbackTimer = window.setInterval(fetchLatestMessages, websocketHealthy ? 10000 : 3000);
-    }
-
-    let conversationRealtimeInitialized = false;
-
-    function initializeConversationRealtime() {
-        if (conversationRealtimeInitialized || !window.Echo || window.etecEmbedEnded) return;
-        conversationRealtimeInitialized = true;
-
-        window.Echo.private(realtimeChannel)
-            .listen('.conversation.changed', (event) => fetchLatestMessages(event));
-
-        const websocket = window.Echo.connector?.pusher?.connection;
-        const handleConnected = () => {
-            websocketHealthy = true;
-            if (connectionNotice) connectionNotice.hidden = true;
-            startRealtimeFallback();
-            fetchLatestMessages();
-        };
-        websocket?.bind('connected', handleConnected);
-        ['disconnected', 'unavailable', 'failed'].forEach((event) => websocket?.bind(event, () => {
-            websocketHealthy = false;
+        }).catch((xhr, status, error) => {
+            failed = true;
+            if (requestedFullSync) messageFullSync = true;
+            consecutiveSyncFailures = Math.min(4, consecutiveSyncFailures + 1);
             if (connectionNotice) connectionNotice.hidden = false;
-            startRealtimeFallback();
-            fetchLatestMessages();
-        }));
-
-        if (websocket?.state === 'connected') {
-            handleConnected();
-        }
+            window.checkEmbeddedAccess?.(xhr);
+            console.debug('Não foi possível atualizar mensagens agora.', status, error || xhr.status);
+        }).always(() => {
+            syncInFlight = false;
+            if (!failed && syncQueued) {
+                syncQueued = false;
+                scheduleMessagePolling(0);
+            } else {
+                syncQueued = false;
+                scheduleMessagePolling();
+            }
+        });
     }
 
-    startRealtimeFallback();
-    initializeConversationRealtime();
-    window.addEventListener('felitalk:realtime-ready', initializeConversationRealtime, { once: true });
+    fetchLatestMessages();
+    window.addEventListener('felitalk:full-sync', () => {
+        messageFullSync = true;
+        scheduleMessagePolling(0);
+    });
 
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) fetchLatestMessages();
+        if (!document.hidden) {
+            scheduleMessagePolling(0);
+        } else if (realtimeFallbackTimer) {
+            window.clearTimeout(realtimeFallbackTimer);
+        }
     });
-    window.addEventListener('online', fetchLatestMessages);
+    window.addEventListener('online', () => {
+        consecutiveSyncFailures = 0;
+        scheduleMessagePolling(0);
+    });
 
     function syncMobileViewport() {
         const height = window.visualViewport?.height || window.innerHeight;
