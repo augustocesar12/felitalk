@@ -40,6 +40,12 @@ return [
         'base_url' => env('EVOLUTION_GO_BASE_URL'),
         'global_api_key' => env('EVOLUTION_GO_GLOBAL_API_KEY'),
         'timeout' => (int) env('EVOLUTION_GO_TIMEOUT', 30),
+        'connect_timeout' => (int) env('EVOLUTION_GO_CONNECT_TIMEOUT', 10),
+        'challenge_ttl_seconds' => (int) env('EVOLUTION_GO_CHALLENGE_TTL_SECONDS', 300),
+        'default_country_code' => env('WHATSAPP_DEFAULT_COUNTRY_CODE', '55'),
+        'local_number_lengths' => array_map('intval', explode(',', env('WHATSAPP_LOCAL_NUMBER_LENGTHS', '10,11'))),
+        'phone_min_digits' => (int) env('WHATSAPP_PHONE_MIN_DIGITS', 12),
+        'phone_max_digits' => (int) env('WHATSAPP_PHONE_MAX_DIGITS', 15),
     ],
 
     'brevo' => [

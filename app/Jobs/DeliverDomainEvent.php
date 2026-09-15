@@ -3,16 +3,16 @@
 namespace App\Jobs;
 
 use App\Models\AutomationWebhook;
-use App\Models\ConversationMessage;
 use App\Models\DomainEvent;
 use App\Models\EventDelivery;
 use App\Models\PlatformSetting;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\AutomationOperationsService;
+use App\Services\Messaging\EventEnvelopeFactory;
+use App\Services\Messaging\WebhookSignature;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
@@ -75,16 +75,7 @@ class DeliverDomainEvent implements ShouldQueue
 
                 return;
             }
-            $message = ConversationMessage::where('organization_id', $event->organization_id)->find($event->payload['message_id'] ?? 0);
-            $body = json_encode([
-                'schema_version' => 1, 'event_id' => $event->event_id, 'type' => $event->type,
-                'organization_id' => $event->organization_id, 'conversation_id' => $event->conversation_id,
-                'occurred_at' => $event->created_at->toISOString(),
-                'automation' => Arr::only(($hook->organization->settings ?? [])['automation_configuration'] ?? [],
-                    ['operation_mode', 'default_department_id', 'human_handoff_after']),
-                // Never expose provider payloads, credentials or internal message_data.
-                'data' => $message ? $message->only(['id', 'body', 'message_type', 'direction', 'status', 'contact_phone']) : $event->payload,
-            ], JSON_THROW_ON_ERROR);
+            $body = json_encode(app(EventEnvelopeFactory::class)->make($event), JSON_THROW_ON_ERROR);
             $timestamp = (string) time();
             $status = null;
             $failureReason = null;
@@ -95,7 +86,8 @@ class DeliverDomainEvent implements ShouldQueue
                 $response = Http::connectTimeout(min(5, $requestTimeout))->timeout($requestTimeout)->withoutRedirecting()->withHeaders([
                     'X-FeliTalk-Event-Id' => $event->event_id,
                     'X-FeliTalk-Timestamp' => $timestamp,
-                    'X-FeliTalk-Signature' => hash_hmac('sha256', $timestamp.'.'.$body, $hook->secret),
+                    'X-FeliTalk-Signature' => app(WebhookSignature::class)->sign($body, $hook->secret, $timestamp),
+                    'X-FeliTalk-Signature-Version' => 'v1',
                 ])->withBody($body, 'application/json')->post($hook->webhook_url);
                 $status = $response->status();
                 $failureReason = $response->successful() ? null : 'http_error';
@@ -105,13 +97,23 @@ class DeliverDomainEvent implements ShouldQueue
             $responseMs = max(1, (int) round((microtime(true) - $started) * 1000));
             $attempt = $delivery->attempts + 1;
             $success = $status >= 200 && $status < 300;
+            $retryable = $status === null || in_array($status, [408, 429], true) || $status >= 500;
+            $maxAttempts = max(1, (int) config('event_engine.delivery_max_attempts', 6));
+            $failed = ! $success && (! $retryable || $attempt >= $maxAttempts);
+            $attemptLog = $delivery->attempt_log ?? [];
+            $attemptLog[] = [
+                'attempt' => $attempt, 'status' => $success ? 'delivered' : ($failed ? 'failed' : 'retry_scheduled'),
+                'http_status' => $status, 'duration_ms' => $responseMs, 'error' => $failureReason,
+                'at' => now()->toISOString(),
+            ];
             $delivery->update(['attempts' => $attempt, 'http_status' => $status,
-                'status' => $success ? 'delivered' : ($attempt >= 6 ? 'failed' : 'pending'),
+                'status' => $success ? 'delivered' : ($failed ? 'failed' : 'pending'),
                 'response_ms' => $responseMs, 'failure_reason' => $failureReason,
-                'available_at' => $success ? null : now()->addSeconds(min(3600, 30 * (2 ** $attempt)))]);
+                'attempt_log' => $attemptLog, 'resolved_at' => $success || $failed ? now() : null,
+                'available_at' => $success || $failed ? null : now()->addSeconds(min(3600, 30 * (2 ** $attempt)))]);
             if ($success) {
                 app(AutomationOperationsService::class)->delivered($hook, $status, $responseMs);
-            } elseif ($attempt >= 6) {
+            } elseif ($failed) {
                 app(AutomationOperationsService::class)->failed($hook, $status, $responseMs, $failureReason ?? 'unknown', $event);
             }
         } finally {

@@ -17,6 +17,7 @@ class ConversationAiSummaryService
 {
     public function __construct(
         private readonly AutomationSettingsService $automationSettingsService,
+        private readonly PromptCatalog $prompts,
     ) {}
 
     /**
@@ -183,11 +184,6 @@ class ConversationAiSummaryService
                 'organization_id' => $instance?->organization_id,
                 'base_url' => $settings['base_url'],
                 'credential_source' => $settings['credential_source'],
-                'raw_request' => [
-                    'model' => $settings['model'],
-                    'input' => 'Responda apenas: ok',
-                    'max_output_tokens' => 20,
-                ],
             ]);
 
             $response = Http::baseUrl($settings['base_url'])
@@ -205,7 +201,6 @@ class ConversationAiSummaryService
                     'instance_id' => $instance?->id,
                     'organization_id' => $instance?->organization_id,
                     'status' => $response->status(),
-                    'raw_response' => $response->json() ?? $response->body(),
                 ]);
 
                 return [
@@ -251,7 +246,6 @@ class ConversationAiSummaryService
                 'usage' => $usage,
                 'credential_source' => $settings['credential_source'],
                 'response_id' => $json['id'] ?? null,
-                'raw_response' => $json,
             ]);
 
             return [
@@ -319,7 +313,7 @@ class ConversationAiSummaryService
                     'content' => [
                         [
                             'type' => 'input_text',
-                            'text' => 'Voce resume atendimentos escolares em portugues do Brasil, com foco em pais, maes e responsaveis de alunos. Considere somente o atendimento atual enviado neste prompt. Priorize as ultimas 3 mensagens do cliente/solicitante, leve em conta respostas do atendente, status atual e mencoes de anexos. Nao use atendimentos anteriores do mesmo responsavel e nao invente informacoes. Responda em exatamente duas linhas simples: "Resumo: ..." com no maximo 240 caracteres, explicando de forma objetiva o que aconteceu e o proximo passo; e "Humor: ..." com um unico termo simples como preocupado, frustrado, irritado, confuso, calmo, ansioso ou satisfeito.',
+                            'text' => $this->prompts->legacyTransferSummary(),
                         ],
                     ],
                 ],
@@ -348,7 +342,6 @@ class ConversationAiSummaryService
                 'organization_id' => $conversation->organization_id,
                 'base_url' => $settings['base_url'],
                 'credential_source' => $settings['credential_source'] ?? null,
-                'raw_request' => $payload,
             ]);
 
             $response = Http::baseUrl((string) $settings['base_url'])
@@ -363,8 +356,6 @@ class ConversationAiSummaryService
                     'status' => $response->status(),
                     'body' => $response->json(),
                     'model' => $payload['model'],
-                    'raw_request' => $payload,
-                    'raw_response' => $response->json() ?? $response->body(),
                 ]);
 
                 return null;
@@ -380,8 +371,6 @@ class ConversationAiSummaryService
                 'usage' => $json['usage'] ?? null,
                 'response_id' => $json['id'] ?? null,
                 'summary_preview' => mb_substr($summary, 0, 180),
-                'raw_request' => $payload,
-                'raw_response' => $json,
             ]);
 
             return [

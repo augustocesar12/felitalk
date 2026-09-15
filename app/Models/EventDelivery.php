@@ -10,7 +10,7 @@ class EventDelivery extends Model
 
     protected function casts(): array
     {
-        return ['available_at' => 'datetime', 'resolved_at' => 'datetime'];
+        return ['available_at' => 'datetime', 'resolved_at' => 'datetime', 'replayed_at' => 'datetime', 'attempt_log' => 'array'];
     }
 
     public function event()

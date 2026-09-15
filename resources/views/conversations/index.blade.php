@@ -1,4 +1,5 @@
-@extends('layouts.painel')
+
+,@extends('layouts.painel')
 @section('title', 'Central WhatsApp')
 @section('body-class', 'conversation-index-workspace')
 

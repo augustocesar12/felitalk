@@ -11,6 +11,7 @@ use App\Models\PlatformAuditLog;
 use App\Models\PlatformSetting;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\AutomationOperationsService;
+use App\Services\Messaging\EventCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -18,8 +19,6 @@ use Illuminate\Validation\ValidationException;
 
 class PlatformAutomationController extends Controller
 {
-    private const EVENTS = ['message.received', 'message.sent', 'message.failed', 'message.status_changed', 'opportunity.created', '*'];
-
     private const PERMISSIONS = ['read', 'messages:send', 'crm:write'];
 
     public function index(AutomationEndpointPolicy $policy)
@@ -122,7 +121,7 @@ class PlatformAutomationController extends Controller
     {
         $data = $request->validate([
             'name' => ['nullable', 'string', 'max:100'],
-            'event_name' => ['required', Rule::in(self::EVENTS)],
+            'event_name' => ['required', Rule::in(EventCatalog::all())],
             'environment' => ['nullable', Rule::in(['testing', 'production'])],
             'release_status' => ['nullable', Rule::in(['draft', 'homologation', 'production'])],
             'workflow_version' => ['nullable', 'string', 'max:50'],
@@ -149,7 +148,7 @@ class PlatformAutomationController extends Controller
         abort_unless($webhook->organization_id === $organization->id, 404);
         $data = $request->validate([
             'name' => ['nullable', 'string', 'max:100'],
-            'event_name' => ['required', Rule::in(self::EVENTS)],
+            'event_name' => ['required', Rule::in(EventCatalog::all())],
             'environment' => ['nullable', Rule::in(['testing', 'production'])],
             'release_status' => ['nullable', Rule::in(['draft', 'homologation', 'production'])],
             'workflow_version' => ['nullable', 'string', 'max:50'],
@@ -219,10 +218,16 @@ class PlatformAutomationController extends Controller
 
     public function retryDelivery(Request $request, EventDelivery $delivery)
     {
+        $data = $request->validate(['reason' => ['nullable', 'string', 'min:5', 'max:500']]);
+        $reason = trim((string) ($data['reason'] ?? '')) ?: 'Reenvio manual sem justificativa informada.';
         abort_unless(in_array($delivery->status, ['failed', 'cancelled'], true), 422, 'Somente entregas encerradas podem ser reenviadas.');
         $delivery->update(['status' => 'pending', 'attempts' => 0, 'available_at' => null, 'http_status' => null,
-            'failure_reason' => null, 'resolved_at' => null, 'retried_by' => $request->user()->id]);
-        $this->audit($request, $delivery->event?->organization, 'automation.delivery_retried', ['delivery_id' => $delivery->id, 'event_id' => $delivery->event?->event_id]);
+            'failure_reason' => null, 'resolved_at' => null, 'retried_by' => $request->user()->id,
+            'replayed_at' => now(), 'replay_reason' => $reason]);
+        $this->audit($request, $delivery->event?->organization, 'automation.delivery_retried', [
+            'delivery_id' => $delivery->id, 'event_id' => $delivery->event?->event_id,
+            'reason' => $reason, 'original_event' => $delivery->event?->event_id,
+        ]);
 
         return back()->with('success', 'Entrega colocada novamente na fila. O n8n deve deduplicar pelo event_id.');
     }
