@@ -13,6 +13,7 @@ class MessagingConnectionException extends RuntimeException
         public readonly ?string $providerCode = null,
         public readonly bool $retryable = false,
         string $message = 'Falha na conexao com o provedor.',
+        public readonly ?string $providerMessage = null,
     ) {
         parent::__construct($message);
     }
@@ -25,7 +26,7 @@ class MessagingConnectionException extends RuntimeException
             'not_found' => 'A instância do WhatsApp não está disponível. Tente gerar a conexão novamente.',
             'conflict' => 'A instância está em outro processo de conexão. Aguarde alguns instantes e tente novamente.',
             'rate_limit' => 'O provedor recebeu muitas tentativas. Aguarde um instante e tente novamente.',
-            'timeout', 'unavailable' => 'O provedor está temporariamente indisponível. Tente novamente.',
+            'timeout', 'unavailable', 'challenge_pending' => 'O provedor ainda está preparando a conexão. Tente novamente.',
             'invalid_response' => 'O provedor não retornou um código válido. Tente gerar novamente.',
             default => 'Não foi possível preparar a conexão agora. Tente novamente ou contate o suporte.',
         };

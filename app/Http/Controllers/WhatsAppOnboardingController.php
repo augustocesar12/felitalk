@@ -197,6 +197,7 @@ class WhatsAppOnboardingController extends Controller
             'provider' => $instance?->provider ?? 'evolution_go', 'operation' => $exception instanceof MessagingConnectionException ? $exception->operation : $operation,
             'http_status' => $exception instanceof MessagingConnectionException ? $exception->httpStatus : null,
             'provider_error' => $exception::class, 'provider_code' => $exception instanceof MessagingConnectionException ? $exception->providerCode : null,
+            'provider_message' => $exception instanceof MessagingConnectionException ? $exception->providerMessage : null,
             'error_category' => $exception instanceof MessagingConnectionException ? $exception->category : 'unexpected_error',
             'correlation_id' => $correlationId, 'duration_ms' => round((hrtime(true) - $startedAt) / 1e6, 2), 'timestamp' => now()->toIso8601String(),
         ]);

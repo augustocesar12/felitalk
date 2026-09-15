@@ -42,12 +42,17 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
     public function requestPairingCode(WhatsappInstance $instance, string $phone, string $webhookUrl, ?string $correlationId = null): ConnectionChallengeDTO
     {
         $this->startConnection($instance, $webhookUrl, $correlationId);
-        $response = $this->send('request_pairing_code', fn () => $this->instanceRequest($instance, $correlationId)->post('/instance/pair', ['phone' => $phone, 'subscribe' => $this->subscriptions()]));
-        $payload = $this->json($response, 'request_pairing_code');
+        $this->waitBeforeChallenge();
+        $payload = $this->retryChallenge(function () use ($instance, $phone, $correlationId): array {
+            $response = $this->send('request_pairing_code', fn () => $this->instanceRequest($instance, $correlationId)->post('/instance/pair', ['phone' => $phone, 'subscribe' => $this->subscriptions()]));
+            $payload = $this->json($response, 'request_pairing_code');
+            if ($this->pairingCodeFrom($payload) === null) {
+                throw new MessagingConnectionException('invalid_response', 'request_pairing_code', $response->status(), null, true, 'O provider ainda não retornou o código de pareamento.');
+            }
+
+            return $payload;
+        });
         $code = $this->pairingCodeFrom($payload);
-        if ($code === null) {
-            throw new MessagingConnectionException('invalid_response', 'request_pairing_code', $response->status(), null, false, 'O provider retornou uma resposta sem código de pareamento.');
-        }
 
         return new ConnectionChallengeDTO('pairing_code', null, $code, $this->expiresAt(), $this->providerStatus($payload));
     }
@@ -57,9 +62,13 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
         $payload = $this->startConnection($instance, $webhookUrl, $correlationId);
         $qr = $this->qrFrom($payload);
 
-        return $qr !== null
-            ? new ConnectionChallengeDTO('qr', $qr, null, $this->expiresAt(), $this->providerStatus($payload))
-            : $this->refreshQrCode($instance, $correlationId);
+        if ($qr !== null) {
+            return new ConnectionChallengeDTO('qr', $qr, null, $this->expiresAt(), $this->providerStatus($payload));
+        }
+
+        $this->waitBeforeChallenge();
+
+        return $this->retryChallenge(fn (): ConnectionChallengeDTO => $this->refreshQrCode($instance, $correlationId));
     }
 
     public function refreshQrCode(WhatsappInstance $instance, ?string $correlationId = null): ConnectionChallengeDTO
@@ -68,7 +77,7 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
         $payload = $this->json($response, 'request_qr_code');
         $qr = $this->qrFrom($payload);
         if ($qr === null) {
-            throw new MessagingConnectionException('invalid_response', 'request_qr_code', $response->status(), null, false, 'O provider retornou uma resposta sem QR Code.');
+            throw new MessagingConnectionException('invalid_response', 'request_qr_code', $response->status(), null, true, 'O provider ainda não retornou o QR Code.');
         }
 
         return new ConnectionChallengeDTO('qr', $qr, null, $this->expiresAt(), $this->providerStatus($payload));
@@ -158,12 +167,29 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
             $status = $response->status();
             $body = $response->json();
             $code = is_array($body) ? data_get($body, 'code') ?? data_get($body, 'error.code') : null;
+            $providerMessage = is_array($body)
+                ? data_get($body, 'message') ?? data_get($body, 'error.message') ?? (is_string(data_get($body, 'error')) ? data_get($body, 'error') : null)
+                : null;
+            $normalizedMessage = mb_strtolower(trim((string) $providerMessage));
+            $challengePending = in_array($operation, ['request_qr_code', 'request_pairing_code'], true)
+                && ($status >= 500 || str_contains($normalizedMessage, 'please wait')
+                    || str_contains($normalizedMessage, 'no qr code available')
+                    || str_contains($normalizedMessage, 'failed to initialize client'));
             $category = match (true) {
+                $challengePending => 'challenge_pending',
                 in_array($status, [401, 403], true) => 'authentication', $status === 404 => 'not_found',
                 $status === 409 => 'conflict', $status === 408 => 'timeout', $status === 429 => 'rate_limit',
                 $status >= 500 => 'unavailable', default => 'provider_error',
             };
-            throw new MessagingConnectionException($category, $operation, $status, is_scalar($code) ? (string) $code : null, $status === 408 || $status === 429 || $status >= 500, 'Provider HTTP '.$status.'.');
+            throw new MessagingConnectionException(
+                $category,
+                $operation,
+                $status,
+                is_scalar($code) ? (string) $code : null,
+                $challengePending || $status === 408 || $status === 429 || $status >= 500,
+                'Provider HTTP '.$status.'.',
+                is_string($providerMessage) ? mb_substr(trim(preg_replace('/\s+/', ' ', $providerMessage) ?? $providerMessage), 0, 300) : null,
+            );
         }
 
         return $response;
@@ -208,5 +234,33 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
     private function expiresAt(): CarbonImmutable
     {
         return CarbonImmutable::now()->addSeconds((int) config('services.evolution_go.challenge_ttl_seconds', 300));
+    }
+
+    private function waitBeforeChallenge(): void
+    {
+        $milliseconds = max(0, (int) config('services.evolution_go.challenge_initial_delay_ms', 1000));
+        if ($milliseconds > 0) {
+            usleep($milliseconds * 1000);
+        }
+    }
+
+    private function retryChallenge(callable $callback): mixed
+    {
+        $attempts = max(1, min(3, (int) config('services.evolution_go.challenge_retry_attempts', 2)));
+        $delay = max(0, (int) config('services.evolution_go.challenge_retry_delay_ms', 1000));
+        for ($attempt = 1; $attempt <= $attempts; $attempt++) {
+            try {
+                return $callback();
+            } catch (MessagingConnectionException $exception) {
+                if (! $exception->retryable || $attempt === $attempts) {
+                    throw $exception;
+                }
+                if ($delay > 0) {
+                    usleep($delay * $attempt * 1000);
+                }
+            }
+        }
+
+        throw new MessagingConnectionException('challenge_pending', 'challenge', null, null, true);
     }
 }
