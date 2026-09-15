@@ -26,13 +26,20 @@ Outros defeitos encontrados:
 
 ## Evidência recebida de produção em 15/09/2026
 
-Os logs fornecidos pelo operador confirmaram dois estados transitórios do Evolution Go: `POST /instance/pair` respondeu HTTP 500 com `failed to initialize client for pairing`, e `GET /instance/qr` respondeu HTTP 400 aproximadamente cinco segundos após o connect. Isso é compatível com o contrato assíncrono documentado do provider: o connect inicia o cliente em background e o desafio pode ficar disponível alguns segundos depois.
+Os primeiros logs fornecidos pelo operador mostraram `POST /instance/pair` respondendo HTTP 500 com `failed to initialize client for pairing` e `GET /instance/qr` respondendo HTTP 400 aproximadamente cinco segundos após o connect. O log interno completo do Evolution Go, recebido depois, confirmou a causa raiz da falha de inicialização:
+
+```text
+failed to upgrade database: failed to check if version table is up to date:
+pq: sorry, too many clients already
+```
+
+Portanto, neste incidente o problema não é o telefone informado, a renderização do QR, o AJAX nem o tempo de espera do FeliTalk. O `POST /instance/connect` aceita o comando e inicia a operação em background, mas o cliente da instância `28e6971b-71aa-4421-afc8-cd4640a83a40` não é criado porque o banco PostgreSQL usado pelo Evolution Go esgotou as conexões. Sem cliente inicializado, `/instance/qr` termina sem QR e `/instance/pair` não consegue gerar o código.
 
 O adapter agora aguarda um intervalo inicial configurável e realiza no máximo duas tentativas do desafio. Somente erros transitórios entram nesse retry: 408, 429, 5xx e respostas conhecidas de “aguarde/cliente ainda não inicializado”. Autenticação, instância inexistente e outros 4xx continuam falhando imediatamente. A espera total permanece abaixo do timeout do navegador nas configurações padrão.
 
-Os dois desafios continuaram falhando mesmo após o retry no provider implantado. A release oficial Evolution Go 0.7.2 registra uma correção específica para o pairing, que antes podia executar sem cliente conectado/aguardando autenticação. O adapter passou a consultar `/instance/status` antes do pairing para inicializar/confirmar o socket em versões antigas. Também deixou de considerar `Connected=true` suficiente: somente `LoggedIn=true` representa WhatsApp autenticado.
+Os dois desafios continuaram falhando mesmo após o retry no provider implantado. A release oficial Evolution Go 0.7.2 registra uma correção para a inicialização do pairing, e o adapter mantém a consulta a `/instance/status` antes do pairing para compatibilidade. Entretanto, atualizar a versão não corrige por si só o incidente atual: primeiro é necessário normalizar a capacidade/pool de conexões do PostgreSQL. O adapter também deixou de considerar `Connected=true` suficiente: somente `LoggedIn=true` representa WhatsApp autenticado.
 
-Se todas as tentativas terminarem em `challenge_pending`, a resposta final passa a ser `provider_initialization_failed` e deixa de orientar o usuário a repetir indefinidamente. A próxima ação é verificar a versão do Evolution Go (recomendado 0.7.2 ou superior) e seus logs de inicialização/conectividade com o WhatsApp.
+Se todas as tentativas terminarem em `challenge_pending`, a resposta final passa a ser `provider_initialization_failed` e deixa de orientar o usuário a repetir indefinidamente. A próxima ação operacional é corrigir o esgotamento de conexões conforme [evolution-go-postgres-connections.md](operations/evolution-go-postgres-connections.md); depois, validar a versão do Evolution Go e repetir uma única homologação controlada.
 
 ## Contrato do provider
 
@@ -72,6 +79,7 @@ Para acomodar a inicialização assíncrona do provider, o backend usa `EVOLUTIO
 2. Confira `error_category`, `operation`, `http_status` e `provider_code` no log.
 3. `configuration`: revisar URL/chave global; `authentication`: revisar credenciais da instância; `not_found`: recriar/reconciliar instância; `rate_limit`, `timeout` ou `unavailable`: aguardar e tentar novamente; `invalid_response`: comparar a versão/contrato real do provider.
 4. Nunca copie token, segredo ou QR para tickets/logs.
+5. Para `failed to initialize client` acompanhado de `pq: sorry, too many clients already`, interrompa novas tentativas e siga o runbook de PostgreSQL. Reiniciar o Evolution Go sem corrigir pool/capacidade tende a produzir apenas recuperação temporária.
 
 ## Testes locais
 

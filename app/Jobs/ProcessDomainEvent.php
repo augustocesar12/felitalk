@@ -97,14 +97,24 @@ class ProcessDomainEvent implements ShouldQueue
             if ($event->type === 'message.send_requested' && $message) {
                 app(OutboundMessageSender::class)->send($message);
             }
+            $deliveries = collect();
             if ($event->type !== 'message.send_requested' && ! str_starts_with($event->type, 'internal.')) {
-                foreach (AutomationWebhook::where('organization_id', $event->organization_id)->where('is_active', true)
-                    ->where('release_status', 'production')->where('environment', 'production')
-                    ->whereIn('event_name', [$event->type, '*'])->get() as $hook) {
-                    EventDelivery::firstOrCreate(['domain_event_id' => $event->id, 'automation_webhook_id' => $hook->id]);
-                }
+                $deliveries = AutomationWebhook::query()
+                    ->eligibleForDomainEvent((int) $event->organization_id, $event->type)
+                    ->get()
+                    ->map(fn (AutomationWebhook $hook) => EventDelivery::firstOrCreate([
+                        'domain_event_id' => $event->id,
+                        'automation_webhook_id' => $hook->id,
+                    ], ['status' => 'pending']));
             }
             $event->update(['status' => 'completed', 'error' => null]);
+            $deliveries->where('status', 'pending')->each(function (EventDelivery $delivery) use ($event) {
+                try {
+                    DeliverDomainEvent::dispatch($delivery->id, (int) $event->organization_id);
+                } catch (\Throwable) {
+                    report(new \RuntimeException('Delivery persisted; queue unavailable. Delivery '.$delivery->id));
+                }
+            });
         } catch (\Throwable $e) {
             $event->update(['status' => 'failed', 'error' => $e::class]);
             throw $e;

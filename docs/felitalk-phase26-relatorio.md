@@ -1,7 +1,7 @@
 # FELITALK — FASE 2.6 — ONBOARDING + n8n + IA
 
 Data: 15/09/2026  
-Escopo executado: código, mocks, testes e documentação locais. Nenhum aaPanel, servidor, SSH, Evolution, Meta, n8n, OpenAI ou gateway externo foi acessado.
+Escopo inicial executado: código, mocks, testes e documentação locais. Em 15/09/2026, após autorização explícita do operador, foi realizada uma intervenção limitada no aaPanel, PostgreSQL e RabbitMQ do stack Evolution Go e uma homologação do QR no FeliTalk. Meta, n8n administrativo, OpenAI e outros gateways não foram acessados.
 
 ## WhatsApp onboarding diagnosis
 
@@ -17,9 +17,13 @@ O código vazio também era aceito como sucesso. A correção exige um desafio v
 
 O log de produção fornecido mostrou HTTP 500 `failed to initialize client for pairing`. O adapter agora repete o pairing uma única vez após espera progressiva quando o cliente ainda não foi inicializado. Outros 4xx não são repetidos.
 
-Uma segunda tentativa real fornecida pelo operador esgotou o retry em ambos os modos. A release oficial 0.7.2 do Evolution Go corrige exatamente a inicialização/espera do websocket antes de `PairPhone`. Como compatibilidade adicional, o FeliTalk agora consulta o status para aquecer o cliente antes do pairing e separa socket `Connected` de sessão WhatsApp `LoggedIn`. Persistência após isso indica necessidade de atualizar ou diagnosticar o serviço Evolution Go; não há novo retry infinito no FeliTalk.
+Uma segunda tentativa real fornecida pelo operador esgotou o retry em ambos os modos. O log interno completo do Evolution Go confirmou posteriormente a causa raiz: `failed to upgrade database ... pq: sorry, too many clients already`. O cliente WhatsApp não chega a ser criado porque o PostgreSQL do provider recusa a conexão; o QR 400 e o pairing 500 são efeitos dessa falha. A release 0.7.2 ainda é recomendada, e o FeliTalk mantém a compatibilidade que aquece o cliente antes do pairing e separa socket `Connected` de sessão WhatsApp `LoggedIn`, mas atualização, AJAX ou mais retries não resolvem o banco saturado.
 
 O navegador também registrou `409` seguido de `502`. O connect agora é idempotente: estado local `connected` é reconciliado com `LoggedIn`, configurações antigas sem segredo de webhook são recuperadas e um conflito “conexão já em andamento” retoma a leitura do desafio. O `502 provider_initialization_failed` permanece intencional quando o Evolution Go não consegue criar o cliente após todas as tentativas.
+
+O reparo no ambiente externo foi autorizado e executado: 96 sessões ociosas da API foram encerradas, `idle_session_timeout=5min` foi aplicado a `evogo_auth` e `evogo_users`, somente `evolution_go_api` foi reiniciado e o total caiu de 105 para 9 conexões imediatamente após o saneamento. Depois do reinício e da homologação, havia 13 conexões totais. O QR passou a ser gerado e exibido, com `/instance/status` e `/instance/qr` respondendo HTTP 200. Detalhes: [relatorio-incidente-evolution-go-2026-09-15.md](operations/relatorio-incidente-evolution-go-2026-09-15.md).
+
+O mesmo log revelou a ausência das filas RabbitMQ `automations`, `default` e `transcriptions` no vhost `felitalk`. Elas foram declaradas como duráveis; `events` e `realtime` foram preservadas, e o erro repetitivo deixou de aparecer na janela observada.
 
 ### Corrections
 
@@ -115,8 +119,8 @@ O projeto não define um script `npm test`; por isso, a suíte JavaScript existe
 
 - **IMPLEMENTED:** sim, no código local.
 - **TESTED LOCALLY:** sim; todos os checks registrados acima foram aprovados.
-- **EXTERNALLY VALIDATED:** não; depende de autorização explícita.
-- **PRODUCTION FAILURE OBSERVED:** sim, por logs fornecidos pelo operador; o patch posterior ainda não foi retestado externamente.
-- **PRODUCTION READY:** ainda não declarado. É necessário homologar contratos reais do Evolution Go, receptor n8n e provider de IA, validar observabilidade no ambiente e executar plano de rollback.
+- **EXTERNALLY VALIDATED:** parcialmente; geração e exibição do QR, endpoints de status/QR, webhook e infraestrutura RabbitMQ foram validados em produção.
+- **PRODUCTION FAILURE OBSERVED:** sim; causa identificada e mitigada no PostgreSQL, com homologação posterior aprovada.
+- **PRODUCTION READY:** onboarding QR operacional, mas a fase completa ainda depende da leitura do QR até `LoggedIn=true`, homologação do receptor n8n e provider de IA, observabilidade continuada e plano de rollback.
 
-O risco externo principal é variação do contrato/versão real do Evolution Go. O adapter aceita os formatos já conhecidos pelo projeto, mas somente uma tentativa real autorizada confirma endpoint, campos e momento de disponibilidade do desafio.
+O esgotamento foi mitigado e o contrato real de geração do QR foi homologado. O risco residual principal é o vazamento conhecido de conexões durante reconexões: o timeout limita o impacto, mas não substitui uma correção do ciclo de vida dos pools no Evolution Go. Também permanece pendente validar o login final no aparelho e o modo de código numérico.

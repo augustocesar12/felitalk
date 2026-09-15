@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -65,5 +66,30 @@ class AutomationWebhook extends Model
     public function deliveries(): HasMany
     {
         return $this->hasMany(EventDelivery::class);
+    }
+
+    public function scopeEligibleForDomainEvent(Builder $query, int $organizationId, string $eventName): Builder
+    {
+        return $query
+            ->where('organization_id', $organizationId)
+            ->where('is_active', true)
+            ->whereIn('event_name', [$eventName, '*'])
+            ->where(function (Builder $query) {
+                $query->where(function (Builder $query) {
+                    $query->where('environment', 'testing')
+                        ->where('release_status', 'homologation');
+                })->orWhere(function (Builder $query) {
+                    $query->where('environment', 'production')
+                        ->where('release_status', 'production');
+                });
+            });
+    }
+
+    public function receivesDomainEvents(): bool
+    {
+        return $this->is_active && (
+            ($this->environment === 'testing' && $this->release_status === 'homologation')
+            || ($this->environment === 'production' && $this->release_status === 'production')
+        );
     }
 }
