@@ -27,6 +27,7 @@ class MessagingConnectionException extends RuntimeException
             'conflict' => 'A instância está em outro processo de conexão. Aguarde alguns instantes e tente novamente.',
             'rate_limit' => 'O provedor recebeu muitas tentativas. Aguarde um instante e tente novamente.',
             'timeout', 'unavailable', 'challenge_pending' => 'O provedor ainda está preparando a conexão. Tente novamente.',
+            'provider_initialization_failed' => 'O serviço do WhatsApp não conseguiu iniciar a conexão. A equipe técnica precisa revisar o provider.',
             'invalid_response' => 'O provedor não retornou um código válido. Tente gerar novamente.',
             default => 'Não foi possível preparar a conexão agora. Tente novamente ou contate o suporte.',
         };

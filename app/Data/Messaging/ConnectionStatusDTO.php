@@ -8,6 +8,7 @@ final readonly class ConnectionStatusDTO
     public function __construct(
         public bool $connected,
         public string $status,
+        public bool $ready = false,
         public array $metadata = [],
     ) {}
 }

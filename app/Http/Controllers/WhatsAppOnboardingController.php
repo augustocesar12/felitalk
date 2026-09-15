@@ -118,10 +118,17 @@ class WhatsAppOnboardingController extends Controller
         $startedAt = hrtime(true);
         try {
             if ($instance?->status === 'connected') {
-                return response()->json([
-                    'message' => 'Esta organização já possui uma conexão ativa.',
-                    'code' => 'already_connected', 'status' => 'connected', 'correlation_id' => $correlationId,
-                ], 409);
+                $providerStatus = $this->provider->getConnectionStatus($instance, $correlationId);
+                if ($providerStatus->connected) {
+                    return response()->json([
+                        'message' => 'Esta organização já possui uma conexão ativa.',
+                        'code' => 'already_connected', 'status' => 'connected', 'correlation_id' => $correlationId,
+                    ], 409);
+                }
+                $instance->forceFill([
+                    'status' => $providerStatus->ready ? 'awaiting_pairing' : 'disconnected',
+                    'last_connected_at' => null,
+                ])->save();
             }
             if (! $instance) {
                 $instance = $this->createLocalInstance($organization, $phone);
@@ -134,6 +141,9 @@ class WhatsAppOnboardingController extends Controller
 
             $settings = $instance->settings ?? [];
             $settings['onboarding_mode'] = $mode;
+            if (blank($settings['onboarding_webhook_secret'] ?? null)) {
+                $settings['onboarding_webhook_secret'] = Crypt::encryptString(Str::random(64));
+            }
             $webhookSecret = $this->decryptWebhookSecret((string) ($settings['onboarding_webhook_secret'] ?? ''));
             $webhookUrl = route('webhooks.evolution-go.instance', ['instance' => $instance->id, 'secret' => $webhookSecret]);
             $challenge = $mode === 'qr'

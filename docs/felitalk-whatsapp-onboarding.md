@@ -30,6 +30,10 @@ Os logs fornecidos pelo operador confirmaram dois estados transitórios do Evolu
 
 O adapter agora aguarda um intervalo inicial configurável e realiza no máximo duas tentativas do desafio. Somente erros transitórios entram nesse retry: 408, 429, 5xx e respostas conhecidas de “aguarde/cliente ainda não inicializado”. Autenticação, instância inexistente e outros 4xx continuam falhando imediatamente. A espera total permanece abaixo do timeout do navegador nas configurações padrão.
 
+Os dois desafios continuaram falhando mesmo após o retry no provider implantado. A release oficial Evolution Go 0.7.2 registra uma correção específica para o pairing, que antes podia executar sem cliente conectado/aguardando autenticação. O adapter passou a consultar `/instance/status` antes do pairing para inicializar/confirmar o socket em versões antigas. Também deixou de considerar `Connected=true` suficiente: somente `LoggedIn=true` representa WhatsApp autenticado.
+
+Se todas as tentativas terminarem em `challenge_pending`, a resposta final passa a ser `provider_initialization_failed` e deixa de orientar o usuário a repetir indefinidamente. A próxima ação é verificar a versão do Evolution Go (recomendado 0.7.2 ou superior) e seus logs de inicialização/conectividade com o WhatsApp.
+
 ## Contrato do provider
 
 `MessagingConnectionProvider` oferece criação, status, QR, pairing e renovação de QR. O desafio normalizado contém:

@@ -17,6 +17,10 @@ O código vazio também era aceito como sucesso. A correção exige um desafio v
 
 O log de produção fornecido mostrou HTTP 500 `failed to initialize client for pairing`. O adapter agora repete o pairing uma única vez após espera progressiva quando o cliente ainda não foi inicializado. Outros 4xx não são repetidos.
 
+Uma segunda tentativa real fornecida pelo operador esgotou o retry em ambos os modos. A release oficial 0.7.2 do Evolution Go corrige exatamente a inicialização/espera do websocket antes de `PairPhone`. Como compatibilidade adicional, o FeliTalk agora consulta o status para aquecer o cliente antes do pairing e separa socket `Connected` de sessão WhatsApp `LoggedIn`. Persistência após isso indica necessidade de atualizar ou diagnosticar o serviço Evolution Go; não há novo retry infinito no FeliTalk.
+
+O navegador também registrou `409` seguido de `502`. O connect agora é idempotente: estado local `connected` é reconciliado com `LoggedIn`, configurações antigas sem segredo de webhook são recuperadas e um conflito “conexão já em andamento” retoma a leitura do desafio. O `502 provider_initialization_failed` permanece intencional quando o Evolution Go não consegue criar o cliente após todas as tentativas.
+
 ### Corrections
 
 - `MessagingConnectionProvider`, `ConnectionChallengeDTO` e `ConnectionStatusDTO` removem conhecimento do Evolution da UI/controller;
@@ -93,7 +97,7 @@ Resultado final:
 
 | Verificação | Resultado |
 |---|---|
-| PHP 8.3 / PHPUnit | 479 testes, 2.553 asserções, aprovado |
+| PHP 8.3 / PHPUnit | 483 testes, 2.566 asserções, aprovado |
 | JavaScript / `node --test` | 4 testes, aprovado |
 | Vite / `npm run build` | aprovado |
 | Laravel Pint | aprovado |
