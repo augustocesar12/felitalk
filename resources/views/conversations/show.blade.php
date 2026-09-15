@@ -341,18 +341,23 @@
             .listen('.conversation.changed', (event) => fetchLatestMessages(event));
 
         const websocket = window.Echo.connector?.pusher?.connection;
-        websocket?.bind('connected', () => {
+        const handleConnected = () => {
             websocketHealthy = true;
             if (connectionNotice) connectionNotice.hidden = true;
             startRealtimeFallback();
             fetchLatestMessages();
-        });
+        };
+        websocket?.bind('connected', handleConnected);
         ['disconnected', 'unavailable', 'failed'].forEach((event) => websocket?.bind(event, () => {
             websocketHealthy = false;
             if (connectionNotice) connectionNotice.hidden = false;
             startRealtimeFallback();
             fetchLatestMessages();
         }));
+
+        if (websocket?.state === 'connected') {
+            handleConnected();
+        }
     }
 
     startRealtimeFallback();

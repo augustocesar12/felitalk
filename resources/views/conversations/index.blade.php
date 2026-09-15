@@ -286,18 +286,23 @@
             .listen('.conversation.changed', (event) => reconcileConversations(event));
 
         const websocket = window.Echo.connector?.pusher?.connection;
-        websocket?.bind('connected', () => {
+        const handleConnected = () => {
             websocketHealthy = true;
             setRealtimeState('connected');
             scheduleReconciliation();
             reconcileConversations();
-        });
+        };
+        websocket?.bind('connected', handleConnected);
         ['disconnected', 'unavailable', 'failed'].forEach((event) => websocket?.bind(event, () => {
             websocketHealthy = false;
             setRealtimeState('degraded');
             scheduleReconciliation();
             reconcileConversations();
         }));
+
+        if (websocket?.state === 'connected') {
+            handleConnected();
+        }
     }
 
     scheduleReconciliation();
