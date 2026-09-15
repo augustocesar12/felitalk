@@ -55,7 +55,7 @@ final readonly class OpportunityService
         });
     }
 
-    public function moveToStage(Opportunity $opportunity, PipelineStage $stage, User $actor): Opportunity
+    public function moveToStage(Opportunity $opportunity, PipelineStage $stage, User $actor, ?int $expectedStageId = null): Opportunity
     {
         $this->tenantContext->assertOrganization((int) $opportunity->organization_id);
         $this->assertStage($stage);
@@ -64,9 +64,14 @@ final readonly class OpportunityService
             throw new DomainException('The stage does not belong to the opportunity pipeline.');
         }
 
-        return DB::transaction(function () use ($opportunity, $stage, $actor): Opportunity {
+        return DB::transaction(function () use ($opportunity, $stage, $actor, $expectedStageId): Opportunity {
             $locked = Opportunity::query()->where('organization_id', $this->tenantContext->id())
                 ->lockForUpdate()->findOrFail($opportunity->id);
+            abort_if($expectedStageId !== null && (int) $locked->pipeline_stage_id !== $expectedStageId,
+                409, 'A oportunidade mudou em outra sessão. Atualize o quadro.');
+            if ((int) $locked->pipeline_stage_id === (int) $stage->id) {
+                return $locked;
+            }
             $before = $locked->only(['pipeline_stage_id', 'probability', 'status', 'won_at', 'lost_at']);
             $status = in_array($stage->type, ['won', 'lost'], true) ? $stage->type : 'open';
             $locked->forceFill([

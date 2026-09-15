@@ -147,7 +147,7 @@ O cron pode levar ate um minuto para iniciar. O processo termina assim que nao
 existirem mais transcricoes pendentes. O `flock` impede que duas execucoes
 trabalhem na mesma fila ao mesmo tempo.
 
-Exemplo minimo de `.env` para VPS sem Redis:
+Exemplo de `.env` para VPS sem Redis, com RabbitMQ e workers provisionados:
 
 ```env
 APP_ENV=production
@@ -163,7 +163,15 @@ DB_PASSWORD=sua_senha
 
 SESSION_DRIVER=file
 CACHE_STORE=file
-QUEUE_CONNECTION=sync
+QUEUE_CONNECTION=rabbitmq
+EVENT_ENGINE_CONNECTION=rabbitmq
+EVENT_ENGINE_ENABLED=true
+BROADCAST_CONNECTION=null
+REALTIME_BROADCAST_ENABLED=false
 
 EVOLUTION_WEBHOOK_SECRET=defina_um_segredo_forte
 ```
+
+Configure também credenciais do RabbitMQ e workers. O modo AJAX não remove filas
+assíncronas. Consulte `docs/operations/phase25-homologacao.md` e
+`deployment/production-ajax.env.example`. Não use `sync` como padrão produtivo.

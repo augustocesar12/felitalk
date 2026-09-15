@@ -110,7 +110,13 @@ Artisan::command('events:expire-carts', function (EventCartService $service) {
 Schedule::command('events:expire-carts')->everyMinute()->withoutOverlapping();
 Schedule::call(fn () => Cache::forever('health:scheduler:last_seen', now()->toISOString()))
     ->name('health-scheduler-heartbeat')->everyMinute();
-foreach (['event_worker', 'realtime_worker', 'automation_worker'] as $worker) {
+foreach (['event_worker', 'realtime_worker', 'automation_worker', 'background_worker', 'payment_worker', 'transcription_worker'] as $worker) {
+    if ($worker === 'realtime_worker' && ! config('realtime.broadcast_enabled', false)) {
+        continue;
+    }
+    if (in_array($worker, ['background_worker', 'payment_worker', 'transcription_worker'], true) && ! config('health.readiness.'.$worker)) {
+        continue;
+    }
     Schedule::job(new RecordWorkerHeartbeat($worker))
         ->name('health-'.$worker.'-heartbeat')
         ->everyMinute();

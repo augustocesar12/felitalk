@@ -8,6 +8,7 @@ use App\Services\WhatsApp\BusinessHoursService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ConversationSyncController extends Controller
 {
@@ -20,6 +21,8 @@ class ConversationSyncController extends Controller
     {
         $validated = $request->validate([
             'cursor' => ['nullable', 'integer', 'min:0'],
+            'full_sync' => ['nullable', 'boolean'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'filter' => ['nullable', 'string', 'max:40'],
             'search' => ['nullable', 'string', 'max:120'],
             'department_id' => ['nullable', 'integer', 'min:1'],
@@ -29,12 +32,29 @@ class ConversationSyncController extends Controller
         $organizationId = (int) $request->user()->organization_id;
         $cursor = (int) ($validated['cursor'] ?? 0);
 
+        // Watermarks survive even when the entire retained feed has been purged.
+        $floor = (int) DB::table('conversation_change_watermarks')
+            ->where('organization_id', $organizationId)->value('purged_through');
+        $oldest = (int) ConversationChange::query()->where('organization_id', $organizationId)->min('id');
+        if ($request->boolean('full_sync')) {
+            return $this->snapshot($request, $validated, max($floor, $oldest));
+        }
+        if ($cursor < $floor || ($cursor > 0 && $oldest > 0 && $cursor < $oldest)) {
+            return response()->json([
+                'requires_full_sync' => true,
+                'cursor' => max($floor, (int) ConversationChange::query()->where('organization_id', $organizationId)->max('id')),
+            ]);
+        }
+
         $changes = ConversationChange::query()
             ->where('organization_id', $organizationId)
             ->where('id', '>', $cursor)
             ->orderBy('id')
             ->limit(101)
             ->get();
+        if ($changes->isEmpty()) {
+            return response()->json(['cursor' => $cursor, 'changes' => []]);
+        }
         $hasMore = $changes->count() > 100;
         $changes = $changes->take(100);
         $nextCursor = (int) ($changes->last()?->id ?? $cursor);
@@ -65,6 +85,10 @@ class ConversationSyncController extends Controller
                 continue;
             }
             if (! $this->permissionService->canView($request->user(), $conversation)) {
+                if (in_array((int) $conversationId, $knownIds, true)) {
+                    $removed[] = (int) $conversationId;
+                }
+
                 continue;
             }
             $authorizedConversationIds[] = (int) $conversationId;
@@ -106,6 +130,34 @@ class ConversationSyncController extends Controller
                 ->applyVisibility(Conversation::query(), $request->user())
                 ->sum('unread_count'),
             'server_time' => now()->toISOString(),
+        ]);
+    }
+
+    private function snapshot(Request $request, array $filters, int $floor): JsonResponse
+    {
+        $organizationId = (int) $request->user()->organization_id;
+        // Capture BEFORE reading cards: concurrent changes will be reconciled next.
+        $cursor = max($floor, (int) ConversationChange::query()->where('organization_id', $organizationId)->max('id'));
+        $base = $this->permissionService->applyVisibility(
+            Conversation::query()->where('organization_id', $organizationId), $request->user());
+        $offset = ((int) ($filters['page'] ?? 1) - 1) * 20;
+        $items = (clone $base)->with(['contact', 'currentDepartment.businessHours', 'assignedUser'])
+            ->orderByDesc('last_message_at')->orderByDesc('id')->lazy(100)
+            ->filter(fn ($conversation) => $this->matches($conversation, $filters, $request))
+            ->skip($offset)->take(20)->map(fn ($conversation) => [
+                'id' => (int) $conversation->id,
+                'unread_count' => (int) $conversation->unread_count,
+                'html' => view('conversations.partials.conversation-item', [
+                    'item' => $conversation,
+                    'activeConversationId' => (int) ($filters['active_conversation_id'] ?? 0),
+                    'toneIndex' => (($conversation->id - 1) % 5) + 1,
+                ])->render(),
+            ])->values()->all();
+
+        return response()->json([
+            'full_sync' => true, 'cursor' => $cursor, 'changes' => [],
+            'conversations' => $items, 'unread_total' => (int) (clone $base)->sum('unread_count'),
+            'has_more' => false,
         ]);
     }
 

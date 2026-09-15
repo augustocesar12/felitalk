@@ -2,6 +2,7 @@
 
 return [
     'catalog' => [
+        'school' => ['label' => 'Módulo escolar legado', 'legacy_key' => 'school'],
         'attendance' => ['label' => 'Atendimento', 'legacy_key' => 'conversations'],
         'automation' => ['label' => 'Automação', 'legacy_key' => 'automation_advanced'],
         'opportunities' => ['label' => 'Oportunidades', 'legacy_key' => 'crm'],

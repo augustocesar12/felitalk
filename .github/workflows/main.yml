@@ -51,3 +51,6 @@ jobs:
           QUEUE_CONNECTION: sync
           HEALTH_QUEUE_REQUIRED: 'false'
         run: php artisan test
+
+      - name: Test browser polling coordinator
+        run: node --test tests/js/conversation-sync.test.js

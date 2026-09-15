@@ -16,11 +16,14 @@ class RecordWorkerHeartbeat implements ShouldQueue
 
     public function __construct(public readonly string $worker)
     {
-        $this->onConnection(config('event_engine.connection'));
+        $this->onConnection(config(in_array($worker, ['background_worker', 'payment_worker', 'transcription_worker'], true)
+            ? 'queue.default' : 'event_engine.connection'));
         $this->onQueue(match ($worker) {
             'event_worker' => 'events',
             'realtime_worker' => 'realtime',
             'automation_worker' => 'automations',
+            'payment_worker' => 'payments',
+            'transcription_worker' => config('services.openai.transcription_queue', 'transcriptions'),
             default => 'default',
         });
     }

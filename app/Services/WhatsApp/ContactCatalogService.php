@@ -41,14 +41,16 @@ class ContactCatalogService
                 'metadata' => $metadata,
             ])->save();
 
-            $this->schoolCompatibility->sync(
-                $contact,
-                $organizationId,
-                $validated['student_ids'] ?? [],
-                (string) ($validated['new_students'] ?? ''),
-                $validated['classroom_ids'] ?? [],
-                (string) ($validated['new_classrooms'] ?? '')
-            );
+            if (! ($validated['preserve_school_links'] ?? false)) {
+                $this->schoolCompatibility->sync(
+                    $contact,
+                    $organizationId,
+                    $validated['student_ids'] ?? [],
+                    (string) ($validated['new_students'] ?? ''),
+                    $validated['classroom_ids'] ?? [],
+                    (string) ($validated['new_classrooms'] ?? '')
+                );
+            }
             $contact->tags()->sync($this->syncPayload($organizationId, $tagIds));
 
             $contact = $contact->fresh(['tags']);

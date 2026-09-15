@@ -161,6 +161,7 @@ class DepartmentHierarchyService
         return $query
             ->where('id', '>', $afterId)
             ->orderBy('id')
+            ->limit(101)
             ->get();
     }
 

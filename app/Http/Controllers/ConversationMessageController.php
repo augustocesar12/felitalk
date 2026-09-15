@@ -55,8 +55,23 @@ class ConversationMessageController extends Controller
             ->values()
             ->all();
 
-        $messages = $this->departmentHierarchyService->visibleMessagesAfterId($conversation, $request->user(), $lastMessageId);
+        $fullSync = $request->boolean('full_sync');
+        $messages = $fullSync
+            ? $this->departmentHierarchyService->visibleMessagesForConversation($conversation, $request->user(), 50)
+            : $this->departmentHierarchyService->visibleMessagesAfterId($conversation, $request->user(), $lastMessageId);
+        $hasMore = ! $fullSync && $messages->count() > 100;
+        $messages = $messages->take(100);
         $watchedMessages = $this->departmentHierarchyService->visibleMessagesByIds($conversation, $request->user(), $watchIds);
+        $request->validate(['watch_versions' => ['nullable', 'string', 'max:12000']]);
+        $versions = json_decode((string) $request->input('watch_versions', '{}'), true);
+        if (is_array($versions)) {
+            $watchedMessages = $watchedMessages->filter(function ($message) use ($versions) {
+                $known = $versions[$message->id] ?? null;
+
+                return ! is_array($known) || ($known['status'] ?? null) !== $message->status
+                    || ($known['updated_at'] ?? null) !== $message->updated_at?->toISOString();
+            });
+        }
 
         if (! $request->attributes->has('platform_view') && $messages->where('direction', 'inbound')->isNotEmpty()) {
             ConversationMessage::query()
@@ -72,6 +87,8 @@ class ConversationMessageController extends Controller
         $conversation->refresh()->load(['assignedUser', 'currentDepartment']);
 
         return response()->json([
+            'full_sync' => $fullSync,
+            'has_more' => $hasMore,
             'messages' => $messages->map(fn (ConversationMessage $message) => [
                 'id' => $message->id,
                 'status' => $message->status,

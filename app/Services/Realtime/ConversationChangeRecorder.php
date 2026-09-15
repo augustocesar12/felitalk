@@ -65,20 +65,22 @@ class ConversationChangeRecorder
             'event_created_at' => $record->created_at?->toISOString(),
         ]);
 
-        ConversationChanged::dispatch(
-            $organizationId,
-            $conversationId ?? 0,
-            $messageId,
-            $change,
-            (int) $record->id,
-            $correlationId,
-            array_filter([
-                'provider_received_at' => $record->provider_received_at?->toISOString(),
-                'webhook_received_at' => $record->webhook_received_at?->toISOString(),
-                'message_persisted_at' => $record->message_persisted_at?->toISOString(),
-                'event_created_at' => $record->created_at?->toISOString(),
-            ]),
-        );
+        if (config('realtime.broadcast_enabled', false)) {
+            ConversationChanged::dispatch(
+                $organizationId,
+                $conversationId ?? 0,
+                $messageId,
+                $change,
+                (int) $record->id,
+                $correlationId,
+                array_filter([
+                    'provider_received_at' => $record->provider_received_at?->toISOString(),
+                    'webhook_received_at' => $record->webhook_received_at?->toISOString(),
+                    'message_persisted_at' => $record->message_persisted_at?->toISOString(),
+                    'event_created_at' => $record->created_at?->toISOString(),
+                ]),
+            );
+        }
 
         return $record;
     }

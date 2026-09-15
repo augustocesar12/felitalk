@@ -4242,6 +4242,7 @@ class ConversationInterfaceTest extends TestCase
     {
         $organization = Organization::query()->create([
             'name' => 'Portal Escolar',
+            'settings' => ['feature_entitlements' => ['school' => true]],
             'timezone' => 'America/Sao_Paulo',
             'is_active' => true,
         ]);

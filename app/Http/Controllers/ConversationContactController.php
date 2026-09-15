@@ -45,6 +45,10 @@ class ConversationContactController extends Controller
         ]);
 
         $contact = $conversation->contact()->firstOrFail();
+        // A generic form omits legacy fields; omission must not delete old links.
+        if (! $request->hasAny(['student_ids', 'classroom_ids', 'new_students', 'new_classrooms'])) {
+            $validated['preserve_school_links'] = true;
+        }
 
         $this->contactCatalogService->save($contact, $organizationId, $validated);
 

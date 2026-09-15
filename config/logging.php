@@ -52,6 +52,13 @@ return [
     */
 
     'channels' => [
+        'sync' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/sync.jsonl'),
+            'formatter' => JsonFormatter::class,
+            'level' => 'info',
+            'days' => env('LOG_DAILY_DAYS', 14),
+        ],
 
         'stack' => [
             'driver' => 'stack',
