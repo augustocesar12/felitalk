@@ -2,202 +2,222 @@
 
 namespace App\Http\Controllers;
 
+use App\Contracts\Messaging\MessagingConnectionProvider;
+use App\Exceptions\MessagingConnectionException;
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
 use App\Services\WhatsApp\AutomationSettingsService;
-use App\Services\WhatsApp\EvolutionGoProvisioningService;
+use App\Services\WhatsApp\PhoneNumberNormalizer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Throwable;
 
 class WhatsAppOnboardingController extends Controller
 {
-    public function __construct(private readonly EvolutionGoProvisioningService $evolutionGo) {}
+    public function __construct(
+        private readonly MessagingConnectionProvider $provider,
+        private readonly PhoneNumberNormalizer $phones,
+    ) {}
 
     public function connect(Request $request): JsonResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
-
         $data = $request->validate([
             'mode' => ['required', 'in:qr,pairing_code'],
             'phone' => ['nullable', 'required_if:mode,pairing_code', 'string', 'max:30'],
         ]);
-        $mode = $data['mode'];
-        $phone = $this->normalizePhone((string) ($data['phone'] ?? ''));
-
-        if ($mode === 'pairing_code' && (strlen($phone) < 12 || strlen($phone) > 15)) {
-            return response()->json(['message' => 'Informe o telefone com DDD. Exemplo: (11) 99999-9999.'], 422);
+        $mode = (string) $data['mode'];
+        try {
+            $phone = $mode === 'pairing_code' ? $this->phones->normalize((string) ($data['phone'] ?? '')) : null;
+        } catch (InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage(), 'code' => 'invalid_phone'], 422);
         }
 
-        if (! $this->evolutionGo->isConfigured()) {
-            return response()->json(['message' => 'A conexao automatica ainda nao foi configurada pela equipe da plataforma.'], 503);
+        $correlationId = (string) $request->attributes->get('correlation_id');
+        if (! $this->provider->isConfigured()) {
+            return response()->json([
+                'message' => 'A conexão automática ainda não foi configurada pela equipe da plataforma.',
+                'code' => 'configuration', 'correlation_id' => $correlationId,
+            ], 503);
         }
 
         $organization = $request->user()->organization;
-        $instance = $this->pendingInstance($organization);
+        $lock = Cache::lock('whatsapp-onboarding:'.$organization->id, 40);
+        if (! $lock->get()) {
+            return response()->json([
+                'message' => 'Uma tentativa de conexão já está em andamento. Aguarde alguns instantes.',
+                'code' => 'connection_in_progress', 'correlation_id' => $correlationId,
+            ], 409);
+        }
 
         try {
-            if (! $instance) {
-                $instance = $this->createLocalInstance($organization, $phone ?: null);
-                $created = $this->evolutionGo->create(
-                    $instance->instance_key,
-                    (string) $instance->api_key
-                );
-
-                $remoteId = $created['remote_id'] ?? null;
-                $remoteToken = $created['token'] ?? null;
-
-                if (! $remoteId || ! $remoteToken) {
-                    throw new \RuntimeException(
-                        'Evolution Go nao retornou o ID remoto e/ou token da instancia.'
-                    );
-                }
-
-                $instance->forceFill([
-                    'remote_instance_id' => $remoteId,
-                    'api_key' => $remoteToken,
-                ])->save();
-            } else {
-                $instance->forceFill([
-                    'phone_number' => $phone ?: $instance->phone_number,
-                    'provisioning_error' => null,
-                ])->save();
-            }
-
-            $settings = $instance->settings ?? [];
-            $webhookSecret = $this->decryptWebhookSecret((string) ($settings['onboarding_webhook_secret'] ?? ''));
-            $webhookUrl = route('webhooks.evolution-go.instance', [
-                'instance' => $instance->id,
-                'secret' => $webhookSecret,
-            ]);
-            $pairing = $mode === 'qr'
-                ? $this->evolutionGo->connectWithQr($instance, $webhookUrl)
-                : $this->evolutionGo->connect($instance, $phone, $webhookUrl);
-
-            $instance->forceFill([
-                'status' => 'awaiting_pairing',
-                'pairing_expires_at' => now()->addMinutes(5),
-                'provisioning_error' => null,
-            ])->save();
-            $this->updateOrganizationOnboarding($organization, 'awaiting_whatsapp_pairing');
-
-            return response()->json([
-                'message' => $mode === 'qr'
-                    ? 'Conexão preparada. Escaneie o QR Code no WhatsApp.'
-                    : 'Conexão preparada. Digite o código no WhatsApp.',
-                'status' => $instance->status,
-                'mode' => $mode,
-                ...$pairing,
-            ]);
-        } catch (Throwable $exception) {
-            $instance?->forceFill([
-                'status' => 'error',
-                'provisioning_error' => $exception->getMessage(),
-            ])->save();
-
-            Log::error('Automatic Evolution Go onboarding failed.', [
-                'organization_id' => $organization->id,
-                'whatsapp_instance_id' => $instance?->id,
-                'exception' => $exception::class,
-                'error' => $exception->getMessage(),
-            ]);
-
-            return response()->json([
-                'message' => 'Nao foi possivel preparar a conexao agora. Tente novamente ou contate o suporte.',
-            ], 502);
+            return $this->prepare($organization, $mode, $phone, $correlationId);
+        } finally {
+            $lock->release();
         }
     }
 
     public function status(Request $request): JsonResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
-
-        $instance = WhatsappInstance::query()
-            ->where('organization_id', $request->user()->organization_id)
-            ->where('provider', 'evolution_go')
-            ->whereNotNull('remote_instance_id')
-            ->latest('id')
-            ->first();
-
-        if (! $instance) {
-            return response()->json(['status' => 'pending', 'connected' => false]);
+        $correlationId = (string) $request->attributes->get('correlation_id');
+        $instance = $this->latestInstance($request->user()->organization);
+        if (! $instance || blank($instance->remote_instance_id)) {
+            return response()->json(['status' => 'not_created', 'connected' => false, 'correlation_id' => $correlationId]);
         }
 
-        try {
-            $status = $this->evolutionGo->status($instance);
+        if ($instance->pairing_expires_at?->isPast() && $instance->status === 'awaiting_pairing') {
+            $instance->forceFill(['status' => 'expired'])->save();
 
-            if ($status['connected']) {
+            return response()->json([
+                'status' => 'expired', 'connected' => false,
+                'message' => 'O código expirou. Gere um novo código para continuar.',
+                'correlation_id' => $correlationId,
+            ]);
+        }
+
+        $startedAt = hrtime(true);
+        try {
+            $status = $this->provider->getConnectionStatus($instance, $correlationId);
+            if ($status->connected) {
                 $instance->forceFill([
-                    'status' => 'connected',
-                    'last_connected_at' => now(),
-                    'pairing_expires_at' => null,
-                    'provisioning_error' => null,
+                    'status' => 'connected', 'last_connected_at' => now(),
+                    'pairing_expires_at' => null, 'provisioning_error' => null,
                 ])->save();
                 $this->updateOrganizationOnboarding($request->user()->organization, 'completed');
+
+                return response()->json(['status' => 'connected', 'connected' => true, 'correlation_id' => $correlationId]);
             }
 
-            $pairing = $status['connected'] ? [] : $this->evolutionGo->qrCode($instance);
+            $settings = $instance->settings ?? [];
+            $challenge = ($settings['onboarding_mode'] ?? 'qr') === 'qr'
+                ? $this->provider->refreshQrCode($instance, $correlationId)->toArray() : [];
 
             return response()->json([
-                'status' => $instance->fresh()->status,
-                'connected' => $status['connected'],
-                ...$pairing,
+                'status' => $instance->status, 'connected' => false,
+                'correlation_id' => $correlationId, ...$challenge,
             ]);
         } catch (Throwable $exception) {
+            $this->logFailure($exception, $request->user()->organization, $instance, 'connection_status', $correlationId, $startedAt);
+
             return response()->json([
-                'status' => $instance->status,
-                'connected' => false,
-                'message' => 'Aguardando resposta da conexao do WhatsApp.',
+                'status' => $instance->status, 'connected' => false,
+                'message' => 'Aguardando resposta da conexão do WhatsApp.', 'correlation_id' => $correlationId,
             ]);
         }
     }
 
-    private function pendingInstance(Organization $organization): ?WhatsappInstance
+    private function prepare(Organization $organization, string $mode, ?string $phone, string $correlationId): JsonResponse
     {
-        return WhatsappInstance::query()
-            ->where('organization_id', $organization->id)
-            ->where('provider', 'evolution_go')
-            ->whereNotNull('remote_instance_id')
-            ->whereIn('status', ['pending', 'provisioning', 'awaiting_pairing', 'disconnected', 'error'])
-            ->latest('id')
-            ->first();
+        $instance = $this->latestInstance($organization);
+        $startedAt = hrtime(true);
+        try {
+            if ($instance?->status === 'connected') {
+                return response()->json([
+                    'message' => 'Esta organização já possui uma conexão ativa.',
+                    'code' => 'already_connected', 'status' => 'connected', 'correlation_id' => $correlationId,
+                ], 409);
+            }
+            if (! $instance) {
+                $instance = $this->createLocalInstance($organization, $phone);
+            }
+
+            if (blank($instance->remote_instance_id)) {
+                $created = $this->provider->createConnection($instance->instance_key, (string) $instance->api_key, $correlationId);
+                $instance->forceFill(['remote_instance_id' => $created['remote_id'], 'api_key' => $created['token']])->save();
+            }
+
+            $settings = $instance->settings ?? [];
+            $settings['onboarding_mode'] = $mode;
+            $webhookSecret = $this->decryptWebhookSecret((string) ($settings['onboarding_webhook_secret'] ?? ''));
+            $webhookUrl = route('webhooks.evolution-go.instance', ['instance' => $instance->id, 'secret' => $webhookSecret]);
+            $challenge = $mode === 'qr'
+                ? $this->provider->requestQrCode($instance, $webhookUrl, $correlationId)
+                : $this->provider->requestPairingCode($instance, (string) $phone, $webhookUrl, $correlationId);
+
+            $instance->forceFill([
+                'phone_number' => $phone ?: $instance->phone_number, 'status' => 'awaiting_pairing',
+                'pairing_expires_at' => $challenge->expiresAt, 'provisioning_error' => null, 'settings' => $settings,
+            ])->save();
+            $this->updateOrganizationOnboarding($organization, 'awaiting_whatsapp_pairing');
+
+            Log::info('WhatsApp onboarding challenge prepared.', [
+                'organization_id' => $organization->id, 'whatsapp_instance_id' => $instance->id,
+                'provider' => $instance->provider, 'operation' => $mode, 'provider_status' => $challenge->providerStatus,
+                'correlation_id' => $correlationId, 'duration_ms' => round((hrtime(true) - $startedAt) / 1e6, 2),
+            ]);
+
+            return response()->json([
+                'message' => $mode === 'qr' ? 'Conexão preparada. Escaneie o QR Code no WhatsApp.' : 'Conexão preparada. Digite o código no WhatsApp.',
+                'status' => 'awaiting_pairing', 'mode' => $mode, 'correlation_id' => $correlationId,
+                ...$challenge->toArray(),
+            ]);
+        } catch (Throwable $exception) {
+            $instance?->forceFill(['status' => 'error', 'provisioning_error' => $this->diagnosticCode($exception)])->save();
+            $this->logFailure($exception, $organization, $instance, $mode, $correlationId, $startedAt);
+            $safeMessage = $exception instanceof MessagingConnectionException ? $exception->safeMessage() : 'Não foi possível preparar a conexão agora. Tente novamente ou contate o suporte.';
+
+            return response()->json([
+                'message' => $safeMessage, 'code' => $exception instanceof MessagingConnectionException ? $exception->category : 'unexpected_error',
+                'retryable' => $exception instanceof MessagingConnectionException && $exception->retryable,
+                'correlation_id' => $correlationId,
+            ], $this->responseStatus($exception));
+        }
+    }
+
+    private function latestInstance(Organization $organization): ?WhatsappInstance
+    {
+        return WhatsappInstance::query()->where('organization_id', $organization->id)
+            ->where('provider', 'evolution_go')->where('is_active', true)->latest('id')->first();
     }
 
     private function createLocalInstance(Organization $organization, ?string $phone): WhatsappInstance
     {
-        $token = Str::random(64);
-        $webhookSecret = Str::random(64);
-        $name = 'org-'.$organization->id.'-'.Str::lower(Str::random(10));
         $settings = AutomationSettingsService::defaultSettings();
         $settings['driver'] = 'evolution_go_native';
-        $settings['onboarding_webhook_secret'] = Crypt::encryptString($webhookSecret);
+        $settings['onboarding_webhook_secret'] = Crypt::encryptString(Str::random(64));
 
         return WhatsappInstance::query()->create([
-            'organization_id' => $organization->id,
-            'name' => 'WhatsApp principal',
-            'provider' => 'evolution_go',
-            'instance_key' => $name,
-            'base_url' => rtrim((string) config('services.evolution_go.base_url'), '/'),
-            'api_key' => $token,
-            'phone_number' => $phone,
-            'status' => 'provisioning',
-            'settings' => $settings,
-            'is_active' => true,
+            'organization_id' => $organization->id, 'name' => 'WhatsApp principal', 'provider' => 'evolution_go',
+            'instance_key' => 'org-'.$organization->id.'-'.Str::lower(Str::random(10)),
+            'base_url' => rtrim((string) config('services.evolution_go.base_url'), '/'), 'api_key' => Str::random(64),
+            'phone_number' => $phone, 'status' => 'creating', 'settings' => $settings, 'is_active' => true,
         ]);
     }
 
-    private function normalizePhone(string $phone): string
+    private function logFailure(Throwable $exception, Organization $organization, ?WhatsappInstance $instance, string $operation, string $correlationId, int $startedAt): void
     {
-        $digits = preg_replace('/\D+/', '', $phone) ?? '';
+        Log::error('WhatsApp onboarding provider operation failed.', [
+            'organization_id' => $organization->id, 'whatsapp_instance_id' => $instance?->id,
+            'provider' => $instance?->provider ?? 'evolution_go', 'operation' => $exception instanceof MessagingConnectionException ? $exception->operation : $operation,
+            'http_status' => $exception instanceof MessagingConnectionException ? $exception->httpStatus : null,
+            'provider_error' => $exception::class, 'provider_code' => $exception instanceof MessagingConnectionException ? $exception->providerCode : null,
+            'error_category' => $exception instanceof MessagingConnectionException ? $exception->category : 'unexpected_error',
+            'correlation_id' => $correlationId, 'duration_ms' => round((hrtime(true) - $startedAt) / 1e6, 2), 'timestamp' => now()->toIso8601String(),
+        ]);
+    }
 
-        if (strlen($digits) === 10 || strlen($digits) === 11) {
-            $digits = '55'.$digits;
+    private function diagnosticCode(Throwable $exception): string
+    {
+        return $exception instanceof MessagingConnectionException
+            ? implode(':', array_filter([$exception->category, $exception->operation, $exception->httpStatus, $exception->providerCode]))
+            : 'unexpected_error';
+    }
+
+    private function responseStatus(Throwable $exception): int
+    {
+        if (! $exception instanceof MessagingConnectionException) {
+            return 502;
         }
 
-        return $digits;
+        return match ($exception->category) {
+            'conflict' => 409, 'rate_limit' => 429, 'configuration' => 503, default => 502
+        };
     }
 
     private function decryptWebhookSecret(string $encrypted): string

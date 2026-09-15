@@ -73,7 +73,28 @@
     const title = document.getElementById('whatsappOnboardingTitle');
     const message = document.getElementById('whatsappOnboardingMessage');
     let statusTimer = null;
+    let expiryTimer = null;
     let emptyPolls = 0;
+    let loading = false;
+    let correlationId = null;
+
+    const requestId = () => window.crypto?.randomUUID?.() || `wa-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const fetchWithTimeout = async (url, options = {}, timeoutMs = 20000) => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            return await fetch(url, {...options, signal: controller.signal});
+        } finally {
+            clearTimeout(timeout);
+        }
+    };
+
+    const setLoading = value => {
+        loading = value;
+        submit.disabled = value;
+        retry.disabled = value;
+        document.querySelectorAll('.whatsapp-pairing-mode').forEach(button => button.disabled = value);
+    };
 
     const selectMode = mode => {
         modeInput.value = mode;
@@ -113,6 +134,18 @@
         if (rendered) {
             emptyPolls = 0;
             retry.hidden = true;
+            if (data.expires_at) {
+                clearTimeout(expiryTimer);
+                const remaining = Math.max(0, new Date(data.expires_at).getTime() - Date.now());
+                expiryTimer = setTimeout(() => {
+                    qrImage.hidden = true;
+                    pairingCode.hidden = true;
+                    title.textContent = 'Código expirado';
+                    message.textContent = 'Gere um novo código para continuar a conexão.';
+                    retry.hidden = false;
+                    clearInterval(statusTimer);
+                }, remaining);
+            }
         } else if (++emptyPolls >= 5) {
             title.textContent = 'O QR Code ainda não ficou disponível';
             message.textContent = 'Gere novamente. Se continuar, a conexão do WhatsApp pode estar temporariamente indisponível.';
@@ -122,10 +155,14 @@
 
     const pollStatus = async () => {
         try {
-            const response = await fetch(@json(route('onboarding.whatsapp.status')), {
-                headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+            const response = await fetchWithTimeout(@json(route('onboarding.whatsapp.status')), {
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-Correlation-ID': correlationId || requestId(),
+                },
                 credentials: 'same-origin',
-            });
+            }, 12000);
             const data = await response.json();
             if (!response.ok) return;
 
@@ -140,11 +177,26 @@
                 return;
             }
 
+            if (data.status === 'expired') {
+                clearInterval(statusTimer);
+                qrImage.hidden = true;
+                pairingCode.hidden = true;
+                title.textContent = 'Código expirado';
+                message.textContent = data.message || 'Gere um novo código para continuar.';
+                retry.hidden = false;
+                return;
+            }
+
             renderPairing(data);
-        } catch (_) {}
+        } catch (_) {
+            // O polling é auxiliar: uma falha temporária nunca bloqueia o atendimento.
+        }
     };
 
     const startConnection = async () => {
+        if (loading) return;
+        setLoading(true);
+        correlationId = requestId();
         errorBox.hidden = true;
         form.hidden = true;
         result.hidden = false;
@@ -157,19 +209,24 @@
         message.textContent = modeInput.value === 'qr' ? 'Gerando um QR Code seguro...' : 'Gerando o código numérico...';
 
         try {
-            const response = await fetch(@json(route('onboarding.whatsapp.connect')), {
+            const response = await fetchWithTimeout(@json(route('onboarding.whatsapp.connect')), {
                 method: 'POST',
                 headers: {
                     'Accept': 'application/json',
                     'Content-Type': 'application/json',
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
                     'X-Requested-With': 'XMLHttpRequest',
+                    'X-Correlation-ID': correlationId,
                 },
                 credentials: 'same-origin',
                 body: JSON.stringify({mode: modeInput.value, phone: phoneInput.value}),
-            });
+            }, 20000);
             const data = await response.json();
-            if (!response.ok) throw new Error(data.message || 'Não foi possível iniciar a conexão.');
+            correlationId = data.correlation_id || correlationId;
+            if (!response.ok) {
+                const reference = data.correlation_id ? ` Referência: ${data.correlation_id}.` : '';
+                throw new Error((data.message || 'Não foi possível iniciar a conexão.') + reference);
+            }
 
             renderPairing(data);
             clearInterval(statusTimer);
@@ -178,8 +235,12 @@
         } catch (error) {
             form.hidden = false;
             result.hidden = true;
-            errorBox.textContent = error.message;
+            errorBox.textContent = error.name === 'AbortError'
+                ? 'A solicitação demorou mais que o esperado. Tente novamente.'
+                : error.message;
             errorBox.hidden = false;
+        } finally {
+            setLoading(false);
         }
     };
 
@@ -191,7 +252,11 @@
         startConnection();
     });
     retry.addEventListener('click', startConnection);
-    document.getElementById('whatsappOnboardingModal')?.addEventListener('hidden.bs.modal', () => clearInterval(statusTimer));
+    document.getElementById('whatsappOnboardingModal')?.addEventListener('hidden.bs.modal', () => {
+        clearInterval(statusTimer);
+        clearTimeout(expiryTimer);
+        setLoading(false);
+    });
     selectMode('qr');
 })();
 </script>

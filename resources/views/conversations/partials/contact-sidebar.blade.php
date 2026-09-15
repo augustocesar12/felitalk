@@ -41,13 +41,21 @@
             </div>
         </section>
 
-        @if(auth()->user()->hasFeature('ai_summary'))
+        @if(auth()->user()->hasFeature('ai'))
             <section class="atende-context-section">
-                <div class="atende-section-title"><strong>Resumo por IA</strong><span class="atende-pro-label">Pro</span></div>
-                <div class="atende-summary-box">
+                <div class="atende-section-title"><strong>Copiloto IA</strong><span class="atende-pro-label">Assistivo</span></div>
+                <div class="atende-summary-box" id="aiCopilotResult">
                     <strong>Motivo atual</strong>
-                    <span>{{ $conversation->ai_summary ?: ($conversation->last_message ?: 'O resumo sera gerado conforme o atendimento evoluir.') }}</span>
+                    <span id="aiSummaryText">{{ $conversation->ai_summary ?: ($conversation->last_message ?: 'Gere uma análise quando precisar.') }}</span>
                 </div>
+                <div class="atende-action-grid" style="margin-top:8px;">
+                    <button type="button" data-ai-feature="summary">Resumo</button>
+                    <button type="button" data-ai-feature="intent">Intenção</button>
+                    <button type="button" data-ai-feature="topic">Tópico</button>
+                    <button type="button" data-ai-feature="reply">Sugerir resposta</button>
+                    <button type="button" data-ai-feature="opportunity">Oportunidade</button>
+                </div>
+                <small id="aiCopilotStatus" role="status" aria-live="polite"></small>
             </section>
         @endif
 
@@ -158,6 +166,49 @@
         @endif
     </div>
 </aside>
+
+@if(auth()->user()->hasFeature('ai'))
+@push('scripts')
+<script>
+(() => {
+    const status = document.getElementById('aiCopilotStatus');
+    const endpoint = @json(route('conversations.ai', [$conversation, '__feature__']));
+    const labels = {intent: 'Intenção', topic: 'Tópico', opportunity: 'Oportunidade'};
+    document.querySelectorAll('[data-ai-feature]').forEach(button => button.addEventListener('click', async () => {
+        const feature = button.dataset.aiFeature;
+        button.disabled = true;
+        status.textContent = 'Analisando somente o contexto necessário...';
+        try {
+            const response = await fetch(endpoint.replace('__feature__', feature), {
+                method: 'POST', credentials: 'same-origin',
+                headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content},
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Não foi possível concluir a análise.');
+            const result = data.result || {};
+            if (feature === 'summary') document.getElementById('aiSummaryText').textContent = result.summary;
+            if (feature === 'reply') {
+                const composer = document.getElementById('replyBody');
+                if (composer) composer.value = result.reply;
+                status.textContent = 'Sugestão inserida para você revisar, editar ou descartar. Nada foi enviado.';
+                return;
+            }
+            if (feature === 'opportunity') {
+                status.textContent = result.likely ? `Possível oportunidade: ${result.title}. Confirme antes de criar.` : 'A análise não identificou uma oportunidade clara.';
+                return;
+            }
+            if (feature !== 'summary') status.textContent = `${labels[feature]} sugerido: ${result[feature]} (${Math.round((result.confidence || 0) * 100)}%).`;
+            else status.textContent = 'Resumo atualizado. Revise antes de usá-lo em uma decisão.';
+        } catch (error) {
+            status.textContent = error.message + ' O atendimento continua normalmente.';
+        } finally {
+            button.disabled = false;
+        }
+    }));
+})();
+</script>
+@endpush
+@endif
 
 @if($conversation->contact?->photoUrl())
     <div class="modal fade" id="contactPhotoModal" tabindex="-1" aria-hidden="true">

@@ -1,0 +1,145 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+class WhatsappOnboardingReliabilityTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config()->set('services.evolution_go.base_url', 'http://evolution.test');
+        config()->set('services.evolution_go.global_api_key', 'global-secret');
+        config()->set('services.evolution_go.default_country_code', '55');
+    }
+
+    public function test_qr_is_normalized_directly_from_connect_response_without_extra_request(): void
+    {
+        Http::fake([
+            'http://evolution.test/instance/create' => Http::response(['data' => ['id' => 'remote-1', 'token' => 'token-1']]),
+            'http://evolution.test/instance/connect' => Http::response(['data' => ['Qrcode' => 'base64-qr', 'status' => 'connecting']]),
+        ]);
+        $this->actingAs($this->admin())->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertOk()->assertJsonPath('qr_code', 'data:image/png;base64,base64-qr')->assertJsonStructure(['expires_at', 'correlation_id']);
+        Http::assertSentCount(2);
+    }
+
+    public function test_empty_qr_and_empty_pairing_are_structured_failures(): void
+    {
+        Http::fake([
+            'http://evolution.test/instance/create' => Http::response(['data' => ['id' => 'remote-1', 'token' => 'token-1']]),
+            'http://evolution.test/instance/connect' => Http::response(['message' => 'ok']),
+            'http://evolution.test/instance/qr' => Http::response(['data' => []]),
+        ]);
+        $admin = $this->admin();
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertStatus(502)->assertJsonPath('code', 'invalid_response');
+
+        Http::fake([
+            'http://evolution.test/instance/connect' => Http::response(['message' => 'ok']),
+            'http://evolution.test/instance/pair' => Http::response(['data' => []]),
+        ]);
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'pairing_code', 'phone' => '11999999999'])
+            ->assertStatus(502)->assertJsonPath('code', 'invalid_response');
+    }
+
+    public function test_phone_normalization_accepts_local_plus_country_and_country_digits(): void
+    {
+        $admin = $this->admin();
+        foreach ([['17996655079', '5517996655079'], ['+5517996655079', '5517996655079'], ['5517996655079', '5517996655079']] as [$input, $expected]) {
+            WhatsappInstance::query()->delete();
+            Http::fake([
+                'http://evolution.test/instance/create' => Http::response(['data' => ['id' => 'remote-'.md5($input), 'token' => 'token-1']]),
+                'http://evolution.test/instance/connect' => Http::response(['message' => 'ok']),
+                'http://evolution.test/instance/pair' => Http::response(['data' => ['PairingCode' => '1234']]),
+            ]);
+            $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'pairing_code', 'phone' => $input])->assertOk();
+            Http::assertSent(fn ($request) => ! str_ends_with($request->url(), '/instance/pair') || $request['phone'] === $expected);
+        }
+    }
+
+    public function test_invalid_phone_is_rejected_before_provider_io(): void
+    {
+        Http::fake();
+        $this->actingAs($this->admin())->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'pairing_code', 'phone' => '123'])
+            ->assertStatus(422)->assertJsonPath('code', 'invalid_phone');
+        Http::assertNothingSent();
+    }
+
+    #[DataProvider('permanentAndTransientProviderErrors')]
+    public function test_provider_http_errors_are_classified(int $status, string $category, bool $retryable): void
+    {
+        Http::fake(['http://evolution.test/instance/create' => Http::response(['code' => 'provider-code'], $status)]);
+        $this->actingAs($this->admin())->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertStatus($status === 409 ? 409 : ($status === 429 ? 429 : 502))
+            ->assertJsonPath('code', $category)->assertJsonPath('retryable', $retryable);
+    }
+
+    public static function permanentAndTransientProviderErrors(): array
+    {
+        return [[401, 'authentication', false], [403, 'authentication', false], [404, 'not_found', false], [409, 'conflict', false], [429, 'rate_limit', true], [500, 'unavailable', true]];
+    }
+
+    public function test_timeout_is_a_safe_structured_error(): void
+    {
+        Http::fake(fn () => throw new ConnectionException('timed out'));
+        $admin = $this->admin();
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertStatus(502)->assertJsonPath('code', 'timeout')->assertJsonPath('retryable', true);
+    }
+
+    public function test_invalid_json_is_a_safe_structured_error(): void
+    {
+        $admin = $this->admin();
+        Http::fake(['http://evolution.test/instance/create' => Http::response('not-json', 200)]);
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertStatus(502)->assertJsonPath('code', 'invalid_response');
+    }
+
+    public function test_failed_creation_reuses_local_instance_and_connected_state_is_protected(): void
+    {
+        $admin = $this->admin();
+        Http::fake([
+            'http://evolution.test/instance/create' => Http::sequence()
+                ->push([], 500)->push(['data' => ['id' => 'remote-1', 'token' => 'token-1']], 200),
+            'http://evolution.test/instance/connect' => Http::response(['data' => ['Qrcode' => 'qr']]),
+        ]);
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])->assertStatus(502);
+        $this->assertDatabaseCount('whatsapp_instances', 1);
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])->assertOk();
+        $this->assertDatabaseCount('whatsapp_instances', 1);
+        WhatsappInstance::query()->first()->update(['status' => 'connected']);
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertStatus(409)->assertJsonPath('code', 'already_connected');
+    }
+
+    public function test_missing_instance_and_expired_challenge_have_explicit_states(): void
+    {
+        $admin = $this->admin();
+        $this->actingAs($admin)->getJson(route('onboarding.whatsapp.status'))->assertJsonPath('status', 'not_created');
+        WhatsappInstance::query()->create([
+            'organization_id' => $admin->organization_id, 'name' => 'Principal', 'provider' => 'evolution_go',
+            'instance_key' => 'test', 'remote_instance_id' => 'remote', 'base_url' => 'http://evolution.test',
+            'api_key' => 'token', 'status' => 'awaiting_pairing', 'pairing_expires_at' => now()->subSecond(), 'is_active' => true,
+        ]);
+        $this->actingAs($admin)->getJson(route('onboarding.whatsapp.status'))->assertJsonPath('status', 'expired');
+    }
+
+    private function admin(): User
+    {
+        $organization = Organization::query()->create(['name' => 'Tenant', 'plan' => Organization::PLAN_ESSENTIAL, 'is_active' => true]);
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true, 'email_verified_at' => now()]);
+
+        return $user;
+    }
+}

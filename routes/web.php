@@ -6,6 +6,7 @@ use App\Http\Controllers\AsaasWebhookController;
 use App\Http\Controllers\AttendantSettingsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ContactSettingsController;
+use App\Http\Controllers\ConversationAIController;
 use App\Http\Controllers\ConversationAttachmentController;
 use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationContextSearchController;
@@ -268,6 +269,8 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/conversations/attachments', [ConversationAttachmentController::class, 'index'])->name('conversations.attachments.index');
     Route::get('/conversations/attachments/data', [ConversationAttachmentController::class, 'data'])->name('conversations.attachments.data');
     Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
+    Route::post('/conversations/{conversation}/ai/{feature}', ConversationAIController::class)
+        ->where('feature', 'summary|intent|topic|reply|opportunity')->middleware(['feature:ai', 'throttle:20,1'])->name('conversations.ai');
     Route::get('/conversations/{conversation}/messages/history', [ConversationMessageController::class, 'history'])->name('conversations.messages.history');
     Route::get('/conversations/{conversation}/messages/latest', [ConversationMessageController::class, 'latest'])->name('conversations.messages.latest');
     Route::get('/conversations/{conversation}/attachments/{attachment}', [ConversationAttachmentController::class, 'show'])->name('conversations.attachments.show');
