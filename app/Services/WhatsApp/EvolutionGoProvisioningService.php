@@ -41,8 +41,9 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
 
     public function requestPairingCode(WhatsappInstance $instance, string $phone, string $webhookUrl, ?string $correlationId = null): ConnectionChallengeDTO
     {
-        $this->startConnection($instance, $webhookUrl, $correlationId);
+        $this->startOrResumeConnection($instance, $webhookUrl, $correlationId);
         $this->waitBeforeChallenge();
+        $this->primeClientForPairing($instance, $correlationId);
         $payload = $this->retryChallenge(function () use ($instance, $phone, $correlationId): array {
             $response = $this->send('request_pairing_code', fn () => $this->instanceRequest($instance, $correlationId)->post('/instance/pair', ['phone' => $phone, 'subscribe' => $this->subscriptions()]));
             $payload = $this->json($response, 'request_pairing_code');
@@ -59,7 +60,7 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
 
     public function requestQrCode(WhatsappInstance $instance, string $webhookUrl, ?string $correlationId = null): ConnectionChallengeDTO
     {
-        $payload = $this->startConnection($instance, $webhookUrl, $correlationId);
+        $payload = $this->startOrResumeConnection($instance, $webhookUrl, $correlationId);
         $qr = $this->qrFrom($payload);
 
         if ($qr !== null) {
@@ -97,11 +98,17 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
     {
         $response = $this->send('connection_status', fn () => $this->instanceRequest($instance, $correlationId)->get('/instance/status'));
         $payload = $this->json($response, 'connection_status');
-        $connected = (bool) (data_get($payload, 'data.loggedIn') ?? data_get($payload, 'data.LoggedIn') ?? data_get($payload, 'data.connected') ?? data_get($payload, 'data.Connected') ?? data_get($payload, 'loggedIn') ?? data_get($payload, 'LoggedIn') ?? data_get($payload, 'connected') ?? data_get($payload, 'Connected') ?? false);
+        $loggedIn = data_get($payload, 'data.loggedIn') ?? data_get($payload, 'data.LoggedIn')
+            ?? data_get($payload, 'loggedIn') ?? data_get($payload, 'LoggedIn');
+        $transportConnected = data_get($payload, 'data.connected') ?? data_get($payload, 'data.Connected')
+            ?? data_get($payload, 'connected') ?? data_get($payload, 'Connected');
         $status = $this->providerStatus($payload);
-        $connected = $connected || in_array($status, ['open', 'connected', 'online'], true);
+        $connected = $loggedIn !== null
+            ? (bool) $loggedIn
+            : ((bool) $transportConnected || in_array($status, ['open', 'connected', 'online'], true));
+        $ready = $connected || (bool) $transportConnected;
 
-        return new ConnectionStatusDTO($connected, $connected ? 'connected' : ($status ?: 'connecting'));
+        return new ConnectionStatusDTO($connected, $connected ? 'connected' : ($ready ? 'awaiting_pairing' : ($status ?: 'connecting')), $ready);
     }
 
     public function status(WhatsappInstance $instance): array
@@ -123,6 +130,42 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
         ]));
 
         return $this->json($response, 'start_connection');
+    }
+
+    private function startOrResumeConnection(WhatsappInstance $instance, string $webhookUrl, ?string $correlationId): array
+    {
+        try {
+            return $this->startConnection($instance, $webhookUrl, $correlationId);
+        } catch (MessagingConnectionException $exception) {
+            if ($exception->category !== 'conflict') {
+                throw $exception;
+            }
+
+            try {
+                $status = $this->getConnectionStatus($instance, $correlationId);
+                if ($status->connected) {
+                    throw new MessagingConnectionException(
+                        'conflict',
+                        'start_connection',
+                        409,
+                        $exception->providerCode,
+                        false,
+                        'A instância já está autenticada.',
+                        $exception->providerMessage,
+                    );
+                }
+
+                return ['status' => $status->status];
+            } catch (MessagingConnectionException $statusException) {
+                if ($statusException->category === 'conflict') {
+                    throw $statusException;
+                }
+
+                // Um connect idempotente pode responder conflito enquanto o
+                // cliente sobe. O desafio seguinte confirma o estado real.
+                return ['status' => 'connecting'];
+            }
+        }
     }
 
     private function subscriptions(): array
@@ -253,6 +296,17 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
                 return $callback();
             } catch (MessagingConnectionException $exception) {
                 if (! $exception->retryable || $attempt === $attempts) {
+                    if ($exception->category === 'challenge_pending' && $attempt === $attempts) {
+                        throw new MessagingConnectionException(
+                            'provider_initialization_failed',
+                            $exception->operation,
+                            $exception->httpStatus,
+                            $exception->providerCode,
+                            false,
+                            $exception->getMessage(),
+                            $exception->providerMessage,
+                        );
+                    }
                     throw $exception;
                 }
                 if ($delay > 0) {
@@ -262,5 +316,21 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
         }
 
         throw new MessagingConnectionException('challenge_pending', 'challenge', null, null, true);
+    }
+
+    private function primeClientForPairing(WhatsappInstance $instance, ?string $correlationId): void
+    {
+        try {
+            $status = $this->getConnectionStatus($instance, $correlationId);
+            if ($status->connected) {
+                throw new MessagingConnectionException('conflict', 'request_pairing_code', 409, null, false, 'A instância já está autenticada.');
+            }
+        } catch (MessagingConnectionException $exception) {
+            if (in_array($exception->category, ['authentication', 'not_found', 'conflict'], true)) {
+                throw $exception;
+            }
+            // Versões antigas podem falhar no status enquanto criam o cliente.
+            // O endpoint de pairing continuará sendo a fonte do resultado final.
+        }
     }
 }
