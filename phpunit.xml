@@ -21,6 +21,8 @@
         <env name="APP_ENV" value="testing"/>
         <env name="BREVO_API_KEY" value="" force="true"/>
         <env name="EVENT_ENGINE_ENABLED" value="false"/>
+        <env name="EVOLUTION_GO_CHALLENGE_INITIAL_DELAY_MS" value="0"/>
+        <env name="EVOLUTION_GO_CHALLENGE_RETRY_DELAY_MS" value="0"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>

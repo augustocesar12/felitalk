@@ -9,9 +9,13 @@ Escopo executado: código, mocks, testes e documentação locais. Nenhum aaPanel
 
 A implementação descartava o conteúdo de `/instance/connect`, fazia uma leitura imediata separada de `/instance/qr` e convertia erros HTTP ou QR vazio em falso sucesso. A correção normaliza primeiro a resposta do connect e usa `/instance/qr` somente como fallback; falha HTTP, JSON inválido e desafio vazio agora são erros estruturados.
 
+Após a primeira implantação, o log de produção fornecido pelo operador mostrou HTTP 400 em `request_qr_code`, com duração aproximada de 5,1 s. A documentação oficial confirma que o connect é assíncrono. Foi acrescentada espera inicial e uma segunda tentativa limitada para o estado em que o QR ainda está sendo preparado.
+
 ### Pairing Code
 
 O código vazio também era aceito como sucesso. A correção exige um desafio válido, classifica erros do provider e normaliza o telefone por configuração de país. Os formatos local, internacional com `+` e internacional em dígitos têm testes explícitos.
+
+O log de produção fornecido mostrou HTTP 500 `failed to initialize client for pairing`. O adapter agora repete o pairing uma única vez após espera progressiva quando o cliente ainda não foi inicializado. Outros 4xx não são repetidos.
 
 ### Corrections
 
@@ -89,7 +93,7 @@ Resultado final:
 
 | Verificação | Resultado |
 |---|---|
-| PHP 8.3 / PHPUnit | 476 testes, 2.543 asserções, aprovado |
+| PHP 8.3 / PHPUnit | 479 testes, 2.553 asserções, aprovado |
 | JavaScript / `node --test` | 4 testes, aprovado |
 | Vite / `npm run build` | aprovado |
 | Laravel Pint | aprovado |
@@ -100,9 +104,15 @@ O projeto não define um script `npm test`; por isso, a suíte JavaScript existe
 
 ## Risks e production readiness
 
+### Outros registros do log recebido
+
+- `WhatsApp Cloud API ... unknown phone number ID 1154338384430273`: fluxo separado do Evolution Go. O webhook foi recusado corretamente porque não existe instância Cloud API ativa com esse `cloud_api_phone_number_id`. É necessário revisar o número/assinatura da Meta quando houver autorização; não é seguro associá-lo automaticamente a um tenant.
+- `optmize namespace`: erro operacional de digitação. O comando Laravel correto é `php artisan optimize` (ou `php artisan optimize:clear` para limpar caches). Não há ocorrência de `optmize` no repositório local, indicando comando digitado ou tarefa externa ao código.
+
 - **IMPLEMENTED:** sim, no código local.
 - **TESTED LOCALLY:** sim; todos os checks registrados acima foram aprovados.
 - **EXTERNALLY VALIDATED:** não; depende de autorização explícita.
+- **PRODUCTION FAILURE OBSERVED:** sim, por logs fornecidos pelo operador; o patch posterior ainda não foi retestado externamente.
 - **PRODUCTION READY:** ainda não declarado. É necessário homologar contratos reais do Evolution Go, receptor n8n e provider de IA, validar observabilidade no ambiente e executar plano de rollback.
 
 O risco externo principal é variação do contrato/versão real do Evolution Go. O adapter aceita os formatos já conhecidos pelo projeto, mas somente uma tentativa real autorizada confirma endpoint, campos e momento de disponibilidade do desafio.

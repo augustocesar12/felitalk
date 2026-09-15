@@ -24,6 +24,12 @@ Outros defeitos encontrados:
 - não havia timeout no navegador, trava de clique, expiração visível nem correlation ID originado no browser;
 - logs não distinguiam autenticação, indisponibilidade, conflito, limite, timeout e resposta inválida.
 
+## Evidência recebida de produção em 15/09/2026
+
+Os logs fornecidos pelo operador confirmaram dois estados transitórios do Evolution Go: `POST /instance/pair` respondeu HTTP 500 com `failed to initialize client for pairing`, e `GET /instance/qr` respondeu HTTP 400 aproximadamente cinco segundos após o connect. Isso é compatível com o contrato assíncrono documentado do provider: o connect inicia o cliente em background e o desafio pode ficar disponível alguns segundos depois.
+
+O adapter agora aguarda um intervalo inicial configurável e realiza no máximo duas tentativas do desafio. Somente erros transitórios entram nesse retry: 408, 429, 5xx e respostas conhecidas de “aguarde/cliente ainda não inicializado”. Autenticação, instância inexistente e outros 4xx continuam falhando imediatamente. A espera total permanece abaixo do timeout do navegador nas configurações padrão.
+
 ## Contrato do provider
 
 `MessagingConnectionProvider` oferece criação, status, QR, pairing e renovação de QR. O desafio normalizado contém:
@@ -53,6 +59,8 @@ O adapter recebe somente dígitos, como já exigido pelo contrato local. `WHATSA
 Erros possuem categoria, operação, status HTTP, código do provider e indicador de retry. A UI recebe mensagem segura e a referência `correlation_id`. O mesmo ID segue no cabeçalho `X-Correlation-ID` até o provider. Logs contêm organização, instância, provider, operação, status, código, duração e timestamp; token, segredo e QR bruto não são registrados.
 
 O browser aborta connect após 20 s e polling após 12 s. Há trava de clique no frontend, lock por organização no backend, limite de rota e retry somente por ação consciente do usuário. O desafio expira por padrão em 300 s e pode ser renovado sem recarregar a página.
+
+Para acomodar a inicialização assíncrona do provider, o backend usa `EVOLUTION_GO_CHALLENGE_INITIAL_DELAY_MS=1000`, `EVOLUTION_GO_CHALLENGE_RETRY_ATTEMPTS=2` e `EVOLUTION_GO_CHALLENGE_RETRY_DELAY_MS=1000`. Não existe retry infinito.
 
 ## Troubleshooting
 

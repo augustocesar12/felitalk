@@ -34,6 +34,50 @@ class WhatsappOnboardingReliabilityTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_async_qr_initialization_retries_known_pending_response_then_succeeds(): void
+    {
+        Http::fake([
+            'http://evolution.test/instance/create' => Http::response(['data' => ['id' => 'remote-1', 'token' => 'token-1']]),
+            'http://evolution.test/instance/connect' => Http::response(['message' => 'success']),
+            'http://evolution.test/instance/qr' => Http::sequence()
+                ->push(['error' => 'no QR code available. Please wait a moment and try again'], 400)
+                ->push(['data' => ['Qrcode' => 'ready-qr']], 200),
+        ]);
+
+        $this->actingAs($this->admin())->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertOk()->assertJsonPath('qr_code', 'data:image/png;base64,ready-qr');
+        Http::assertSentCount(4);
+    }
+
+    public function test_async_pairing_initialization_retries_provider_500_then_succeeds(): void
+    {
+        Http::fake([
+            'http://evolution.test/instance/create' => Http::response(['data' => ['id' => 'remote-1', 'token' => 'token-1']]),
+            'http://evolution.test/instance/connect' => Http::response(['message' => 'success']),
+            'http://evolution.test/instance/pair' => Http::sequence()
+                ->push(['error' => 'failed to initialize client for pairing'], 500)
+                ->push(['data' => ['PairingCode' => '8765-4321']], 200),
+        ]);
+
+        $this->actingAs($this->admin())->postJson(route('onboarding.whatsapp.connect'), [
+            'mode' => 'pairing_code', 'phone' => '17996655079',
+        ])->assertOk()->assertJsonPath('pairing_code', '8765-4321');
+        Http::assertSentCount(4);
+    }
+
+    public function test_permanent_qr_400_is_not_retried(): void
+    {
+        Http::fake([
+            'http://evolution.test/instance/create' => Http::response(['data' => ['id' => 'remote-1', 'token' => 'token-1']]),
+            'http://evolution.test/instance/connect' => Http::response(['message' => 'success']),
+            'http://evolution.test/instance/qr' => Http::response(['error' => 'invalid QR code format'], 400),
+        ]);
+
+        $this->actingAs($this->admin())->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertStatus(502)->assertJsonPath('code', 'provider_error')->assertJsonPath('retryable', false);
+        Http::assertSentCount(3);
+    }
+
     public function test_empty_qr_and_empty_pairing_are_structured_failures(): void
     {
         Http::fake([
