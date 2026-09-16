@@ -44,6 +44,7 @@ class WhatsappInstanceController extends Controller
 
         $instances = WhatsappInstance::query()
             ->where('organization_id', $organization->id)
+            ->where('is_active', true)
             ->latest()
             ->paginate(20);
 

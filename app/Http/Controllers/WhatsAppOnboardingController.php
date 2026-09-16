@@ -74,27 +74,23 @@ class WhatsAppOnboardingController extends Controller
             return response()->json(['status' => 'not_created', 'connected' => false, 'correlation_id' => $correlationId]);
         }
 
-        if ($instance->pairing_expires_at?->isPast() && $instance->status === 'awaiting_pairing') {
-            $instance->forceFill(['status' => 'expired'])->save();
-
-            return response()->json([
-                'status' => 'expired', 'connected' => false,
-                'message' => 'O código expirou. Gere um novo código para continuar.',
-                'correlation_id' => $correlationId,
-            ]);
-        }
-
         $startedAt = hrtime(true);
         try {
             $status = $this->provider->getConnectionStatus($instance, $correlationId);
             if ($status->connected) {
-                $instance->forceFill([
-                    'status' => 'connected', 'last_connected_at' => now(),
-                    'pairing_expires_at' => null, 'provisioning_error' => null,
-                ])->save();
-                $this->updateOrganizationOnboarding($request->user()->organization, 'completed');
+                $this->markConnected($request->user()->organization, $instance);
 
                 return response()->json(['status' => 'connected', 'connected' => true, 'correlation_id' => $correlationId]);
+            }
+
+            if ($instance->pairing_expires_at?->isPast() && $instance->status === 'awaiting_pairing') {
+                $instance->forceFill(['status' => 'expired'])->save();
+
+                return response()->json([
+                    'status' => 'expired', 'connected' => false,
+                    'message' => 'O código expirou. Gere um novo código para continuar.',
+                    'correlation_id' => $correlationId,
+                ]);
             }
 
             $settings = $instance->settings ?? [];
@@ -108,6 +104,16 @@ class WhatsAppOnboardingController extends Controller
         } catch (Throwable $exception) {
             $this->logFailure($exception, $request->user()->organization, $instance, 'connection_status', $correlationId, $startedAt);
 
+            if ($instance->pairing_expires_at?->isPast() && $instance->status === 'awaiting_pairing') {
+                $instance->forceFill(['status' => 'expired'])->save();
+
+                return response()->json([
+                    'status' => 'expired', 'connected' => false,
+                    'message' => 'O código expirou. Gere um novo código para continuar.',
+                    'correlation_id' => $correlationId,
+                ]);
+            }
+
             return response()->json([
                 'status' => $instance->status, 'connected' => false,
                 'message' => 'Aguardando resposta da conexão do WhatsApp.', 'correlation_id' => $correlationId,
@@ -119,18 +125,29 @@ class WhatsAppOnboardingController extends Controller
     {
         $startedAt = hrtime(true);
         try {
-            if ($instance?->status === 'connected') {
-                $providerStatus = $this->provider->getConnectionStatus($instance, $correlationId);
-                if ($providerStatus->connected) {
+            if ($instance && filled($instance->remote_instance_id)) {
+                try {
+                    $providerStatus = $this->provider->getConnectionStatus($instance, $correlationId);
+                } catch (MessagingConnectionException $statusException) {
+                    if (in_array($statusException->category, ['authentication', 'not_found'], true)) {
+                        throw $statusException;
+                    }
+                    $providerStatus = null;
+                }
+                if ($providerStatus?->connected) {
+                    $this->markConnected($organization, $instance);
                     return response()->json([
                         'message' => 'Esta organização já possui uma conexão ativa.',
-                        'code' => 'already_connected', 'status' => 'connected', 'correlation_id' => $correlationId,
-                    ], 409);
+                        'code' => 'already_connected', 'status' => 'connected', 'connected' => true,
+                        'correlation_id' => $correlationId,
+                    ]);
                 }
-                $instance->forceFill([
-                    'status' => $providerStatus->ready ? 'awaiting_pairing' : 'disconnected',
-                    'last_connected_at' => null,
-                ])->save();
+                if ($instance->status === 'connected') {
+                    $instance->forceFill([
+                        'status' => $providerStatus?->ready ? 'awaiting_pairing' : 'disconnected',
+                        'last_connected_at' => null,
+                    ])->save();
+                }
             }
             if (! $instance) {
                 $instance = $this->createLocalInstance($organization, $phone);
@@ -170,6 +187,20 @@ class WhatsAppOnboardingController extends Controller
                 ...$challenge->toArray(),
             ]);
         } catch (Throwable $exception) {
+            if ($instance && filled($instance->remote_instance_id)) {
+                try {
+                    if ($this->provider->getConnectionStatus($instance, $correlationId)->connected) {
+                        $this->markConnected($organization, $instance);
+
+                        return response()->json([
+                            'message' => 'WhatsApp conectado.', 'status' => 'connected',
+                            'connected' => true, 'correlation_id' => $correlationId,
+                        ]);
+                    }
+                } catch (Throwable) {
+                    // Preserve the original provider failure when status is unavailable.
+                }
+            }
             $instance?->forceFill(['status' => 'error', 'provisioning_error' => $this->diagnosticCode($exception)])->save();
             $this->logFailure($exception, $organization, $instance, $mode, $correlationId, $startedAt);
             $safeMessage = $exception instanceof MessagingConnectionException ? $exception->safeMessage() : 'Não foi possível preparar a conexão agora. Tente novamente ou contate o suporte.';
@@ -186,6 +217,15 @@ class WhatsAppOnboardingController extends Controller
     {
         return WhatsappInstance::query()->where('organization_id', $organization->id)
             ->where('provider', 'evolution_go')->where('is_active', true)->latest('id')->first();
+    }
+
+    private function markConnected(Organization $organization, WhatsappInstance $instance): void
+    {
+        $instance->forceFill([
+            'status' => 'connected', 'last_connected_at' => now(),
+            'pairing_expires_at' => null, 'provisioning_error' => null,
+        ])->save();
+        $this->updateOrganizationOnboarding($organization, 'completed');
     }
 
     private function selectedInstance(Organization $organization, mixed $instanceId): ?WhatsappInstance

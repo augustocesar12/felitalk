@@ -90,7 +90,7 @@ class WhatsappOnboardingReliabilityTest extends TestCase
 
         $this->actingAs($this->admin())->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
             ->assertStatus(502)->assertJsonPath('code', 'provider_error')->assertJsonPath('retryable', false);
-        Http::assertSentCount(3);
+        Http::assertSentCount(4); // Includes the final authentication check.
     }
 
     public function test_exhausted_client_initialization_stops_requesting_user_retries(): void
@@ -104,7 +104,7 @@ class WhatsappOnboardingReliabilityTest extends TestCase
         $this->actingAs($this->admin())->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
             ->assertStatus(502)->assertJsonPath('code', 'provider_initialization_failed')
             ->assertJsonPath('retryable', false);
-        Http::assertSentCount(4);
+        Http::assertSentCount(5); // Includes the final authentication check.
     }
 
     public function test_stale_local_connected_state_is_reconciled_with_logged_in_state(): void
@@ -125,6 +125,45 @@ class WhatsappOnboardingReliabilityTest extends TestCase
         $this->assertSame('awaiting_pairing', WhatsappInstance::query()->sole()->status);
     }
 
+    public function test_authenticated_provider_recovers_local_error_without_requesting_another_qr(): void
+    {
+        $admin = $this->admin();
+        WhatsappInstance::query()->create([
+            'organization_id' => $admin->organization_id, 'name' => 'Principal', 'provider' => 'evolution_go',
+            'instance_key' => 'test', 'remote_instance_id' => 'remote-1', 'base_url' => 'http://evolution.test',
+            'api_key' => 'token-1', 'status' => 'error', 'provisioning_error' => 'provider_error:request_qr_code:400', 'is_active' => true,
+        ]);
+        Http::fake(['http://evolution.test/instance/status' => Http::response(['data' => ['Connected' => true, 'LoggedIn' => true]])]);
+
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertOk()->assertJsonPath('code', 'already_connected')->assertJsonPath('connected', true);
+        $instance = WhatsappInstance::query()->sole();
+        $this->assertSame('connected', $instance->status);
+        $this->assertNull($instance->provisioning_error);
+        Http::assertSentCount(1);
+    }
+
+    public function test_qr_failure_after_successful_authentication_keeps_instance_connected(): void
+    {
+        $admin = $this->admin();
+        WhatsappInstance::query()->create([
+            'organization_id' => $admin->organization_id, 'name' => 'Principal', 'provider' => 'evolution_go',
+            'instance_key' => 'test', 'remote_instance_id' => 'remote-1', 'base_url' => 'http://evolution.test',
+            'api_key' => 'token-1', 'status' => 'disconnected', 'is_active' => true,
+        ]);
+        Http::fake([
+            'http://evolution.test/instance/status' => Http::sequence()
+                ->push(['data' => ['Connected' => false, 'LoggedIn' => false]])
+                ->push(['data' => ['Connected' => true, 'LoggedIn' => true]]),
+            'http://evolution.test/instance/connect' => Http::response(['message' => 'success']),
+            'http://evolution.test/instance/qr' => Http::response(['error' => 'already connected'], 400),
+        ]);
+
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
+            ->assertOk()->assertJsonPath('connected', true);
+        $this->assertSame('connected', WhatsappInstance::query()->sole()->status);
+    }
+
     public function test_provider_connect_conflict_resumes_existing_challenge(): void
     {
         $admin = $this->admin();
@@ -141,7 +180,7 @@ class WhatsappOnboardingReliabilityTest extends TestCase
 
         $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
             ->assertOk()->assertJsonPath('qr_code', 'data:image/png;base64,resumed-qr');
-        Http::assertSentCount(3);
+        Http::assertSentCount(4); // Includes the initial authentication check.
     }
 
     public function test_empty_qr_and_empty_pairing_are_structured_failures(): void
@@ -231,7 +270,7 @@ class WhatsappOnboardingReliabilityTest extends TestCase
         $this->assertDatabaseCount('whatsapp_instances', 1);
         WhatsappInstance::query()->first()->update(['status' => 'connected']);
         $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'])
-            ->assertStatus(409)->assertJsonPath('code', 'already_connected');
+            ->assertOk()->assertJsonPath('code', 'already_connected')->assertJsonPath('connected', true);
     }
 
     public function test_missing_instance_and_expired_challenge_have_explicit_states(): void
