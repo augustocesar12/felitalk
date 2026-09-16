@@ -77,6 +77,7 @@
     let emptyPolls = 0;
     let loading = false;
     let correlationId = null;
+    let selectedInstanceId = null;
 
     const requestId = () => window.crypto?.randomUUID?.() || `wa-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const fetchWithTimeout = async (url, options = {}, timeoutMs = 20000) => {
@@ -155,7 +156,9 @@
 
     const pollStatus = async () => {
         try {
-            const response = await fetchWithTimeout(@json(route('onboarding.whatsapp.status')), {
+            const statusUrl = new URL(@json(route('onboarding.whatsapp.status')), window.location.origin);
+            if (selectedInstanceId) statusUrl.searchParams.set('instance_id', selectedInstanceId);
+            const response = await fetchWithTimeout(statusUrl.toString(), {
                 headers: {
                     'Accept': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
@@ -219,7 +222,7 @@
                     'X-Correlation-ID': correlationId,
                 },
                 credentials: 'same-origin',
-                body: JSON.stringify({mode: modeInput.value, phone: phoneInput.value}),
+                body: JSON.stringify({mode: modeInput.value, phone: phoneInput.value, instance_id: selectedInstanceId}),
             }, 20000);
             const data = await response.json();
             correlationId = data.correlation_id || correlationId;
@@ -252,6 +255,9 @@
         startConnection();
     });
     retry.addEventListener('click', startConnection);
+    document.getElementById('whatsappOnboardingModal')?.addEventListener('show.bs.modal', event => {
+        selectedInstanceId = event.relatedTarget?.dataset.instanceId || null;
+    });
     document.getElementById('whatsappOnboardingModal')?.addEventListener('hidden.bs.modal', () => {
         clearInterval(statusTimer);
         clearTimeout(expiryTimer);

@@ -70,7 +70,7 @@
                                     </button>
                                 </form>
                                 @if(!$instance->isCloudApiProvider() && $instance->status !== 'connected')
-                                    <button type="button" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal">
+                                    <button type="button" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal" data-instance-id="{{ $instance->id }}">
                                         <i class="bi bi-qr-code"></i> Conectar por QR
                                     </button>
                                 @endif
