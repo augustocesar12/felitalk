@@ -30,6 +30,7 @@ class WhatsAppOnboardingController extends Controller
         $data = $request->validate([
             'mode' => ['required', 'in:qr,pairing_code'],
             'phone' => ['nullable', 'required_if:mode,pairing_code', 'string', 'max:30'],
+            'instance_id' => ['nullable', 'integer', 'min:1'],
         ]);
         $mode = (string) $data['mode'];
         try {
@@ -47,6 +48,7 @@ class WhatsAppOnboardingController extends Controller
         }
 
         $organization = $request->user()->organization;
+        $instance = $this->selectedInstance($organization, $data['instance_id'] ?? null);
         $lock = Cache::lock('whatsapp-onboarding:'.$organization->id, 40);
         if (! $lock->get()) {
             return response()->json([
@@ -56,7 +58,7 @@ class WhatsAppOnboardingController extends Controller
         }
 
         try {
-            return $this->prepare($organization, $mode, $phone, $correlationId);
+            return $this->prepare($organization, $mode, $phone, $correlationId, $instance);
         } finally {
             $lock->release();
         }
@@ -66,7 +68,8 @@ class WhatsAppOnboardingController extends Controller
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
         $correlationId = (string) $request->attributes->get('correlation_id');
-        $instance = $this->latestInstance($request->user()->organization);
+        $request->validate(['instance_id' => ['nullable', 'integer', 'min:1']]);
+        $instance = $this->selectedInstance($request->user()->organization, $request->input('instance_id'));
         if (! $instance || blank($instance->remote_instance_id)) {
             return response()->json(['status' => 'not_created', 'connected' => false, 'correlation_id' => $correlationId]);
         }
@@ -112,9 +115,8 @@ class WhatsAppOnboardingController extends Controller
         }
     }
 
-    private function prepare(Organization $organization, string $mode, ?string $phone, string $correlationId): JsonResponse
+    private function prepare(Organization $organization, string $mode, ?string $phone, string $correlationId, ?WhatsappInstance $instance): JsonResponse
     {
-        $instance = $this->latestInstance($organization);
         $startedAt = hrtime(true);
         try {
             if ($instance?->status === 'connected') {
@@ -184,6 +186,19 @@ class WhatsAppOnboardingController extends Controller
     {
         return WhatsappInstance::query()->where('organization_id', $organization->id)
             ->where('provider', 'evolution_go')->where('is_active', true)->latest('id')->first();
+    }
+
+    private function selectedInstance(Organization $organization, mixed $instanceId): ?WhatsappInstance
+    {
+        if ($instanceId === null || $instanceId === '') {
+            return $this->latestInstance($organization);
+        }
+
+        return WhatsappInstance::query()
+            ->where('organization_id', $organization->id)
+            ->where('provider', 'evolution_go')
+            ->where('is_active', true)
+            ->findOrFail((int) $instanceId);
     }
 
     private function createLocalInstance(Organization $organization, ?string $phone): WhatsappInstance

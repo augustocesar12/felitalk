@@ -246,6 +246,57 @@ class WhatsappOnboardingReliabilityTest extends TestCase
         $this->actingAs($admin)->getJson(route('onboarding.whatsapp.status'))->assertJsonPath('status', 'expired');
     }
 
+    public function test_reconnection_and_status_use_the_selected_older_instance(): void
+    {
+        $admin = $this->admin();
+        $older = WhatsappInstance::query()->create([
+            'organization_id' => $admin->organization_id, 'name' => 'Older', 'provider' => 'evolution_go',
+            'instance_key' => 'older', 'remote_instance_id' => 'remote-older', 'base_url' => 'http://evolution.test',
+            'api_key' => 'older-token', 'status' => 'disconnected', 'is_active' => true,
+        ]);
+        $newer = WhatsappInstance::query()->create([
+            'organization_id' => $admin->organization_id, 'name' => 'Newer', 'provider' => 'evolution_go',
+            'instance_key' => 'newer', 'remote_instance_id' => 'remote-newer', 'base_url' => 'http://evolution.test',
+            'api_key' => 'newer-token', 'status' => 'awaiting_pairing', 'is_active' => true,
+        ]);
+        Http::fake(function ($request) {
+            $this->assertSame('remote-older', $request->header('instanceId')[0] ?? null);
+            if (str_ends_with($request->url(), '/instance/status')) {
+                return Http::response(['data' => ['Connected' => false, 'LoggedIn' => false]]);
+            }
+
+            return Http::response(['data' => ['Qrcode' => 'older-qr']]);
+        });
+
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), [
+            'mode' => 'qr', 'instance_id' => $older->id,
+        ])->assertOk()->assertJsonPath('qr_code', 'data:image/png;base64,older-qr');
+        $this->actingAs($admin)->getJson(route('onboarding.whatsapp.status', ['instance_id' => $older->id]))
+            ->assertOk()->assertJsonPath('qr_code', 'data:image/png;base64,older-qr');
+        $this->assertSame('awaiting_pairing', $older->fresh()->status);
+        $this->assertSame('awaiting_pairing', $newer->fresh()->status);
+    }
+
+    public function test_reconnection_rejects_an_instance_from_another_organization(): void
+    {
+        $admin = $this->admin();
+        $otherAdmin = $this->admin();
+        $foreign = WhatsappInstance::query()->create([
+            'organization_id' => $otherAdmin->organization_id, 'name' => 'Foreign', 'provider' => 'evolution_go',
+            'instance_key' => 'foreign', 'remote_instance_id' => 'remote-foreign',
+            'base_url' => 'http://evolution.test', 'api_key' => 'foreign-token',
+            'status' => 'disconnected', 'is_active' => true,
+        ]);
+        Http::fake();
+
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), [
+            'mode' => 'qr', 'instance_id' => $foreign->id,
+        ])->assertNotFound();
+        $this->actingAs($admin)->getJson(route('onboarding.whatsapp.status', ['instance_id' => $foreign->id]))
+            ->assertNotFound();
+        Http::assertNothingSent();
+    }
+
     private function admin(): User
     {
         $organization = Organization::query()->create(['name' => 'Tenant', 'plan' => Organization::PLAN_ESSENTIAL, 'is_active' => true]);
