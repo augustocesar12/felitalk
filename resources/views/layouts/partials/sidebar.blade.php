@@ -21,7 +21,8 @@
     $canAccessEventSales = ($user?->hasFeature('events') ?? false)
         && ($user?->canManageEventSales() ?? false)
         && \App\Models\Department::query()->where('organization_id', $user?->organization_id)->where('event_table_sales_enabled', true)->exists();
-    $settingsActive = request()->is('settings/*') || request()->routeIs('profile.*', 'help.*');
+    $settingsActive = request()->routeIs('settings.organization.*', 'settings.departments.*', 'settings.students.*', 'settings.staff-members.*', 'settings.privacy-requests.*');
+    $hasSettingsLinks = $canManageCompany || $canManageDepartmentVariables || $canManageStudents || $canManageStaffMembers;
 @endphp
 
 <aside id="sidebar">
@@ -32,7 +33,7 @@
 
     <nav class="sidebar-nav" aria-label="Navegacao principal">
         <div class="nav-section-label">Trabalho</div>
-        @if($user?->hasFeature('attendance'))
+        @if($user?->isAdmin() && $user->hasFeature('attendance'))
             <a href="{{ route('dashboard') }}" class="sidebar-link {{ request()->routeIs('dashboard') ? 'active' : '' }}"><i class="bi bi-grid"></i><span>Dashboard</span></a>
         @endif
         <a href="{{ route('conversations.index') }}" title="Atendimentos" class="sidebar-link {{ request()->routeIs('conversations.*') && ! request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
@@ -87,7 +88,7 @@
             @endif
         @endif
 
-        @if($canManageCompany || $canManageInstances || $canManageTemplates || $canManageAttendants || $canManageDepartmentVariables || $canManageStudents || $canManageStaffMembers)
+        @if($canManageInstances || $canManageTemplates || $canManageAttendants || $hasSettingsLinks)
             <div class="nav-section-label">Administracao</div>
             @if($canManageInstances)
                 <a href="{{ route('settings.whatsapp-instances.index') }}" class="sidebar-link {{ request()->routeIs('settings.whatsapp-instances.*') ? 'active' : '' }}"><i class="bi bi-plug"></i><span>Integrações</span></a>
@@ -100,20 +101,20 @@
                     <i class="bi bi-lightning-charge"></i><span>Automações</span>
                 </a>
             @endif
+            @if($hasSettingsLinks)
             <details class="sidebar-group sidebar-settings-group" @if($settingsActive) open @endif>
                 <summary class="sidebar-group-summary sidebar-link {{ $settingsActive ? 'active' : '' }}">
                     <i class="bi bi-gear"></i><span>Configuracoes</span><i class="bi bi-chevron-down sidebar-group-icon"></i>
                 </summary>
                 <div class="sidebar-group-links">
-                    @if($canManageCompany)<a href="{{ route('settings.organization.edit') }}" class="sidebar-sublink">Organizacao e plano</a>@endif
-                    @if($canManageAttendants)<a href="{{ route('settings.attendants.index') }}" class="sidebar-sublink">Equipe e acessos</a>@endif
-                    @if($canManageDepartmentVariables)<a href="{{ route('settings.departments.index') }}" class="sidebar-sublink">Canais e filas</a>@endif
-                    @if($canManageInstances)<a href="{{ route('settings.whatsapp-instances.index') }}" class="sidebar-sublink">Integracoes</a>@endif
-                    @if($canManageStudents)<a href="{{ route('settings.students.index') }}" class="sidebar-sublink">Alunos</a>@endif
-                    @if($canManageStaffMembers)<a href="{{ route('settings.staff-members.index') }}" class="sidebar-sublink">Pessoas internas</a>@endif
-                    @if($canManageCompany)<a href="{{ route('settings.privacy-requests.index') }}" class="sidebar-sublink">Privacidade e LGPD</a>@endif
+                    @if($canManageCompany)<a href="{{ route('settings.organization.edit') }}" class="sidebar-sublink {{ request()->routeIs('settings.organization.*') ? 'active' : '' }}">Organização e plano</a>@endif
+                    @if($canManageDepartmentVariables)<a href="{{ route('settings.departments.index') }}" class="sidebar-sublink {{ request()->routeIs('settings.departments.*') ? 'active' : '' }}">Canais e filas</a>@endif
+                    @if($canManageStudents)<a href="{{ route('settings.students.index') }}" class="sidebar-sublink {{ request()->routeIs('settings.students.*') ? 'active' : '' }}">Alunos</a>@endif
+                    @if($canManageStaffMembers)<a href="{{ route('settings.staff-members.index') }}" class="sidebar-sublink {{ request()->routeIs('settings.staff-members.*') ? 'active' : '' }}">Pessoas internas</a>@endif
+                    @if($canManageCompany)<a href="{{ route('settings.privacy-requests.index') }}" class="sidebar-sublink {{ request()->routeIs('settings.privacy-requests.*') ? 'active' : '' }}">Privacidade e LGPD</a>@endif
                 </div>
             </details>
+            @endif
         @endif
     </nav>
 

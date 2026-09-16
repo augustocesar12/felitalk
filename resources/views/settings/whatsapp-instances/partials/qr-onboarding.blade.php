@@ -231,6 +231,14 @@
                 throw new Error((data.message || 'Não foi possível iniciar a conexão.') + reference);
             }
 
+            if (data.connected) {
+                title.textContent = 'WhatsApp conectado';
+                message.textContent = 'A sessão já está autenticada. Atualizando a página...';
+                spinner.hidden = true;
+                window.location.reload();
+                return;
+            }
+
             renderPairing(data);
             clearInterval(statusTimer);
             statusTimer = setInterval(pollStatus, 4000);

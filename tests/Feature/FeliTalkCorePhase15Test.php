@@ -227,6 +227,16 @@ class FeliTalkCorePhase15Test extends TestCase
         $this->assertSame('Historical name', $conversation->contact->fresh()->student_name);
     }
 
+    public function test_dashboard_is_restricted_to_organization_administrators(): void
+    {
+        [, , $user] = $this->coreFixture();
+        $this->actingAs($user)->get('/dashboard')->assertOk()->assertSee('Canais conectados');
+
+        $user->update(['role' => User::ROLE_VIEWER]);
+        $this->actingAs($user)->get('/dashboard')->assertForbidden();
+        $this->actingAs($user)->get(route('conversations.index'))->assertDontSee('href="'.route('dashboard').'"', false);
+    }
+
     private function coreFixture(bool $withConversation = false): array
     {
         $organization = $this->organization('Core tenant');
