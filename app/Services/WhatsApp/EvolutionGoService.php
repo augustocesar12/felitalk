@@ -589,18 +589,19 @@ class EvolutionGoService
         }
 
         $body = $response->json() ?? $response->body();
-        $connected = (bool) (data_get($body, 'data.loggedIn')
-            ?? data_get($body, 'data.connected')
-            ?? data_get($body, 'loggedIn')
-            ?? data_get($body, 'connected')
-            ?? false);
+        $loggedIn = data_get($body, 'data.loggedIn') ?? data_get($body, 'data.LoggedIn')
+            ?? data_get($body, 'loggedIn') ?? data_get($body, 'LoggedIn');
+        $transportConnected = data_get($body, 'data.connected') ?? data_get($body, 'data.Connected')
+            ?? data_get($body, 'connected') ?? data_get($body, 'Connected');
+        $hasConnectionState = $loggedIn !== null || $transportConnected !== null;
+        $connected = $loggedIn === true && ($transportConnected === null || $transportConnected === true);
 
         return [
-            'ok' => $response->successful(),
+            'ok' => $response->successful() && $hasConnectionState,
             'status' => $response->status(),
             'body' => $body,
             'endpoint' => $endpoint,
-            'instance_status' => $connected ? 'connected' : 'disconnected',
+            'instance_status' => $connected ? 'connected' : ($transportConnected === true ? 'awaiting_pairing' : 'disconnected'),
         ];
     }
 

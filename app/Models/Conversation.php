@@ -276,6 +276,11 @@ class Conversation extends Model
         return $this->hasMany(ConversationEvent::class);
     }
 
+    public function meetings(): HasMany
+    {
+        return $this->hasMany(Meeting::class);
+    }
+
     public function contexts(): HasMany
     {
         return $this->hasMany(ConversationContext::class);

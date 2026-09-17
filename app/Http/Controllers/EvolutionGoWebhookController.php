@@ -17,6 +17,7 @@ use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\EvolutionGoProvisioningService;
 use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
@@ -232,19 +233,43 @@ class EvolutionGoWebhookController extends Controller
             return response()->json(['success' => false, 'message' => 'WhatsApp instance not found.'], 404);
         }
 
-        if (in_array($eventName, ['connected', 'offlinesynccompleted', 'qrsuccess'], true)) {
+        if (in_array($eventName, ['connected', 'offlinesynccompleted', 'qrsuccess', 'pairsuccess', 'disconnected', 'loggedout', 'qrtimeout'], true)) {
+            try {
+                $providerConnected = app(EvolutionGoProvisioningService::class)->getConnectionStatus($instance)->connected;
+            } catch (Throwable $exception) {
+                Log::warning('Evolution Go lifecycle status could not be verified.', [
+                    'whatsapp_instance_id' => $instance->id, 'event' => $eventName,
+                    'exception' => $exception::class,
+                ]);
+
+                return response()->json(['success' => true, 'status' => $instance->status, 'verification_pending' => true]);
+            }
+        }
+
+        if ($providerConnected ?? false) {
+            $phone = $instance->phone_number;
+            if (blank($phone)) {
+                try {
+                    $phone = app(EvolutionGoProvisioningService::class)->connectedPhoneNumber($instance);
+                } catch (Throwable $exception) {
+                    Log::warning('Evolution Go connected phone could not be synchronized.', [
+                        'whatsapp_instance_id' => $instance->id, 'exception' => $exception::class,
+                    ]);
+                }
+            }
             $instance->forceFill([
                 'status' => 'connected',
                 'last_connected_at' => now(),
                 'pairing_expires_at' => null,
                 'provisioning_error' => null,
+                'phone_number' => $phone ?: $instance->phone_number,
             ])->save();
         } elseif (in_array($eventName, ['disconnected', 'loggedout'], true)) {
             $instance->forceFill(['status' => 'disconnected'])->save();
-        } elseif ($eventName === 'qrtimeout') {
-            $instance->forceFill(['status' => 'pending'])->save();
-        } elseif ($eventName === 'pairsuccess') {
+        } elseif (in_array($eventName, ['connected', 'offlinesynccompleted', 'qrsuccess', 'pairsuccess'], true)) {
             $instance->forceFill(['status' => 'awaiting_pairing'])->save();
+        } elseif ($eventName === 'qrtimeout' && $instance->status !== 'connected') {
+            $instance->forceFill(['status' => 'expired'])->save();
         }
 
         return response()->json(['success' => true, 'status' => $instance->fresh()->status]);

@@ -11,6 +11,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Throwable;
 use UnexpectedValueException;
 
@@ -18,7 +19,8 @@ final class FeliMeetApiAdapter implements MeetingProvider
 {
     public function create(CreateMeetingDTO $meeting): MeetingDTO
     {
-        return $this->meeting($this->send('POST', '/api/v1/meetings', $meeting->toArray()));
+        return $this->meeting($this->send('POST', '/api/v1/meetings', $meeting->toArray(),
+            (string) ($meeting->metadata['idempotency_key'] ?? '')));
     }
 
     public function get(string $meetingId): MeetingDTO
@@ -41,14 +43,18 @@ final class FeliMeetApiAdapter implements MeetingProvider
     }
 
     /** @param array<string, mixed> $payload */
-    private function send(string $method, string $path, array $payload = []): array
+    private function send(string $method, string $path, array $payload = [], string $idempotencyKey = ''): array
     {
         if (! config('felimeet.enabled')) {
             throw new MeetingProviderException('FeliMeet integration is disabled.');
         }
 
         try {
-            $response = $this->request()->send($method, $path, $payload === [] ? [] : ['json' => $payload]);
+            $request = $this->request()->withHeaders(['X-Correlation-ID' => (string) (request()?->attributes->get('correlation_id') ?: Str::uuid())]);
+            if ($idempotencyKey !== '') {
+                $request = $request->withHeaders(['Idempotency-Key' => $idempotencyKey]);
+            }
+            $response = $request->send($method, $path, $payload === [] ? [] : ['json' => $payload]);
             $response->throw();
             $data = $response->json();
 

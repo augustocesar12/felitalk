@@ -1618,7 +1618,7 @@ class ConversationInterfaceTest extends TestCase
             ->get('/conversations')
             ->assertOk()
             ->assertSee('Maria Silva')
-            ->assertSee('sem responsavel');
+            ->assertSee('Sem responsável');
     }
 
     public function test_admin_can_start_outbound_conversation_with_existing_contact(): void
@@ -3333,7 +3333,7 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($user)
             ->get("/conversations/{$conversation->id}")
             ->assertOk()
-            ->assertSee('Digite <code>/</code> para inserir variáveis.', false)
+            ->assertSee('Digite / para inserir variáveis.', false)
             ->assertSee('"alias":"nome"', false)
             ->assertSee('"alias":"pix"', false)
             ->assertSee('{{contact_name}}', false)

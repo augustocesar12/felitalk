@@ -32,6 +32,25 @@ class ProductPlanAndCrmTest extends TestCase
         $this->assertFalse($organization->hasFeature('events'));
     }
 
+    public function test_resource_list_reflects_effective_overrides_without_plan_badges(): void
+    {
+        $organization = $this->createOrganization(Organization::PLAN_ESSENTIAL);
+        $organization->update(['settings' => ['feature_overrides' => ['context_search' => true, 'crm' => false]]]);
+
+        $resources = $organization->enabledFeatureLabels();
+        $this->assertArrayHasKey('context_search', $resources);
+        $this->assertArrayNotHasKey('crm', $resources);
+    }
+
+    public function test_resource_list_respects_capability_entitlements(): void
+    {
+        $organization = $this->createOrganization(Organization::PLAN_ESSENTIAL);
+        $organization->update(['settings' => ['feature_entitlements' => ['felimeet' => true, 'payments' => false]]]);
+
+        $this->assertArrayHasKey('felimeet', $organization->enabledFeatureLabels());
+        $this->assertArrayNotHasKey('payments', $organization->enabledFeatureLabels());
+    }
+
     public function test_admin_on_essential_plan_can_open_crm_pipeline(): void
     {
         $organization = $this->createOrganization(Organization::PLAN_ESSENTIAL);
@@ -45,7 +64,7 @@ class ProductPlanAndCrmTest extends TestCase
             ->get('/crm')
             ->assertOk()
             ->assertSee('CRM de oportunidades')
-            ->assertSee('Plano Essencial');
+            ->assertDontSee('Plano Essencial');
     }
 
     public function test_admin_can_create_and_move_crm_opportunity(): void

@@ -8,6 +8,9 @@
         'waiting' => $conversations->where('status', 'waiting')->count(),
     ];
     $workspaceFilter = $filter ?? 'all';
+    $workspaceSettingsUrl = auth()->user()?->canManageCompanySettings()
+        ? route('settings.organization.edit')
+        : (auth()->user()?->canManageDepartmentVariables() ? route('settings.departments.index') : null);
 @endphp
 
 <section class="atende-inbox" aria-label="Lista de atendimentos">
@@ -26,21 +29,27 @@
                     <i class="bi bi-plus-lg"></i>
                 </a>
             @endif
-            <button type="button" class="atende-icon-button" aria-label="Mais opcoes" title="Mais opcoes"><i class="bi bi-three-dots"></i></button>
+            @if($workspaceSettingsUrl)
+                <a href="{{ $workspaceSettingsUrl }}" class="atende-icon-button" aria-label="Abrir configurações" title="Configurações"><i class="bi bi-gear"></i></a>
+            @endif
         </div>
     </header>
 
-    <form method="GET" action="{{ route('conversations.index') }}" class="atende-inbox-search">
-        <label>
+    <form method="GET" action="{{ route('conversations.index') }}" class="atende-inbox-search" role="search" data-conversation-search>
+        <label for="conversationSearch">
             <i class="bi bi-search"></i>
-            <input type="search" name="search" value="{{ $search ?? '' }}" placeholder="Buscar contato ou mensagem" autocomplete="off">
+            <span class="visually-hidden">Buscar contato ou mensagem</span>
+            <input id="conversationSearch" type="search" name="search" value="{{ $search ?? '' }}" placeholder="Buscar contato ou mensagem" autocomplete="off">
         </label>
+        @if(filled($search ?? ''))<a class="atende-search-clear" href="{{ route('conversations.index', ['filter' => $workspaceFilter]) }}" aria-label="Limpar busca">Limpar</a>@endif
         <button type="submit" aria-label="Aplicar busca" title="Aplicar busca"><i class="bi bi-filter"></i></button>
     </form>
+    @php($resultCount = method_exists($conversations, 'total') ? $conversations->total() : $conversations->count())
+    <p class="atende-result-count" role="status">{{ $resultCount }} {{ $resultCount === 1 ? 'atendimento encontrado' : 'atendimentos encontrados' }}</p>
 
     <nav class="atende-filter-row" aria-label="Filtros de atendimento">
         <a href="{{ route('conversations.index') }}" class="{{ $workspaceFilter === 'all' ? 'active' : '' }}">Todos <span>{{ $workspaceStats['all'] }}</span></a>
-        <a href="{{ route('conversations.index', ['filter' => 'unread']) }}" data-filter-count="unread" class="{{ $workspaceFilter === 'unread' ? 'active' : '' }}">Nao lidos <span>{{ $workspaceStats['unread'] }}</span></a>
+        <a href="{{ route('conversations.index', ['filter' => 'unread']) }}" data-filter-count="unread" class="{{ $workspaceFilter === 'unread' ? 'active' : '' }}">Não lidos <span>{{ $workspaceStats['unread'] }}</span></a>
         <a href="{{ route('conversations.index', ['filter' => 'mine']) }}" class="{{ $workspaceFilter === 'mine' ? 'active' : '' }}">Meus <span>{{ $workspaceStats['mine'] }}</span></a>
         <a href="{{ route('conversations.index', ['filter' => 'waiting']) }}" class="{{ $workspaceFilter === 'waiting' ? 'active' : '' }}">Aguardando <span>{{ $workspaceStats['waiting'] }}</span></a>
     </nav>
@@ -52,7 +61,7 @@
             <div class="atende-empty-list">
                 <i class="bi bi-chat-square-text"></i>
                 <strong>Nenhum atendimento</strong>
-                <span>Ajuste a busca ou os filtros.</span>
+                <span>{{ filled($search ?? '') || $workspaceFilter !== 'all' ? 'Experimente limpar a busca ou escolher outro filtro.' : 'As novas conversas aparecerão aqui.' }}</span>
             </div>
         @endforelse
     </div>
@@ -61,3 +70,24 @@
         <div class="atende-inbox-pagination">{{ $conversations->onEachSide(0)->links() }}</div>
     @endif
 </section>
+<script>
+(() => {
+    const form = document.querySelector('[data-conversation-search]');
+    const input = form?.querySelector('input[type="search"]');
+    const count = document.querySelector('.atende-result-count');
+    if (!form || !input) return;
+    let timer;
+    input.addEventListener('input', () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+            if (count) count.textContent = 'Buscando atendimentos…';
+            form.requestSubmit();
+        }, 400);
+    });
+    form.addEventListener('submit', () => {
+        window.clearTimeout(timer);
+        form.setAttribute('aria-busy', 'true');
+        if (count) count.textContent = 'Buscando atendimentos…';
+    });
+})();
+</script>

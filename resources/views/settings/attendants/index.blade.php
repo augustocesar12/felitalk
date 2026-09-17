@@ -12,7 +12,7 @@
     </a>
 </div>
 
-<div class="erpro-card table-responsive-erpro">
+<div class="erpro-card table-responsive-erpro ft-desktop-records">
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
         <thead>
             <tr>
@@ -58,5 +58,16 @@
             @endforelse
         </tbody>
     </table>
+</div>
+<div class="ft-mobile-records" aria-label="Equipe e acessos">
+    @forelse($users as $item)
+        <x-mobile-record-card :title="$item->name" :subtitle="$item->email" :status="$item->is_active ? 'Ativo' : 'Inativo'">
+            <p><strong>Perfil:</strong> {{ \App\Models\User::roleLabel($item->role) }}</p>
+            <p><strong>Departamentos:</strong> {{ $item->departments->pluck('name')->join(', ') ?: 'Nenhum' }}</p>
+            <a class="btn-outline-erpro" href="{{ route('settings.attendants.edit', $item) }}">Editar atendente</a>
+        </x-mobile-record-card>
+    @empty
+        <div class="ft-empty-state"><strong>Nenhum atendente cadastrado</strong></div>
+    @endforelse
 </div>
 @endsection

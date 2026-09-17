@@ -12,7 +12,7 @@
     </a>
 </div>
 
-<div class="erpro-card table-responsive-erpro">
+<div class="erpro-card table-responsive-erpro ft-desktop-records">
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
         <thead>
             <tr>
@@ -61,5 +61,17 @@
             @endforelse
         </tbody>
     </table>
+</div>
+<div class="ft-mobile-records" aria-label="Pessoas internas">
+    @forelse($staffMembers as $staffMember)
+        <x-mobile-record-card :title="$staffMember->name" :subtitle="$staffMember->phone" :status="$staffMember->is_active ? 'Ativo' : 'Inativo'">
+            <p><strong>Tipo:</strong> {{ \App\Models\StaffMember::typeLabel($staffMember->staff_type) }}</p>
+            <p><strong>Matrícula:</strong> {{ $staffMember->registration_code ?: '-' }}</p>
+            <p><strong>Setor:</strong> {{ $staffMember->department_name ?: '-' }}</p>
+            <a class="btn-outline-erpro" href="{{ route('settings.staff-members.edit', $staffMember) }}">Editar pessoa</a>
+        </x-mobile-record-card>
+    @empty
+        <div class="ft-empty-state"><strong>Nenhuma pessoa interna cadastrada</strong></div>
+    @endforelse
 </div>
 @endsection

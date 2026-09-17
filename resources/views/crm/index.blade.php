@@ -11,7 +11,6 @@
         <p>Oportunidades criadas a partir das conversas e dos canais de captacao da escola.</p>
     </div>
     <div class="crm-page-actions">
-        <span class="crm-plan-context">Plano {{ auth()->user()->organization?->planLabel() }}</span>
         @unless(auth()->user()->isViewer())
             <button type="button" class="btn-primary-erpro" data-bs-toggle="modal" data-bs-target="#newOpportunityModal">
                 <i class="bi bi-plus-lg"></i> Nova oportunidade

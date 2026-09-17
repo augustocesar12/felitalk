@@ -2,28 +2,26 @@
 @section('title', 'Dashboard')
 @section('content')
 <div class="container-erpro">
-    <h1>Visão do atendimento</h1>
-    <p>Resumo da sua organização.</p>
-    <div class="row g-3 mb-4">
+    <header class="ft-dashboard-header"><div><h1>Dashboard</h1><p>Visão imediata da operação de atendimento.</p></div><a class="btn-primary-erpro" href="{{ route('conversations.index') }}">Abrir atendimentos</a></header>
+    <h2 class="ft-dashboard-title">Fila atual</h2>
+    <div class="ft-dashboard-grid">
         @foreach([
-            ['Atendimentos', $stats->total, 'all'],
+            ['Sem responsável', $stats->unassigned, 'unassigned'],
             ['Aguardando', $stats->waiting, 'waiting'],
             ['Em atendimento', $stats->open_count, 'open'],
-            ['Sem responsável', $stats->unassigned, 'unassigned'],
             ['Mensagens não lidas', $stats->unread, 'unread'],
-            ['Encerrados', $stats->closed_count, 'closed'],
         ] as [$label, $value, $filter])
-            <div class="col-6 col-lg-4">
-                <a class="card-erpro p-3 d-block h-100" href="{{ route('conversations.index', ['filter' => $filter]) }}">
-                    <span>{{ $label }}</span><strong class="d-block fs-2">{{ $value ?? 0 }}</strong>
-                </a>
-            </div>
+            <a class="ft-dashboard-card {{ in_array($filter, ['unassigned', 'waiting'], true) && $value > 0 ? 'is-attention' : '' }}" href="{{ route('conversations.index', ['filter' => $filter]) }}">
+                <span>{{ $label }}</span><strong>{{ $value ?? 0 }}</strong><small>Ver atendimentos <i class="bi bi-arrow-right"></i></small>
+            </a>
         @endforeach
     </div>
-    <div class="row g-3 mb-4">
-        <div class="col-6 col-lg-4"><div class="card-erpro p-3 h-100"><span>Novos atendimentos hoje</span><strong class="d-block fs-2">{{ $newToday }}</strong></div></div>
-        <div class="col-6 col-lg-4"><div class="card-erpro p-3 h-100"><span>Mensagens hoje</span><strong class="d-block fs-2">{{ $messagesToday }}</strong></div></div>
-        <div class="col-6 col-lg-4"><div class="card-erpro p-3 h-100"><span>Canais conectados</span><strong class="d-block fs-2">{{ $activeChannels }}</strong></div></div>
+    <h2 class="ft-dashboard-title">Volume do dia e saúde da operação</h2>
+    <div class="ft-dashboard-grid">
+        <div class="ft-dashboard-card"><span>Novos atendimentos hoje</span><strong>{{ $newToday }}</strong></div>
+        <div class="ft-dashboard-card"><span>Mensagens hoje</span><strong>{{ $messagesToday }}</strong></div>
+        <div class="ft-dashboard-card"><span>Canais conectados</span><strong>{{ $activeChannels }}</strong></div>
+        <a class="ft-dashboard-card" href="{{ route('conversations.index', ['filter' => 'closed']) }}"><span>Encerrados</span><strong>{{ $stats->closed_count }}</strong><small>Ver atendimentos</small></a>
     </div>
     <div class="card-erpro p-3">
         <h2 class="h5">Atendimentos recentes</h2>
@@ -33,7 +31,7 @@
                 <span>{{ \App\Models\Conversation::statusLabel($conversation->status) }} · {{ $conversation->last_message_at?->format('d/m H:i') ?? 'Sem mensagem' }}</span>
             </a>
         @empty
-            <p class="mb-0">Nenhum atendimento registrado.</p>
+            <div class="ft-empty-state"><i class="bi bi-chat-dots" aria-hidden="true"></i><strong>Nenhum atendimento registrado</strong><p>As conversas recentes aparecerão aqui quando a operação começar.</p></div>
         @endforelse
     </div>
 </div>

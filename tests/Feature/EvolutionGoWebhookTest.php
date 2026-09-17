@@ -34,6 +34,25 @@ class EvolutionGoWebhookTest extends TestCase
         config()->set('services.evolution_go.webhook_secret', 'test-webhook-secret');
     }
 
+    public function test_qr_scan_waits_for_real_login_and_stale_disconnect_does_not_override_it(): void
+    {
+        config()->set('services.evolution_go.base_url', 'https://evolution.example.test');
+        $instance = $this->createWhatsappInstance();
+        $instance->update(['status' => 'awaiting_pairing', 'remote_instance_id' => 'remote-1']);
+        Http::fake(['https://evolution.example.test/instance/status' => Http::sequence()
+            ->push(['data' => ['Connected' => true, 'LoggedIn' => false]])
+            ->push(['data' => ['Connected' => true, 'LoggedIn' => true]]),
+            'https://evolution.example.test/instance/info/*' => Http::response(['data' => ['jid' => '5517996655079@s.whatsapp.net']]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', ['event' => 'QRSuccess', 'instanceId' => $instance->instance_key], $this->headers())
+            ->assertOk()->assertJsonPath('status', 'awaiting_pairing');
+        $this->postJson('/webhooks/evolution-go', ['event' => 'Disconnected', 'instanceId' => $instance->instance_key], $this->headers())
+            ->assertOk()->assertJsonPath('status', 'connected');
+        $this->assertSame('connected', $instance->fresh()->status);
+        $this->assertSame('5517996655079', $instance->fresh()->phone_number);
+    }
+
     public function test_it_receives_an_inbound_message_and_creates_support_records(): void
     {
         $instance = $this->createWhatsappInstance();

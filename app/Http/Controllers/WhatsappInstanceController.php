@@ -177,10 +177,9 @@ class WhatsappInstanceController extends Controller
                 ? $this->whatsAppCloudApiService->testInstanceConnection($instance)
                 : $this->evolutionGoService->testInstanceConnection($instance);
         } catch (Throwable $exception) {
-            $instance->forceFill([
-                'status' => 'error',
-            ])->save();
-
+            if (($instance->settings['driver'] ?? null) !== 'evolution_go_native') {
+                $instance->forceFill(['status' => 'error'])->save();
+            }
             Log::warning('WhatsApp instance connection test failed.', [
                 'instance_id' => $instance->id,
                 'organization_id' => $instance->organization_id,
@@ -200,10 +199,9 @@ class WhatsappInstanceController extends Controller
         }
 
         if (! ($result['ok'] ?? false)) {
-            $instance->forceFill([
-                'status' => 'error',
-            ])->save();
-
+            if (($instance->settings['driver'] ?? null) !== 'evolution_go_native') {
+                $instance->forceFill(['status' => 'error'])->save();
+            }
             Log::warning('WhatsApp instance provider test returned failure.', [
                 'instance_id' => $instance->id,
                 'organization_id' => $instance->organization_id,

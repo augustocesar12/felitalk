@@ -9,7 +9,7 @@ final readonly class MeetingWebhookDTO
 {
     public const EVENTS = [
         'meeting.created', 'meeting.started', 'participant.joined',
-        'participant.left', 'meeting.ended', 'meeting.failed',
+        'participant.left', 'meeting.ended', 'meeting.cancelled', 'meeting.failed',
     ];
 
     public function __construct(

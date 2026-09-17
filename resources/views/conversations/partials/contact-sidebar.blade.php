@@ -91,7 +91,12 @@
                         @csrf
                         <button type="submit">Reabrir</button>
                     </form>
-                @else
+                @endif
+                @if($canClose || $canDelete)
+                <details class="ft-more-actions">
+                    <summary>Mais ações</summary>
+                    <div>
+                @if($conversation->status !== 'closed' && $canClose)
                     <form method="POST" action="{{ route('conversations.close', $conversation) }}" data-swal-confirm="true" data-swal-icon="warning" data-swal-title="Encerrar atendimento?" data-swal-text="O atendimento sera encerrado e o cliente precisara enviar nova mensagem para reabrir o fluxo." data-swal-confirm-button="Sim, encerrar" data-swal-confirm-color="#dc2626">
                         @csrf
                         <button type="submit" class="danger" @disabled(! $canClose)>Encerrar</button>
@@ -103,6 +108,9 @@
                         @method('DELETE')
                         <button type="submit" class="danger">Excluir</button>
                     </form>
+                @endif
+                    </div>
+                </details>
                 @endif
             </div>
         </section>
@@ -138,8 +146,10 @@
                 @if($canEditContact && $opportunityPipelines->flatMap->stages->isNotEmpty())
                     <form method="POST" action="{{ route('opportunities.from-conversation', $conversation) }}" class="mt-2">
                         @csrf
-                        <input type="text" name="title" class="form-control-erpro" maxlength="255" required placeholder="Título da oportunidade">
-                        <select name="stage_id" class="form-control-erpro mt-2" required>
+                        <label for="newOpportunityTitle">Título da oportunidade</label>
+                        <input id="newOpportunityTitle" type="text" name="title" class="form-control-erpro" maxlength="255" required placeholder="Título da oportunidade">
+                        <label for="newOpportunityStage">Etapa</label>
+                        <select id="newOpportunityStage" name="stage_id" class="form-control-erpro mt-2" required>
                             @foreach($opportunityPipelines as $pipeline)
                                 @foreach($pipeline->stages as $stage)<option value="{{ $stage->id }}">{{ $pipeline->name }} · {{ $stage->name }}</option>@endforeach
                             @endforeach

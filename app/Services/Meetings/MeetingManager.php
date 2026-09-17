@@ -1,0 +1,113 @@
+<?php
+
+namespace App\Services\Meetings;
+
+use App\Contracts\Meetings\MeetingProvider;
+use App\Data\Meetings\CreateMeetingDTO;
+use App\Models\Conversation;
+use App\Models\Meeting;
+use App\Models\User;
+use App\Services\Messaging\DomainEventBus;
+use App\Services\Messaging\OutboundMessageSender;
+use App\Services\WhatsApp\MessageService;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+
+final class MeetingManager
+{
+    public function __construct(
+        private readonly MeetingProvider $provider,
+        private readonly MessageService $messages,
+        private readonly OutboundMessageSender $sender,
+        private readonly DomainEventBus $events,
+    ) {}
+
+    public function create(Conversation $conversation, User $actor, string $key): Meeting
+    {
+        $conversation->loadMissing(['contact', 'whatsappInstance', 'organization']);
+        if (! $conversation->contact?->phone || ! $conversation->whatsappInstance?->canSendOutboundMessages()) {
+            throw new RuntimeException('A conversa precisa de contato e canal WhatsApp ativo.');
+        }
+
+        $meeting = Meeting::query()->firstOrCreate(
+            ['organization_id' => $conversation->organization_id, 'idempotency_key' => $key],
+            ['conversation_id' => $conversation->id, 'contact_id' => $conversation->contact_id,
+                'created_by' => $actor->id, 'provider' => 'felimeet', 'status' => 'creating']
+        );
+        if ($meeting->conversation_id !== $conversation->id || $meeting->created_by !== $actor->id) {
+            throw new RuntimeException('Chave de operação já utilizada.');
+        }
+        if ($meeting->remote_meeting_id || $meeting->status === 'failed') {
+            return $meeting;
+        }
+
+        try {
+            $remote = $this->provider->create(new CreateMeetingDTO(
+                $conversation->organization_id, 'Videoatendimento', $conversation->id, null,
+                ['source' => 'felitalk', 'external_reference' => 'conversation:'.$conversation->id,
+                    'idempotency_key' => $key]
+            ));
+            $meeting->update([
+                'remote_meeting_id' => $remote->id, 'status' => $remote->status === 'created' ? 'waiting' : $remote->status,
+                'host_url' => $remote->hostUrl ?: $remote->joinUrl,
+                'guest_url' => $remote->guestUrl, 'expires_at' => $remote->expiresAt,
+            ]);
+            $this->record($meeting, 'meeting.created', 'Videochamada criada.');
+        } catch (\Throwable $error) {
+            $meeting->update(['status' => 'failed']);
+            throw $error;
+        }
+
+        return $meeting;
+    }
+
+    public function invite(Meeting $meeting, User $actor): void
+    {
+        $conversation = $meeting->conversation()->with(['contact', 'whatsappInstance', 'organization'])->firstOrFail();
+        $url = $meeting->guest_url;
+        if (! $url || ! filter_var($url, FILTER_VALIDATE_URL) || parse_url($url, PHP_URL_SCHEME) !== 'https') {
+            throw new RuntimeException('FeliMeet ainda não forneceu um convite HTTPS para o cliente.');
+        }
+        if (! $conversation->contact?->phone || ! $conversation->whatsappInstance?->canSendOutboundMessages()) {
+            throw new RuntimeException('O canal WhatsApp não está disponível para o convite.');
+        }
+
+        $message = DB::transaction(function () use ($conversation, $actor, $meeting, $url) {
+            $message = $this->messages->createOutboundMessage($conversation, $actor, 'Entre na videochamada: '.$url);
+            $message->update(['payload' => array_merge($message->payload ?? [], ['meeting_id' => $meeting->id])]);
+
+            return $message;
+        });
+        $this->sender->send($message);
+        if ($message->fresh()->status === 'failed') {
+            throw new RuntimeException('O convite foi registrado, mas o WhatsApp recusou o envio.');
+        }
+    }
+
+    public function end(Meeting $meeting): Meeting
+    {
+        if (! $meeting->remote_meeting_id) {
+            throw new RuntimeException('A reunião ainda não foi criada no FeliMeet.');
+        }
+        $remote = $this->provider->end($meeting->remote_meeting_id);
+        $meeting->update(['status' => $remote->status, 'ended_at' => $remote->endedAt ?: now()]);
+        $this->record($meeting, 'meeting.ended', 'Videochamada encerrada.');
+
+        return $meeting;
+    }
+
+    public function record(Meeting $meeting, string $event, string $description, array $metadata = []): void
+    {
+        $meeting->conversation->events()->create([
+            'organization_id' => $meeting->organization_id,
+            'department_id' => $meeting->conversation->current_department_id,
+            'user_id' => $meeting->created_by,
+            'event_type' => $event,
+            'description' => $description,
+            'metadata' => array_merge(['meeting_id' => $meeting->id], $metadata),
+        ]);
+        $this->events->record($meeting->organization_id, $meeting->conversation_id, $event,
+            array_merge(['meeting_id' => $meeting->id, 'status' => $meeting->status], $metadata),
+            $event.':'.$meeting->id.':'.($metadata['event_id'] ?? 'local'));
+    }
+}

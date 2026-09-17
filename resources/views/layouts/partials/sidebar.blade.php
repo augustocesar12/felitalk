@@ -59,7 +59,7 @@
             @endif
             @if($canAccessContextSearch)
                 <a href="{{ route('admin.conversation-context-search.index') }}" title="Busca inteligente" class="sidebar-link {{ request()->routeIs('admin.conversation-context-search.*') ? 'active' : '' }}">
-                    <i class="bi bi-stars"></i><span>Busca inteligente</span><span class="sidebar-plan-chip is-pro">Pro</span>
+                    <i class="bi bi-stars"></i><span>Busca inteligente</span>
                 </a>
             @endif
         @endif
@@ -73,17 +73,17 @@
             @endif
             @if($canAccessTickets)
                 <a href="{{ route('tickets.index') }}" title="Chamados" class="sidebar-link {{ request()->routeIs('tickets.*') ? 'active' : '' }}">
-                    <i class="bi bi-ticket-perforated"></i><span>Chamados</span><span class="sidebar-addon-dot" title="Add-on"></span>
+                    <i class="bi bi-ticket-perforated"></i><span>Chamados</span>
                 </a>
             @endif
             @if($canAccessInventory)
                 <a href="{{ route('inventory.index') }}" title="Inventario" class="sidebar-link {{ request()->routeIs('inventory.*') ? 'active' : '' }}">
-                    <i class="bi bi-box-seam"></i><span>Inventario</span><span class="sidebar-addon-dot" title="Add-on"></span>
+                    <i class="bi bi-box-seam"></i><span>Inventário</span>
                 </a>
             @endif
             @if($canAccessEventSales)
                 <a href="{{ route('events.index') }}" title="Eventos" class="sidebar-link {{ request()->routeIs('events.*') ? 'active' : '' }}">
-                    <i class="bi bi-grid-3x3-gap"></i><span>Eventos</span><span class="sidebar-addon-dot" title="Add-on"></span>
+                    <i class="bi bi-grid-3x3-gap"></i><span>Eventos</span>
                 </a>
             @endif
         @endif
@@ -102,12 +102,13 @@
                 </a>
             @endif
             @if($hasSettingsLinks)
+            <a href="{{ $canManageCompany ? route('settings.organization.edit') : ($canManageDepartmentVariables ? route('settings.departments.index') : ($canManageStudents ? route('settings.students.index') : route('settings.staff-members.index'))) }}" class="sidebar-link sidebar-settings-shortcut {{ $settingsActive ? 'active' : '' }}" aria-label="Abrir configurações" title="Configurações"><i class="bi bi-gear"></i><span>Configurações</span></a>
             <details class="sidebar-group sidebar-settings-group" @if($settingsActive) open @endif>
                 <summary class="sidebar-group-summary sidebar-link {{ $settingsActive ? 'active' : '' }}">
-                    <i class="bi bi-gear"></i><span>Configuracoes</span><i class="bi bi-chevron-down sidebar-group-icon"></i>
+                    <i class="bi bi-gear"></i><span>Configurações</span><i class="bi bi-chevron-down sidebar-group-icon"></i>
                 </summary>
                 <div class="sidebar-group-links">
-                    @if($canManageCompany)<a href="{{ route('settings.organization.edit') }}" class="sidebar-sublink {{ request()->routeIs('settings.organization.*') ? 'active' : '' }}">Organização e plano</a>@endif
+                    @if($canManageCompany)<a href="{{ route('settings.organization.edit') }}" class="sidebar-sublink {{ request()->routeIs('settings.organization.*') ? 'active' : '' }}">Organização e recursos</a>@endif
                     @if($canManageDepartmentVariables)<a href="{{ route('settings.departments.index') }}" class="sidebar-sublink {{ request()->routeIs('settings.departments.*') ? 'active' : '' }}">Canais e filas</a>@endif
                     @if($canManageStudents)<a href="{{ route('settings.students.index') }}" class="sidebar-sublink {{ request()->routeIs('settings.students.*') ? 'active' : '' }}">Alunos</a>@endif
                     @if($canManageStaffMembers)<a href="{{ route('settings.staff-members.index') }}" class="sidebar-sublink {{ request()->routeIs('settings.staff-members.*') ? 'active' : '' }}">Pessoas internas</a>@endif
@@ -123,7 +124,7 @@
             <div class="user-avatar">{{ strtoupper(substr($user?->name ?? 'A', 0, 1)) }}</div>
             <div class="user-info">
                 <div class="user-name">{{ $user?->name ?? 'Administrador' }}</div>
-                <div class="user-role">Plano {{ $organization?->planLabel() ?? 'Essencial' }}</div>
+                <div class="user-role">{{ $user?->systemRoleLabel() }}</div>
             </div>
         </a>
         @auth

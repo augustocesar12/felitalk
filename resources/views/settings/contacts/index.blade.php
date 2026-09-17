@@ -12,7 +12,7 @@
     </a>
 </div>
 
-<div class="erpro-card table-responsive-erpro">
+<div class="erpro-card table-responsive-erpro ft-desktop-records">
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
         <thead>
             <tr>
@@ -121,5 +121,19 @@
             @endforelse
         </tbody>
     </table>
+</div>
+<div class="ft-mobile-records" aria-label="Contatos">
+    @forelse($contacts as $contact)
+        <x-mobile-record-card :title="$contact->name ?: 'Contato'" :subtitle="$contact->phone" :status="$contact->is_active ? 'Ativo' : 'Inativo'">
+            <p><strong>Tipo:</strong> {{ $contactTypeOptions[$contact->contact_type] ?? $contact->contact_type }}</p>
+            @if($contact->email)<p><strong>E-mail:</strong> {{ $contact->email }}</p>@endif
+            <p><strong>Alunos:</strong> {{ $contact->students->pluck('name')->join(', ') ?: 'Nenhum' }}</p>
+            <p><strong>Turmas:</strong> {{ $contact->classrooms->pluck('name')->join(', ') ?: 'Nenhuma' }}</p>
+            <p><strong>Tags:</strong> {{ $contact->tags->pluck('name')->join(', ') ?: 'Nenhuma' }}</p>
+            <a class="btn-outline-erpro" href="{{ route('settings.contacts.edit', $contact) }}">Editar contato</a>
+        </x-mobile-record-card>
+    @empty
+        <div class="ft-empty-state"><strong>Nenhum contato cadastrado</strong><p>Cadastre um contato para iniciar atendimentos.</p></div>
+    @endforelse
 </div>
 @endsection

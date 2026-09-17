@@ -10,7 +10,8 @@
         : ($item->last_message_at?->isYesterday() ? 'Ontem' : $item->last_message_at?->format('d/m'));
 @endphp
 <a href="{{ route('conversations.show', $item) }}"
-   class="atende-conversation {{ (int) ($activeConversationId ?? 0) === $item->id ? 'active' : '' }}"
+   class="atende-conversation {{ (int) ($activeConversationId ?? 0) === $item->id ? 'active' : '' }} {{ $item->unread_count ? 'is-unread' : '' }}"
+   @if((int) ($activeConversationId ?? 0) === $item->id) aria-current="page" @endif
    data-conversation-id="{{ $item->id }}"
    data-unread-count="{{ (int) $item->unread_count }}"
    data-sort-key="{{ $item->last_message_at?->getTimestampMs() ?? $item->id }}">
@@ -26,7 +27,7 @@
         </span>
         <span class="atende-mini-tag {{ $item->status === 'waiting' ? 'warning' : '' }}">
             {{ $item->currentDepartment?->name ?? 'Triagem' }}
-            @if(! $item->assignedUser && $item->status !== 'closed') · sem responsavel @endif
         </span>
+        <span class="atende-conversation-state">{{ $item->status === 'waiting' ? 'Aguardando' : \App\Models\Conversation::statusLabel($item->status) }} · {{ $item->assignedUser?->name ?? 'Sem responsável' }}</span>
     </span>
 </a>

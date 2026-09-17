@@ -46,6 +46,45 @@ class WhatsappInstanceSettingsTest extends TestCase
             ->assertDontSee('secret-key');
     }
 
+    public function test_verify_native_go_uses_provider_login_state_without_disconnecting_session(): void
+    {
+        $organization = Organization::query()->create(['name' => 'Empresa', 'timezone' => 'America/Sao_Paulo', 'is_active' => true]);
+        $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id, 'name' => 'Canal', 'provider' => 'evolution_go',
+            'instance_key' => 'canal', 'remote_instance_id' => 'remote-1',
+            'base_url' => 'https://evolution.example.test', 'api_key' => 'token',
+            'settings' => ['driver' => 'evolution_go_native'], 'status' => 'connected', 'is_active' => true,
+        ]);
+        Http::fake(['https://evolution.example.test/instance/status' => Http::response([
+            'data' => ['LoggedIn' => true, 'Connected' => true],
+        ])]);
+
+        $this->actingAs($admin)->post(route('settings.whatsapp-instances.test', $instance))
+            ->assertRedirect(route('settings.whatsapp-instances.index'));
+
+        $this->assertSame('connected', $instance->fresh()->status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_verify_native_go_keeps_current_status_when_provider_request_fails(): void
+    {
+        $organization = Organization::query()->create(['name' => 'Empresa', 'timezone' => 'America/Sao_Paulo', 'is_active' => true]);
+        $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id, 'name' => 'Canal', 'provider' => 'evolution_go',
+            'instance_key' => 'canal', 'remote_instance_id' => 'remote-1',
+            'base_url' => 'https://evolution.example.test', 'api_key' => 'token',
+            'settings' => ['driver' => 'evolution_go_native'], 'status' => 'connected', 'is_active' => true,
+        ]);
+        Http::fake(['https://evolution.example.test/instance/status' => Http::response(['error' => 'temporary'], 503)]);
+
+        $this->actingAs($admin)->post(route('settings.whatsapp-instances.test', $instance))
+            ->assertRedirect(route('settings.whatsapp-instances.index'));
+
+        $this->assertSame('connected', $instance->fresh()->status);
+    }
+
     public function test_it_creates_whatsapp_instance_with_encrypted_api_key(): void
     {
         $organization = Organization::query()->create([
