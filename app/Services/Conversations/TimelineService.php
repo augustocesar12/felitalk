@@ -102,6 +102,12 @@ final class TimelineService
             'sla' => 'SLA',
             'opportunity' => 'Oportunidade',
             'automation' => 'Automação',
+            'meeting.created' => 'Videochamada criada',
+            'meeting.started' => 'Videochamada iniciada',
+            'meeting.participant_joined' => 'Participante entrou',
+            'meeting.participant_left' => 'Participante saiu',
+            'meeting.ended' => 'Videochamada encerrada',
+            'meeting.failed' => 'Falha na videochamada',
         ][$type] ?? ucfirst(str_replace(['.', '_'], ' ', $type));
     }
 }

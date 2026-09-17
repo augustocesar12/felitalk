@@ -48,6 +48,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->validateCsrfTokens(except: [
             'webhooks/evolution-go',
+            'webhooks/felimeet',
             'webhooks/evolution-go/*',
             'webhooks/abacatepay',
             'webhooks/abacatepay/*',

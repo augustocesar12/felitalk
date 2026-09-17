@@ -14,6 +14,8 @@ final class EventCatalog
         'opportunity.created', 'opportunity.stage_changed', 'opportunity.won', 'opportunity.lost',
         'sla.warning', 'sla.breached', 'automation.triggered',
         'ai.intent_detected', 'ai.opportunity_suggested', 'ai.summary_generated',
+        'meeting.created', 'meeting.started', 'meeting.participant_joined',
+        'meeting.participant_left', 'meeting.ended', 'meeting.failed',
     ];
 
     public static function all(bool $includeWildcard = true): array

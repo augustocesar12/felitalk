@@ -3,13 +3,13 @@
 namespace App\Services\Billing;
 
 use App\Models\Organization;
-use App\Models\OrganizationLicense;
 
 class PlanFeatureService
 {
     public function organizationHasFeature(Organization $organization, string $feature): bool
     {
-        $license = OrganizationLicense::where('organization_id', $organization->id)->first();
+        $organization->loadMissing('license');
+        $license = $organization->license;
         if ($license) {
             return app(ErproLicenseService::class)->allows($license, $feature);
         }
@@ -40,29 +40,22 @@ class PlanFeatureService
      */
     public function enabledFeatureLabels(Organization $organization): array
     {
-        if (OrganizationLicense::where('organization_id', $organization->id)->exists()) {
-            return array_filter(array_merge(config('product.feature_labels'), config('product.addons')),
-                fn ($label, $feature) => $this->organizationHasFeature($organization, $feature), ARRAY_FILTER_USE_BOTH);
-        }
-        $features = [];
-        $labels = config('product.feature_labels', []);
+        $labels = array_merge(config('product.feature_labels', []), config('product.addons', []));
+        $known = array_unique(array_merge(
+            array_keys($labels),
+            config('product.plans.essential.features', []),
+            config('product.plans.pro.features', []),
+            array_keys((array) (($organization->settings ?? [])['feature_overrides'] ?? [])),
+        ));
 
-        foreach (config('product.plans.essential.features', []) as $feature) {
+        $features = [];
+        foreach ($known as $feature) {
+            if (! is_string($feature) || ! $organization->hasFeature($feature)) {
+                continue;
+            }
             $features[$feature] = $labels[$feature] ?? str($feature)->replace('_', ' ')->headline()->toString();
         }
 
-        if ($organization->plan === Organization::PLAN_PRO) {
-            foreach (config('product.plans.pro.features', []) as $feature) {
-                $features[$feature] = $labels[$feature] ?? str($feature)->replace('_', ' ')->headline()->toString();
-            }
-        }
-
-        foreach (config('product.addons', []) as $addon => $label) {
-            if ($organization->hasFeature($addon)) {
-                $features[$addon] = $label;
-            }
-        }
-
-        return array_filter($features, fn ($label, $feature) => $this->organizationHasFeature($organization, $feature), ARRAY_FILTER_USE_BOTH);
+        return $features;
     }
 }

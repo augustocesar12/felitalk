@@ -760,19 +760,6 @@ body.conversation-workspace .panel-footer { display: none; }
     font-size: 11.5px;
 }
 .sidebar-sublink:hover { color: #fff; background: rgba(255,255,255,.07); }
-.sidebar-plan-chip {
-    margin-left: auto;
-    padding: 2px 6px;
-    border-radius: 999px;
-    color: #a7f3d0;
-    background: rgba(16,185,129,.15);
-    font-size: 8.5px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: .04em;
-}
-.sidebar-plan-chip.is-pro { color: #c7d2fe; background: rgba(99,102,241,.2); }
-.sidebar-addon-dot { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: #f1b84b; box-shadow: 0 0 0 3px rgba(241,184,75,.12); }
 .sidebar-user { color: inherit; text-decoration: none; }
 .sidebar-footer form { margin-top: 9px; }
 .sidebar-logout {
@@ -789,9 +776,7 @@ body.conversation-workspace .panel-footer { display: none; }
     font-size: 11.5px;
 }
 .sidebar-logout:hover { color: #fff; background: rgba(255,255,255,.06); }
-body.conversation-workspace .nav-section-label,
-body.conversation-workspace .sidebar-plan-chip,
-body.conversation-workspace .sidebar-addon-dot { display: none; }
+body.conversation-workspace .nav-section-label { display: none; }
 body.conversation-workspace .sidebar-settings-group:not([open]) { display: none; }
 
 /* CRM conversacional */
@@ -852,7 +837,7 @@ body.crm-workspace #main-content { padding: 24px; }
 .conversation-crm-opportunity span { margin-top: 3px; color: #60717a; font-size: 10.5px; }
 .conversation-crm-opportunity small { margin-top: 5px; color: #0b846f; font-size: 9.5px; }
 
-/* Plano e capacidades na configuracao da organizacao. */
+/* Recursos ativos na configuração da organização. */
 .plan-overview-card { display: grid; grid-template-columns: minmax(250px,.55fr) minmax(0,1.45fr); gap: 20px; margin-bottom: 16px; padding: 18px; border: 1px solid #bfe5dc; border-radius: 14px; background: linear-gradient(145deg,#fff,#eff9f7); }
 .plan-overview-main { display: flex; align-items: center; gap: 13px; }
 .plan-overview-icon { width: 44px; height: 44px; display: grid; flex: 0 0 44px; place-items: center; border-radius: 12px; color: #fff; background: #0b846f; }
@@ -862,8 +847,6 @@ body.crm-workspace #main-content { padding: 24px; }
 .plan-overview-main small { margin-top: 3px; color: #667781; font-size: 10.5px; line-height: 1.4; }
 .plan-feature-list { display: flex; align-content: center; align-items: center; flex-wrap: wrap; gap: 6px; }
 .plan-feature-pill { padding: 5px 8px; border-radius: 999px; color: #46605b; background: #e3f3ef; font-size: 9px; font-weight: 700; }
-.plan-feature-pill.is-pro { color: #4f46a5; background: #e8e7ff; }
-.plan-feature-pill.is-addon { color: #855c11; background: #fff1cb; }
 
 /* Caixa de entrada mais enxuta, no ritmo visual do WhatsApp Web. */
 body.conversation-index-workspace #main-content { padding: 22px; }
@@ -955,8 +938,6 @@ body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-logo-ico
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-logo-text,
 body:is(.conversation-workspace,.conversation-index-workspace) .nav-section-label,
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link span,
-body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-plan-chip,
-body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-addon-dot,
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-group-links,
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-footer form,
 body:is(.conversation-workspace,.conversation-index-workspace) .user-info { display: none !important; }
@@ -1463,4 +1444,85 @@ body.settings-workspace .plan-feature-pill { font-size: 11px; }
     body.conversation-workspace .atende-composer-field textarea#replyBody { min-height: 44px; height: 44px; font-size: 16px; }
     body.conversation-workspace .atende-composer-wrap .atende-icon-button,
     body.conversation-workspace .atende-send-button { width: 44px; height: 44px; flex-basis: 44px; }
+}
+
+/* FeliTalk: tokens e controles compartilhados da operação. */
+:root {
+    --ft-space-1: 4px; --ft-space-2: 8px; --ft-space-3: 12px; --ft-space-4: 16px;
+    --ft-radius-control: 10px; --ft-radius-card: 16px;
+    --ft-border: #dbe5e7; --ft-focus: #087f6d;
+    --ft-success: #087f6d; --ft-warning: #8a5900; --ft-error: #ad3434;
+    --ft-shadow-card: 0 8px 24px rgba(15, 59, 54, .08);
+}
+:where(button, a, input, select, textarea, summary):focus-visible {
+    outline: 3px solid var(--ft-focus); outline-offset: 2px;
+}
+:where(button, input, select, textarea):disabled { cursor: not-allowed; opacity: .65; }
+.atende-icon-button, .atende-send-button, .atende-inbox-search button,
+.atende-filter-row a, .schedule-icon-button, .schedule-toolbar .btn-outline-erpro {
+    min-inline-size: 44px; min-block-size: 44px;
+}
+.atende-conversation.is-unread { border-inline-start: 3px solid var(--ft-success); }
+.atende-conversation.active { box-shadow: inset 3px 0 var(--ft-focus); }
+.atende-conversation-state { display: inline-block; margin-inline-start: 6px; color: #52636c; font-size: 11px; }
+.atende-conversation-preview > span { overflow-wrap: anywhere; }
+.atende-result-count { padding: 0 14px 5px; color: #566a72; font-size: 11px; }
+.atende-search-clear { color: var(--ft-focus); font-size: 12px; font-weight: 700; padding: 10px 4px; }
+.atende-composer-recipient { padding: 7px 14px 0; color: #52636c; font-size: 11px; font-weight: 700; }
+.ft-meeting-actions { padding: 8px 12px; border-top: 1px solid var(--ft-border); background: #fff; }
+.ft-meeting-actions button, .ft-meeting-card button, .ft-meeting-card a { min-inline-size: 44px; min-block-size: 44px; }
+.ft-meetings { display: flex; gap: 8px; overflow-x: auto; padding: 8px 12px; background: #fff; }
+.ft-meeting-card { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--ft-border); border-radius: var(--ft-radius-control); }
+.ft-meeting-card span { color: #52636c; font-size: 12px; }
+.ft-meeting-card a, .ft-meeting-card button { display: inline-grid; place-items: center; padding: 8px; border: 1px solid var(--ft-border); border-radius: var(--ft-radius-control); background: #fff; color: var(--ft-focus); text-decoration: none; font-size: 12px; font-weight: 700; }
+.ft-meeting-error { padding: 8px 14px; color: var(--ft-error); background: #fff3f3; }
+.ft-meeting-actions button.is-loading, .ft-meeting-card button.is-loading { min-width: max-content; opacity: .7; }
+.ft-dashboard-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.ft-dashboard-header h1 { margin: 0 0 4px; font-size: clamp(24px, 3vw, 32px); }
+.ft-dashboard-header p { margin: 0; color: var(--text-secondary); }
+.ft-dashboard-title { margin: 20px 0 12px; font-size: 17px; }
+.ft-dashboard-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
+.ft-dashboard-card { display: grid; gap: 5px; min-width: 0; min-height: 120px; padding: 16px; border: 1px solid var(--ft-border); border-radius: var(--ft-radius-card); color: var(--text-primary); background: #fff; box-shadow: var(--ft-shadow-card); text-decoration: none; }
+.ft-dashboard-card:hover { color: var(--text-primary); border-color: var(--ft-focus); }
+.ft-dashboard-card.is-attention { border-inline-start: 4px solid var(--ft-warning); }
+.ft-dashboard-card span { color: #52636c; font-size: 12px; }
+.ft-dashboard-card strong { font-size: 29px; line-height: 1.1; }
+.ft-dashboard-card small { color: var(--ft-focus); font-weight: 700; }
+.ft-empty-state { display: grid; justify-items: center; gap: 6px; padding: 34px 16px; text-align: center; color: #52636c; }
+.ft-empty-state i { font-size: 28px; color: var(--ft-focus); }
+.ft-empty-state p { margin: 0; }
+.ft-mobile-records { display: none; }
+.ft-mobile-record-card { padding: 14px; border: 1px solid var(--ft-border); border-radius: var(--ft-radius-card); background: #fff; overflow-wrap: anywhere; }
+.ft-mobile-record-card header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.ft-mobile-record-card > p { margin: 4px 0 8px; color: #52636c; }
+.ft-mobile-record-status { color: var(--ft-success); font-size: 12px; font-weight: 700; }
+.ft-mobile-record-card summary { min-height: 44px; display: flex; align-items: center; color: var(--ft-focus); font-weight: 700; cursor: pointer; }
+.ft-mobile-record-details { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--ft-border); }
+.ft-mobile-record-details p { margin: 0; }
+.ft-mobile-record-details a { justify-self: start; min-height: 44px; display: inline-flex; align-items: center; }
+.atende-action-grid button, .atende-section-title button, .atende-section-title a { min-height: 44px; }
+.ft-more-actions { grid-column: 1 / -1; border-top: 1px solid var(--ft-border); }
+.ft-more-actions summary { display: flex; align-items: center; min-height: 44px; color: var(--ft-error); font-size: 12px; font-weight: 700; cursor: pointer; }
+.ft-more-actions > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding-bottom: 8px; }
+.sidebar-settings-shortcut { display: none; }
+body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-settings-group { display: none !important; }
+body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-settings-shortcut.sidebar-link {
+    display: flex; width: 46px !important; height: 46px; margin: 0; padding: 0;
+    justify-content: center; border-radius: 11px;
+}
+@media (max-width: 991.98px) { .ft-dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767.98px) {
+    .ft-dashboard-header { align-items: stretch; flex-direction: column; }
+    .ft-dashboard-grid { gap: 8px; }
+    .ft-dashboard-card { min-height: 112px; padding: 12px; }
+    .ft-desktop-records { display: none !important; }
+    .ft-mobile-records { display: grid; gap: 10px; }
+}
+@media (max-width: 767.98px) {
+    .atende-inbox-search button, .atende-filter-row a { min-block-size: 44px; }
+    .atende-conversation { min-block-size: 96px; }
+    .atende-conversation-state { display: block; margin: 3px 0 0; }
+    .atende-composer-recipient { padding-inline: max(14px, env(safe-area-inset-left)); }
+    body.conversation-workspace .atende-composer-wrap .atende-icon-button,
+    body.conversation-workspace .atende-send-button { min-inline-size: 44px; min-block-size: 44px; }
 }

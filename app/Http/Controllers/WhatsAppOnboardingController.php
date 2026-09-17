@@ -7,6 +7,7 @@ use App\Exceptions\MessagingConnectionException;
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
 use App\Services\WhatsApp\AutomationSettingsService;
+use App\Services\WhatsApp\EvolutionGoProvisioningService;
 use App\Services\WhatsApp\PhoneNumberNormalizer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -221,9 +222,20 @@ class WhatsAppOnboardingController extends Controller
 
     private function markConnected(Organization $organization, WhatsappInstance $instance): void
     {
+        $phone = $instance->phone_number;
+        if (blank($phone)) {
+            try {
+                $phone = app(EvolutionGoProvisioningService::class)->connectedPhoneNumber($instance);
+            } catch (Throwable $exception) {
+                Log::warning('Evolution Go connected phone could not be synchronized.', [
+                    'whatsapp_instance_id' => $instance->id, 'exception' => $exception::class,
+                ]);
+            }
+        }
         $instance->forceFill([
             'status' => 'connected', 'last_connected_at' => now(),
             'pairing_expires_at' => null, 'provisioning_error' => null,
+            'phone_number' => $phone ?: $instance->phone_number,
         ])->save();
         $this->updateOrganizationOnboarding($organization, 'completed');
     }

@@ -7,6 +7,7 @@ use App\Data\Messaging\ConnectionChallengeDTO;
 use App\Data\Messaging\ConnectionStatusDTO;
 use App\Exceptions\MessagingConnectionException;
 use App\Models\WhatsappInstance;
+use App\Support\PhoneNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
@@ -104,7 +105,7 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
             ?? data_get($payload, 'connected') ?? data_get($payload, 'Connected');
         $status = $this->providerStatus($payload);
         $connected = $loggedIn !== null
-            ? (bool) $loggedIn
+            ? ((bool) $loggedIn && ($transportConnected === null || (bool) $transportConnected))
             : ((bool) $transportConnected || in_array($status, ['open', 'connected', 'online'], true));
         $ready = $connected || (bool) $transportConnected;
 
@@ -116,6 +117,24 @@ class EvolutionGoProvisioningService implements MessagingConnectionProvider
         $status = $this->getConnectionStatus($instance);
 
         return ['connected' => $status->connected, 'status' => $status->status, 'payload' => $status->metadata];
+    }
+
+    public function connectedPhoneNumber(WhatsappInstance $instance): ?string
+    {
+        if (blank($instance->remote_instance_id)) {
+            return null;
+        }
+
+        $response = $this->send('instance_info', fn () => $this->adminRequest(null)
+            ->get('/instance/info/'.$instance->remote_instance_id));
+        $jid = (string) data_get($this->json($response, 'instance_info'), 'data.jid', '');
+        if (preg_match('/^([0-9]{12,15})(?::[0-9]+)?@s\.whatsapp\.net$/', $jid, $matches) !== 1) {
+            return null;
+        }
+
+        $phone = PhoneNumber::normalize($matches[1]);
+
+        return PhoneNumber::isValid($phone) ? $phone : null;
     }
 
     public function qrCode(WhatsappInstance $instance): array

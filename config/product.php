@@ -57,6 +57,7 @@ return [
     ],
 
     'addons' => [
+        'felimeet' => 'FeliMeet',
         'internal_requests' => 'Solicitacoes internas',
         'tickets' => 'Chamados',
         'inventory' => 'Inventario',

@@ -68,9 +68,40 @@
 
         <div id="chatFeedback" class="atende-chat-feedback" style="display:none;"></div>
 
+        @if($meetingsEnabled && $canReply && ! $isInternalPortal)
+            <div class="ft-meeting-actions">
+                <form method="POST" action="{{ route('conversations.meetings.store', $conversation) }}">
+                    @csrf
+                    <input type="hidden" name="idempotency_key" value="{{ (string) \Illuminate\Support\Str::uuid() }}">
+                    <button type="submit" class="btn-outline-erpro"><i class="bi bi-camera-video"></i> Iniciar videochamada</button>
+                </form>
+            </div>
+        @endif
+        @if($meetingsEnabled && $conversationMeetings->isNotEmpty())
+            <section class="ft-meetings" aria-label="Videochamadas desta conversa">
+                @foreach($conversationMeetings as $meeting)
+                    <div class="ft-meeting-card">
+                        <strong>Videochamada #{{ $meeting->id }}</strong>
+                        <span>{{ ['creating' => 'Criando', 'waiting' => 'Aguardando', 'active' => 'Em andamento', 'ended' => 'Encerrada', 'cancelled' => 'Cancelada', 'failed' => 'Falhou'][$meeting->status] ?? $meeting->status }}</span>
+                        @if($meeting->host_url && in_array(parse_url($meeting->host_url, PHP_URL_SCHEME), ['https'], true))
+                            <a href="{{ $meeting->host_url }}" target="_blank" rel="noopener noreferrer">Entrar</a>
+                        @endif
+                        @if($canReply && $meeting->guest_url && in_array($meeting->status, ['waiting', 'active'], true))
+                            <form method="POST" action="{{ route('conversations.meetings.invite', [$conversation, $meeting]) }}">@csrf<button type="submit">Reenviar convite</button></form>
+                        @endif
+                        @if($canReply && in_array($meeting->status, ['waiting', 'active'], true))
+                            <form method="POST" action="{{ route('conversations.meetings.end', [$conversation, $meeting]) }}">@csrf<button type="submit">Encerrar</button></form>
+                        @endif
+                    </div>
+                @endforeach
+            </section>
+        @endif
+        @if($errors->has('meeting'))<p class="ft-meeting-error" role="alert">{{ $errors->first('meeting') }}</p>@endif
+
         <form id="replyForm" method="POST" action="{{ \App\Support\ConversationRoutes::url('conversations.messages.store', $conversation) }}">
             @csrf
-            <span class="visually-hidden">Digite <code>/</code> para inserir variáveis.</span>
+            <label class="visually-hidden" for="replyBody">Mensagem para {{ $displayName }}. Digite / para inserir variáveis.</label>
+            <div class="atende-composer-recipient" aria-live="polite">{{ $conversation->whatsappInstance?->name ?? 'Canal de atendimento' }} · {{ $displayName }}</div>
             @php($workspaceQuickReplies = ($conversation->currentDepartment?->quickReplies ?? collect())->take(3))
             @if($workspaceQuickReplies->isNotEmpty() || $manualMessageTemplates->isNotEmpty())
                 <div class="atende-quick-replies">
@@ -90,7 +121,7 @@
                 <button type="button" class="atende-icon-button" aria-label="Emoji" title="Emoji"><i class="bi bi-emoji-smile"></i></button>
                 <button id="replyAttachButton" type="button" class="atende-icon-button" aria-label="Anexar" title="Anexar" @disabled(! $canReply)><i class="bi bi-paperclip"></i></button>
                 <div class="atende-composer-field">
-                    <textarea id="replyBody" name="body" rows="1" placeholder="Digite uma mensagem" aria-label="Mensagem" @disabled(! $canReply)>{{ old('body') }}</textarea>
+                    <textarea id="replyBody" name="body" rows="1" placeholder="Digite uma mensagem" @disabled(! $canReply)>{{ old('body') }}</textarea>
                     <div id="messageVariableMenu" class="atende-composer-menu" style="display:none;"></div>
                     <div id="manualTemplateMenu" class="atende-composer-menu" style="display:none;"></div>
                 </div>
@@ -139,6 +170,15 @@
     const statusBadge = document.getElementById('conversationStatusBadge');
     const assignmentLabel = document.getElementById('conversationAssignmentLabel');
     const replyForm = document.getElementById('replyForm');
+    document.querySelectorAll('.ft-meeting-actions form, .ft-meeting-card form').forEach((form) => {
+        form.addEventListener('submit', (event) => {
+            if (form.dataset.submitted === 'true') { event.preventDefault(); return; }
+            form.dataset.submitted = 'true';
+            form.setAttribute('aria-busy', 'true');
+            const button = form.querySelector('button[type="submit"]');
+            if (button) { button.disabled = true; button.classList.add('is-loading'); }
+        });
+    });
     const replyBody = document.getElementById('replyBody');
     const replySubmitButton = document.getElementById('replySubmitButton');
     const replyAttachButton = document.getElementById('replyAttachButton');
@@ -562,6 +602,13 @@
     }
 
     if (replyBody && replyForm) {
+        const draftKey = `felitalk:conversation:${@json($conversation->id)}:draft`;
+        if (!replyBody.value) {
+            try { replyBody.value = sessionStorage.getItem(draftKey) || ''; } catch (_) {}
+        }
+        replyBody.addEventListener('input', () => {
+            try { sessionStorage.setItem(draftKey, replyBody.value); } catch (_) {}
+        });
         replyBody.addEventListener('keydown', function (event) {
             if (messageVariableMenu?.style.display !== 'none' && filteredVariables.length) {
                 if (event.key === 'ArrowDown') {
@@ -685,6 +732,7 @@
                 }
 
                 if (response.ok && data.success) {
+                    try { sessionStorage.removeItem(draftKey); } catch (_) {}
                     showChatFeedback('success', data.feedback || 'Mensagem enviada.');
                 } else {
                     if (!data.message) {

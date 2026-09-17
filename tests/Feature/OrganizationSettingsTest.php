@@ -32,6 +32,19 @@ class OrganizationSettingsTest extends TestCase
             ->assertSee('/site', false);
     }
 
+    public function test_conversation_sidebar_settings_shortcut_has_a_real_destination(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base', 'timezone' => 'America/Sao_Paulo', 'is_active' => true,
+        ]);
+        $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)->get('/conversations')->assertOk()
+            ->assertSee('sidebar-settings-shortcut', false)
+            ->assertSee('aria-label="Abrir configurações"', false)
+            ->assertSee('href="'.route('settings.organization.edit').'"', false);
+    }
+
     public function test_it_updates_organization_profile_and_website_setting(): void
     {
         $organization = Organization::query()->create([
