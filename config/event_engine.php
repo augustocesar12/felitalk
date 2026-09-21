@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'provisioning_replay_seconds' => (int) env('ERPRO_PROVISIONING_REPLAY_SECONDS', 300),
+    'erpro_provisioning_public_key' => env('ERPRO_PROVISIONING_PUBLIC_KEY'),
+    'erpro_provisioning_public_key_path' => env('ERPRO_PROVISIONING_PUBLIC_KEY_PATH'),
     'enabled' => env('EVENT_ENGINE_ENABLED', true),
     'connection' => env('EVENT_ENGINE_CONNECTION', 'database'),
     'queue' => 'events',

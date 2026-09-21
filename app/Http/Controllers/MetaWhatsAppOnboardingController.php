@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\PlatformAuditLog;
 use App\Models\WhatsappInstance;
 use App\Services\WhatsApp\MetaEmbeddedSignupService;
+use App\Services\Onboarding\OnboardingManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,7 @@ use Throwable;
 
 class MetaWhatsAppOnboardingController extends Controller
 {
-    public function configuration(Request $request, MetaEmbeddedSignupService $meta): JsonResponse
+    public function configuration(Request $request, MetaEmbeddedSignupService $meta, OnboardingManager $onboarding): JsonResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
 
@@ -26,17 +27,17 @@ class MetaWhatsAppOnboardingController extends Controller
         }
 
         $nonce = Str::random(64);
-        $request->session()->put('meta_embedded_signup', [
-            'nonce_hash' => hash('sha256', $nonce),
-            'organization_id' => $request->user()->organization_id,
-            'expires_at' => now()->addMinutes(10)->timestamp,
-        ]);
+        try {
+            $onboarding->beginMetaAuthorization($request->user()->organization, $request->user(), $nonce);
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 403);
+        }
 
         return response()->json($configuration + ['onboarding_token' => $nonce])
             ->header('Cache-Control', 'private, no-store');
     }
 
-    public function connect(Request $request, MetaEmbeddedSignupService $meta): JsonResponse
+    public function connect(Request $request, MetaEmbeddedSignupService $meta, OnboardingManager $onboarding): JsonResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
         $data = $request->validate([
@@ -46,16 +47,20 @@ class MetaWhatsAppOnboardingController extends Controller
             'onboarding_token' => ['required', 'string', 'size:64'],
         ]);
 
-        $state = $request->session()->pull('meta_embedded_signup');
-        if (! is_array($state)
-            || (int) ($state['organization_id'] ?? 0) !== (int) $request->user()->organization_id
-            || (int) ($state['expires_at'] ?? 0) < now()->timestamp
-            || ! hash_equals((string) ($state['nonce_hash'] ?? ''), hash('sha256', $data['onboarding_token']))) {
+        $existing = WhatsappInstance::query()->where('organization_id', $request->user()->organization_id)
+            ->where('provider', 'whatsapp_cloud_api')->get()
+            ->first(fn (WhatsappInstance $instance) => $instance->cloudApiPhoneNumberId() === $data['phone_number_id']);
+        if ($existing?->status === 'connected') {
+            $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_connected', 'whatsapp_meta', ['instance_id' => $existing->id, 'status' => 'connected']);
+            return response()->json(['message' => 'Este WhatsApp já está conectado.', 'instance_id' => $existing->id, 'redirect_url' => route('settings.whatsapp-instances.index')]);
+        }
+        if (! $onboarding->consumeMetaAuthorization($request->user()->organization, $data['onboarding_token'])) {
             return response()->json(['message' => 'Esta autorização expirou. Inicie novamente a conexão com a Meta.'], 419);
         }
 
         try {
             $instance = $meta->connect($request->user()->organization, $data);
+            $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_connected', 'whatsapp_meta', ['instance_id' => $instance->id, 'status' => 'connected']);
             PlatformAuditLog::query()->create([
                 'actor_id' => $request->user()->id,
                 'organization_id' => $request->user()->organization_id,
@@ -71,13 +76,13 @@ class MetaWhatsAppOnboardingController extends Controller
                 'redirect_url' => route('settings.whatsapp-instances.index'),
             ]);
         } catch (Throwable $exception) {
+            $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_failed', 'whatsapp_meta', ['error_code' => class_basename($exception)]);
             Log::warning('Meta Embedded Signup connection failed.', [
                 'organization_id' => $request->user()->organization_id,
                 'exception' => $exception::class,
-                'message' => $exception->getMessage(),
             ]);
 
-            return response()->json(['message' => $exception->getMessage()], 422);
+            return response()->json(['message' => 'Não foi possível concluir a conexão com a Meta. Revise a autorização e tente novamente.'], 422);
         }
     }
 

@@ -9,6 +9,7 @@ use App\Models\WhatsappInstance;
 use App\Services\WhatsApp\AutomationSettingsService;
 use App\Services\WhatsApp\EvolutionGoProvisioningService;
 use App\Services\WhatsApp\PhoneNumberNormalizer;
+use App\Services\Onboarding\OnboardingManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -23,6 +24,7 @@ class WhatsAppOnboardingController extends Controller
     public function __construct(
         private readonly MessagingConnectionProvider $provider,
         private readonly PhoneNumberNormalizer $phones,
+        private readonly OnboardingManager $onboarding,
     ) {}
 
     public function connect(Request $request): JsonResponse
@@ -49,6 +51,12 @@ class WhatsAppOnboardingController extends Controller
         }
 
         $organization = $request->user()->organization;
+        try {
+            $this->onboarding->assertProviderAllowed($organization, 'evolution');
+        } catch (\RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage(), 'code' => 'entitlement'], 403);
+        }
+        $this->onboarding->channelEvent($organization, $request->user(), 'onboarding.channel_started', 'evolution');
         $instance = $this->selectedInstance($organization, $data['instance_id'] ?? null);
         $lock = Cache::lock('whatsapp-onboarding:'.$organization->id, 40);
         if (! $lock->get()) {
@@ -174,7 +182,6 @@ class WhatsAppOnboardingController extends Controller
                 'phone_number' => $phone ?: $instance->phone_number, 'status' => 'awaiting_pairing',
                 'pairing_expires_at' => $challenge->expiresAt, 'provisioning_error' => null, 'settings' => $settings,
             ])->save();
-            $this->updateOrganizationOnboarding($organization, 'awaiting_whatsapp_pairing');
 
             Log::info('WhatsApp onboarding challenge prepared.', [
                 'organization_id' => $organization->id, 'whatsapp_instance_id' => $instance->id,
@@ -204,6 +211,7 @@ class WhatsAppOnboardingController extends Controller
             }
             $instance?->forceFill(['status' => 'error', 'provisioning_error' => $this->diagnosticCode($exception)])->save();
             $this->logFailure($exception, $organization, $instance, $mode, $correlationId, $startedAt);
+            $this->onboarding->channelEvent($organization, auth()->user(), 'onboarding.channel_failed', 'evolution', ['instance_id' => $instance?->id, 'error_code' => $this->diagnosticCode($exception)]);
             $safeMessage = $exception instanceof MessagingConnectionException ? $exception->safeMessage() : 'Não foi possível preparar a conexão agora. Tente novamente ou contate o suporte.';
 
             return response()->json([
@@ -237,7 +245,7 @@ class WhatsAppOnboardingController extends Controller
             'pairing_expires_at' => null, 'provisioning_error' => null,
             'phone_number' => $phone ?: $instance->phone_number,
         ])->save();
-        $this->updateOrganizationOnboarding($organization, 'completed');
+        $this->onboarding->channelEvent($organization, auth()->user(), 'onboarding.channel_connected', 'evolution', ['instance_id' => $instance->id, 'status' => 'connected']);
     }
 
     private function selectedInstance(Organization $organization, mixed $instanceId): ?WhatsappInstance
@@ -307,11 +315,4 @@ class WhatsAppOnboardingController extends Controller
         }
     }
 
-    private function updateOrganizationOnboarding(Organization $organization, string $status): void
-    {
-        $settings = $organization->settings ?? [];
-        $settings['onboarding_status'] = $status;
-        $settings['onboarding_updated_at'] = now()->toIso8601String();
-        $organization->forceFill(['settings' => $settings])->save();
-    }
 }

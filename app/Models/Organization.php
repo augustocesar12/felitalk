@@ -30,6 +30,10 @@ class Organization extends Model
         'is_active',
         'licensing_external_id',
         'licensing_status',
+        'provisioning_status',
+        'erpro_customer_external_id',
+        'erpro_license_id',
+        'provisioning_event_id',
     ];
 
     protected function casts(): array
@@ -154,6 +158,11 @@ class Organization extends Model
     public function license(): HasOne
     {
         return $this->hasOne(OrganizationLicense::class);
+    }
+
+    public function onboarding(): HasOne
+    {
+        return $this->hasOne(OrganizationOnboarding::class);
     }
 
     public function apiUsageLogs(): HasMany

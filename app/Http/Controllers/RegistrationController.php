@@ -51,7 +51,8 @@ class RegistrationController extends Controller
                     'onboarding_started_at' => now()->toIso8601String(),
                 ],
                 'is_active' => true,
-                'licensing_status' => 'pending_activation',
+                    'licensing_status' => 'pending_activation',
+                    'provisioning_status' => 'pending',
             ]);
 
             $user = User::query()->create([

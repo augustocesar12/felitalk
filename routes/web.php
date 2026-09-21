@@ -26,6 +26,7 @@ use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\MessageTemplateController;
 use App\Http\Controllers\MetaWhatsAppOnboardingController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\OnboardingController;
 use App\Http\Controllers\OpportunityController;
 use App\Http\Controllers\OrganizationSettingsController;
 use App\Http\Controllers\PagBankConnectController;
@@ -54,9 +55,14 @@ require __DIR__.'/embed.php';
 require __DIR__.'/platform.php';
 
 Route::get('/', function () {
-    return auth()->check()
-        ? redirect()->route(auth()->user()->isSuperAdmin() ? 'platform.dashboard' : 'conversations.index')
-        : redirect()->route('login');
+    if (! auth()->check()) return redirect()->route('login');
+    if (auth()->user()->isSuperAdmin()) return redirect()->route('platform.dashboard');
+    $organization = auth()->user()->organization;
+    if ($organization && ! $organization->usesLegacyLocalLicensing()
+        && app(\App\Services\Onboarding\OnboardingManager::class)->state($organization)->status !== 'completed') {
+        return redirect()->route('onboarding.show');
+    }
+    return redirect()->route('conversations.index');
 });
 
 Route::get('/login', [AuthController::class, 'showLogin'])->middleware('guest')->name('login');
@@ -80,7 +86,7 @@ Route::get('/email/verify/{id}/{hash}', function (EmailVerificationRequest $requ
     $settings['email_verified_at'] = now()->toIso8601String();
     $organization?->forceFill(['settings' => $settings])->save();
 
-    return redirect()->route('conversations.index')->with('success', 'E-mail confirmado. Agora conecte o WhatsApp da sua empresa.');
+    return redirect()->route('onboarding.show')->with('success', 'E-mail confirmado. Continue a configuração inicial da sua empresa.');
 })->middleware(['auth', 'signed'])->name('verification.verify');
 Route::post('/email/verification-notification', function (Request $request) {
     if ($request->user()->hasVerifiedEmail()) {
@@ -122,6 +128,16 @@ Route::get('/pay/{invoice}', [PlatformBillingController::class, 'pay'])->middlew
 Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'verify'])
     ->name('webhooks.whatsapp-cloud-api');
 Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle']);
+
+Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.')->group(function () {
+    Route::get('/', [OnboardingController::class, 'show'])->name('show');
+    Route::post('/start', [OnboardingController::class, 'start'])->middleware('throttle:10,1')->name('start');
+    Route::post('/steps/{step}', [OnboardingController::class, 'completeStep'])
+        ->where('step', 'organization|channel|departments|team|operations')->name('steps.complete');
+    Route::post('/steps/{step}/revisit', [OnboardingController::class, 'revisit'])
+        ->where('step', 'organization|channel|departments|team|operations|review')->name('steps.revisit');
+    Route::post('/complete', [OnboardingController::class, 'complete'])->middleware('throttle:10,1')->name('complete');
+});
 
 Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/onboarding/whatsapp/connect', [WhatsAppOnboardingController::class, 'connect'])

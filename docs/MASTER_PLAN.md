@@ -1430,6 +1430,12 @@ Evolução do licenciamento ERPRO.
 
 Integração ERPRO ↔ FeliTalk.
 
+## Fase 2.5
+
+Provisionamento / Control Plane para ERPRO + FeliTalk SaaS: Application Registration global, identidade e credenciais criptografadas, bootstrap assinado assimetricamente, tenant provisioning idempotente, estado de provisioning separado da licença, outbox, queue, retry e observabilidade. O onboarding depende de aplicação registrada, tenant provisionado e licença ativa.
+
+O provisioning automático de `dedicated_installation`, inclusive ConstruApp, será tratado em fase posterior. O contrato dedicated atual permanece compatível.
+
 ## Fase 3
 
 Onboarding FeliTalk.
