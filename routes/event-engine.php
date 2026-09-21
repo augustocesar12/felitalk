@@ -127,9 +127,46 @@ Artisan::command('erpro:bind {organization} {tenant} {app_slug} {installation_uu
     if (in_array(null, $c, true) || in_array('', $c, true)) {
         return 1;
     }
-    $license = OrganizationLicense::updateOrCreate(['organization_id' => $org->id], ['erpro_tenant_id' => $this->argument('tenant'), 'credentials' => $c, 'snapshot' => null, 'checked_at' => null, 'valid_until' => null]);
+    $license = OrganizationLicense::updateOrCreate(['organization_id' => $org->id], [
+        'deployment_type' => 'dedicated_installation',
+        'erpro_tenant_id' => $this->argument('tenant'),
+        'credentials' => $c,
+        'snapshot' => null,
+        'status' => 'pending_activation',
+        'checked_at' => null,
+        'last_check_attempt_at' => null,
+        'last_validated_at' => null,
+        'last_failed_at' => null,
+        'last_error' => null,
+        'valid_until' => null,
+    ]);
+    $org->update(['licensing_status' => 'pending_activation']);
     $result = app(ErproLicenseService::class)->refresh($license, true);
     $this->info('Vinculo salvo. Validacao: '.(($result->snapshot['valid'] ?? false) ? 'valida' : 'negada/indisponivel'));
+});
+
+Artisan::command('erpro:bind-saas {organization}', function () {
+    $org = Organization::findOrFail($this->argument('organization'));
+    $org->licensing_external_id ??= (string) Str::uuid();
+    $org->licensing_status = 'pending_activation';
+    $org->save();
+
+    $license = OrganizationLicense::updateOrCreate(['organization_id' => $org->id], [
+        'deployment_type' => 'saas_multitenant',
+        'erpro_tenant_id' => $org->licensing_external_id,
+        'credentials' => [],
+        'snapshot' => null,
+        'status' => 'pending_activation',
+        'checked_at' => null,
+        'last_check_attempt_at' => null,
+        'last_validated_at' => null,
+        'last_failed_at' => null,
+        'last_error' => null,
+        'valid_until' => null,
+    ]);
+
+    $result = app(ErproLicenseService::class)->refresh($license, true);
+    $this->info('Vinculo SaaS salvo para tenant '.$org->licensing_external_id.'. Validacao: '.(($result->snapshot['valid'] ?? false) ? 'valida' : 'negada/indisponivel'));
 });
 
 Artisan::command('erpro:sync {--organization=}', function () {
@@ -169,7 +206,11 @@ Artisan::command('billing:renew', function (PlatformBillingService $billing) {
     OrganizationSubscription::query()
         ->where('status', 'past_due')
         ->where('grace_until', '<', now())
-        ->update(['status' => 'suspended']);
+        ->get()
+        ->each(function ($subscription) use ($billing): void {
+            $subscription->update(['status' => 'suspended']);
+            $billing->revokeLegacyPlan($subscription);
+        });
     OrganizationSubscription::query()
         ->where('auto_renew', true)
         ->whereIn('status', ['active', 'past_due'])

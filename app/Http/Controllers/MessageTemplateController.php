@@ -20,6 +20,7 @@ class MessageTemplateController extends Controller
 
         $templates = MessageTemplate::query()
             ->with('department')
+            ->withCount('usages')
             ->where('organization_id', $organization->id)
             ->when(
                 $manageableDepartmentIds !== null,

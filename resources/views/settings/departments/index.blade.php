@@ -20,7 +20,7 @@
     @endunless
 </div>
 
-<div id="departmentsTableBlock" class="erpro-card table-responsive-erpro">
+<div id="departmentsTableBlock" class="erpro-card table-responsive-erpro ft-desktop-records">
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
         <thead>
             <tr>
@@ -62,5 +62,20 @@
             @endforelse
         </tbody>
     </table>
+</div>
+<div class="ft-mobile-records" aria-label="Departamentos">
+    @forelse($departments as $department)
+        <article class="ft-mobile-record-card">
+            <header><strong>{{ $department->name }}</strong><span class="ft-mobile-record-status">{{ $department->is_active ? 'Ativo' : 'Inativo' }}</span></header>
+            <p>{{ $department->description ?: ($department->hierarchy_name ?: 'Sem descrição') }}</p>
+            <details><summary>Ver detalhes</summary><div class="ft-mobile-record-details">
+                <p><strong>Hierarquia:</strong> {{ $department->hierarchy_name ?: 'Não definida' }}</p>
+                <p><strong>Departamento pai:</strong> {{ $department->parentDepartment?->name ?: 'Nenhum' }}</p>
+                <p><strong>Entrada direta:</strong> {{ $department->is_public_entry ? 'Sim' : 'Não' }}</p>
+                <p><strong>Ordem:</strong> {{ $department->sort_order }}</p>
+                <a class="btn-outline-erpro" href="{{ route('settings.departments.edit', $department) }}">{{ $scopedDepartmentEditorAccess ? 'Editar parâmetros' : 'Editar departamento' }}</a>
+            </div></details>
+        </article>
+    @empty <div class="ft-empty-state">{{ $scopedDepartmentEditorAccess ? 'Nenhum departamento vinculado ao seu perfil.' : 'Nenhum departamento cadastrado.' }}</div> @endforelse
 </div>
 @endsection

@@ -30,7 +30,7 @@
             <p style="font-size:14px;color:#64748b;">Você ainda não conectou um número. Use o botão “Começar conexão” acima.</p>
         </div>
     @else
-        <table class="table erpro-table js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
+        <div class="ft-desktop-records"><table class="table erpro-table js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
             <thead>
                 <tr>
                     <th>Canal</th>
@@ -59,34 +59,25 @@
                             </span>
                         </td>
                         <td>
-                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                <a href="{{ route('settings.whatsapp-instances.edit', $instance) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
-                                    <i class="bi bi-chat-square-text"></i> Preferências
-                                </a>
-                                <form method="POST" action="{{ route('settings.whatsapp-instances.test', $instance) }}">
-                                    @csrf
-                                    <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
-                                        <i class="bi bi-wifi"></i> Verificar
-                                    </button>
-                                </form>
-                                @if(!$instance->isCloudApiProvider() && $instance->status !== 'connected')
-                                    <button type="button" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal" data-instance-id="{{ $instance->id }}">
-                                        <i class="bi bi-qr-code"></i> Conectar por QR
-                                    </button>
-                                @endif
-                                @if($instance->isCloudApiProvider() && ($instance->settings['cloud_api_connection_mode'] ?? null) === 'embedded_signup')
-                                    <form method="POST" action="{{ route('settings.whatsapp-instances.disconnect-meta', $instance) }}" onsubmit="return confirm('Desconectar este número e apagar a credencial salva no FeliTalk?');">
-                                        @csrf
-                                        <input type="hidden" name="confirmation" value="disconnect">
-                                        <button type="submit" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;color:#b91c1c;"><i class="bi bi-x-circle"></i> Desconectar</button>
-                                    </form>
-                                @endif
-                            </div>
+                            @include('settings.whatsapp-instances.partials.instance-actions')
                         </td>
                     </tr>
                 @endforeach
             </tbody>
-        </table>
+        </table></div>
+        <div class="ft-mobile-records" aria-label="Canais do WhatsApp">
+            @foreach($instances as $instance)
+                <article class="ft-mobile-record-card">
+                    <header><strong>{{ $instance->name }}</strong><span class="ft-mobile-record-status">{{ ['connected' => 'Conectado', 'pending' => 'Pendente', 'awaiting_pairing' => 'Aguardando celular', 'disconnected' => 'Desconectado', 'error' => 'Precisa de atenção'][$instance->status] ?? 'Em configuração' }}</span></header>
+                    <p>{{ $instance->phone_number ?: 'Número aguardando confirmação' }}</p>
+                    <details><summary>Ver canal e ações</summary><div class="ft-mobile-record-details">
+                        <p><strong>Tipo:</strong> {{ $instance->isCloudApiProvider() ? 'Conexão oficial' : 'Conexão pelo celular' }}</p>
+                        <p><strong>Disponível para atendimento:</strong> {{ $instance->is_active ? 'Sim' : 'Não' }}</p>
+                        @include('settings.whatsapp-instances.partials.instance-actions')
+                    </div></details>
+                </article>
+            @endforeach
+        </div>
         <div style="margin-top:14px;">
             {{ $instances->links() }}
         </div>

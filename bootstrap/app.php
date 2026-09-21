@@ -57,6 +57,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'webhooks/platform-billing/pagbank',
             'webhooks/platform-billing/asaas',
             'webhooks/whatsapp-cloud-api',
+            'webhooks/erpro/licensing',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

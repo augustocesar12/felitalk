@@ -167,7 +167,14 @@ class PlatformBillingTest extends TestCase
 
     public function test_renewal_command_expires_invoices_and_suspends_after_grace_period(): void
     {
-        [, , $subscription] = $this->fixture();
+        [, $organization, $subscription] = $this->fixture();
+        $organization->update([
+            'plan' => Organization::PLAN_PRO,
+            'settings' => [
+                'feature_overrides' => ['crm' => true, 'operational_flag' => false],
+                'billing_feature_overrides' => ['crm'],
+            ],
+        ]);
         $subscription->update(['status' => 'past_due', 'auto_renew' => false, 'grace_until' => now()->subMinute()]);
         $subscription->invoices()->create([
             'number' => 'FT-EXPIRED-1',
@@ -184,6 +191,9 @@ class PlatformBillingTest extends TestCase
 
         $this->assertSame('expired', $subscription->invoices()->sole()->status);
         $this->assertSame('suspended', $subscription->fresh()->status);
+        $this->assertSame(Organization::PLAN_ESSENTIAL, $organization->fresh()->plan);
+        $this->assertArrayNotHasKey('crm', $organization->fresh()->settings['feature_overrides']);
+        $this->assertFalse($organization->fresh()->settings['feature_overrides']['operational_flag']);
     }
 
     private function fixture(): array

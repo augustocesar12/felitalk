@@ -18,7 +18,7 @@
     </a>
 </div>
 
-<div class="erpro-card table-responsive-erpro" style="margin-bottom:16px;">
+<div class="erpro-card table-responsive-erpro ft-desktop-records" style="margin-bottom:16px;">
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="15">
         <thead>
             <tr>
@@ -50,7 +50,7 @@
                             {{ $template->is_active ? 'Ativo' : 'Inativo' }}
                         </span>
                     </td>
-                    <td>{{ $template->usages()->count() }}</td>
+                    <td>{{ $template->usages_count }}</td>
                     <td>
                         <a href="{{ route('settings.message-templates.edit', $template) }}" class="btn-outline-erpro" style="padding:6px 10px;font-size:12px;">
                             <i class="bi bi-pencil"></i> Editar
@@ -60,6 +60,21 @@
             @endforeach
         </tbody>
     </table>
+</div>
+<div class="ft-mobile-records" aria-label="Modelos de mensagem">
+    @forelse($templates as $template)
+        <article class="ft-mobile-record-card">
+            <header><strong>{{ $template->name }}</strong><span class="ft-mobile-record-status">{{ $template->is_active ? 'Ativo' : 'Inativo' }}</span></header>
+            <p>{{ \App\Models\MessageTemplate::channelLabel($template->channel) }} · {{ $template->department?->name ?: 'Organização inteira' }}</p>
+            <details><summary>Ver detalhes</summary><div class="ft-mobile-record-details">
+                @if($template->subject)<p><strong>Assunto:</strong> {{ $template->subject }}</p>@endif
+                <p><strong>Chave de sistema:</strong> {{ $template->system_key ?: 'Uso manual/futuro' }}</p>
+                <p><strong>Categoria:</strong> {{ $template->category ?: 'Não definida' }}</p>
+                <p><strong>Usos:</strong> {{ $template->usages_count }}</p>
+                <a class="btn-outline-erpro" href="{{ route('settings.message-templates.edit', $template) }}">Editar modelo</a>
+            </div></details>
+        </article>
+    @empty <div class="ft-empty-state">Nenhum modelo de mensagem cadastrado.</div> @endforelse
 </div>
 
 @unless($limitedDepartmentManagerAccess)

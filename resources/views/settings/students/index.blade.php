@@ -12,7 +12,7 @@
     </a>
 </div>
 
-<div class="erpro-card table-responsive-erpro">
+<div class="erpro-card table-responsive-erpro ft-desktop-records">
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
         <thead>
             <tr>
@@ -55,5 +55,19 @@
             @endforelse
         </tbody>
     </table>
+</div>
+<div class="ft-mobile-records" aria-label="Alunos">
+    @forelse($students as $student)
+        <article class="ft-mobile-record-card">
+            <header><strong>{{ $student->name }}</strong><span class="ft-mobile-record-status">{{ $student->is_active ? 'Ativo' : 'Inativo' }}</span></header>
+            <p>Matrícula: {{ $student->registration_code ?: 'Não informada' }}</p>
+            <details><summary>Ver detalhes</summary><div class="ft-mobile-record-details">
+                <p><strong>Telefone:</strong> {{ $student->phone ?: 'Não informado' }}</p>
+                <p><strong>E-mail:</strong> {{ $student->email ?: 'Não informado' }}</p>
+                <p><strong>Contatos vinculados:</strong> {{ $student->contacts_count }}</p>
+                <a class="btn-outline-erpro" href="{{ route('settings.students.edit', $student) }}">Editar aluno</a>
+            </div></details>
+        </article>
+    @empty <div class="ft-empty-state">Nenhum aluno cadastrado.</div> @endforelse
 </div>
 @endsection

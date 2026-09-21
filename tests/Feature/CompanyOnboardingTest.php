@@ -35,6 +35,9 @@ class CompanyOnboardingTest extends TestCase
         $user = User::query()->where('email', 'maria@empresa.test')->firstOrFail();
 
         $this->assertSame($organization->id, $user->organization_id);
+        $this->assertSame('pending_activation', $organization->licensing_status);
+        $this->assertNotNull($organization->licensing_external_id);
+        $this->assertFalse($organization->isCommerciallyAuthorized());
         $this->assertSame(User::ROLE_ADMIN, $user->role);
         $this->assertNull($user->email_verified_at);
         Notification::assertSentTo($user, VerifyEmailViaBrevo::class);

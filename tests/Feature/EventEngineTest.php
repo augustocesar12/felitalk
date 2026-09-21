@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\DeliverDomainEvent;
 use App\Jobs\ProcessDomainEvent;
+use App\Jobs\RefreshErproLicense;
 use App\Models\AutomationWebhook;
 use App\Models\Contact;
 use App\Models\Conversation;
@@ -17,6 +18,7 @@ use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\DomainEventBus;
+use App\Services\Billing\ErproLicenseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
@@ -253,13 +255,19 @@ class EventEngineTest extends TestCase
             'credentials' => ['client_id' => 'c', 'client_secret' => 's', 'license_key' => 'key', 'app_slug' => 'felitalk', 'installation_uuid' => $uuid]]);
         Http::fake(['*' => Http::sequence()->push(['valid' => true, 'tenant' => ['id' => 123], 'app' => ['slug' => 'felitalk'],
             'installation' => ['uuid' => $uuid], 'license' => ['key' => 'key', 'modules' => ['conversations']]])->push([], 503)->push(['valid' => false], 423)]);
-        $this->assertTrue($org->hasFeature('conversations'));
-        $this->assertFalse($org->hasFeature('crm'));
+        $this->assertTrue($org->hasFeature('conversations'), 'Initial ERPRO grant should authorize conversations.');
+        $this->assertFalse($org->hasFeature('crm'), 'Absent ERPRO entitlement must remain denied.');
         Http::assertSentCount(1);
         $this->travel(16)->minutes();
-        $this->assertTrue($org->hasFeature('conversations'));
+        $this->assertTrue($org->hasFeature('conversations'), 'Transport outage should preserve a grant inside grace.');
+        Queue::assertPushed(RefreshErproLicense::class, 1);
+        (new RefreshErproLicense($license->id, 'erpro-license-refresh-queued:'.$license->id))->handle(app(ErproLicenseService::class));
         $this->travel(16)->minutes();
-        $this->assertFalse($org->hasFeature('conversations'));
+        $this->assertTrue($org->hasFeature('conversations'), 'A stale grant is returned while its background refresh is queued.');
+        Queue::assertPushed(RefreshErproLicense::class, 2);
+        (new RefreshErproLicense($license->id, 'erpro-license-refresh-queued:'.$license->id))->handle(app(ErproLicenseService::class));
+        Http::assertSentCount(3);
+        $this->assertFalse($org->hasFeature('conversations'), 'Explicit ERPRO denial must revoke immediately.');
         $this->assertStringNotContainsString('client_secret', DB::table('organization_licenses')->value('credentials'));
     }
 }

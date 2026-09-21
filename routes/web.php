@@ -18,6 +18,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EvolutionGoWebhookController;
+use App\Http\Controllers\ErproLicenseWebhookController;
 use App\Http\Controllers\FeliMeetWebhookController;
 use App\Http\Controllers\MeetingController;
 use App\Http\Controllers\HelpController;
@@ -101,6 +102,8 @@ Route::post('/webhooks/evolution-go', [EvolutionGoWebhookController::class, 'han
     ->name('webhooks.evolution-go');
 Route::post('/webhooks/felimeet', FeliMeetWebhookController::class)
     ->middleware('throttle:120,1')->name('webhooks.felimeet');
+Route::post('/webhooks/erpro/licensing', ErproLicenseWebhookController::class)
+    ->middleware('throttle:120,1')->name('webhooks.erpro.licensing');
 Route::post('/webhooks/evolution-go/{instance}/{secret}', [EvolutionGoWebhookController::class, 'handle'])
     ->whereNumber('instance')
     ->where('secret', '[A-Za-z0-9]{32,128}')
@@ -289,6 +292,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/conversations/{conversation}/meetings', [MeetingController::class, 'store'])->middleware('throttle:5,1')->name('conversations.meetings.store');
     Route::post('/conversations/{conversation}/meetings/{meeting}/invite', [MeetingController::class, 'invite'])->middleware('throttle:10,1')->name('conversations.meetings.invite');
     Route::post('/conversations/{conversation}/meetings/{meeting}/end', [MeetingController::class, 'end'])->middleware('throttle:10,1')->name('conversations.meetings.end');
+    Route::post('/conversations/{conversation}/meetings/{meeting}/refresh', [MeetingController::class, 'refresh'])->middleware('throttle:10,1')->name('conversations.meetings.refresh');
     Route::put('/conversations/{conversation}/messages/{message}', [ConversationMessageController::class, 'update'])->name('conversations.messages.update');
     Route::delete('/conversations/{conversation}/messages/{message}', [ConversationMessageController::class, 'destroy'])->name('conversations.messages.destroy');
     Route::post('/conversations/{conversation}/attachments', [ConversationMessageController::class, 'storeAttachment'])->name('conversations.attachments.store');

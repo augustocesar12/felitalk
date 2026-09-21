@@ -14,6 +14,10 @@ class PlanFeatureService
             return app(ErproLicenseService::class)->allows($license, $feature);
         }
 
+        if (! $organization->usesLegacyLocalLicensing()) {
+            return false;
+        }
+
         $overrides = ($organization->settings ?? [])['feature_overrides'] ?? [];
         if (array_key_exists($feature, $overrides) && is_bool($overrides[$feature])) {
             return $overrides[$feature];

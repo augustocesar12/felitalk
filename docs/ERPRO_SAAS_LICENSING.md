@@ -1,0 +1,61 @@
+# Licenciamento SaaS do FeliTalk
+
+## Fonte de autoridade
+
+O ERPRO decide comercialmente se uma organização pode usar o FeliTalk e quais capacidades e limites foram contratados. O FeliTalk mantém somente uma projeção local para decisão rápida e para tolerar indisponibilidade curta.
+
+Cada organização recebe `licensing_external_id` UUID estável e `licensing_status` (`pending_activation`, `licensed`, `suspended`, `revoked` ou `legacy_local`). O vínculo SaaS usa esse UUID; não usa domínio e não cria instalação ERPRO por organização.
+
+## Precedência
+
+Quando existe `organization_licenses`, o snapshot ERPRO é obrigatório. `feature_entitlements` local pode desligar operacionalmente um recurso contratado, mas nunca conceder um recurso negado ou ausente no ERPRO. Organizações antigas sem vínculo continuam temporariamente em `legacy_local` para compatibilidade.
+
+## Snapshot e resiliência
+
+`organization_licenses` distingue:
+
+- `last_check_attempt_at`: última tentativa, com ou sem sucesso;
+- `last_validated_at`: última autorização válida recebida;
+- `last_failed_at`: última falha de comunicação;
+- `valid_until`: prazo local máximo do último grant;
+- `last_error`: motivo de negação ou falha sanitizada.
+
+Uma falha de comunicação preserva o último grant somente até `valid_until` (24 horas por padrão, limitada pela expiração/carência informada pelo ERPRO). Uma negação explícita substitui imediatamente o snapshot, zera entitlements/limites e atualiza o estado comercial; não há grace local contra suspensão ou revogação.
+
+Requests comuns usam snapshot válido. Quando ele está desatualizado mas ainda autorizado, apenas um job de refresh é enfileirado por licença. Um cache lock impede refresh remoto concorrente. `erpro:sync`, executado a cada 15 minutos, é o fallback periódico.
+
+## Propagação imediata
+
+`POST /webhooks/erpro/licensing` exige event ID, timestamp recente e HMAC-SHA256 sobre `timestamp.body`. Eventos são persistidos por UUID para idempotência, limitados ao produto FeliTalk e localizados pelo UUID externo do tenant. Um evento válido enfileira a revalidação; ele não concede acesso diretamente.
+
+Configuração necessária:
+
+```text
+ERPRO_LICENSING_URL=https://erpro.exemplo
+ERPRO_APP_SLUG=felitalk
+ERPRO_SAAS_CLIENT_ID=...
+ERPRO_SAAS_CLIENT_SECRET=...
+ERPRO_LICENSING_WEBHOOK_SECRET=...
+```
+
+O vínculo local é criado por `php artisan erpro:bind-saas {organization}`. O comando dedicado anterior permanece disponível para compatibilidade.
+
+## Billing local e transição
+
+Nenhuma tabela foi removida. A classificação atual é:
+
+| Estrutura | Classificação | Tratamento nesta fase |
+|---|---|---|
+| `billing_plans` | duplicação comercial/compatibilidade | preservada, sem conceder features a organizações sob ERPRO |
+| `organization_subscriptions` | histórico e compatibilidade | preservada; cobrança local não altera plano/licença ERPRO |
+| `subscription_invoices` | histórico financeiro | preservada |
+| `platform_billing_settings` | operação legada | preservada para contratos ainda não migrados |
+| `feature_entitlements` em settings | configuração operacional/legado | pode negar localmente; não pode conceder contra ERPRO |
+| `organization_licenses` | projeção operacional necessária | evoluída para o contrato SaaS e rastreabilidade |
+
+`billing:renew` remove concessões locais ao suspender uma assinatura legada. Em organizações vinculadas ao ERPRO, `PlatformBillingService` não aplica plano pago local. A remoção futura das tabelas depende de migração de histórico e confirmação de que não restam organizações `legacy_local`.
+
+## Cadastro público
+
+O cadastro cria UUID de licenciamento e estado `pending_activation`. `is_active` continua representando a existência operacional do registro, não autorização comercial. Os middlewares de tenant e integração exigem autorização comercial antes do acesso protegido. A associação ERPRO e a validação deverão preceder o onboarding, que não foi implementado nesta fase.
+
