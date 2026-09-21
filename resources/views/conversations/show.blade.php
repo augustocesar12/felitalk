@@ -83,11 +83,15 @@
                     <div class="ft-meeting-card">
                         <strong>Videochamada #{{ $meeting->id }}</strong>
                         <span>{{ ['creating' => 'Criando', 'waiting' => 'Aguardando', 'active' => 'Em andamento', 'ended' => 'Encerrada', 'cancelled' => 'Cancelada', 'failed' => 'Falhou'][$meeting->status] ?? $meeting->status }}</span>
+                        <span>{{ $displayName }} · {{ $meeting->created_at?->format('d/m H:i') }}</span>
                         @if($meeting->host_url && in_array(parse_url($meeting->host_url, PHP_URL_SCHEME), ['https'], true))
                             <a href="{{ $meeting->host_url }}" target="_blank" rel="noopener noreferrer">Entrar</a>
                         @endif
                         @if($canReply && $meeting->guest_url && in_array($meeting->status, ['waiting', 'active'], true))
                             <form method="POST" action="{{ route('conversations.meetings.invite', [$conversation, $meeting]) }}">@csrf<button type="submit">Reenviar convite</button></form>
+                        @endif
+                        @if($canReply && $meeting->remote_meeting_id && in_array($meeting->status, ['creating', 'waiting', 'active'], true))
+                            <form method="POST" action="{{ route('conversations.meetings.refresh', [$conversation, $meeting]) }}">@csrf<button type="submit">Atualizar estado</button></form>
                         @endif
                         @if($canReply && in_array($meeting->status, ['waiting', 'active'], true))
                             <form method="POST" action="{{ route('conversations.meetings.end', [$conversation, $meeting]) }}">@csrf<button type="submit">Encerrar</button></form>
@@ -267,12 +271,15 @@
         if (!chatFeedback) return;
 
         chatFeedback.style.display = 'flex';
-        chatFeedback.className = `alert-erpro ${type === 'error' ? 'alert-error-erpro' : 'alert-success-erpro'}`;
-        chatFeedback.innerHTML = `<i class="bi ${type === 'error' ? 'bi-exclamation-circle-fill' : 'bi-check-circle-fill'}"></i> ${escapeHtml(text)}`;
+        chatFeedback.className = `alert-erpro ${type === 'error' ? 'alert-error-erpro' : type === 'info' ? 'ft-alert-info' : 'alert-success-erpro'}`;
+        chatFeedback.innerHTML = `<i class="bi ${type === 'error' ? 'bi-exclamation-circle-fill' : type === 'info' ? 'bi-arrow-repeat' : 'bi-check-circle-fill'}"></i> ${escapeHtml(text)}`;
 
-        window.setTimeout(() => {
-            chatFeedback.style.display = 'none';
-        }, 4500);
+        window.clearTimeout(chatFeedback.hideTimer);
+        if (type !== 'info') {
+            chatFeedback.hideTimer = window.setTimeout(() => {
+                chatFeedback.style.display = 'none';
+            }, 4500);
+        }
     }
 
     function pollingDelay() {
@@ -672,15 +679,9 @@
             const originalAttachmentFiles = replyAttachment?.files;
             const originalAttachmentFile = originalAttachmentFiles?.[0] || null;
 
-            replyBody.value = '';
-            clearManualTemplateLink();
-            if (replyAttachment) {
-                replyAttachment.value = '';
-            }
-            toggleReplyAttachmentInfo();
             closeVariableMenu();
             closeTemplateMenu();
-            showChatFeedback('success', hasAttachment ? 'Anexo encaminhado para envio. A conversa será atualizada automaticamente.' : 'Mensagem encaminhada para envio. A conversa será atualizada automaticamente.');
+            showChatFeedback('info', hasAttachment ? 'Enviando anexo…' : 'Enviando mensagem…');
             replySubmitButton?.setAttribute('disabled', 'disabled');
             replyAttachButton?.setAttribute('disabled', 'disabled');
 
@@ -732,7 +733,13 @@
                 }
 
                 if (response.ok && data.success) {
-                    try { sessionStorage.removeItem(draftKey); } catch (_) {}
+                    if (replyBody.value === originalBody) {
+                        replyBody.value = '';
+                        try { sessionStorage.removeItem(draftKey); } catch (_) {}
+                    }
+                    clearManualTemplateLink();
+                    if (replyAttachment) replyAttachment.value = '';
+                    toggleReplyAttachmentInfo();
                     showChatFeedback('success', data.feedback || 'Mensagem enviada.');
                 } else {
                     if (!data.message) {

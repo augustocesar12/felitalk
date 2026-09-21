@@ -73,6 +73,20 @@ final class MeetingController extends Controller
         }
     }
 
+    public function refresh(Request $request, Conversation $conversation, Meeting $meeting): RedirectResponse
+    {
+        $this->authorizeMeeting($request, $conversation, $meeting);
+        try {
+            $this->manager->refresh($meeting);
+
+            return back()->with('success', 'Estado da videochamada atualizado.');
+        } catch (Throwable $error) {
+            report($error);
+
+            return back()->withErrors(['meeting' => 'Não foi possível consultar o estado da videochamada agora.']);
+        }
+    }
+
     private function authorizeConversation(Request $request, Conversation $conversation): void
     {
         abort_unless($request->user()?->organization_id === $conversation->organization_id

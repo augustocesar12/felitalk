@@ -8,6 +8,8 @@
         'waiting' => $conversations->where('status', 'waiting')->count(),
     ];
     $workspaceFilter = $filter ?? 'all';
+    $workspaceDepartmentId = $departmentId ?? request()->integer('department_id');
+    $workspaceQuery = array_filter(['search' => $search ?? '', 'department_id' => $workspaceDepartmentId], static fn ($value) => $value !== '' && $value !== null && $value !== 0);
     $workspaceSettingsUrl = auth()->user()?->canManageCompanySettings()
         ? route('settings.organization.edit')
         : (auth()->user()?->canManageDepartmentVariables() ? route('settings.departments.index') : null);
@@ -36,23 +38,48 @@
     </header>
 
     <form method="GET" action="{{ route('conversations.index') }}" class="atende-inbox-search" role="search" data-conversation-search>
+        <input type="hidden" name="filter" value="{{ $workspaceFilter }}">
+        @if($workspaceDepartmentId)<input type="hidden" name="department_id" value="{{ $workspaceDepartmentId }}">@endif
         <label for="conversationSearch">
             <i class="bi bi-search"></i>
             <span class="visually-hidden">Buscar contato ou mensagem</span>
             <input id="conversationSearch" type="search" name="search" value="{{ $search ?? '' }}" placeholder="Buscar contato ou mensagem" autocomplete="off">
         </label>
-        @if(filled($search ?? ''))<a class="atende-search-clear" href="{{ route('conversations.index', ['filter' => $workspaceFilter]) }}" aria-label="Limpar busca">Limpar</a>@endif
+        @if(filled($search ?? ''))<a class="atende-search-clear" href="{{ route('conversations.index', ['filter' => $workspaceFilter, 'department_id' => $workspaceDepartmentId]) }}" aria-label="Limpar busca">Limpar</a>@endif
         <button type="submit" aria-label="Aplicar busca" title="Aplicar busca"><i class="bi bi-filter"></i></button>
     </form>
     @php($resultCount = method_exists($conversations, 'total') ? $conversations->total() : $conversations->count())
     <p class="atende-result-count" role="status">{{ $resultCount }} {{ $resultCount === 1 ? 'atendimento encontrado' : 'atendimentos encontrados' }}</p>
 
     <nav class="atende-filter-row" aria-label="Filtros de atendimento">
-        <a href="{{ route('conversations.index') }}" class="{{ $workspaceFilter === 'all' ? 'active' : '' }}">Todos <span>{{ $workspaceStats['all'] }}</span></a>
-        <a href="{{ route('conversations.index', ['filter' => 'unread']) }}" data-filter-count="unread" class="{{ $workspaceFilter === 'unread' ? 'active' : '' }}">Não lidos <span>{{ $workspaceStats['unread'] }}</span></a>
-        <a href="{{ route('conversations.index', ['filter' => 'mine']) }}" class="{{ $workspaceFilter === 'mine' ? 'active' : '' }}">Meus <span>{{ $workspaceStats['mine'] }}</span></a>
-        <a href="{{ route('conversations.index', ['filter' => 'waiting']) }}" class="{{ $workspaceFilter === 'waiting' ? 'active' : '' }}">Aguardando <span>{{ $workspaceStats['waiting'] }}</span></a>
+        <a href="{{ route('conversations.index', $workspaceQuery + ['filter' => 'all']) }}" class="{{ $workspaceFilter === 'all' ? 'active' : '' }}">Todos <span>{{ $workspaceStats['all'] }}</span></a>
+        <a href="{{ route('conversations.index', $workspaceQuery + ['filter' => 'unread']) }}" data-filter-count="unread" class="{{ $workspaceFilter === 'unread' ? 'active' : '' }}">Não lidos <span>{{ $workspaceStats['unread'] }}</span></a>
+        <a href="{{ route('conversations.index', $workspaceQuery + ['filter' => 'mine']) }}" class="{{ $workspaceFilter === 'mine' ? 'active' : '' }}">Meus <span>{{ $workspaceStats['mine'] }}</span></a>
+        <a href="{{ route('conversations.index', $workspaceQuery + ['filter' => 'waiting']) }}" class="{{ $workspaceFilter === 'waiting' ? 'active' : '' }}">Aguardando <span>{{ $workspaceStats['waiting'] }}</span></a>
     </nav>
+
+    <details class="ft-inbox-advanced" @if($workspaceDepartmentId || !in_array($workspaceFilter, ['all', 'unread', 'mine', 'waiting'], true)) open @endif>
+        <summary><i class="bi bi-sliders" aria-hidden="true"></i> Mais filtros @if($workspaceDepartmentId || !in_array($workspaceFilter, ['all', 'unread', 'mine', 'waiting'], true))<span>Aplicados</span>@endif</summary>
+        <form method="GET" action="{{ route('conversations.index') }}">
+            @if(filled($search ?? ''))<input type="hidden" name="search" value="{{ $search }}">@endif
+            <label for="conversationAdvancedFilter">Situação
+                <select id="conversationAdvancedFilter" name="filter" class="form-control-erpro">
+                    @foreach(['all' => 'Todos', 'open' => 'Em andamento', 'waiting' => 'Aguardando', 'unassigned' => 'Sem responsável', 'closed' => 'Encerrados', 'internal' => 'Internos', 'external' => 'WhatsApp', 'tickets' => 'Chamados', 'outside_hours' => 'Fora do horário'] as $value => $label)
+                        <option value="{{ $value }}" @selected($workspaceFilter === $value)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <label for="conversationAdvancedDepartment">Departamento
+                <select id="conversationAdvancedDepartment" name="department_id" class="form-control-erpro">
+                    <option value="">Todos os departamentos</option>
+                    @foreach($departments ?? [] as $department)
+                        <option value="{{ $department->id }}" @selected((int) $workspaceDepartmentId === (int) $department->id)>{{ $department->name }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <div class="ft-inbox-advanced-actions"><a href="{{ route('conversations.index') }}">Limpar filtros</a><button type="submit" class="btn-primary-erpro">Aplicar filtros</button></div>
+        </form>
+    </details>
 
     <div class="atende-conversation-list" data-empty-label="Nenhum atendimento">
         @forelse($conversations as $item)

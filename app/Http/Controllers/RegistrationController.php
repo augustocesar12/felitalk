@@ -41,6 +41,7 @@ class RegistrationController extends Controller
 
         $user = DB::transaction(function () use ($data): User {
             $organization = Organization::query()->create([
+                'licensing_external_id' => (string) Str::uuid(),
                 'name' => trim($data['organization_name']),
                 'email' => Str::lower($data['email']),
                 'timezone' => 'America/Sao_Paulo',
@@ -50,6 +51,7 @@ class RegistrationController extends Controller
                     'onboarding_started_at' => now()->toIso8601String(),
                 ],
                 'is_active' => true,
+                'licensing_status' => 'pending_activation',
             ]);
 
             $user = User::query()->create([

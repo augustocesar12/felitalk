@@ -311,7 +311,7 @@ class PlatformBillingService
     private function applyPaidPlan(OrganizationSubscription $subscription): void
     {
         $organization = $subscription->organization;
-        if (OrganizationLicense::query()->where('organization_id', $organization->id)->exists()) {
+        if (OrganizationLicense::query()->where('organization_id', $organization->id)->exists() || ! $organization->usesLegacyLocalLicensing()) {
             return;
         }
 
@@ -332,6 +332,24 @@ class PlatformBillingService
             'plan' => $subscription->plan->slug === Organization::PLAN_ESSENTIAL ? Organization::PLAN_ESSENTIAL : Organization::PLAN_PRO,
             'settings' => $settings,
         ]);
+    }
+
+    public function revokeLegacyPlan(OrganizationSubscription $subscription): void
+    {
+        $subscription->loadMissing('organization');
+        $organization = $subscription->organization;
+        if (! $organization->usesLegacyLocalLicensing() || OrganizationLicense::query()->where('organization_id', $organization->id)->exists()) {
+            return;
+        }
+
+        $settings = $organization->settings ?? [];
+        $overrides = $settings['feature_overrides'] ?? [];
+        foreach ($settings['billing_feature_overrides'] ?? [] as $feature) {
+            unset($overrides[$feature]);
+        }
+        $settings['feature_overrides'] = $overrides;
+        $settings['billing_feature_overrides'] = [];
+        $organization->update(['plan' => Organization::PLAN_ESSENTIAL, 'settings' => $settings]);
     }
 
     private function issueAsaas(

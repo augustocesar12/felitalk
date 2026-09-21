@@ -18,6 +18,7 @@ class AuthenticateIntegration
         $secret = $request->bearerToken();
         abort_unless($app && $secret && $app->is_active && ! $app->expires_at?->isPast() && $app->organization?->is_active
             && hash_equals($app->secret_hash, hash('sha256', $secret)), 401, 'Credenciais de integração inválidas.');
+        abort_unless($app->organization->isCommerciallyAuthorized(), 403, 'Licenca ERPRO inativa.');
         abort_if(($app->allowed_ips ?? []) !== [] && ! in_array($request->ip(), $app->allowed_ips, true), 403, 'IP não autorizado para esta credencial.');
         $rateKey = 'integration:'.$app->id;
         $limit = max(1, min(600, (int) ($app->rate_limit_per_minute ?? 60)));

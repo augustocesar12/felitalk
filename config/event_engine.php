@@ -9,7 +9,14 @@ return [
     'replay_window_seconds' => (int) env('AUTOMATION_REPLAY_WINDOW_SECONDS', 300),
     'delivery_max_attempts' => (int) env('AUTOMATION_DELIVERY_MAX_ATTEMPTS', 6),
     'erpro_url' => env('ERPRO_LICENSING_URL'),
+    'erpro_app_slug' => env('ERPRO_APP_SLUG', 'felitalk'),
+    'erpro_saas_client_id' => env('ERPRO_SAAS_CLIENT_ID'),
+    'erpro_saas_client_secret' => env('ERPRO_SAAS_CLIENT_SECRET'),
+    'erpro_webhook_secret' => env('ERPRO_LICENSING_WEBHOOK_SECRET'),
+    'erpro_webhook_replay_seconds' => (int) env('ERPRO_LICENSING_WEBHOOK_REPLAY_SECONDS', 300),
     'license_cache_minutes' => 15,
     'license_grace_hours' => 24,
+    'license_refresh_lock_seconds' => 30,
+    'license_refresh_queue_ttl_seconds' => 60,
     'module_map' => [], // Local feature => ERPro module slug; identical slugs by default.
 ];

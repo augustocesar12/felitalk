@@ -3,8 +3,8 @@
 @section('content')
 <div class="container-erpro">
     <div class="page-header-erpro">
-        <a href="{{ route('opportunities.index', ['view' => 'list']) }}">Ver em lista</a>
         <div><h1>Oportunidades</h1><p>Acompanhe cada negociação por etapa.</p><span id="kanbanFeedback" role="status" aria-live="polite"></span></div>
+        <a class="btn-erpro btn-secondary-erpro" href="{{ route('opportunities.index', ['view' => 'list']) }}">Ver em lista</a>
         @if(auth()->user()->hasGlobalManagementAccess())
             <a class="btn-erpro btn-secondary-erpro" href="{{ route('opportunities.pipelines.index') }}">Configurar pipelines</a>
         @endif
@@ -13,31 +13,33 @@
     @forelse($pipelines as $pipeline)
         <section class="card-erpro" style="margin-bottom:20px;">
             <div class="card-header-erpro"><strong>{{ $pipeline->name }}</strong></div>
-            <div style="display:grid;grid-template-columns:repeat({{ max(1, $pipeline->stages->count()) }},minmax(240px,1fr));gap:14px;overflow-x:auto;padding:16px;">
+            <p class="ft-kanban-help">{{ $pipeline->description ?: 'Arraste os cartões ou escolha uma etapa no próprio cartão para avançar a negociação.' }}</p>
+            <div class="ft-kanban-board">
                 @foreach($pipeline->stages as $stage)
-                    <div data-kanban-stage="{{ $stage->id }}" data-pipeline="{{ $pipeline->id }}" style="min-width:240px;background:#f8fafc;border-radius:14px;padding:12px;">
-                        <strong>{{ $stage->name }}</strong>
+                    <div class="ft-kanban-column" data-kanban-stage="{{ $stage->id }}" data-pipeline="{{ $pipeline->id }}">
+                        <div class="ft-kanban-column-heading"><strong>{{ $stage->name }}</strong><span>{{ $pipeline->opportunities->where('pipeline_stage_id', $stage->id)->count() }}</span></div>
                         @foreach($pipeline->opportunities->where('pipeline_stage_id', $stage->id) as $opportunity)
-                            <article class="atende-summary-box" data-opportunity="{{ $opportunity->id }}" draggable="{{ auth()->user()->isViewer() ? 'false' : 'true' }}" style="margin-top:10px;">
+                            <article class="atende-summary-box ft-kanban-card" data-opportunity="{{ $opportunity->id }}" draggable="{{ auth()->user()->isViewer() ? 'false' : 'true' }}">
                                 <strong><a href="{{ route('opportunities.show', $opportunity) }}">{{ $opportunity->title }}</a></strong>
                                 <span>{{ $opportunity->contact?->name ?: 'Sem contato' }}</span>
                                 <span>{{ $opportunity->owner?->name ?: 'Sem responsável' }}</span>
                                 <form method="POST" action="{{ route('opportunities.stage', $opportunity) }}">
                                     @csrf @method('PATCH')
-                                    <select name="stage_id" aria-label="Etapa da oportunidade" @disabled(auth()->user()->isViewer())>
+                                    <label>Etapa<select class="form-control-erpro" name="stage_id" aria-label="Etapa da oportunidade {{ $opportunity->title }}" @disabled(auth()->user()->isViewer())>
                                         @foreach($pipeline->stages as $targetStage)
                                             <option value="{{ $targetStage->id }}" @selected($targetStage->id === $stage->id)>{{ $targetStage->name }}</option>
                                         @endforeach
-                                    </select>
+                                    </select></label>
                                 </form>
                             </article>
                         @endforeach
+                        @if($pipeline->opportunities->where('pipeline_stage_id', $stage->id)->isEmpty())<p class="ft-kanban-empty">Sem oportunidades nesta etapa.</p>@endif
                     </div>
                 @endforeach
             </div>
         </section>
     @empty
-        <div class="empty-state-erpro">Nenhum pipeline configurado.</div>
+        <div class="ft-empty-state"><strong>Nenhum pipeline ativo</strong><p>Configure um pipeline e adicione etapas para organizar as oportunidades.</p>@if(auth()->user()->hasGlobalManagementAccess())<a class="btn-erpro btn-primary-erpro" href="{{ route('opportunities.pipelines.index') }}">Configurar pipelines</a>@endif</div>
     @endforelse
 </div>
 @endsection
@@ -47,6 +49,14 @@
 (() => {
     let dragged = null;
     const feedback = document.getElementById('kanbanFeedback');
+    function refreshCounts() {
+        document.querySelectorAll('[data-kanban-stage]').forEach(stage => {
+            const count = stage.querySelector('.ft-kanban-column-heading span');
+            if (count) count.textContent = stage.querySelectorAll('[data-opportunity]').length;
+            const empty = stage.querySelector('.ft-kanban-empty');
+            if (empty) empty.hidden = stage.querySelectorAll('[data-opportunity]').length > 0;
+        });
+    }
     function move(card, target) {
         if (card.dataset.pending || !target) return;
         const source = card.closest('[data-kanban-stage]');
@@ -58,6 +68,7 @@
         select.disabled = true;
         target.append(card);
         select.value = target.dataset.kanbanStage;
+        refreshCounts();
         $.ajax({
             url: card.querySelector('form').action, method: 'PATCH', dataType: 'json', timeout: 10000,
             headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
@@ -67,16 +78,18 @@
         }).fail((xhr) => {
             source.insertBefore(card, next?.parentNode === source ? next : null);
             select.value = source.dataset.kanbanStage;
+            refreshCounts();
             feedback.textContent = xhr.status === 409
                 ? 'A oportunidade mudou em outra sessão. Atualize o quadro.'
                 : 'Não foi possível confirmar a alteração. Atualize o quadro antes de tentar novamente.';
         }).always(() => {
             delete card.dataset.pending;
-            card.draggable = true;
-            select.disabled = false;
+            card.draggable = card.dataset.canDrag === 'true';
+            select.disabled = card.dataset.canDrag !== 'true';
         });
     }
     document.querySelectorAll('[data-opportunity]').forEach(card => {
+        card.dataset.canDrag = card.draggable ? 'true' : 'false';
         card.addEventListener('dragstart', event => {
             if (card.dataset.pending || card.draggable === false) { event.preventDefault(); return; }
             dragged = card;

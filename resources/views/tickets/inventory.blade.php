@@ -62,7 +62,7 @@
                 <strong>Itens cadastrados</strong>
                 <span style="font-size:12px;color:#64748b;">{{ $items->count() }} itens</span>
             </div>
-            <table class="table-erpro">
+            <table class="table-erpro ft-inventory-table">
                 <thead>
                     <tr>
                         <th>Item</th>
@@ -75,22 +75,22 @@
                 <tbody>
                     @forelse($items as $item)
                         <tr>
-                            <td>
+                            <td data-label="Item">
                                 <strong>{{ $item->name }}</strong>
                                 <div style="font-size:12px;color:#64748b;">{{ $item->sku ?: 'Sem SKU' }}</div>
                             </td>
-                            <td>{{ $item->current_stock }} {{ $item->unit }}</td>
-                            <td>{{ $item->min_stock }} {{ $item->unit }}</td>
-                            <td>
+                            <td data-label="Saldo">{{ $item->current_stock }} {{ $item->unit }}</td>
+                            <td data-label="Mínimo">{{ $item->min_stock }} {{ $item->unit }}</td>
+                            <td data-label="Status">
                                 <span class="badge-erpro {{ $item->current_stock <= $item->min_stock ? 'badge-red' : 'badge-green' }}">
                                     {{ $item->current_stock <= $item->min_stock ? 'Baixo' : 'Ok' }}
                                 </span>
                             </td>
-                            <td>{{ $item->updated_at?->format('d/m/Y H:i') ?? '-' }}</td>
+                            <td data-label="Atualização">{{ $item->updated_at?->format('d/m/Y H:i') ?? '-' }}</td>
                         </tr>
                         <tr>
                             <td colspan="5" style="background:#f8fafc;">
-                                <form method="POST" action="{{ route('inventory.update', $item) }}" style="display:grid;grid-template-columns:1.2fr 1fr 90px 110px 110px auto;gap:8px;align-items:end;">
+                                <form method="POST" action="{{ route('inventory.update', $item) }}" class="ft-inventory-edit-form">
                                     @csrf
                                     @method('PUT')
                                     <div>
@@ -135,7 +135,7 @@
                 <strong>Movimentacoes recentes</strong>
                 <span style="font-size:12px;color:#64748b;">Ultimos 20 registros</span>
             </div>
-            <table class="table-erpro">
+            <table class="table-erpro ft-inventory-table">
                 <thead>
                     <tr>
                         <th>Data</th>
@@ -149,18 +149,18 @@
                 <tbody>
                     @forelse($recentMovements as $movement)
                         <tr>
-                            <td>{{ $movement->created_at?->format('d/m/Y H:i') ?? '-' }}</td>
-                            <td>{{ $movement->item?->name ?? '-' }}</td>
-                            <td>{{ \App\Models\InventoryMovement::typeLabel($movement->type) }}</td>
-                            <td>{{ $movement->quantity }}</td>
-                            <td>
+                            <td data-label="Data">{{ $movement->created_at?->format('d/m/Y H:i') ?? '-' }}</td>
+                            <td data-label="Item">{{ $movement->item?->name ?? '-' }}</td>
+                            <td data-label="Tipo">{{ \App\Models\InventoryMovement::typeLabel($movement->type) }}</td>
+                            <td data-label="Quantidade">{{ $movement->quantity }}</td>
+                            <td data-label="Chamado">
                                 @if($movement->conversation)
                                     <a href="{{ route('tickets.show', $movement->conversation) }}">{{ $movement->conversation->internalReferenceCode() }}</a>
                                 @else
                                     -
                                 @endif
                             </td>
-                            <td>{{ $movement->user?->name ?? '-' }}</td>
+                            <td data-label="Responsável">{{ $movement->user?->name ?? '-' }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="6" style="text-align:center;color:#9ca3af;">Nenhuma movimentacao registrada.</td></tr>

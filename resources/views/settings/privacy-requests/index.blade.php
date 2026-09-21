@@ -64,7 +64,7 @@
                     Nenhuma solicitacao LGPD registrada.
                 </div>
             @else
-                <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-page-length="10">
+                <table class="table-erpro js-erpro-datatable ft-mobile-stacked-table" data-datatable-mode="full" data-page-length="10">
                     <thead>
                         <tr>
                             <th>Solicitacao</th>
@@ -77,15 +77,15 @@
                     <tbody>
                         @foreach($requests as $privacyRequest)
                             <tr>
-                                <td>
+                                <td data-label="Solicitação">
                                     <strong>#{{ $privacyRequest->id }} - {{ $privacyRequest->requester_name }}</strong>
                                     <div style="font-size:12px;color:#6b7280;">{{ $typeOptions[$privacyRequest->request_type] ?? $privacyRequest->request_type }}</div>
                                     @if($privacyRequest->requester_email)
                                         <div style="font-size:12px;color:#6b7280;">{{ $privacyRequest->requester_email }}</div>
                                     @endif
                                 </td>
-                                <td>{{ $privacyRequest->contact?->name ?? '-' }}</td>
-                                <td>
+                                <td data-label="Contato">{{ $privacyRequest->contact?->name ?? '-' }}</td>
+                                <td data-label="Status">
                                     <span class="badge-erpro {{ $privacyRequest->status === 'resolved' ? 'badge-green' : ($privacyRequest->status === 'rejected' ? 'badge-red' : 'badge-yellow') }}">
                                         {{ $statusOptions[$privacyRequest->status] ?? $privacyRequest->status }}
                                     </span>
@@ -93,7 +93,7 @@
                                         <div style="font-size:12px;color:#6b7280;margin-top:6px;">{{ $privacyRequest->resolved_at->format('d/m/Y H:i') }}</div>
                                     @endif
                                 </td>
-                                <td style="max-width:320px;">
+                                <td data-label="Descrição" style="max-width:320px;">
                                     <div style="white-space:pre-wrap;">{{ $privacyRequest->notes }}</div>
                                     @if($privacyRequest->resolution_notes)
                                         <div style="margin-top:8px;font-size:12px;color:#475569;">
@@ -101,7 +101,7 @@
                                         </div>
                                     @endif
                                 </td>
-                                <td>
+                                <td data-label="Tratativa">
                                     <form method="POST" action="{{ route('settings.privacy-requests.update', $privacyRequest) }}">
                                         @csrf
                                         @method('PATCH')

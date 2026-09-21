@@ -96,6 +96,48 @@ final class MeetingManager
         return $meeting;
     }
 
+    public function refresh(Meeting $meeting): Meeting
+    {
+        if (! $meeting->remote_meeting_id) {
+            throw new RuntimeException('A reunião ainda não foi criada no FeliMeet.');
+        }
+
+        $remote = $this->provider->get($meeting->remote_meeting_id);
+        if (! in_array($remote->status, ['creating', 'created', 'waiting', 'active', 'ended', 'cancelled', 'failed'], true)) {
+            throw new RuntimeException('O FeliMeet retornou um estado de reunião desconhecido.');
+        }
+
+        $status = $remote->status === 'created' ? 'waiting' : $remote->status;
+        if (in_array($meeting->status, ['ended', 'cancelled', 'failed'], true)
+            && ! in_array($status, ['ended', 'cancelled', 'failed'], true)) {
+            return $meeting;
+        }
+
+        $changes = ['status' => $status];
+        if ($remote->hostUrl || $remote->joinUrl) $changes['host_url'] = $remote->hostUrl ?: $remote->joinUrl;
+        if ($remote->guestUrl) $changes['guest_url'] = $remote->guestUrl;
+        if ($remote->expiresAt) $changes['expires_at'] = $remote->expiresAt;
+        if ($remote->startsAt) $changes['started_at'] = $remote->startsAt;
+        if ($remote->endedAt) $changes['ended_at'] = $remote->endedAt;
+        $previousStatus = $meeting->status;
+        $meeting->update($changes);
+
+        if ($previousStatus !== $status && in_array($status, ['active', 'ended', 'cancelled', 'failed'], true)) {
+            $event = match ($status) {
+                'active' => 'meeting.started',
+                'failed' => 'meeting.failed',
+                default => 'meeting.ended',
+            };
+            $this->record($meeting, $event, match ($status) {
+                'active' => 'Videochamada iniciada.',
+                'failed' => 'Falha na videochamada.',
+                default => 'Videochamada encerrada.',
+            }, ['source' => 'status_refresh']);
+        }
+
+        return $meeting;
+    }
+
     public function record(Meeting $meeting, string $event, string $description, array $metadata = []): void
     {
         $meeting->conversation->events()->create([

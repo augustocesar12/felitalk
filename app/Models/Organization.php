@@ -28,6 +28,8 @@ class Organization extends Model
         'enabled_addons',
         'settings',
         'is_active',
+        'licensing_external_id',
+        'licensing_status',
     ];
 
     protected function casts(): array
@@ -178,6 +180,16 @@ class Organization extends Model
         }
 
         return app(PlanFeatureService::class)->organizationHasFeature($this, $feature);
+    }
+
+    public function usesLegacyLocalLicensing(): bool
+    {
+        return in_array($this->licensing_status ?: 'legacy_local', ['legacy', 'legacy_local'], true);
+    }
+
+    public function isCommerciallyAuthorized(): bool
+    {
+        return $this->usesLegacyLocalLicensing() || $this->licensing_status === 'licensed';
     }
 
     public function planLabel(): string

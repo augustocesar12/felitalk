@@ -432,6 +432,23 @@
         }
 
         function initializeErproDatatables(scope = document) {
+            function prepareMobileRecordLabels(table) {
+                const labels = Array.from(table.querySelectorAll('thead th')).map((header) => header.textContent.trim());
+                table.querySelectorAll('tbody tr').forEach((row) => {
+                    if (row.classList.contains('child')) return;
+                    Array.from(row.children).forEach((cell, index) => {
+                        if (cell.tagName === 'TD' && !cell.hasAttribute('data-label') && !cell.hasAttribute('colspan')) {
+                            cell.setAttribute('data-label', labels[index] || 'Detalhe');
+                        }
+                    });
+                });
+            }
+
+            scope.querySelectorAll('.reports-table-card table, .attachments-table-card table').forEach((table) => {
+                table.classList.add('ft-mobile-stacked-table');
+                prepareMobileRecordLabels(table);
+            });
+
             if (!window.jQuery || !jQuery.fn.DataTable) {
                 initializeErproSelect2(scope);
                 return;
@@ -475,9 +492,8 @@
                     const label = normalizeTableHeader(header.textContent);
                     const isFirst = index === 0;
                     const isLast = index === headers.length - 1;
-                    const isEssential = compactMobile
-                        ? (isFirst || isLast)
-                        : (isFirst || isLast || essentialPatterns.some((pattern) => pattern.test(label)));
+                    const isEssential = table.classList.contains('ft-mobile-stacked-table')
+                        || (compactMobile ? (isFirst || isLast) : (isFirst || isLast || essentialPatterns.some((pattern) => pattern.test(label))));
 
                     header.classList.add(isEssential ? 'all' : 'desktop');
                 });
@@ -535,6 +551,10 @@
                         ]
                     };
 
+                    if (this.classList.contains('ft-mobile-stacked-table')) {
+                        dataTableOptions.drawCallback = () => prepareMobileRecordLabels(this);
+                    }
+
                     if (serverSide) {
                         dataTableOptions.processing = true;
                         dataTableOptions.serverSide = true;
@@ -548,6 +568,7 @@
                     }
 
                     jQuery(this).DataTable(dataTableOptions);
+                    if (this.classList.contains('ft-mobile-stacked-table')) prepareMobileRecordLabels(this);
                 }
             });
 

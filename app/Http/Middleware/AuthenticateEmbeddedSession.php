@@ -20,6 +20,7 @@ class AuthenticateEmbeddedSession
         $app = $identity->application;
         $user = $identity->user;
         abort_unless($identity->is_active && $app->is_active && $app->organization?->is_active && $user?->is_active
+            && $app->organization->isCommerciallyAuthorized()
             && $user->organization_id === $app->organization_id
             && $grant->conversation->organization_id === $app->organization_id
             && in_array($grant->parent_origin, $app->allowed_origins ?? [], true)

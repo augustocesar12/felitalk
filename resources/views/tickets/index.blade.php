@@ -64,7 +64,7 @@
     </form>
 </div>
 
-<div class="erpro-card table-responsive-erpro">
+<div class="erpro-card table-responsive-erpro ft-desktop-records">
     <table class="table-erpro js-erpro-datatable" data-datatable-mode="full" data-mobile-mode="compact" data-page-length="10">
         <thead>
             <tr>
@@ -120,5 +120,21 @@
             @endforelse
         </tbody>
     </table>
+</div>
+<div class="ft-mobile-records" aria-label="Chamados">
+    @forelse($tickets as $ticket)
+        <article class="ft-mobile-record-card">
+            <header><strong>{{ $ticket->internalReferenceCode() }} · {{ $ticket->subject ?: 'Chamado interno' }}</strong><span class="ft-mobile-record-status">{{ \App\Models\Conversation::ticketStatusLabel($ticket->status) }}</span></header>
+            <p>{{ $ticket->ticketCustomerName() }} · {{ $ticket->currentDepartment?->name ?? 'Sem departamento' }}</p>
+            <details><summary>Ver detalhes e ações</summary><div class="ft-mobile-record-details">
+                <p><strong>Solicitante:</strong> {{ $ticket->requesterDisplayName() }}</p>
+                <p><strong>Responsável:</strong> {{ $ticket->assignedUser?->name ?? 'Fila do departamento' }}</p>
+                <p><strong>Prioridade:</strong> {{ \App\Models\Conversation::priorityLabel($ticket->priority) }}</p>
+                <p><strong>Local:</strong> {{ $ticket->ticketLocationLabel() }}</p>
+                <p><strong>Atualização:</strong> {{ $ticket->last_message_at?->format('d/m/Y H:i') ?? 'Sem registro' }}</p>
+                <div class="ft-mobile-record-actions"><a class="btn-outline-erpro" href="{{ route('tickets.show', $ticket) }}">Operar chamado</a><a class="btn-outline-erpro" href="{{ route('conversations.show', $ticket) }}">Abrir conversa</a></div>
+            </div></details>
+        </article>
+    @empty <div class="ft-empty-state">Nenhum chamado encontrado.</div> @endforelse
 </div>
 @endsection
