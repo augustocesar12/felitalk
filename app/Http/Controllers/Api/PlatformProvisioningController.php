@@ -3,21 +3,19 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Department;
 use App\Models\Organization;
 use App\Models\PlatformProvisioningEvent;
 use App\Models\PlatformRegistration;
 use App\Services\Provisioning\ErproProvisioningSignature;
+use App\Services\Provisioning\TenantActivationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
 class PlatformProvisioningController extends Controller
 {
-    public function provision(Request $request, ErproProvisioningSignature $signature): JsonResponse
+    public function provision(Request $request, ErproProvisioningSignature $signature, TenantActivationService $activation): JsonResponse
     {
         try { $signature->verify($request); } catch (RuntimeException $e) {
             return response()->json(['success' => false, 'status' => 'rejected', 'retryable' => false, 'error_code' => $e->getMessage(), 'message' => 'A assinatura do provisionamento não pôde ser validada.'], 401);
@@ -35,7 +33,9 @@ class PlatformProvisioningController extends Controller
         ]);
         $event = PlatformProvisioningEvent::query()->create(['event_id' => $eventId, 'event_type' => $data['event_type'], 'payload_hash' => $hash]);
         try {
-            $response = $data['event_type'] === 'application.register' ? $this->registerApplication($request) : $this->provisionTenant($request);
+            $response = $data['event_type'] === 'application.register'
+                ? $this->registerApplication($request)
+                : $this->provisionTenant($request, $activation, $eventId);
             $event->update(['status' => 'completed', 'response' => $response, 'processed_at' => now()]);
             return response()->json($response);
         } catch (Throwable $e) {
@@ -83,30 +83,23 @@ class PlatformProvisioningController extends Controller
         return ['success' => true, 'status' => 'registered', 'managed_app_uuid' => $app['uuid']];
     }
 
-    private function provisionTenant(Request $request): array
+    private function provisionTenant(Request $request, TenantActivationService $activation, string $eventId): array
     {
         $registration = PlatformRegistration::query()->where('managed_app_uuid', $request->input('application.uuid'))->where('registration_status', 'registered')->firstOrFail();
         $data = $request->validate([
             'customer.external_id' => ['required', 'string', 'max:100'], 'customer.name' => ['required', 'string', 'max:255'],
+            'customer.legal_name' => ['nullable', 'string', 'max:255'], 'customer.document' => ['nullable', 'string', 'max:50'],
+            'customer.email' => ['nullable', 'email', 'max:255'], 'customer.phone' => ['nullable', 'string', 'max:50'],
+            'customer.website' => ['nullable', 'url', 'max:255'], 'customer.timezone' => ['nullable', 'timezone'],
             'license.id' => ['required', 'string', 'max:100'], 'license.status' => ['required', 'string'],
+            'license.starts_at' => ['nullable', 'date'], 'license.expires_at' => ['nullable', 'date'], 'license.grace_until' => ['nullable', 'date'],
             'plan.slug' => ['nullable', 'string', 'max:100'], 'entitlements' => ['array'], 'limits' => ['array'],
+            'administrator.name' => ['required', 'string', 'max:255'], 'administrator.email' => ['required', 'email', 'max:255'],
+            'access_domain.type' => ['required', 'in:canonical,managed_subdomain,custom'],
+            'access_domain.hostname' => ['nullable', 'string', 'max:253'],
         ]);
-        $customerId = data_get($data, 'customer.external_id');
-        $organization = DB::transaction(function () use ($request, $data, $customerId) {
-            $organization = Organization::query()->where('erpro_customer_external_id', $customerId)->lockForUpdate()->first();
-            if (! $organization) {
-                $organization = Organization::query()->create([
-                    'name' => data_get($data, 'customer.name'), 'plan' => data_get($data, 'plan.slug') ?: Organization::PLAN_ESSENTIAL,
-                    'is_active' => true, 'licensing_external_id' => (string) Str::uuid(), 'licensing_status' => $this->licenseStatus(data_get($data, 'license.status')),
-                    'provisioning_status' => 'provisioned', 'erpro_customer_external_id' => $customerId,
-                    'erpro_license_id' => data_get($data, 'license.id'), 'provisioning_event_id' => $request->header('X-ERPRO-Event-Id'),
-                ]);
-                Department::query()->create(['organization_id' => $organization->id, 'name' => 'Atendimento', 'slug' => 'atendimento', 'description' => 'Atendimento geral', 'is_default' => true, 'is_active' => true, 'is_public_entry' => true]);
-            } else {
-                $organization->update(['provisioning_status' => 'provisioned', 'erpro_license_id' => data_get($data, 'license.id'), 'licensing_status' => $this->licenseStatus(data_get($data, 'license.status'))]);
-            }
-            return $organization;
-        });
+        $payload = array_replace_recursive($request->all(), $data);
+        $organization = $activation->provision($payload, $eventId);
         $registration->update(['last_sync_at' => now(), 'last_success_at' => now()]);
         return ['success' => true, 'status' => 'provisioned', 'external_id' => $organization->licensing_external_id];
     }
@@ -118,8 +111,4 @@ class PlatformProvisioningController extends Controller
         return $registration;
     }
 
-    private function licenseStatus(string $status): string
-    {
-        return match ($status) { 'active', 'trial' => 'licensed', 'suspended' => 'suspended', 'revoked', 'cancelled', 'expired' => 'revoked', default => 'pending_activation' };
-    }
 }

@@ -28,17 +28,16 @@ Requests comuns usam snapshot válido. Quando ele está desatualizado mas ainda 
 
 `POST /webhooks/erpro/licensing` exige event ID, timestamp recente e HMAC-SHA256 sobre `timestamp.body`. Eventos são persistidos por UUID para idempotência, limitados ao produto FeliTalk e localizados pelo UUID externo do tenant. Um evento válido enfileira a revalidação; ele não concede acesso diretamente.
 
-Configuração necessária:
+Configuração necessária: a URL única por ambiente está descrita em `docs/FELITALK_SAAS_ACTIVATION.md`.
 
 ```text
-ERPRO_LICENSING_URL=https://erpro.exemplo
 ERPRO_APP_SLUG=felitalk
-ERPRO_SAAS_CLIENT_ID=...
-ERPRO_SAAS_CLIENT_SECRET=...
 ERPRO_LICENSING_WEBHOOK_SECRET=...
 ```
 
-O vínculo local é criado por `php artisan erpro:bind-saas {organization}`. O comando dedicado anterior permanece disponível para compatibilidade.
+`client_id` e `client_secret` são lidos preferencialmente de `PlatformRegistration`. As variáveis S2S legadas permanecem apenas como fallback compatível.
+
+O vínculo local é criado automaticamente pelo provisioning. `php artisan erpro:bind-saas {organization}` permanece disponível somente para recuperação administrativa e compatibilidade.
 
 ## Billing local e transição
 
@@ -58,4 +57,3 @@ Nenhuma tabela foi removida. A classificação atual é:
 ## Cadastro público
 
 O cadastro cria UUID de licenciamento e estado `pending_activation`. `is_active` continua representando a existência operacional do registro, não autorização comercial. Os middlewares de tenant e integração exigem autorização comercial antes do acesso protegido. A associação ERPRO e a validação deverão preceder o onboarding, que não foi implementado nesta fase.
-

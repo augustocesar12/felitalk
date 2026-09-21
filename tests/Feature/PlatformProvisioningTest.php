@@ -5,7 +5,16 @@ namespace Tests\Feature;
 use App\Models\Organization;
 use App\Models\PlatformRegistration;
 use App\Models\User;
+use App\Models\OrganizationLicense;
+use App\Models\OrganizationDomain;
+use App\Jobs\SendTenantActivationEmails;
+use App\Jobs\RefreshErproLicense;
+use App\Mail\TenantActivatedMail;
+use App\Mail\TenantAdminInvitationMail;
+use App\Services\Mail\PlatformBrevoMailService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -18,6 +27,7 @@ class PlatformProvisioningTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Queue::fake();
         $opensslConfig = base_path('vendor/phpseclib/phpseclib/phpseclib/openssl.cnf');
         $key = openssl_pkey_new(['config' => $opensslConfig, 'private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
         openssl_pkey_export($key, $privateKey, null, ['config' => $opensslConfig]);
@@ -61,6 +71,30 @@ class PlatformProvisioningTest extends TestCase
         $this->assertSame($first, $second);
         $this->assertSame(1, Organization::query()->count());
         $this->assertDatabaseHas('organizations', ['licensing_external_id' => $first, 'provisioning_status' => 'provisioned', 'licensing_status' => 'licensed']);
+        $organization = Organization::query()->sole();
+        $this->assertSame('Cliente Provisionado', $organization->name);
+        $this->assertSame('12.345.678/0001-90', $organization->document);
+        $this->assertDatabaseHas('users', ['organization_id' => $organization->id, 'email' => 'admin@cliente.test', 'role' => User::ROLE_ADMIN]);
+        $this->assertFalse((bool) User::query()->where('email', 'admin@cliente.test')->sole()->is_platform_admin);
+        $this->assertDatabaseHas('organization_licenses', ['organization_id' => $organization->id, 'erpro_license_id' => 'license-10']);
+        $this->assertDatabaseHas('organization_domains', ['organization_id' => $organization->id, 'domain' => 'cliente.felitalk.test', 'status' => 'pending_verification']);
+        $this->assertTrue(data_get(OrganizationLicense::query()->sole()->snapshot, 'entitlements.whatsapp_meta'));
+        Queue::assertPushed(SendTenantActivationEmails::class, 1);
+        Queue::assertPushed(RefreshErproLicense::class, 2);
+    }
+
+    public function test_reprovision_does_not_replace_locally_edited_institutional_data_with_empty_or_remote_values(): void
+    {
+        $this->signedPost($this->applicationPayload())->assertOk();
+        $this->signedPost($this->tenantPayload('active'))->assertOk();
+        $organization = Organization::query()->sole();
+        $organization->update(['name' => 'Nome editado localmente', 'phone' => '(11) 98888-7777']);
+        $payload = $this->tenantPayload('active');
+        $payload['customer']['name'] = 'Nome remoto posterior';
+        $payload['customer']['phone'] = '';
+        $this->signedPost($payload)->assertOk();
+        $this->assertSame('Nome editado localmente', $organization->fresh()->name);
+        $this->assertSame('(11) 98888-7777', $organization->fresh()->phone);
     }
 
     public function test_provisioned_suspended_tenant_remains_created_but_commercially_blocked(): void
@@ -71,6 +105,28 @@ class PlatformProvisioningTest extends TestCase
         $this->assertSame('provisioned', $organization->provisioning_status);
         $this->assertSame('suspended', $organization->licensing_status);
         $this->assertFalse($organization->isCommerciallyAuthorized());
+    }
+
+    public function test_activation_email_uses_only_active_domain_and_avoids_redundant_customer_message(): void
+    {
+        Mail::fake();
+        config()->set('app.url', 'https://atendimento.erpro.cloud');
+        $organization = Organization::query()->create(['name' => 'Cliente', 'email' => 'admin@cliente.test', 'is_active' => true]);
+        $admin = User::factory()->create(['organization_id' => $organization->id, 'name' => 'Admin', 'email' => 'admin@cliente.test']);
+        $domain = OrganizationDomain::query()->create([
+            'organization_id' => $organization->id, 'domain' => 'cliente.felitalk.test', 'type' => 'managed_subdomain',
+            'status' => 'pending_verification', 'ssl_status' => 'pending', 'is_primary' => true, 'verification_token' => Str::random(48),
+        ]);
+
+        (new SendTenantActivationEmails($organization->id, $admin->id, $organization->email))->handle(app(PlatformBrevoMailService::class));
+        Mail::assertSent(TenantAdminInvitationMail::class, fn ($mail) => str_starts_with($mail->accessUrl, 'https://atendimento.erpro.cloud'));
+        Mail::assertNotSent(TenantActivatedMail::class);
+
+        Mail::fake();
+        $domain->update(['status' => 'active', 'ssl_status' => 'active', 'verified_at' => now()]);
+        (new SendTenantActivationEmails($organization->id, $admin->id, 'customer@cliente.test'))->handle(app(PlatformBrevoMailService::class));
+        Mail::assertSent(TenantAdminInvitationMail::class, fn ($mail) => $mail->accessUrl === 'https://cliente.felitalk.test');
+        Mail::assertSent(TenantActivatedMail::class);
     }
 
     public function test_onboarding_requires_application_and_tenant_provisioning_but_preserves_legacy(): void
@@ -97,8 +153,11 @@ class PlatformProvisioningTest extends TestCase
     {
         return ['schema_version' => 1, 'event_type' => 'tenant.provision', 'occurred_at' => now()->toIso8601String(),
             'application' => ['uuid' => $this->appUuid, 'slug' => 'felitalk', 'deployment_type' => 'saas_multitenant'],
-            'customer' => ['external_id' => 'customer-42', 'name' => 'Cliente Provisionado'],
+            'customer' => ['external_id' => 'customer-42', 'name' => 'Cliente Provisionado', 'legal_name' => 'Cliente Provisionado Ltda.',
+                'document' => '12.345.678/0001-90', 'email' => 'contato@cliente.test', 'phone' => '(11) 99999-0000', 'timezone' => 'America/Sao_Paulo'],
             'license' => ['id' => 'license-10', 'status' => $status], 'plan' => ['slug' => 'business'],
+            'administrator' => ['name' => 'Admin Cliente', 'email' => 'admin@cliente.test'],
+            'access_domain' => ['type' => 'managed_subdomain', 'hostname' => 'cliente.felitalk.test'],
             'entitlements' => ['whatsapp_meta' => true], 'limits' => ['max_users' => 10]];
     }
 

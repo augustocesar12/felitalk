@@ -17,8 +17,9 @@
             <div id="metaSignupStatus" role="status" style="font-size:13px;color:#475569;margin-top:8px;"></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" id="metaSignupButton" class="btn-primary-erpro"><i class="bi bi-facebook"></i> Conectar com a Meta</button>
-            <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal"><i class="bi bi-qr-code"></i> Conectar por QR Code</button>
+            @if($metaAllowed)<button type="button" id="metaSignupButton" class="btn-primary-erpro"><i class="bi bi-facebook"></i> Conectar com a Meta</button>@endif
+            @if($evolutionAllowed)<button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal"><i class="bi bi-qr-code"></i> Conectar por QR Code</button>@endif
+            @if(!$metaAllowed && !$evolutionAllowed)<span class="badge-erpro badge-gray">Sem provider contratado</span>@endif
         </div>
     </div>
 </div>
@@ -89,9 +90,10 @@
     <a href="{{ route('settings.whatsapp-instances.create') }}" class="btn-outline-erpro"><i class="bi bi-sliders"></i> Abrir configuração técnica</a>
 </details>
 
-@include('settings.whatsapp-instances.partials.qr-onboarding')
+@if($evolutionAllowed)@include('settings.whatsapp-instances.partials.qr-onboarding')@endif
 @endsection
 
+@if($metaAllowed)
 @push('scripts')
 <script>
 (() => {
@@ -202,3 +204,4 @@
 })();
 </script>
 @endpush
+@endif

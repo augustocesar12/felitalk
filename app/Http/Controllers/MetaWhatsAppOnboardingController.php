@@ -45,6 +45,7 @@ class MetaWhatsAppOnboardingController extends Controller
             'waba_id' => ['required', 'string', 'regex:/^[0-9]+$/', 'max:40'],
             'phone_number_id' => ['required', 'string', 'regex:/^[0-9]+$/', 'max:40'],
             'onboarding_token' => ['required', 'string', 'size:64'],
+            'return_to' => ['nullable', 'in:onboarding'],
         ]);
 
         $existing = WhatsappInstance::query()->where('organization_id', $request->user()->organization_id)
@@ -52,7 +53,7 @@ class MetaWhatsAppOnboardingController extends Controller
             ->first(fn (WhatsappInstance $instance) => $instance->cloudApiPhoneNumberId() === $data['phone_number_id']);
         if ($existing?->status === 'connected') {
             $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_connected', 'whatsapp_meta', ['instance_id' => $existing->id, 'status' => 'connected']);
-            return response()->json(['message' => 'Este WhatsApp já está conectado.', 'instance_id' => $existing->id, 'redirect_url' => route('settings.whatsapp-instances.index')]);
+            return response()->json(['message' => 'Este WhatsApp já está conectado.', 'instance_id' => $existing->id, 'redirect_url' => $this->redirectUrl($data)]);
         }
         if (! $onboarding->consumeMetaAuthorization($request->user()->organization, $data['onboarding_token'])) {
             return response()->json(['message' => 'Esta autorização expirou. Inicie novamente a conexão com a Meta.'], 419);
@@ -73,7 +74,7 @@ class MetaWhatsAppOnboardingController extends Controller
             return response()->json([
                 'message' => 'WhatsApp conectado diretamente à Meta com sucesso.',
                 'instance_id' => $instance->id,
-                'redirect_url' => route('settings.whatsapp-instances.index'),
+                'redirect_url' => $this->redirectUrl($data),
             ]);
         } catch (Throwable $exception) {
             $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_failed', 'whatsapp_meta', ['error_code' => class_basename($exception)]);
@@ -84,6 +85,13 @@ class MetaWhatsAppOnboardingController extends Controller
 
             return response()->json(['message' => 'Não foi possível concluir a conexão com a Meta. Revise a autorização e tente novamente.'], 422);
         }
+    }
+
+    private function redirectUrl(array $data): string
+    {
+        return ($data['return_to'] ?? null) === 'onboarding'
+            ? route('onboarding.show')
+            : route('settings.whatsapp-instances.index');
     }
 
     public function disconnect(Request $request, WhatsappInstance $instance, MetaEmbeddedSignupService $meta): RedirectResponse

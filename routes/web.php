@@ -105,12 +105,14 @@ Route::post('/email/verification-notification', function (Request $request) {
 })->middleware(['auth', 'throttle:6,1'])->name('verification.send');
 
 Route::post('/webhooks/evolution-go', [EvolutionGoWebhookController::class, 'handle'])
+    ->middleware('canonical.technical')
     ->name('webhooks.evolution-go');
 Route::post('/webhooks/felimeet', FeliMeetWebhookController::class)
     ->middleware('throttle:120,1')->name('webhooks.felimeet');
 Route::post('/webhooks/erpro/licensing', ErproLicenseWebhookController::class)
-    ->middleware('throttle:120,1')->name('webhooks.erpro.licensing');
+    ->middleware(['throttle:120,1', 'canonical.technical'])->name('webhooks.erpro.licensing');
 Route::post('/webhooks/evolution-go/{instance}/{secret}', [EvolutionGoWebhookController::class, 'handle'])
+    ->middleware('canonical.technical')
     ->whereNumber('instance')
     ->where('secret', '[A-Za-z0-9]{32,128}')
     ->name('webhooks.evolution-go.instance');
@@ -126,8 +128,9 @@ Route::post('/webhooks/platform-billing/pagbank', [PlatformBillingWebhookControl
 Route::post('/webhooks/platform-billing/asaas', [PlatformBillingWebhookController::class, 'handleAsaas'])->name('webhooks.platform-billing.asaas');
 Route::get('/pay/{invoice}', [PlatformBillingController::class, 'pay'])->middleware('signed')->name('billing.pay');
 Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'verify'])
+    ->middleware('canonical.technical')
     ->name('webhooks.whatsapp-cloud-api');
-Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle']);
+Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle'])->middleware('canonical.technical');
 
 Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.')->group(function () {
     Route::get('/', [OnboardingController::class, 'show'])->name('show');
@@ -137,6 +140,12 @@ Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.
     Route::post('/steps/{step}/revisit', [OnboardingController::class, 'revisit'])
         ->where('step', 'organization|channel|departments|team|operations|review')->name('steps.revisit');
     Route::post('/complete', [OnboardingController::class, 'complete'])->middleware('throttle:10,1')->name('complete');
+    Route::put('/organization', [OnboardingController::class, 'updateOrganization'])->name('organization.update');
+    Route::post('/departments', [OnboardingController::class, 'storeDepartment'])->name('departments.store');
+    Route::put('/departments/{department}', [OnboardingController::class, 'updateDepartment'])->name('departments.update');
+    Route::delete('/departments/{department}', [OnboardingController::class, 'destroyDepartment'])->name('departments.destroy');
+    Route::post('/team', [OnboardingController::class, 'inviteMember'])->name('team.store');
+    Route::put('/operations', [OnboardingController::class, 'saveOperations'])->name('operations.update');
 });
 
 Route::middleware(['auth', 'verified', 'tenant'])->group(function () {

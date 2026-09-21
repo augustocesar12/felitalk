@@ -12,6 +12,7 @@ use App\Models\WhatsappInstance;
 use App\Services\Onboarding\OnboardingManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Mail;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -61,6 +62,16 @@ class CompleteOnboardingTest extends TestCase
         $manager->assertProviderAllowed($organization, 'evolution');
     }
 
+    public function test_normal_whatsapp_screen_hides_unlicensed_provider(): void
+    {
+        [$organization, $admin] = $this->tenant('licensed');
+        $this->grant($organization, ['whatsapp_meta' => true, 'evolution' => false]);
+        $this->actingAs($admin)->get(route('settings.whatsapp-instances.index'))
+            ->assertOk()
+            ->assertSee('Conectar com a Meta')
+            ->assertDontSee('Conectar por QR Code');
+    }
+
     public function test_final_diagnostic_completes_idempotently_without_cross_tenant_resources(): void
     {
         [$organization, $admin] = $this->tenant('licensed');
@@ -73,6 +84,9 @@ class CompleteOnboardingTest extends TestCase
         ]);
         $manager = app(OnboardingManager::class);
         $manager->start($organization, $admin);
+        OrganizationOnboarding::where('organization_id', $organization->id)->firstOrFail()->update([
+            'metadata' => ['operations_saved_at' => now()->toIso8601String()],
+        ]);
         $first = $manager->complete($organization, $admin);
         $second = $manager->complete($organization, $admin);
         $this->assertSame('completed', $second->status);
@@ -86,10 +100,46 @@ class CompleteOnboardingTest extends TestCase
         $this->assertSame('completed', app(OnboardingManager::class)->state($organization)->status);
     }
 
+    public function test_inline_setup_updates_existing_models_and_keeps_tenant_scope(): void
+    {
+        Mail::fake();
+        [$organization, $admin] = $this->tenant('licensed');
+        $other = Organization::query()->create(['name' => 'Outro tenant', 'is_active' => true]);
+        $foreignDepartment = Department::query()->create(['organization_id' => $other->id, 'name' => 'Privado', 'slug' => 'privado', 'is_active' => true]);
+
+        $this->actingAs($admin)->put(route('onboarding.organization.update'), [
+            'name' => 'Tenant configurado', 'legal_name' => 'Tenant Configurado Ltda.', 'document' => '11.111.111/0001-11',
+            'email' => 'contato@configurado.test', 'phone' => '(11) 99999-0000', 'timezone' => 'America/Sao_Paulo',
+        ])->assertSessionHas('success');
+        $this->actingAs($admin)->post(route('onboarding.departments.store'), [
+            'name' => 'Comercial', 'description' => 'Vendas', 'is_active' => 1, 'is_public_entry' => 1,
+        ])->assertSessionHas('success');
+        $department = $organization->departments()->where('slug', 'comercial')->firstOrFail();
+        $this->actingAs($admin)->post(route('onboarding.team.store'), [
+            'name' => 'Atendente', 'email' => 'atendente@configurado.test', 'role' => User::ROLE_ATTENDANT,
+            'department_ids' => [$department->id, $foreignDepartment->id],
+        ])->assertSessionHas('success');
+        $member = User::query()->where('email', 'atendente@configurado.test')->firstOrFail();
+        $this->assertSame([$department->id], $member->departments()->pluck('departments.id')->all());
+        $this->actingAs($admin)->put(route('onboarding.operations.update'), [
+            'department_id' => $department->id, 'initial_message' => 'Olá, como podemos ajudar?',
+            'is_public_entry' => 1, 'show_attendant_name_on_messages' => 1,
+        ])->assertSessionHas('success');
+        $this->assertSame('Olá, como podemos ajudar?', $department->fresh()->initial_message);
+        $this->assertNotNull(data_get($organization->onboarding()->first()->metadata, 'operations_saved_at'));
+
+        $this->actingAs($admin)->put(route('onboarding.departments.update', $foreignDepartment), [
+            'name' => 'Tentativa indevida', 'is_active' => 1,
+        ])->assertSessionHas('error');
+        $this->assertSame('Privado', $foreignDepartment->fresh()->name);
+    }
+
     private function tenant(string $status): array
     {
         $organization = Organization::query()->create([
-            'name' => 'Tenant '.Str::random(5), 'plan' => Organization::PLAN_ESSENTIAL, 'is_active' => true,
+            'name' => 'Tenant '.Str::random(5), 'document' => '12.345.678/0001-90',
+            'email' => 'tenant-'.Str::random(5).'@example.test', 'timezone' => 'America/Sao_Paulo',
+            'plan' => Organization::PLAN_ESSENTIAL, 'is_active' => true,
             'licensing_external_id' => (string) Str::uuid(), 'licensing_status' => $status,
         ]);
         $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);

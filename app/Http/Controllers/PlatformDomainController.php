@@ -39,7 +39,9 @@ class PlatformDomainController extends Controller
             'organization_id' => $data['organization_id'],
             'domain' => $domain,
             'verification_token' => Str::random(48),
-            'status' => 'pending',
+            'type' => 'custom',
+            'status' => 'pending_verification',
+            'ssl_status' => 'pending',
             'is_primary' => $request->boolean('is_primary'),
         ]);
         $this->audit($request, 'domain.created', $organizationDomain);
@@ -56,10 +58,10 @@ class PlatformDomainController extends Controller
             return back()->withErrors(['domain' => 'Registro TXT ainda não encontrado. Aguarde a propagação do DNS e tente novamente.']);
         }
 
-        $domain->update(['status' => 'verified', 'verified_at' => now()]);
+        $domain->update(['status' => 'pending_ssl', 'verified_at' => now()]);
         $this->audit($request, 'domain.verified', $domain);
 
-        return back()->with('success', 'Domínio verificado e pronto para resolver esta empresa.');
+        return back()->with('success', 'Domínio verificado. Ative o certificado TLS e marque o domínio como ativo antes de usá-lo.');
     }
 
     public function destroy(Request $request, OrganizationDomain $domain): RedirectResponse
@@ -68,6 +70,16 @@ class PlatformDomainController extends Controller
         $domain->delete();
 
         return back()->with('success', 'Domínio removido. O DNS e o certificado também devem ser retirados da infraestrutura.');
+    }
+
+    public function activate(Request $request, OrganizationDomain $domain): RedirectResponse
+    {
+        if (! $domain->verified_at || $domain->status !== 'pending_ssl') {
+            return back()->withErrors(['domain' => 'Valide o DNS antes de ativar o domínio.']);
+        }
+        $domain->update(['status' => 'active', 'ssl_status' => 'active']);
+        $this->audit($request, 'domain.activated', $domain);
+        return back()->with('success', 'Domínio e TLS marcados como ativos.');
     }
 
     private function audit(Request $request, string $action, OrganizationDomain $domain): void

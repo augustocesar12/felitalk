@@ -110,6 +110,12 @@ final class OnboardingManager
         $this->event($organization, $actor, $type, 'channel', ['provider' => $provider] + $safe);
     }
 
+    public function recordAction(Organization $organization, User $actor, string $type, string $step, array $metadata = []): void
+    {
+        $this->assertManager($actor, $organization);
+        $this->event($organization, $actor, $type, $step, $metadata);
+    }
+
     public function beginMetaAuthorization(Organization $organization, User $actor, string $nonce): void
     {
         $this->assertManager($actor, $organization);
@@ -140,16 +146,29 @@ final class OnboardingManager
     public function diagnostics(Organization $organization): array
     {
         $connected = WhatsappInstance::query()->where('organization_id', $organization->id)->where('is_active', true)->where('status', 'connected')->first();
+        $license = $organization->license()->first();
+        $licenseValid = $organization->usesLegacyLocalLicensing()
+            ? $organization->licensing_status === 'licensed'
+            : $organization->licensing_status === 'licensed'
+                && $license !== null
+                && data_get($license->snapshot, 'valid') === true
+                && ($license->valid_until === null || $license->valid_until->isFuture());
+        $state = $organization->onboarding()->first();
         return [
             'application_registration' => $this->applicationRegistered($organization),
             'provisioning' => $this->isProvisioned($organization),
-            'license' => $organization->licensing_status === 'licensed',
+            'license' => $licenseValid,
             'tenant' => $organization->is_active && filled($organization->licensing_external_id),
+            'organization' => filled($organization->name)
+                && filled($organization->document)
+                && filter_var($organization->email, FILTER_VALIDATE_EMAIL)
+                && in_array($organization->timezone, timezone_identifiers_list(), true),
             'channel' => (bool) $connected,
             'webhook' => $connected ? ($connected->isCloudApiProvider() ? filled($connected->cloudApiWebhookUrl()) : filled(($connected->settings ?? [])['onboarding_webhook_secret'] ?? null)) : false,
             'departments' => $organization->departments()->where('is_active', true)->exists(),
             'administrator' => $organization->users()->where('role', User::ROLE_ADMIN)->where('is_active', true)->exists(),
             'permissions' => $organization->users()->where('role', User::ROLE_ADMIN)->where('is_active', true)->exists(),
+            'operations' => filled(data_get($state?->metadata, 'operations_saved_at')),
             'felimeet' => $organization->hasFeature('felimeet'),
         ];
     }
@@ -187,16 +206,18 @@ final class OnboardingManager
 
     private function assertStepReady(Organization $organization, string $step): void
     {
+        if ($step === 'organization' && ! $this->diagnostics($organization)['organization']) throw new RuntimeException('Preencha nome, documento, e-mail e timezone válidos.');
         if ($step === 'channel' && ! $this->diagnostics($organization)['channel']) throw new RuntimeException('Conecte um canal antes de continuar.');
         if ($step === 'departments' && ! $this->diagnostics($organization)['departments']) throw new RuntimeException('Configure ao menos um departamento ativo.');
         if ($step === 'team' && ! $this->diagnostics($organization)['administrator']) throw new RuntimeException('A organização precisa de um administrador ativo.');
+        if ($step === 'operations' && ! $this->diagnostics($organization)['operations']) throw new RuntimeException('Salve a configuração operacional antes de continuar.');
     }
 
     private function assertLicensed(Organization $organization): void
     {
         if (! $this->applicationRegistered($organization)) throw new RuntimeException('O FeliTalk ainda não foi registrado no Control Plane do ERPRO.');
         if (! $this->isProvisioned($organization)) throw new RuntimeException('O ambiente da organização ainda está sendo provisionado pelo ERPRO.');
-        if ($organization->licensing_status !== 'licensed') throw new RuntimeException('A licença precisa estar ativa no ERPRO para continuar.');
+        if (! $this->diagnostics($organization)['license']) throw new RuntimeException('A licença precisa estar ativa e validada pelo ERPRO para continuar.');
     }
 
     public function applicationRegistered(Organization $organization): bool
