@@ -128,7 +128,8 @@ class PaymentSecurityAndAsaasTest extends TestCase
             'organization_id' => $domainOrganization->id,
             'domain' => 'portal.cliente.test',
             'verification_token' => str_repeat('v', 48),
-            'status' => 'verified',
+            'status' => 'active',
+            'ssl_status' => 'active',
             'verified_at' => now(),
         ]);
         $otherUser = User::factory()->create(['organization_id' => $otherOrganization->id, 'email' => 'other@example.test', 'is_active' => true]);
@@ -145,6 +146,31 @@ class PaymentSecurityAndAsaasTest extends TestCase
             ->assertHeader('X-Content-Type-Options', 'nosniff')
             ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
             ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    }
+
+    public function test_pending_domain_is_not_accepted_as_a_tenant_host(): void
+    {
+        $organization = Organization::query()->create(['name' => 'Empresa pendente', 'is_active' => true]);
+        OrganizationDomain::query()->create([
+            'organization_id' => $organization->id, 'domain' => 'pendente.example.com',
+            'verification_token' => str_repeat('p', 48), 'status' => 'pending_verification', 'ssl_status' => 'pending',
+        ]);
+        config()->set('app.env', 'production');
+        $this->call('GET', 'https://pendente.example.com/login', [], [], [], [
+            'HTTP_HOST' => 'pendente.example.com', 'SERVER_NAME' => 'pendente.example.com',
+        ])->assertBadRequest();
+    }
+
+    public function test_active_custom_domain_cannot_receive_control_plane_endpoint(): void
+    {
+        $organization = Organization::query()->create(['name' => 'Empresa ativa', 'is_active' => true]);
+        OrganizationDomain::query()->create([
+            'organization_id' => $organization->id, 'domain' => 'cliente.example.com',
+            'verification_token' => str_repeat('a', 48), 'status' => 'active', 'ssl_status' => 'active', 'verified_at' => now(),
+        ]);
+        $this->call('POST', 'https://cliente.example.com/api/platform/v1/provision', [], [], [], [
+            'HTTP_HOST' => 'cliente.example.com', 'SERVER_NAME' => 'cliente.example.com', 'CONTENT_TYPE' => 'application/json',
+        ], '{}')->assertBadRequest();
     }
 
     private function paymentFixture(): array

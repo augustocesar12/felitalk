@@ -34,7 +34,7 @@ O catalogo correto para esta integracao e **ManagedApp/module_catalog e TenantAp
 1. Cadastrar FeliTalk como aplicativo gerenciado (slug sugerido felitalk) no ERPro.
 2. Cadastrar os modulos com os mesmos slugs de config/product.php: conversations, contacts, crm, attachments, automation_advanced etc. Usar module_map em config/event_engine.php se o catalogo remoto tiver nomes diferentes.
 3. Criar licenca e instalacao por empresa FeliTalk, com o dominio APP_URL autorizado. tenant do ERPro e organization_id do FeliTalk sao identificadores diferentes.
-4. Definir ERPRO_LICENSING_URL=https://seu-erpro (URL raiz, sem /api/licensing).
+4. Aplicar a configuração de licensing descrita em `docs/FELITALK_SAAS_ACTIVATION.md`.
 5. Executar `php artisan erpro:bind ORGANIZATION_ID ERPRO_TENANT_ID felitalk INSTALLATION_UUID`. Client ID, secret e license key sao solicitados interativamente; segredos nao aparecem no terminal.
 6. Consultar `php artisan erpro:sync --organization=ID` e GET capabilities.
 

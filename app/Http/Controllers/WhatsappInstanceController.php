@@ -7,6 +7,7 @@ use App\Models\WhatsappInstance;
 use App\Services\AI\ConversationAiSummaryService;
 use App\Services\Mail\InstanceMailService;
 use App\Services\Notifications\PortalNotificationService;
+use App\Services\Onboarding\OnboardingManager;
 use App\Services\WhatsApp\AutomationSettingsService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
@@ -30,6 +31,7 @@ class WhatsappInstanceController extends Controller
         private readonly PortalNotificationService $portalNotificationService,
         private readonly AutomationSettingsService $settingsService,
         private readonly ConversationAiSummaryService $conversationAiSummaryService,
+        private readonly OnboardingManager $onboardingManager,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -48,7 +50,11 @@ class WhatsappInstanceController extends Controller
             ->latest()
             ->paginate(20);
 
-        return view('settings.whatsapp-instances.index', compact('instances'));
+        return view('settings.whatsapp-instances.index', [
+            'instances' => $instances,
+            'metaAllowed' => $this->onboardingManager->providerAllowed($organization, 'whatsapp_meta'),
+            'evolutionAllowed' => $this->onboardingManager->providerAllowed($organization, 'evolution'),
+        ]);
     }
 
     public function create(Request $request): View|RedirectResponse
@@ -60,6 +66,7 @@ class WhatsappInstanceController extends Controller
         if (! $organization) {
             return redirect('/')->with('error', 'Crie uma organização antes de configurar o WhatsApp.');
         }
+        $this->assertProviderAllowed($organization, 'evolution_go');
 
         return view('settings.whatsapp-instances.form', [
             'instance' => new WhatsappInstance([
@@ -81,6 +88,7 @@ class WhatsappInstanceController extends Controller
         abort_unless($organization, 422, 'Organizacao nao encontrada.');
 
         $validated = $this->validateInstance($request, $organization);
+        $this->assertProviderAllowed($organization, (string) $validated['provider']);
         $validated['settings'] = $this->buildSettings($request);
         $validated = $this->withoutSettingFields($validated);
 
@@ -110,6 +118,7 @@ class WhatsappInstanceController extends Controller
         $organization = $instance->organization;
 
         $validated = $this->validateInstance($request, $organization, $instance);
+        $this->assertProviderAllowed($organization, (string) $validated['provider']);
 
         if (blank($validated['api_key'] ?? null)) {
             unset($validated['api_key']);
@@ -143,6 +152,16 @@ class WhatsappInstanceController extends Controller
         return redirect()
             ->route('settings.whatsapp-instances.index')
             ->with('success', 'Instancia WhatsApp atualizada com sucesso.');
+    }
+
+    private function assertProviderAllowed(Organization $organization, string $provider): void
+    {
+        $feature = $provider === 'whatsapp_cloud_api' ? 'whatsapp_meta' : 'evolution';
+        try {
+            $this->onboardingManager->assertProviderAllowed($organization, $feature);
+        } catch (\RuntimeException $exception) {
+            throw ValidationException::withMessages(['provider' => $exception->getMessage()]);
+        }
     }
 
     public function test(Request $request, WhatsappInstance $instance): RedirectResponse

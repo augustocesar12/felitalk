@@ -17,6 +17,7 @@ Route::prefix('platform')->name('platform.')->middleware(['auth', 'platform.admi
     Route::get('/domains', [PlatformDomainController::class, 'index'])->name('domains');
     Route::post('/domains', [PlatformDomainController::class, 'store'])->name('domains.store');
     Route::post('/domains/{domain}/verify', [PlatformDomainController::class, 'verify'])->middleware('throttle:10,1')->name('domains.verify');
+    Route::post('/domains/{domain}/activate', [PlatformDomainController::class, 'activate'])->middleware('throttle:10,1')->name('domains.activate');
     Route::delete('/domains/{domain}', [PlatformDomainController::class, 'destroy'])->name('domains.destroy');
     Route::get('/billing', [PlatformBillingController::class, 'index'])->name('billing');
     Route::get('/meta', [PlatformMetaController::class, 'edit'])->name('meta.edit');

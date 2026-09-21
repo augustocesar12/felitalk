@@ -19,7 +19,7 @@ class ResolveOrganizationDomain
         $domain = OrganizationDomain::query()
             ->with('organization')
             ->where('domain', $host)
-            ->where('status', 'verified')
+            ->where('status', 'active')
             ->first();
 
         $platformHosts = collect(config('app.trusted_hosts', []))
