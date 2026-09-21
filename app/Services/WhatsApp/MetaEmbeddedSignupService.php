@@ -284,6 +284,8 @@ class MetaEmbeddedSignupService
                 'last_connected_at' => now(),
             ])->save();
 
+            // Deprecated compatibility mirror. The authoritative onboarding state is
+            // organization_onboardings and is not completed by channel connection alone.
             $organizationSettings = $organization->settings ?? [];
             $organizationSettings['onboarding_status'] = 'completed';
             $organizationSettings['onboarding_provider'] = 'whatsapp_cloud_api';

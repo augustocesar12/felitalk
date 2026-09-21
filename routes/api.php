@@ -3,6 +3,13 @@
 use App\Http\Controllers\EmbeddedSessionController;
 use App\Http\Controllers\IntegrationCommandController;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\PlatformProvisioningController;
+
+Route::prefix('platform/v1/provision')->middleware('throttle:60,1')->group(function () {
+    Route::post('/', [PlatformProvisioningController::class, 'provision']);
+    Route::get('/status', [PlatformProvisioningController::class, 'status']);
+});
+Route::post('platform/v1/sync', [PlatformProvisioningController::class, 'sync'])->middleware('throttle:60,1');
 
 Route::prefix('v1/integrations')->middleware(['throttle:60,1', 'integration'])->group(function () {
     Route::get('/capabilities', [IntegrationCommandController::class, 'capabilities']);

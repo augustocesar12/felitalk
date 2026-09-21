@@ -18,6 +18,7 @@ class EnsureOrganizationTenant
 
         abort_unless($user && $organization, 403, 'Sua conta nao esta vinculada a uma empresa.');
         abort_unless($organization->is_active, 403, 'A empresa vinculada a esta conta esta inativa.');
+        abort_unless(in_array($organization->provisioning_status ?: 'legacy_provisioned', ['provisioned', 'legacy_provisioned'], true), 403, 'A configuração da empresa ainda está sendo processada pelo ERPRO.');
         abort_unless($organization->isCommerciallyAuthorized(), 403, 'A empresa aguarda ativacao ou regularizacao da licenca no ERPRO.');
 
         return $this->tenantContext->run($organization, function () use ($request, $next): Response {

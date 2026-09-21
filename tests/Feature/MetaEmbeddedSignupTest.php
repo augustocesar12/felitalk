@@ -220,6 +220,31 @@ class MetaEmbeddedSignupTest extends TestCase
         $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertStatus(419);
     }
 
+    public function test_repeated_callback_for_an_existing_tenant_phone_is_idempotent(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        WhatsappInstance::query()->create([
+            'organization_id' => $user->organization_id,
+            'name' => 'WhatsApp Meta',
+            'provider' => 'whatsapp_cloud_api',
+            'instance_key' => 'meta-existing',
+            'base_url' => 'https://graph.facebook.com',
+            'api_key' => '',
+            'status' => 'connected',
+            'is_active' => true,
+            'settings' => ['cloud_api_phone_number_id' => '998800112233'],
+        ]);
+        $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $payload = ['code' => 'already-used-code', 'waba_id' => '445566778899', 'phone_number_id' => '998800112233', 'onboarding_token' => $token];
+
+        $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertOk();
+        $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertOk();
+
+        $this->assertSame(1, WhatsappInstance::query()->where('provider', 'whatsapp_cloud_api')->count());
+        Http::assertNothingSent();
+    }
+
     public function test_meta_managed_credentials_are_hidden_and_preserved_when_editing_preferences(): void
     {
         $user = $this->tenantAdmin();

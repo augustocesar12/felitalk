@@ -60,6 +60,12 @@ class AuthController extends Controller
             return redirect()->route('platform.dashboard');
         }
 
+        $organization = Auth::user()->organization;
+        if ($organization && ! $organization->usesLegacyLocalLicensing()
+            && app(\App\Services\Onboarding\OnboardingManager::class)->state($organization)->status !== 'completed') {
+            return redirect()->intended(route('onboarding.show'));
+        }
+
         return redirect()->intended(route('conversations.index'));
     }
 

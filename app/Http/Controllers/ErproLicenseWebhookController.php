@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Jobs\RefreshErproLicense;
 use App\Models\ErproLicenseEvent;
 use App\Models\Organization;
+use App\Models\PlatformRegistration;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -12,7 +13,9 @@ class ErproLicenseWebhookController extends Controller
 {
     public function __invoke(Request $request): JsonResponse
     {
-        $secret = (string) config('event_engine.erpro_webhook_secret');
+        $registration = PlatformRegistration::query()->where('app_slug', config('event_engine.erpro_app_slug', 'felitalk'))
+            ->where('registration_status', 'registered')->first();
+        $secret = (string) ($registration?->webhook_secret ?: config('event_engine.erpro_webhook_secret'));
         $timestamp = (string) $request->header('X-ERPRO-Timestamp', '');
         $signature = (string) $request->header('X-ERPRO-Signature', '');
         $eventId = (string) $request->header('X-ERPRO-Event-Id', '');

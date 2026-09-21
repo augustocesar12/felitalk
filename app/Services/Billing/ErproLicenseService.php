@@ -4,6 +4,7 @@ namespace App\Services\Billing;
 
 use App\Jobs\RefreshErproLicense;
 use App\Models\OrganizationLicense;
+use App\Models\PlatformRegistration;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -159,8 +160,10 @@ class ErproLicenseService
     {
         $deployment = $license->deployment_type ?: 'dedicated_installation';
         if ($deployment === 'saas_multitenant') {
-            $clientId = (string) config('event_engine.erpro_saas_client_id');
-            $clientSecret = (string) config('event_engine.erpro_saas_client_secret');
+            $registration = PlatformRegistration::query()->where('app_slug', config('event_engine.erpro_app_slug', 'felitalk'))
+                ->where('registration_status', 'registered')->first();
+            $clientId = (string) ($registration?->client_id ?: config('event_engine.erpro_saas_client_id'));
+            $clientSecret = (string) ($registration?->client_secret ?: config('event_engine.erpro_saas_client_secret'));
             $externalId = (string) $license->organization->licensing_external_id;
             if ($clientId === '' || $clientSecret === '' || $externalId === '') {
                 throw new RuntimeException('ERPRO SaaS credentials or tenant identity are not configured.');
