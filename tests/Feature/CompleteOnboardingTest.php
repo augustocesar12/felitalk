@@ -72,6 +72,38 @@ class CompleteOnboardingTest extends TestCase
             ->assertDontSee('Conectar por QR Code');
     }
 
+    public function test_licensed_tenant_with_evolution_instance_can_see_both_provider_options(): void
+    {
+        [$organization, $admin] = $this->tenant('licensed');
+        $this->grant($organization, [
+            'conversations' => true,
+            'evolution' => true,
+            'whatsapp-meta' => true,
+        ]);
+        WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Evolution',
+            'provider' => 'evolution_go',
+            'instance_key' => 'evolution-test',
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'test-key',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($admin)->get(route('settings.whatsapp-instances.index'))
+            ->assertOk()
+            ->assertSee('Conectar com a Meta')
+            ->assertSee('Conectar por QR Code');
+
+        $this->actingAs($admin)->post(route('onboarding.start'))->assertSessionHas('success');
+        $this->actingAs($admin)->post(route('onboarding.steps.complete', 'organization'))->assertSessionHas('success');
+        $this->actingAs($admin)->get(route('onboarding.show'))
+            ->assertOk()
+            ->assertSee('Conectar com a Meta')
+            ->assertSee('Conectar por QR Code');
+    }
+
     public function test_final_diagnostic_completes_idempotently_without_cross_tenant_resources(): void
     {
         [$organization, $admin] = $this->tenant('licensed');

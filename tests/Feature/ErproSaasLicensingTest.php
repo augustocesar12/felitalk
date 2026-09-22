@@ -63,6 +63,37 @@ class ErproSaasLicensingTest extends TestCase
         $this->assertFalse(app(EntitlementService::class)->allows($organization->fresh(), 'meetings'));
     }
 
+    public function test_meta_slug_mapping_accepts_erpro_slug_without_overriding_an_explicit_canonical_denial(): void
+    {
+        [$organization, $license] = $this->fixture();
+        $license->update([
+            'snapshot' => ['valid' => true, 'entitlements' => [
+                'conversations' => true,
+                'evolution' => true,
+                'whatsapp-meta' => true,
+            ], 'modules' => []],
+            'checked_at' => now(),
+            'last_check_attempt_at' => now(),
+            'valid_until' => now()->addHour(),
+        ]);
+
+        $service = app(ErproLicenseService::class);
+        $this->assertTrue($service->allows($license, 'whatsapp_meta'));
+        $this->assertTrue($service->allows($license, 'evolution'));
+
+        $license->update(['snapshot' => ['valid' => true, 'entitlements' => [
+            'whatsapp_meta' => false,
+            'whatsapp-meta' => true,
+        ], 'modules' => ['whatsapp-meta']]]);
+        $this->assertFalse($service->allows($license, 'whatsapp_meta'));
+
+        $license->update(['snapshot' => ['valid' => true, 'entitlements' => [
+            'whatsapp_meta' => true,
+            'whatsapp-meta' => false,
+        ], 'modules' => []]]);
+        $this->assertTrue($service->allows($license, 'whatsapp_meta'));
+    }
+
     public function test_transport_failure_preserves_last_valid_grant_but_explicit_denial_revokes_immediately(): void
     {
         [$organization, $license] = $this->fixture();

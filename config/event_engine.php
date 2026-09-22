@@ -21,5 +21,7 @@ return [
     'license_grace_hours' => 24,
     'license_refresh_lock_seconds' => 30,
     'license_refresh_queue_ttl_seconds' => 60,
-    'module_map' => [], // Local feature => ERPro module slug; identical slugs by default.
+    'module_map' => [
+        'whatsapp_meta' => 'whatsapp-meta',
+    ], // Local feature => ERPro module slug; canonical local keys remain accepted.
 ];
