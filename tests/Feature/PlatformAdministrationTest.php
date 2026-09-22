@@ -61,6 +61,45 @@ class PlatformAdministrationTest extends TestCase
         $this->get('/')->assertRedirect('/platform');
     }
 
+    public function test_tenant_hard_deletion_is_disabled_by_default(): void
+    {
+        [$operator, $organization] = $this->fixture();
+        $this->actingAs($operator)->delete(route('platform.organizations.destroy', $organization), [
+            'current_password' => 'password',
+            'organization_name' => $organization->name,
+            'acknowledge_remote_resources' => '1',
+        ])->assertSessionHas('error');
+        $this->assertDatabaseHas('organizations', ['id' => $organization->id]);
+    }
+
+    public function test_super_admin_can_delete_test_tenant_with_strong_confirmation_and_audit(): void
+    {
+        config()->set('platform.tenant_deletion_enabled', true);
+        [$operator, $organization, $target, $conversation] = $this->fixture();
+
+        $this->actingAs($operator)->delete(route('platform.organizations.destroy', $organization), [
+            'current_password' => 'password',
+            'organization_name' => 'nome incorreto',
+            'acknowledge_remote_resources' => '1',
+        ])->assertSessionHasErrors('organization_name');
+        $this->assertDatabaseHas('organizations', ['id' => $organization->id]);
+
+        $this->delete(route('platform.organizations.destroy', $organization), [
+            'current_password' => 'password',
+            'organization_name' => $organization->name,
+            'acknowledge_remote_resources' => '1',
+        ])->assertRedirect(route('platform.organizations'))->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('organizations', ['id' => $organization->id]);
+        $this->assertDatabaseMissing('users', ['id' => $target->id]);
+        $this->assertDatabaseMissing('conversations', ['id' => $conversation->id]);
+        $this->assertDatabaseHas('platform_audit_logs', [
+            'actor_id' => $operator->id,
+            'organization_id' => $organization->id,
+            'action' => 'organization.hard_deleted',
+        ]);
+    }
+
     public function test_dashboard_lists_login_emails_and_filters_accounts(): void
     {
         [$operator, $org, $target] = $this->fixture();

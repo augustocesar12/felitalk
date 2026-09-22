@@ -11,6 +11,8 @@ Route::prefix('platform')->name('platform.')->middleware(['auth', 'platform.admi
     Route::get('/', [PlatformController::class, 'dashboard'])->name('dashboard');
     Route::get('/organizations', [PlatformController::class, 'organizations'])->name('organizations');
     Route::get('/organizations/{organization}', [PlatformController::class, 'organization'])->name('organization');
+    Route::delete('/organizations/{organization}', [PlatformController::class, 'destroyOrganization'])
+        ->middleware('throttle:3,1')->name('organizations.destroy');
     Route::post('/organizations/{organization}/view', [PlatformController::class, 'startView'])->middleware('throttle:10,1')->name('view.start');
     Route::post('/view/stop', [PlatformController::class, 'stopView'])->name('view.stop');
     Route::get('/audit', [PlatformController::class, 'audit'])->name('audit');

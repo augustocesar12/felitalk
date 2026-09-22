@@ -59,3 +59,9 @@ O wizard salva diretamente nos models e services existentes: organização, Evol
 7. Para domínio próprio, publique o TXT, verifique DNS, configure TLS e só então marque como ativo.
 
 Rollback de aplicação deve preservar as migrations e os dados criados. Se o domínio falhar, mantenha-o pendente/inativo e use o domínio canônico. `erpro:bind-saas` permanece disponível apenas para recuperação administrativa.
+
+## Limpeza temporária de tenants de teste
+
+A exclusão definitiva fica desligada por padrão. Para uma janela controlada de testes, configure `PLATFORM_TENANT_DELETION_ENABLED=true`, limpe o cache de configuração e use **Plataforma → Empresas → Abrir empresa → Excluir tenant de teste**. A ação exige super admin, senha atual, nome exato da empresa e confirmação sobre recursos externos; usuários e dados locais são removidos em transação e a operação permanece no audit log.
+
+Antes de excluir, cancele/revogue a licença no ERPRO e trate instâncias Evolution/Meta externas. Caso contrário, um novo evento do ERPRO pode reprovisionar o tenant. Ao terminar a limpeza, volte a variável para `false` e execute `php artisan config:cache`.

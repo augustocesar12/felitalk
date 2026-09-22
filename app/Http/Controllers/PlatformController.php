@@ -14,9 +14,12 @@ use App\Models\PlatformAuditLog;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\AutomationEndpointPolicy;
+use App\Services\Platform\TenantDeletionService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class PlatformController extends Controller
 {
@@ -135,5 +138,25 @@ class PlatformController extends Controller
         $logs = PlatformAuditLog::with(['actor:id,name', 'target:id,name', 'organization:id,name'])->latest('id')->paginate(30);
 
         return view('platform.audit', compact('logs'));
+    }
+
+    public function destroyOrganization(Request $request, Organization $organization, TenantDeletionService $deletion): RedirectResponse
+    {
+        $request->validate([
+            'current_password' => ['required', 'current_password'],
+            'organization_name' => ['required', 'string', Rule::in([$organization->name])],
+            'acknowledge_remote_resources' => ['accepted'],
+        ], [
+            'organization_name.in' => 'Digite exatamente o nome da empresa para confirmar.',
+            'acknowledge_remote_resources.accepted' => 'Confirme que recursos externos serão revisados separadamente.',
+        ]);
+
+        try {
+            $deletion->delete($organization, $request->user(), (string) $request->ip());
+        } catch (\RuntimeException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
+
+        return redirect()->route('platform.organizations')->with('success', 'Tenant excluído definitivamente. A operação foi registrada na auditoria.');
     }
 }

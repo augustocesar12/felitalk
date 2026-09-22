@@ -81,4 +81,17 @@
     <p class="timestamp">Ao criar ou rotacionar, copie o Secret imediatamente. O sistema guarda apenas o hash e não consegue recuperar o valor depois.</p>
 </section>
 <section class="panel"><h2>Visualizar como usuário</h2><p>Escolha uma pessoa e informe o motivo. A sessão dura até 30 minutos, respeita as permissões do usuário e não permite alterações. Mensagens não serão marcadas como lidas.</p><div class="table-scroll"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Motivo do acesso</th></tr></thead><tbody>@forelse($users as $user)<tr><td><strong>{{ $user->name }}</strong><small>{{ $user->email }} · {{ $user->is_active ? 'Ativo' : 'Inativo' }}</small></td><td>{{ $user->systemRoleLabel() }}</td><td><form class="observe-form" method="POST" action="{{ route('platform.view.start',$organization) }}">@csrf<input type="hidden" name="user_id" value="{{ $user->id }}"><input name="reason" aria-label="Motivo para visualizar como {{ $user->name }}" placeholder="Ex.: verificar a fila de atendimento" minlength="10" maxlength="500" required><button type="submit" @disabled(!$user->is_active || !$organization->is_active || session('platform_view_id'))>Visualizar</button></form></td></tr>@empty<tr><td colspan="3" class="empty">Nenhum usuário de operação disponível.</td></tr>@endforelse</tbody></table></div><div class="pagination">@if($users->previousPageUrl())<a href="{{ $users->previousPageUrl() }}">← Anterior</a>@endif<span>Página {{ $users->currentPage() }}</span>@if($users->nextPageUrl())<a href="{{ $users->nextPageUrl() }}">Próxima →</a>@endif</div></section>
+@if(config('platform.tenant_deletion_enabled'))
+<section class="panel" style="border-color:#fecaca;background:#fff7f7">
+    <h2 style="color:#991b1b">Excluir tenant de teste</h2>
+    <p>Esta operação apaga definitivamente usuários, conversas, mensagens, canais, licença, onboarding e demais dados locais desta empresa. Instâncias remotas da Evolution, configurações na Meta e a licença no ERPRO devem ser revisadas separadamente.</p>
+    <form method="POST" action="{{ route('platform.organizations.destroy', $organization) }}" class="stack-form" onsubmit="return confirm('Esta exclusão é permanente. Deseja continuar?')">
+        @csrf @method('DELETE')
+        <label>Digite exatamente <strong>{{ $organization->name }}</strong><input name="organization_name" autocomplete="off" required></label>
+        <label>Sua senha atual<input type="password" name="current_password" autocomplete="current-password" required></label>
+        <label class="check-line"><input type="checkbox" name="acknowledge_remote_resources" value="1" required> Entendo que recursos externos e o cadastro no ERPRO precisam ser tratados separadamente.</label>
+        <button type="submit" class="danger-button">Excluir tenant definitivamente</button>
+    </form>
+</section>
+@endif
 @endsection
