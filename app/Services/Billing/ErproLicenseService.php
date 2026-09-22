@@ -46,9 +46,12 @@ class ErproLicenseService
 
         $slug = config('event_engine.module_map.'.$feature, $feature);
         $entitlements = (array) ($license->snapshot['entitlements'] ?? []);
-        $allowed = array_key_exists($slug, $entitlements)
-            ? $entitlements[$slug] === true
-            : in_array($slug, $license->snapshot['modules'] ?? [], true);
+        $modules = (array) ($license->snapshot['modules'] ?? []);
+        $allowed = array_key_exists($feature, $entitlements)
+            ? $entitlements[$feature] === true
+            : (array_key_exists($slug, $entitlements)
+                ? $entitlements[$slug] === true
+                : in_array($feature, $modules, true) || in_array($slug, $modules, true));
 
         return $this->hasUsableGrant($license) && $allowed;
     }
