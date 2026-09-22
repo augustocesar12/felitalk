@@ -28,6 +28,7 @@
     <header class="page-heading"><div><span class="eyebrow">FeliTalk · Plataforma</span><h1>@yield('title')</h1><p>@yield('description')</p></div><span class="badge">Acesso restrito</span></header>
     @if(session('platform_view_id'))<div class="notice"><span>Existe uma visualização de tenant em andamento.</span><form method="POST" action="{{ route('platform.view.stop') }}">@csrf<button type="submit">Encerrar visualização</button></form></div>@endif
     @if(session('success'))<div class="notice">{{ session('success') }}</div>@endif
+    @if(session('error'))<div class="notice error" role="alert">{{ session('error') }}</div>@endif
     @if($errors->any())<div class="notice error" role="alert">{{ $errors->first() }}</div>@endif
     @yield('content')
 </main>
