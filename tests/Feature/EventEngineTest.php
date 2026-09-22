@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\DeliverDomainEvent;
 use App\Jobs\ProcessDomainEvent;
 use App\Jobs\RefreshErproLicense;
+use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Models\AutomationWebhook;
 use App\Models\Contact;
 use App\Models\Conversation;
@@ -131,6 +132,66 @@ class EventEngineTest extends TestCase
         $this->assertDatabaseCount('domain_events', 1);
         (new ProcessDomainEvent($event->id))->handle();
         $this->assertSame('completed', $event->fresh()->status);
+    }
+
+    public function test_license_revoked_after_inbound_enqueue_prevents_worker_effects(): void
+    {
+        [$org, , , $instance] = $this->fixture();
+        config(['services.evolution_go.webhook_secret' => 'test-webhook-secret']);
+        $payload = ['instance' => $instance->instance_key, 'data' => ['key' => [
+            'id' => 'revoked-1', 'remoteJid' => '5511999999999@s.whatsapp.net', 'fromMe' => false,
+        ], 'message' => ['conversation' => 'Ola']]];
+        $this->postJson('/webhooks/evolution-go', $payload, ['X-Webhook-Secret' => 'test-webhook-secret'])->assertOk();
+        $event = DomainEvent::sole();
+        $org->update(['settings' => ['feature_entitlements' => ['attendance' => false]]]);
+
+        (new ProcessDomainEvent($event->id, $org->id))->handle();
+        $this->assertSame('completed', $event->fresh()->status);
+        $this->assertSame('entitlement_denied', $event->fresh()->error);
+        $this->assertDatabaseCount('event_deliveries', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_retry_job_cannot_load_a_message_from_another_tenant(): void
+    {
+        [$owner, $conversation] = $this->fixture();
+        [$other] = $this->fixture();
+        $message = ConversationMessage::create(['organization_id' => $owner->id,
+            'conversation_id' => $conversation->id, 'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound', 'sender_type' => 'system', 'message_type' => 'text',
+            'body' => 'Teste', 'status' => 'failed']);
+
+        (new RetryWhatsappOutboundMessage($message->id, $other->id))->handle(
+            app(\App\Services\WhatsApp\OutboundMessageRetryService::class), app(\App\Tenancy\TenantContext::class)
+        );
+        $this->assertSame('failed', $message->fresh()->status);
+        Http::assertNothingSent();
+        $this->assertFalse(app(\App\Tenancy\TenantContext::class)->hasTenant());
+    }
+
+    public function test_license_revoked_after_outbound_enqueue_blocks_external_send(): void
+    {
+        [$org, $conversation, $client] = $this->fixture();
+        $this->postJson('/api/v1/integrations/commands', [
+            'type' => 'message.send', 'conversation_id' => $conversation->id, 'body' => 'Nao enviar',
+        ], $this->headers($client))->assertStatus(202);
+        $org->update(['settings' => ['feature_entitlements' => ['attendance' => false]]]);
+
+        (new ProcessDomainEvent(DomainEvent::sole()->id, $org->id))->handle();
+        Http::assertNothingSent();
+        $this->assertSame('failed', ConversationMessage::sole()->status);
+    }
+
+    public function test_legacy_retry_classifies_ambiguous_http_results_as_unknown(): void
+    {
+        $retry = app(\App\Services\WhatsApp\OutboundMessageRetryService::class);
+        foreach ([408, 429, 500, 504] as $status) {
+            $this->assertSame('outcome_unknown', $retry->failureClass(['status' => $status]));
+        }
+        $this->assertSame('outcome_unknown', $retry->failureClass(['message' => 'timeout']));
+        $this->assertSame('outcome_unknown', $retry->failureClass(['message' => 'Connection refused']));
+        $this->assertSame('permanent_failure', $retry->failureClass(['status' => 400]));
+        $this->assertSame('retryable_safe', $retry->failureClass(['failure_class' => 'retryable_safe']));
     }
 
     public function test_command_is_tenant_scoped_idempotent_and_sends_only_in_worker(): void

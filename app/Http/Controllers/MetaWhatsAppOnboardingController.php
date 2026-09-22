@@ -47,6 +47,11 @@ class MetaWhatsAppOnboardingController extends Controller
             'onboarding_token' => ['required', 'string', 'size:64'],
             'return_to' => ['nullable', 'in:onboarding'],
         ]);
+        try {
+            $onboarding->assertProviderAllowed($request->user()->organization, 'whatsapp_meta');
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 403);
+        }
 
         $existing = WhatsappInstance::query()->where('organization_id', $request->user()->organization_id)
             ->where('provider', 'whatsapp_cloud_api')->get()

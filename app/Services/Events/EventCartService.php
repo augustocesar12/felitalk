@@ -117,6 +117,11 @@ class EventCartService
 
     public function expire(EventCart $cart): bool
     {
+        $tenantContext = app(\App\Tenancy\TenantContext::class);
+        if (! $tenantContext->hasTenant()) {
+            return $tenantContext->run((int) $cart->organization_id, fn () => $this->expire($cart));
+        }
+        $tenantContext->assertOrganization((int) $cart->organization_id);
         $expired = DB::transaction(function () use ($cart) {
             $cart = EventCart::query()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
             if (! in_array($cart->status, [EventCart::STATUS_OPEN, EventCart::STATUS_CHECKOUT, EventCart::STATUS_AWAITING_PAYMENT], true) || $cart->expires_at->isFuture()) {

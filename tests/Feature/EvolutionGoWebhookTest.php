@@ -116,6 +116,24 @@ class EvolutionGoWebhookTest extends TestCase
         ]);
     }
 
+    public function test_suspended_attendance_acknowledges_authenticated_webhook_without_domain_effects(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->organization->update(['settings' => ['feature_entitlements' => ['attendance' => false]]]);
+        Http::fake();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key, 'messageId' => 'SUSPENDED-1',
+            'phone' => '5511999999999', 'body' => 'Ola',
+        ]), $this->headers())->assertOk()->assertJsonPath('reason', 'entitlement_denied');
+
+        $this->assertDatabaseCount('contacts', 0);
+        $this->assertDatabaseCount('conversations', 0);
+        $this->assertDatabaseCount('conversation_messages', 0);
+        $this->assertDatabaseCount('domain_events', 0);
+        Http::assertNothingSent();
+    }
+
     public function test_it_routes_new_message_by_keyword_and_renders_department_in_auto_reply(): void
     {
         $instance = $this->createWhatsappInstance();
@@ -2141,8 +2159,8 @@ class EvolutionGoWebhookTest extends TestCase
             ]),
         ]);
 
-        app(EvolutionGoService::class)
-            ->sendText($instance, '179667189428316', 'Resposta');
+        app(\App\Tenancy\TenantContext::class)->run($instance->organization_id,
+            fn () => app(EvolutionGoService::class)->sendText($instance, '179667189428316', 'Resposta'));
 
         Http::assertSent(fn ($request) => $request->url() === 'https://evolution.example.test/send/text'
             && $request['number'] === '179667189428316@lid'

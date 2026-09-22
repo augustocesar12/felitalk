@@ -1,7 +1,7 @@
 ; Review PHP 8.3 path and queue connection before installing. Existing OCR, AI
 ; and retry jobs currently share default. Do not invent queues unused by jobs.
 [program:felitalk-background]
-command=/www/server/php/83/bin/php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=default --sleep=1 --tries=2 --timeout=180 --max-time=3600
+command=/bin/bash /www/wwwroot/atendimento.erpro.cloud/.current-release/deployment/php83-exec.sh /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=default --sleep=1 --tries=2 --timeout=180 --max-time=3600
 directory=/www/wwwroot/atendimento.erpro.cloud/.current-release
 user=www
 numprocs=1

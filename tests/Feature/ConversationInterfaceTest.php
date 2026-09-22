@@ -3490,7 +3490,7 @@ class ConversationInterfaceTest extends TestCase
         ]);
     }
 
-    public function test_transient_gateway_timeout_schedules_automatic_retry_job(): void
+    public function test_gateway_timeout_requires_reconciliation_without_automatic_retry(): void
     {
         Queue::fake();
 
@@ -3520,12 +3520,10 @@ class ConversationInterfaceTest extends TestCase
             ->firstOrFail();
 
         $this->assertSame('failed', $message->status);
-        $this->assertSame(1, $message->payload['auto_retry']['attempts'] ?? 0);
-        $this->assertTrue((bool) ($message->payload['auto_retry']['scheduled'] ?? false));
-
-        Queue::assertPushed(RetryWhatsappOutboundMessage::class, function (RetryWhatsappOutboundMessage $job) use ($message) {
-            return $job->messageId === $message->id;
-        });
+        $this->assertSame(0, $message->payload['auto_retry']['attempts'] ?? 0);
+        $this->assertTrue((bool) ($message->payload['delivery_uncertain'] ?? false));
+        $this->assertTrue((bool) ($message->payload['requires_reconciliation'] ?? false));
+        Queue::assertNotPushed(RetryWhatsappOutboundMessage::class);
     }
 
     public function test_failed_outbound_message_can_be_retried(): void

@@ -116,6 +116,7 @@ class WhatsAppCloudApiService
 
     public function sendText(WhatsappInstance $instance, string $phone, string $body): array
     {
+        $this->assertOutboundAllowed($instance);
         $endpoint = $this->messagesEndpoint($instance);
         $payload = [
             'messaging_product' => 'whatsapp',
@@ -164,6 +165,7 @@ class WhatsAppCloudApiService
         ConversationAttachment $attachment,
         ?string $caption = null
     ): array {
+        $this->assertOutboundAllowed($instance);
         $mediaId = $this->uploadMedia($instance, $attachment);
         $endpoint = $this->messagesEndpoint($instance);
         $normalizedPhone = $this->normalizePhone($phone);
@@ -451,6 +453,13 @@ class WhatsAppCloudApiService
             ->asJson()
             ->connectTimeout(10)
             ->timeout($this->timeoutSeconds($instance));
+    }
+
+    private function assertOutboundAllowed(WhatsappInstance $instance): void
+    {
+        if (! app(\App\Services\Messaging\MessagingAccessPolicy::class)->allows($instance, true)) {
+            throw new \RuntimeException('WhatsApp outbound operation is not authorized.');
+        }
     }
 
     private function messagesEndpoint(WhatsappInstance $instance): string

@@ -1,6 +1,6 @@
 [program:felitalk-realtime]
 process_name=%(program_name)s_%(process_num)02d
-command=/usr/bin/php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=realtime --sleep=1 --tries=1 --timeout=30 --max-time=3600
+command=/bin/bash /www/wwwroot/atendimento.erpro.cloud/.current-release/deployment/php83-exec.sh /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=realtime --sleep=1 --tries=1 --timeout=30 --max-time=3600
 directory=/www/wwwroot/atendimento.erpro.cloud/.current-release
 user=www
 numprocs=2

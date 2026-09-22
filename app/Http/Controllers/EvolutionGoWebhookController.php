@@ -7,6 +7,7 @@ use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Messaging\DomainEventBus;
+use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\Messaging\MessagingProviderRegistry;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Payments\PaymentFlowService;
@@ -26,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
@@ -47,6 +49,7 @@ class EvolutionGoWebhookController extends Controller
         private readonly PaymentFlowService $paymentFlowService,
         private readonly SalesMenuService $salesMenuService,
         private readonly EventSalesFlowService $eventSalesFlowService,
+        private readonly MessagingAccessPolicy $messagingAccess,
     ) {}
 
     public function handle(Request $request): JsonResponse
@@ -134,6 +137,13 @@ class EvolutionGoWebhookController extends Controller
                 ], 404);
             }
 
+            if (! $this->messagingAccess->allows($instance)) {
+                Log::notice('Evolution webhook ignored for unauthorized tenant.', [
+                    'organization_id' => $instance->organization_id, 'instance_id' => $instance->id,
+                ]);
+                return response()->json(['success' => true, 'ignored' => true, 'reason' => 'entitlement_denied']);
+            }
+
             if ($this->messageService->isDuplicate($instance->organization_id, $messageData['external_message_id'], $instance->id)) {
                 return response()->json([
                     'success' => true,
@@ -149,7 +159,8 @@ class EvolutionGoWebhookController extends Controller
                 ]);
             }
 
-            $result = DB::transaction(function () use ($instance, $messageData) {
+            try {
+                $result = DB::transaction(function () use ($instance, $messageData) {
                 $contact = $this->contactService->findOrCreateFromWhatsapp($instance->organization, $messageData);
                 $conversation = $this->conversationService->findOrCreateForIncomingMessage($contact, $instance, $messageData);
                 $message = $this->messageService->createInboundMessage($conversation, $messageData);
@@ -160,7 +171,13 @@ class EvolutionGoWebhookController extends Controller
                     'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);
 
                 return compact('contact', 'conversation', 'message');
-            });
+                });
+            } catch (UniqueConstraintViolationException $exception) {
+                if ($this->messageService->isDuplicate($instance->organization_id, $messageData['external_message_id'], $instance->id)) {
+                    return response()->json(['success' => true, 'duplicate' => true]);
+                }
+                throw $exception;
+            }
 
             return response()->json([
                 'success' => true,
@@ -196,6 +213,10 @@ class EvolutionGoWebhookController extends Controller
                 'success' => false,
                 'message' => 'WhatsApp instance not found.',
             ], 404);
+        }
+
+        if (! $this->messagingAccess->allows($instance)) {
+            return response()->json(['success' => true, 'ignored' => true, 'reason' => 'entitlement_denied']);
         }
 
         $data = $payload['data'] ?? [];

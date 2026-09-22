@@ -87,7 +87,7 @@ VITE_REVERB_SCHEME="${REVERB_SCHEME}"
 Processo permanente no aaPanel:
 
 ```bash
-php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan reverb:start --host=127.0.0.1 --port=8081
+/bin/bash deployment/php83-exec.sh artisan reverb:start --host=127.0.0.1 --port=8081
 ```
 
 Hints:
@@ -95,21 +95,22 @@ Hints:
 - **Processes**: `1`.
 - **Auto start** e **auto restart**: habilitados.
 - **Run user**: `www`.
-- Recarregue o processo com `php artisan reverb:restart` depois de publicar codigo/configuracao.
+- Recarregue o processo com `/bin/bash deployment/php83-exec.sh artisan reverb:restart` depois de publicar codigo/configuracao.
 
 O Nginx deve encaminhar os endpoints WebSocket `/app` e `/apps` para `127.0.0.1:8081`, preservando os cabecalhos `Upgrade` e `Connection`. O TLS permanece no Nginx; o Reverb escuta apenas na interface local.
 
 ## Publicacao
 
 ```bash
-composer install --no-dev --optimize-autoloader
+# Antes: localize o composer.phar do host e confirme o mesmo PHP >=8.3 do FPM.
+/bin/bash deployment/php83-exec.sh /CAMINHO/VALIDADO/composer.phar install --no-dev --optimize-autoloader
 npm ci
 npm run build
-php artisan optimize:clear
-php artisan config:cache
-php artisan route:cache
-php artisan queue:restart
-php artisan reverb:restart
+/bin/bash deployment/php83-exec.sh artisan optimize:clear
+/bin/bash deployment/php83-exec.sh artisan config:cache
+/bin/bash deployment/php83-exec.sh artisan route:cache
+/bin/bash deployment/php83-exec.sh artisan queue:restart
+/bin/bash deployment/php83-exec.sh artisan reverb:restart
 ```
 
 ## Verificacao

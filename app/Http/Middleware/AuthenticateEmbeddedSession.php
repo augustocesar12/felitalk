@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\EmbeddedSession;
 use App\Services\WhatsApp\ConversationPermissionService;
+use App\Tenancy\TenantContext;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -39,7 +40,8 @@ class AuthenticateEmbeddedSession
         $request->attributes->set('embed_grant', $grant);
         $request->route()->forgetParameter('embedSession');
         try {
-            $response = $next($request);
+            $response = app(TenantContext::class)->run((int) $app->organization_id,
+                fn () => $next($request));
         } finally {
             Auth::guard('embed')->forgetUser();
             Auth::shouldUse($previousGuard);
