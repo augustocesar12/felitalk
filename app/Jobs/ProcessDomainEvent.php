@@ -9,6 +9,7 @@ use App\Models\DomainEvent;
 use App\Models\EventDelivery;
 use App\Models\PlatformSetting;
 use App\Services\Messaging\IncomingMessageProcessor;
+use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\Messaging\OutboundMessageSender;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -91,6 +92,15 @@ class ProcessDomainEvent implements ShouldQueue
             }
             $event->update(['status' => 'processing']);
             $message = ConversationMessage::where('organization_id', $event->organization_id)->find($event->payload['message_id'] ?? 0);
+            if ($event->type === 'message.received' && $message) {
+                $instance = $message->whatsappInstance;
+                if (! $instance || ! app(MessagingAccessPolicy::class)->allows($instance)) {
+                    // A license may be revoked after receipt but before this queued event runs.
+                    // Do not run auto-replies, payment/menu flows or automation delivery.
+                    $event->update(['status' => 'completed', 'error' => 'entitlement_denied']);
+                    return;
+                }
+            }
             if ($event->type === 'message.received' && $message) {
                 app(IncomingMessageProcessor::class)->process($message, $event->payload['message_data'] ?? []);
             }

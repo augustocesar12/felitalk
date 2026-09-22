@@ -61,12 +61,18 @@ class ReadinessProbe
         if (config('health.readiness.queue', false)) {
             $checks['queue'] = $this->check(function (): void {
                 $connection = (string) config('queue.default');
+                $this->checkQueueConnection($connection, (string) config('queue.connections.'.$connection.'.queue', 'default'));
+            });
+        }
 
-                if (in_array($connection, ['sync', 'null'], true)) {
-                    throw new \RuntimeException('An asynchronous queue is required.');
+        if (config('health.readiness.event_queue', false)) {
+            $checks['event_queue'] = $this->check(function (): void {
+                $connection = (string) config('event_engine.connection');
+                // Versioned Supervisor templates consume the same RabbitMQ broker.
+                if ($connection !== (string) config('queue.default')) {
+                    throw new \RuntimeException('Event queue and worker connection differ.');
                 }
-
-                Queue::connection($connection)->size((string) config('queue.connections.'.$connection.'.queue', 'default'));
+                $this->checkQueueConnection($connection, 'events');
             });
         }
 
@@ -112,6 +118,15 @@ class ReadinessProbe
                 throw new \RuntimeException('Worker heartbeat is stale.');
             }
         });
+    }
+
+    private function checkQueueConnection(string $connection, string $queue): void
+    {
+        if (in_array($connection, ['sync', 'null', 'deferred', 'background'], true)
+            || (filled(config('health.required_queue_connection')) && $connection !== config('health.required_queue_connection'))) {
+            throw new \RuntimeException('Required asynchronous queue connection is unavailable.');
+        }
+        Queue::connection($connection)->size($queue);
     }
 
     /**

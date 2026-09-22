@@ -15,7 +15,9 @@ use App\Services\Billing\ErproLicenseService;
 use App\Services\Billing\PlatformBillingService;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\DomainEventBus;
+use App\Services\Operations\MessagingOperationsReport;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Str;
 
@@ -72,11 +74,81 @@ Artisan::command('automations:engine {organization} {engine : internal or extern
     $this->info('Motor de regras atualizado para esta empresa.');
 });
 
-Artisan::command('messaging:status', function () {
+Artisan::command('messaging:status', function (MessagingOperationsReport $report) {
     $this->table(['Status', 'Eventos'], DomainEvent::selectRaw('status, count(*) as total')->groupBy('status')->get()->toArray());
+    $this->table(['Indicador', 'Total'], collect($report->counts((int) config('health.messaging.stale_message_minutes', 15)))
+        ->map(fn ($count, $name) => [$name, $count])->values()->all());
     $this->table(['Status', 'Entregas'], EventDelivery::selectRaw('status, count(*) as total')->groupBy('status')->get()->toArray());
-    $this->table(['ID', 'Evento', 'Empresa', 'Estado'], DomainEvent::whereIn('status', ['failed', 'processing'])->limit(50)->get(['id', 'type', 'organization_id', 'status'])->toArray());
+    $this->table(['ID', 'Tipo', 'Organizacao', 'Conversa', 'Estado', 'Idade (min)', 'Bloqueados'],
+        DomainEvent::whereIn('status', ['failed', 'processing'])->orderBy('id')->limit(50)->get()
+            ->map(fn ($event) => [$event->id, $event->type, $event->organization_id, $event->conversation_id,
+                $event->status, $event->created_at?->diffInMinutes(now()),
+                $report->blockedEvents()->where('conversation_id', $event->conversation_id)->where('id', '>', $event->id)->count()])->all());
 });
+
+Artisan::command('messaging:inspect {id}', function (MessagingOperationsReport $report): int {
+    $event = DomainEvent::query()->find((int) $this->argument('id'));
+    if (! $event) {
+        $this->error('Evento nao encontrado.');
+        return 1;
+    }
+    $message = \App\Models\ConversationMessage::query()->where('organization_id', $event->organization_id)
+        ->find($event->payload['message_id'] ?? 0);
+    $this->table(['Campo', 'Valor'], [
+        ['event_id', $event->id], ['type', $event->type], ['status', $event->status],
+        ['organization_id', $event->organization_id], ['conversation_id', $event->conversation_id],
+        ['age_minutes', $event->created_at?->diffInMinutes(now())], ['error_class', $event->error],
+        ['blocked_later_events', $report->blockedEvents()->where('conversation_id', $event->conversation_id)->where('id', '>', $event->id)->count()],
+        ['message_id', $message?->id], ['message_status', $message?->status],
+        ['provider', $message?->whatsappInstance?->provider], ['external_message_id', $message?->external_message_id],
+        ['delivery_uncertain', $message?->payload['delivery_uncertain'] ?? false],
+    ]);
+    $this->warn('Read-only. Confirme efeitos parciais no provider antes de messaging:resolve retry|skip.');
+    return 0;
+});
+
+Artisan::command('messaging:uncertain {--minutes=15} {--limit=100} {--include-failed}', function (MessagingOperationsReport $report): int {
+    $minutes = max(1, (int) $this->option('minutes'));
+    $limit = min(500, max(1, (int) $this->option('limit')));
+    $olderThan = now()->subMinutes($minutes);
+    $messages = \App\Models\ConversationMessage::query()->with('whatsappInstance')
+        ->where('direction', 'outbound')
+        ->where(function ($query) use ($olderThan): void {
+            $query->where('payload->delivery_uncertain', true)
+                ->orWhere(fn ($query) => $query->whereIn('status', ['sending', 'pending'])->where('created_at', '<', $olderThan));
+            if ($this->option('include-failed')) {
+                $query->orWhere('status', 'failed');
+            }
+        })->orderBy('id')->limit($limit)->get();
+    $this->table(['ID', 'Organizacao', 'Conversa', 'Provider', 'Estado', 'External ID', 'Idade (min)', 'Incerto', 'Erro seguro'],
+        $messages->map(fn ($message) => [$message->id, $message->organization_id, $message->conversation_id,
+            $message->whatsappInstance?->provider, $message->status, $message->external_message_id,
+            $message->created_at?->diffInMinutes(now()), $message->payload['delivery_uncertain'] ?? false,
+            data_get($message->payload, 'send_error.reason') ?: data_get($message->payload, 'send_error.status') ?: 'n/a'])->all());
+    $this->line('Mensagens failed totais: '.$report->counts($minutes)['failed_messages']);
+    $this->warn('Nenhuma mensagem incerta deve ser reenviada sem inspecao humana no provider.');
+    return 0;
+});
+
+Artisan::command('messaging:health', function (MessagingOperationsReport $report): int {
+    $counts = $report->counts((int) config('health.messaging.stale_message_minutes', 15));
+    $limits = [
+        'failed_events' => 'failed_events_threshold', 'blocked_events' => 'blocked_events_threshold',
+        'uncertain_messages' => 'uncertain_messages_threshold',
+        'stale_sending' => 'stale_messages_threshold', 'stale_pending' => 'stale_messages_threshold',
+    ];
+    $breaches = [];
+    foreach ($limits as $name => $setting) {
+        $threshold = max(1, (int) config('health.messaging.'.$setting, 1));
+        if ($counts[$name] >= $threshold) $breaches[$name] = $counts[$name];
+    }
+    $this->line((string) json_encode(['status' => $breaches ? 'attention_required' : 'ok', 'counts' => $counts, 'breaches' => $breaches]));
+    if ($breaches) {
+        Log::warning('Messaging operational thresholds exceeded.', ['breaches' => $breaches]);
+    }
+    return $breaches ? 1 : 0;
+});
+Schedule::command('messaging:health')->everyFiveMinutes()->withoutOverlapping();
 
 Artisan::command('messaging:resolve {id} {action : retry or skip}', function () {
     $event = DomainEvent::findOrFail($this->argument('id'));

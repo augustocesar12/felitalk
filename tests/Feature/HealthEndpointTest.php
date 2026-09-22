@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\Operations\ReadinessProbe;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Mockery\MockInterface;
 use Tests\TestCase;
@@ -82,6 +83,31 @@ class HealthEndpointTest extends TestCase
             ->assertJsonPath('status', 'not_ready')
             ->assertJsonPath('checks.queue.status', 'failed')
             ->assertJsonCount(1, 'checks');
+    }
+
+    public function test_readiness_rejects_event_engine_connection_not_consumed_by_versioned_workers(): void
+    {
+        config()->set('health.readiness.database', false);
+        config()->set('health.readiness.cache', false);
+        config()->set('health.readiness.storage', false);
+        config()->set('health.readiness.queue', false);
+        config()->set('health.readiness.event_queue', true);
+        config()->set('queue.default', 'rabbitmq');
+        config()->set('event_engine.connection', 'database');
+
+        $this->getJson('/health/ready')->assertStatus(503)
+            ->assertJsonPath('checks.event_queue.status', 'failed');
+    }
+
+    public function test_required_scheduler_heartbeat_cannot_be_silently_skipped(): void
+    {
+        config()->set('health.readiness.queue', false);
+        config()->set('health.readiness.event_queue', false);
+        config()->set('health.readiness.scheduler', true);
+        Cache::forget('health:scheduler:last_seen');
+
+        $this->getJson('/health/ready')->assertStatus(503)
+            ->assertJsonPath('checks.scheduler.status', 'failed');
     }
 
     public function test_request_and_correlation_ids_are_returned(): void

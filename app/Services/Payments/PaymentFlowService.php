@@ -281,6 +281,12 @@ class PaymentFlowService
 
     public function markPaymentAsPaid(ConversationPayment $payment, array $payload): void
     {
+        $tenants = app(\App\Tenancy\TenantContext::class);
+        if (! $tenants->hasTenant()) {
+            $tenants->run((int) $payment->organization_id, fn () => $this->markPaymentAsPaid($payment, $payload));
+            return;
+        }
+        $tenants->assertOrganization((int) $payment->organization_id);
         if (! $this->eventPaymentLifecycle->markPaid($payment, $payload)) {
             return;
         }
@@ -300,6 +306,12 @@ class PaymentFlowService
 
     public function markPaymentAsInactive(ConversationPayment $payment, string $status, array $payload = []): void
     {
+        $tenants = app(\App\Tenancy\TenantContext::class);
+        if (! $tenants->hasTenant()) {
+            $tenants->run((int) $payment->organization_id, fn () => $this->markPaymentAsInactive($payment, $status, $payload));
+            return;
+        }
+        $tenants->assertOrganization((int) $payment->organization_id);
         if (! $this->eventPaymentLifecycle->markInactive($payment, $status, $payload)) {
             return;
         }
@@ -1589,7 +1601,6 @@ class PaymentFlowService
                 'conversation_id' => $conversation->id,
                 'event_type' => $eventType,
                 'exception' => $exception::class,
-                'error' => $exception->getMessage(),
             ]);
 
             $this->messageService->markAsFailed($message, [
@@ -1600,6 +1611,12 @@ class PaymentFlowService
 
     private function sendTextThroughProvider(Conversation $conversation, string $body): array
     {
+        $tenants = app(\App\Tenancy\TenantContext::class);
+        if (! $tenants->hasTenant()) {
+            return $tenants->run((int) $conversation->organization_id,
+                fn () => $this->sendTextThroughProvider($conversation, $body));
+        }
+        $tenants->assertOrganization((int) $conversation->organization_id);
         $instance = $conversation->whatsappInstance;
 
         if (! $instance) {
@@ -1613,6 +1630,12 @@ class PaymentFlowService
 
     private function sendAttachmentThroughProvider(Conversation $conversation, ConversationAttachment $attachment, ?string $caption = null): array
     {
+        $tenants = app(\App\Tenancy\TenantContext::class);
+        if (! $tenants->hasTenant()) {
+            return $tenants->run((int) $conversation->organization_id,
+                fn () => $this->sendAttachmentThroughProvider($conversation, $attachment, $caption));
+        }
+        $tenants->assertOrganization((int) $conversation->organization_id);
         $instance = $conversation->whatsappInstance;
 
         if (! $instance) {

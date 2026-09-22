@@ -8,8 +8,11 @@ use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
+use App\Services\WhatsApp\MessageService;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class CloudApiWebhookTest extends TestCase
@@ -25,13 +28,118 @@ class CloudApiWebhookTest extends TestCase
             ->assertSee('challenge-123');
     }
 
+    public function test_post_requires_signature_and_a_configured_secret_even_in_production(): void
+    {
+        $instance = $this->createWhatsappCloudInstance();
+        $body = json_encode($this->payload(), JSON_UNESCAPED_SLASHES);
+
+        $this->call('POST', '/webhooks/whatsapp-cloud-api', [], [], [], ['CONTENT_TYPE' => 'application/json'], $body)
+            ->assertUnauthorized();
+        $this->call('POST', '/webhooks/whatsapp-cloud-api', [], [], [], [
+            'CONTENT_TYPE' => 'application/json', 'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.str_repeat('0', 64),
+        ], $body)->assertUnauthorized();
+
+        $settings = $instance->settings;
+        unset($settings['cloud_api_app_secret']);
+        $instance->update(['settings' => $settings]);
+        Log::spy();
+        $this->app['env'] = 'production';
+        $this->postSigned($this->payload())->assertUnauthorized();
+        Log::shouldHaveReceived('error')->withArgs(fn ($message, $context) =>
+            $message === 'Meta webhook signature verification is not configured.'
+            && ! str_contains(json_encode($context), 'app-secret')
+        )->once();
+        $this->assertDatabaseCount('conversation_messages', 0);
+    }
+
+    public function test_unknown_meta_channel_does_not_create_domain_records(): void
+    {
+        $this->createWhatsappCloudInstance();
+        $payload = $this->payload();
+        $payload['entry'][0]['changes'][0]['value']['metadata']['phone_number_id'] = 'unknown';
+        $this->postSigned($payload)->assertNotFound();
+        $this->assertDatabaseCount('conversation_messages', 0);
+    }
+
+    public function test_unsupported_meta_change_is_acknowledged_only_after_signature_verification(): void
+    {
+        $this->createWhatsappCloudInstance();
+        $payload = $this->payload();
+        unset($payload['entry'][0]['changes'][0]['value']['messages']);
+        $this->postSigned($payload)->assertOk()->assertJsonPath('reason', 'unsupported_event');
+        $this->postJson('/webhooks/whatsapp-cloud-api', $payload)->assertUnauthorized();
+    }
+
+    public function test_batches_process_every_entry_change_message_and_status_with_duplicates(): void
+    {
+        $instance = $this->createWhatsappCloudInstance();
+        Http::fake();
+        $payload = $this->payload();
+        $value = $payload['entry'][0]['changes'][0]['value'];
+        $second = $value['messages'][0];
+        $second['id'] = 'wamid.batch.002';
+        $third = $value['messages'][0];
+        $third['id'] = 'wamid.batch.003';
+        $payload['entry'][0]['changes'][0]['value']['messages'] = [$value['messages'][0], $value['messages'][0], $second];
+        $payload['entry'][0]['changes'][0]['value']['statuses'] = [[
+            'id' => 'wamid.unknown.1', 'status' => 'sent', 'recipient_id' => '5511999999999',
+        ], [
+            'id' => 'wamid.unknown.2', 'status' => 'delivered', 'recipient_id' => '5511999999999',
+        ]];
+        $payload['entry'][0]['changes'][] = ['value' => array_merge($value, ['messages' => [$third]])];
+        $fourth = $third;
+        $fourth['id'] = 'wamid.batch.004';
+        $payload['entry'][] = ['changes' => [['value' => array_merge($value, ['messages' => [$fourth]])]]];
+
+        $this->postSigned($payload)->assertOk()->assertJsonPath('results.1.duplicate', true);
+        $this->assertSame(4, ConversationMessage::query()->where('organization_id', $instance->organization_id)
+            ->where('direction', 'inbound')->count());
+    }
+
+    public function test_operational_entitlement_is_checked_before_creating_inbound_records(): void
+    {
+        $instance = $this->createWhatsappCloudInstance();
+        $organization = $instance->organization;
+        $organization->update(['settings' => ['feature_entitlements' => ['attendance' => false]]]);
+        Http::fake();
+
+        $this->postSigned($this->payload())->assertOk()->assertJsonPath('reason', 'entitlement_denied');
+        $this->assertDatabaseCount('contacts', 0);
+        $this->assertDatabaseCount('conversations', 0);
+        $this->assertDatabaseCount('conversation_messages', 0);
+        $this->assertDatabaseCount('domain_events', 0);
+    }
+
+    public function test_missing_meta_provider_entitlement_is_denied_independently_of_attendance(): void
+    {
+        $instance = $this->createWhatsappCloudInstance();
+        $instance->organization->update(['licensing_status' => 'licensed',
+            'settings' => ['feature_entitlements' => ['attendance' => true]]]);
+        $this->postSigned($this->payload())->assertOk()->assertJsonPath('reason', 'entitlement_denied');
+        $this->assertDatabaseCount('conversation_messages', 0);
+    }
+
+    public function test_unique_collision_is_acknowledged_only_when_the_expected_message_now_exists(): void
+    {
+        $this->createWhatsappCloudInstance();
+        $messages = \Mockery::mock(MessageService::class)->makePartial();
+        $messages->shouldReceive('isDuplicate')->twice()->andReturn(false, true);
+        $messages->shouldReceive('createInboundMessage')->once()->andThrow(
+            new UniqueConstraintViolationException('sqlite', 'insert into conversation_messages', [],
+                new \PDOException('unique constraint failed'))
+        );
+        $this->app->instance(MessageService::class, $messages);
+
+        $this->postSigned($this->payload())->assertOk()->assertJsonPath('duplicate', true);
+    }
+
     public function test_it_receives_an_inbound_cloud_api_message_and_creates_support_records(): void
     {
         $instance = $this->createWhatsappCloudInstance();
 
         Http::fake();
 
-        $this->postJson('/webhooks/whatsapp-cloud-api', $this->payload())
+        $this->postSigned($this->payload())
             ->assertOk()
             ->assertJson([
                 'success' => true,
@@ -58,11 +166,11 @@ class CloudApiWebhookTest extends TestCase
 
         Http::fake();
 
-        $this->postJson('/webhooks/whatsapp-cloud-api', $this->payload())
+        $this->postSigned($this->payload())
             ->assertOk()
             ->assertJson(['success' => true]);
 
-        $this->postJson('/webhooks/whatsapp-cloud-api', $this->payload())
+        $this->postSigned($this->payload())
             ->assertOk()
             ->assertJson([
                 'success' => true,
@@ -82,7 +190,7 @@ class CloudApiWebhookTest extends TestCase
 
         Http::fake();
 
-        $this->postJson('/webhooks/whatsapp-cloud-api', $this->interactivePayload())
+        $this->postSigned($this->interactivePayload())
             ->assertOk()
             ->assertJson([
                 'success' => true,
@@ -140,7 +248,7 @@ class CloudApiWebhookTest extends TestCase
             'sent_at' => now()->subSeconds(15),
         ]);
 
-        $this->postJson('/webhooks/whatsapp-cloud-api', $this->statusPayload())
+        $this->postSigned($this->statusPayload())
             ->assertOk()
             ->assertJson([
                 'success' => true,
@@ -187,9 +295,19 @@ class CloudApiWebhookTest extends TestCase
                 'cloud_api_access_token' => 'cloud-access-token',
                 'cloud_api_phone_number_id' => '1234567890',
                 'cloud_api_verify_token' => 'verify-token',
+                'cloud_api_app_secret' => 'app-secret',
                 'cloud_api_version' => 'v23.0',
             ],
         ]);
+    }
+
+    private function postSigned(array $payload)
+    {
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return $this->call('POST', '/webhooks/whatsapp-cloud-api', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $json, 'app-secret'),
+        ], $json);
     }
 
     private function payload(): array

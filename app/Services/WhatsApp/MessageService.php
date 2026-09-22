@@ -171,6 +171,8 @@ class MessageService
             'payload' => array_merge($message->payload ?? [], [
                 'send_mode' => 'real',
                 'send_response' => $this->sanitizeSendPayload($response),
+                'delivery_uncertain' => false,
+                'requires_reconciliation' => false,
             ]),
         ])->save();
     }
@@ -262,6 +264,7 @@ class MessageService
         }
         if ($status !== null) {
             unset($attributes['payload']['delivery_uncertain']);
+            unset($attributes['payload']['requires_reconciliation']);
         }
         DB::transaction(function () use ($message, $attributes, $status) {
             $message->forceFill($attributes)->save();

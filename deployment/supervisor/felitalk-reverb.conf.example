@@ -1,5 +1,5 @@
 [program:felitalk-reverb]
-command=/usr/bin/php /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan reverb:start --host=127.0.0.1 --port=8081
+command=/bin/bash /www/wwwroot/atendimento.erpro.cloud/.current-release/deployment/php83-exec.sh /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan reverb:start --host=127.0.0.1 --port=8081
 directory=/www/wwwroot/atendimento.erpro.cloud/.current-release
 user=www
 numprocs=1

@@ -5,7 +5,9 @@ set -euo pipefail
 : "${RABBIT_ADMIN_PASSWORD:?RABBIT_ADMIN_PASSWORD is required}"
 
 app_dir="/www/wwwroot/atendimento.erpro.cloud"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 env_file="${app_dir}/.env"
+/bin/bash "${script_dir}/php83-exec.sh" -v >/dev/null
 rabbit_password="$(openssl rand -base64 48 | tr -d '\n' | tr '/+' '_-')"
 reverb_secret="$(openssl rand -base64 48 | tr -d '\n' | tr '/+' '_-')"
 
@@ -29,7 +31,7 @@ if [[ "${user_status}" != "204" || "${permission_status}" != "204" ]]; then
 fi
 
 set_env() {
-  php -r '
+  /bin/bash "${script_dir}/php83-exec.sh" -r '
     [$script, $path, $key, $value] = $argv;
     $contents = file_get_contents($path);
     $line = $key."=".$value;

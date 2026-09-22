@@ -15,6 +15,13 @@ use Throwable;
 
 class EvolutionGoService
 {
+    private function assertOutboundAllowed(WhatsappInstance $instance): void
+    {
+        if (! app(\App\Services\Messaging\MessagingAccessPolicy::class)->allows($instance, true)) {
+            throw new \RuntimeException('WhatsApp outbound operation is not authorized.');
+        }
+    }
+
     public function testInstanceConnection(WhatsappInstance $instance): array
     {
         $settings = $instance->settings ?? [];
@@ -289,6 +296,7 @@ class EvolutionGoService
         ConversationAttachment $attachment,
         ?string $caption = null
     ): array {
+        $this->assertOutboundAllowed($instance);
         $attachment->loadMissing('message');
 
         $settings = $instance->settings ?? [];
@@ -504,6 +512,7 @@ class EvolutionGoService
 
     public function sendText(WhatsappInstance $instance, string $phone, string $body): array
     {
+        $this->assertOutboundAllowed($instance);
         $settings = $instance->settings ?? [];
         $nativeGo = ($settings['driver'] ?? null) === 'evolution_go_native';
         $path = $settings['send_text_path'] ?? ($nativeGo ? '/send/text' : '/message/sendText/{instance}');

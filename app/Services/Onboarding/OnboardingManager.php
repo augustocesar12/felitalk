@@ -199,6 +199,9 @@ final class OnboardingManager
         if (! $organization->usesLegacyLocalLicensing()) {
             $this->assertLicensed($organization);
         }
+        if (! $organization->hasFeature('attendance')) {
+            throw new RuntimeException('O atendimento não está incluído nos recursos liberados para esta organização.');
+        }
         if (! $this->providerAllowed($organization, $provider)) {
             throw new RuntimeException('Este provider não está incluído nos recursos liberados pelo ERPRO.');
         }

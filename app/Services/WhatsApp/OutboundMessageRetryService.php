@@ -4,6 +4,8 @@ namespace App\Services\WhatsApp;
 
 use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Models\ConversationMessage;
+use App\Services\Messaging\MessagingAccessPolicy;
+use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -24,11 +26,23 @@ class OutboundMessageRetryService
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
         private readonly ConversationAttachmentService $attachmentService,
+        private readonly MessagingAccessPolicy $access,
+        private readonly TenantContext $tenants,
     ) {}
 
     public function scheduleIfEligible(ConversationMessage $message, array $failurePayload, string $eventType = 'message.auto_retry.scheduled'): bool
     {
         if (! $this->shouldAutoRetry($failurePayload)) {
+            if ($this->failureClass($failurePayload) === 'outcome_unknown') {
+                $message->forceFill(['payload' => array_merge($message->payload ?? [], [
+                    'delivery_uncertain' => true, 'requires_reconciliation' => true,
+                ])])->save();
+            }
+            return false;
+        }
+
+        if (! $this->tenants->hasTenant() || $this->tenants->id() !== (int) $message->organization_id) {
+            // HTTP callers have a tenant context; workers must carry it explicitly.
             return false;
         }
 
@@ -42,6 +56,8 @@ class OutboundMessageRetryService
 
         $message->forceFill([
             'payload' => array_merge($message->payload ?? [], [
+                'delivery_uncertain' => false,
+                'requires_reconciliation' => false,
                 'auto_retry' => [
                     'attempts' => $attempt,
                     'max_attempts' => self::MAX_AUTO_RETRIES,
@@ -64,7 +80,7 @@ class OutboundMessageRetryService
             ],
         ]);
 
-        $job = (new RetryWhatsappOutboundMessage($message->id))
+        $job = (new RetryWhatsappOutboundMessage($message->id, (int) $message->organization_id))
             ->onConnection($this->retryConnection())
             ->delay(now()->addSeconds($delaySeconds));
 
@@ -81,20 +97,26 @@ class OutboundMessageRetryService
             return;
         }
 
-        if (in_array($message->status, ['sent', 'read', 'sent_simulated'], true)) {
+        if (in_array($message->status, ['sent', 'read', 'sent_simulated', 'sending'], true)
+            || ($message->payload['delivery_uncertain'] ?? false)) {
             return;
         }
 
         $conversation = $message->conversation;
         $instance = $conversation?->whatsappInstance;
 
-        if (! $conversation || ! $instance || ! $instance->canSendOutboundMessages()) {
+        if (! $conversation || ! $instance || $conversation->organization_id !== $message->organization_id
+            || $instance->organization_id !== $message->organization_id
+            || ! $instance->canSendOutboundMessages() || ! $this->access->allows($instance, true)) {
             return;
         }
 
         $message->forceFill([
-            'status' => 'pending',
+            // A worker crash after provider acceptance must not replay this send.
+            'status' => 'sending',
             'payload' => array_merge($message->payload ?? [], [
+                'delivery_uncertain' => true,
+                'requires_reconciliation' => true,
                 'auto_retry' => array_merge($message->payload['auto_retry'] ?? [], [
                     'in_progress_at' => now()->toISOString(),
                     'scheduled' => false,
@@ -114,6 +136,11 @@ class OutboundMessageRetryService
                 );
 
                 $this->messageService->markAsFailed($message, $errorPayload);
+                if ($this->failureClass($errorPayload) === 'permanent_failure') {
+                    $message->forceFill(['payload' => array_merge($message->payload ?? [], [
+                        'delivery_uncertain' => false, 'requires_reconciliation' => false,
+                    ])])->save();
+                }
                 $this->registerRetryFailure($message, 'message.auto_retry.failed');
                 $this->scheduleIfEligible($message->refresh(), $errorPayload, 'message.auto_retry.rescheduled');
 
@@ -138,7 +165,6 @@ class OutboundMessageRetryService
                 'whatsapp_instance_id' => $message->whatsapp_instance_id,
                 'provider' => $instance?->provider,
                 'exception' => $exception::class,
-                'error' => $exception->getMessage(),
             ]);
 
             $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
@@ -146,7 +172,6 @@ class OutboundMessageRetryService
                 null,
                 [
                     'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
                 ]
             );
 
@@ -161,25 +186,17 @@ class OutboundMessageRetryService
      */
     private function shouldAutoRetry(array $failurePayload): bool
     {
-        $status = (int) ($failurePayload['status'] ?? $failurePayload['body']['status'] ?? 0);
-        $body = $failurePayload['body'] ?? null;
-        $message = is_string($body)
-            ? $body
-            : (string) ($failurePayload['message'] ?? $body['error'] ?? $body['message'] ?? '');
+        return $this->failureClass($failurePayload) === 'retryable_safe';
+    }
 
-        if (in_array($status, [408, 429, 500, 502, 503, 504], true)) {
-            return true;
-        }
-
-        $normalizedMessage = mb_strtolower($message);
-
-        foreach (['gateway timeout', 'timed out', 'timeout', 'cURL error 28', 'temporarily unavailable'] as $needle) {
-            if (str_contains($normalizedMessage, mb_strtolower($needle))) {
-                return true;
-            }
-        }
-
-        return false;
+    public function failureClass(array $failurePayload): string
+    {
+        if (($failurePayload['failure_class'] ?? null) === 'retryable_safe') return 'retryable_safe';
+        if (($failurePayload['failure_class'] ?? null) === 'outcome_unknown') return 'outcome_unknown';
+        $status = (int) ($failurePayload['status'] ?? data_get($failurePayload, 'body.status') ?? 0);
+        if ($status >= 400 && $status < 500 && ! in_array($status, [408, 429], true)) return 'permanent_failure';
+        // HTTP 408/429/5xx and transport timeouts do not prove non-delivery.
+        return 'outcome_unknown';
     }
 
     private function registerRetryFailure(ConversationMessage $message, string $eventType): void

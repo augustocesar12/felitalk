@@ -8,6 +8,7 @@ use App\Models\ConversationMessage;
 use App\Models\MessageTemplate;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Messaging\DomainEventBus;
+use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Templates\MessageTemplateService;
 use App\Services\WhatsApp\ConversationAttachmentService;
@@ -41,6 +42,7 @@ class ConversationMessageController extends Controller
         private readonly MessageTemplateService $messageTemplateService,
         private readonly PaymentFlowService $paymentFlowService,
         private readonly EventSalesFlowService $eventSalesFlowService,
+        private readonly MessagingAccessPolicy $messagingAccess,
     ) {}
 
     public function latest(Request $request, Conversation $conversation): JsonResponse
@@ -340,7 +342,7 @@ class ConversationMessageController extends Controller
     private function recordSendEvent(Conversation $conversation, ConversationMessage $message): void
     {
         if (config('event_engine.enabled') && $this->shouldSendRealMessage($conversation)) {
-            abort_unless($conversation->organization->hasFeature('conversations'), 403, 'Atendimento indisponivel no plano.');
+            abort_unless($conversation->whatsappInstance && $this->messagingAccess->allows($conversation->whatsappInstance), 403, 'Atendimento ou canal indisponivel na licenca.');
             $message->update(['sent_at' => null]);
             app(DomainEventBus::class)->record($conversation->organization_id, $conversation->id,
                 'message.send_requested', ['message_id' => $message->id], 'send:'.$message->id.':'.($message->payload['retry_count'] ?? 0));
@@ -355,8 +357,10 @@ class ConversationMessageController extends Controller
         ?ConversationAttachment $attachment = null
     ): JsonResponse|RedirectResponse {
         if ($this->shouldSendRealMessage($conversation)) {
+            abort_unless($conversation->whatsappInstance
+                && $conversation->whatsappInstance->organization_id === $conversation->organization_id
+                && $this->messagingAccess->allows($conversation->whatsappInstance), 403, 'Atendimento ou canal indisponivel na licenca.');
             if (config('event_engine.enabled')) {
-                abort_unless($conversation->organization->hasFeature('conversations'), 403, 'Atendimento indisponivel no plano.');
                 DB::transaction(function () use ($conversation, $message) {
                     app(DomainEventBus::class)->record($conversation->organization_id, $conversation->id,
                         'message.send_requested', ['message_id' => $message->id], 'send:'.$message->id.':'.($message->payload['retry_count'] ?? 0));
@@ -412,7 +416,6 @@ class ConversationMessageController extends Controller
                     'provider' => $conversation->whatsappInstance?->provider,
                     'message_type' => $message->message_type,
                     'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
                 ]);
 
                 $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(

@@ -13,6 +13,7 @@ class OutboundMessageSender
         private readonly MessagingProviderRegistry $providers,
         private readonly ConversationAttachmentService $attachments,
         private readonly MessageService $messages,
+        private readonly MessagingAccessPolicy $access,
     ) {}
 
     public function send(ConversationMessage $message): void
@@ -23,11 +24,12 @@ class OutboundMessageSender
         }
         $message->loadMissing('conversation.contact', 'conversation.whatsappInstance');
         $conversation = $message->conversation;
-        $instance = $conversation->whatsappInstance;
-        if (! $instance?->is_active) {
+        $instance = $conversation?->whatsappInstance;
+        if (! $conversation || ! $instance || $instance->organization_id !== $message->organization_id
+            || $conversation->organization_id !== $message->organization_id || ! $instance->canSendOutboundMessages()) {
             throw new \RuntimeException('Inactive WhatsApp instance.');
         }
-        if (! $conversation->organization->hasFeature('conversations')) {
+        if (! $this->access->allows($instance, true)) {
             $this->messages->markAsFailed($message, ['reason' => 'plan_denied']);
 
             return;
@@ -47,7 +49,9 @@ class OutboundMessageSender
             $response = $this->providers->forInstance($instance)->send($outbound)->toArray();
         } catch (\Throwable $e) {
             // Unknown delivery outcome: explicit reconciliation, never automatic retransmission.
-            $message->update(['payload' => array_merge($message->payload ?? [], ['delivery_uncertain' => true])]);
+            $message->update(['payload' => array_merge($message->payload ?? [], [
+                'delivery_uncertain' => true, 'requires_reconciliation' => true,
+            ])]);
             throw $e;
         }
         DB::transaction(function () use ($message, $response, $conversation) {
@@ -58,6 +62,12 @@ class OutboundMessageSender
                 $conversation->update(['last_message' => mb_substr((string) $message->body, 0, 255), 'last_message_at' => now()]);
             } else {
                 $service->markAsFailed($message, ['status' => $response['status'] ?? null, 'reason' => 'provider_rejected']);
+                $status = (int) ($response['status'] ?? 0);
+                if ($status === 0 || $status === 408 || $status === 429 || $status >= 500) {
+                    $message->update(['payload' => array_merge($message->payload ?? [], [
+                        'delivery_uncertain' => true, 'requires_reconciliation' => true,
+                    ])]);
+                }
             }
             $type = ($response['ok'] ?? false) ? 'message.sent' : 'message.failed';
             app(DomainEventBus::class)->record($message->organization_id, $conversation->id, $type,
