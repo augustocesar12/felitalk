@@ -22,10 +22,10 @@ Entre o SHA público observado (`5f21c50`) e `HEAD` (`ccd90b7`), não há altera
 ## Correção operacional antes do próximo deploy
 
 1. Fazer backup da árvore ativa e confirmar que o usuário FTP publica na raiz do projeto. Não alterar o document root nem apontar `index.php` para `.current-release` neste reparo imediato.
-2. Publicar o commit validado via workflow após CI verde; executar os comandos operacionais de cache e reiniciar workers e scheduler conforme `production-baseline.md` e a configuração instalada.
+2. Após CI verde, publicar os arquivos alterados pela conta SSH `deploy_felitalk`, que é proprietária do código instalado. O usuário FTP do aaPanel não consegue substituir arquivos dessa conta; o workflow FTP foi removido para não indicar falsamente que o release ocorreu. Executar os comandos operacionais de cache e reiniciar workers e scheduler conforme `production-baseline.md` e a configuração instalada.
 3. Confirmar **o mesmo SHA** em `/deploy-revision.txt` e `/health/release`, HTTP 200 e hash esperado do JavaScript do Embedded Signup, e HTTP 200 em `/health/ready`. Conferir também os processos e heartbeats do Supervisor. Só então repetir o Embedded Signup real.
 
-O workflow agora exige CI verde e verifica os marcadores SHA, o asset e readiness depois do FTP. O release atual já tem indicadores divergentes, então a verificação ocorre após a publicação para permitir a correção. Marcadores iguais não provam que todos os arquivos PHP foram transferidos nem que processos em memória foram reiniciados; a checagem operacional acima continua necessária.
+O marcador público é a fonte de revisão usada também por `/health/release`. O release atual já tem indicadores divergentes, então a verificação ocorre após a publicação para permitir a correção. Marcadores iguais não provam que todos os arquivos PHP foram transferidos nem que processos em memória foram reiniciados; a checagem operacional acima continua necessária. A automação de deploy deve ser recriada somente quando houver uma credencial de publicação com acesso coerente à árvore ativa e uma etapa pós-deploy capaz de reiniciar os processos.
 
 ## Evolução posterior
 
