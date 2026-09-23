@@ -20,6 +20,7 @@ use App\Services\AI\ConversationAiSummaryService;
 use App\Services\Conversations\TimelineService;
 use App\Services\Notifications\DepartmentMailNotificationService;
 use App\Services\Notifications\PortalNotificationService;
+use App\Services\Onboarding\OnboardingManager;
 use App\Services\Payments\SalesMenuService;
 use App\Services\Templates\MessageTemplateService;
 use App\Services\WhatsApp\AutomationSettingsService;
@@ -73,6 +74,7 @@ class ConversationController extends Controller
         private readonly SalesMenuService $salesMenuService,
         private readonly SchoolContactCompatibility $schoolCompatibility,
         private readonly TimelineService $timelineService,
+        private readonly OnboardingManager $onboardingManager,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -84,6 +86,10 @@ class ConversationController extends Controller
         }
 
         $data = $this->buildIndexData($request, $organization);
+        $data['metaAllowed'] = $data['canManageWhatsappOnboarding']
+            && $this->onboardingManager->providerAllowed($organization, 'whatsapp_meta');
+        $data['evolutionAllowed'] = $data['canManageWhatsappOnboarding']
+            && $this->onboardingManager->providerAllowed($organization, 'evolution');
 
         return view('conversations.index', $data);
     }

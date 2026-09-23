@@ -65,6 +65,7 @@ class ErproSaasLicensingTest extends TestCase
 
     public function test_meta_slug_mapping_accepts_erpro_slug_without_overriding_an_explicit_canonical_denial(): void
     {
+        config(['event_engine.module_map' => []]); // Alias must work without a rebuilt config cache.
         [$organization, $license] = $this->fixture();
         $license->update([
             'snapshot' => ['valid' => true, 'entitlements' => [

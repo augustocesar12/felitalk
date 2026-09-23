@@ -74,6 +74,7 @@ class CompleteOnboardingTest extends TestCase
 
     public function test_licensed_tenant_with_evolution_instance_can_see_both_provider_options(): void
     {
+        config(['event_engine.module_map' => []]); // Simulate an older production config cache.
         [$organization, $admin] = $this->tenant('licensed');
         $this->grant($organization, [
             'conversations' => true,
@@ -101,6 +102,26 @@ class CompleteOnboardingTest extends TestCase
         $this->actingAs($admin)->get(route('onboarding.show'))
             ->assertOk()
             ->assertSee('Conectar com a Meta')
+            ->assertSee('Conectar por QR Code');
+    }
+
+    public function test_empty_conversation_screen_only_links_to_licensed_providers(): void
+    {
+        [$organization, $admin] = $this->tenant('licensed');
+        $this->grant($organization, [
+            'conversations' => true,
+            'evolution' => true,
+            'whatsapp-meta' => false,
+        ]);
+
+        $this->actingAs($admin)->get(route('conversations.index'))
+            ->assertOk()
+            ->assertDontSee('Conectar com a Meta')
+            ->assertSee('Conectar por QR');
+
+        $this->actingAs($admin)->get(route('settings.whatsapp-instances.index'))
+            ->assertOk()
+            ->assertDontSee('Conectar com a Meta')
             ->assertSee('Conectar por QR Code');
     }
 
