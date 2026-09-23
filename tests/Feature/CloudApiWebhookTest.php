@@ -70,6 +70,27 @@ class CloudApiWebhookTest extends TestCase
         $this->postJson('/webhooks/whatsapp-cloud-api', $payload)->assertUnauthorized();
     }
 
+    public function test_coexistence_changes_without_phone_metadata_are_authenticated_by_waba(): void
+    {
+        $instance = $this->createWhatsappCloudInstance();
+        $settings = $instance->settings;
+        $settings['cloud_api_business_account_id'] = '445566778899';
+        $instance->update(['settings' => $settings]);
+
+        foreach (['smb_message_echoes', 'history', 'smb_app_state_sync'] as $field) {
+            $payload = [
+                'object' => 'whatsapp_business_account',
+                'entry' => [[
+                    'id' => '445566778899',
+                    'changes' => [['field' => $field, 'value' => [$field => [['id' => 'event-1']]]]],
+                ]],
+            ];
+            $this->postSigned($payload)->assertOk()->assertJsonPath('reason', 'unsupported_event');
+            $this->postJson('/webhooks/whatsapp-cloud-api', $payload)->assertUnauthorized();
+        }
+        $this->assertDatabaseCount('conversation_messages', 0);
+    }
+
     public function test_batches_process_every_entry_change_message_and_status_with_duplicates(): void
     {
         $instance = $this->createWhatsappCloudInstance();

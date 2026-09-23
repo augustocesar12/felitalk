@@ -467,7 +467,7 @@ class WhatsappInstanceController extends Controller
             $validated['api_key'] = '';
         }
 
-        if (($instance?->settings['cloud_api_connection_mode'] ?? null) === 'embedded_signup') {
+        if ($instance?->isMetaManagedCloudApi()) {
             $validated['provider'] = $instance->provider;
             $validated['instance_key'] = $instance->instance_key;
             $validated['base_url'] = $instance->base_url;
@@ -527,7 +527,7 @@ class WhatsappInstanceController extends Controller
         $settings['ai_summary_enabled'] = $request->boolean('ai_summary_enabled');
         $settings['ai_summary_trigger'] = $request->string('ai_summary_trigger', AutomationSettingsService::DEFAULT_AI_SUMMARY_TRIGGER)->toString();
         $settings['ai_summary_model'] = $request->string('ai_summary_model', AutomationSettingsService::DEFAULT_AI_SUMMARY_MODEL)->toString();
-        $metaManaged = ($instance?->settings['cloud_api_connection_mode'] ?? null) === 'embedded_signup';
+        $metaManaged = $instance?->isMetaManagedCloudApi() ?? false;
         if (! $metaManaged) {
             $settings['cloud_api_access_token'] = $request->filled('cloud_api_access_token')
                 ? $this->encryptCloudApiSecret($request->string('cloud_api_access_token')->toString())

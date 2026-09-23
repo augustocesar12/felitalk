@@ -100,7 +100,10 @@ class WhatsAppCloudApiWebhookController extends Controller
                 foreach (($payload['entry'] ?? []) as $entry) {
                     foreach (($entry['changes'] ?? []) as $change) {
                         $phoneId = (string) ($change['value']['metadata']['phone_number_id'] ?? '');
-                        $instance = $this->findInstanceByPhoneNumberId($phoneId, true);
+                        $wabaId = (string) ($entry['id'] ?? '');
+                        $instance = $phoneId !== ''
+                            ? $this->findInstanceByPhoneNumberId($phoneId, true)
+                            : $this->findInstanceByBusinessAccountId($wabaId);
                         if (! $instance || ! $this->isAuthorizedSignature($request, $instance)) {
                             return response()->json(['success' => false, 'message' => 'Unauthorized webhook request.'], 401);
                         }
@@ -259,6 +262,19 @@ class WhatsAppCloudApiWebhookController extends Controller
 
         return $query->get()
             ->first(fn (WhatsappInstance $instance) => $instance->cloudApiPhoneNumberId() === $phoneNumberId);
+    }
+
+    private function findInstanceByBusinessAccountId(string $wabaId): ?WhatsappInstance
+    {
+        if ($wabaId === '') {
+            return null;
+        }
+
+        return WhatsappInstance::query()
+            ->where('provider', 'whatsapp_cloud_api')
+            ->where('is_active', true)
+            ->get()
+            ->first(fn (WhatsappInstance $instance) => $instance->cloudApiBusinessAccountId() === $wabaId);
     }
 
     private function isAuthorizedSignature(Request $request, WhatsappInstance $instance): bool

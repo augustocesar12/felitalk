@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class MetaEmbeddedSignupTest extends TestCase
@@ -201,11 +202,150 @@ class MetaEmbeddedSignupTest extends TestCase
         $this->assertSame('customer-authorized-access-token', $instance->cloudApiAccessToken());
         $this->assertSame('998800112233', $instance->cloudApiPhoneNumberId());
         $this->assertSame('445566778899', $instance->cloudApiBusinessAccountId());
-        $this->assertSame('embedded_signup', $instance->settings['cloud_api_connection_mode']);
+        $this->assertSame('cloud_api', $instance->settings['cloud_api_connection_mode']);
+        $this->assertSame('embedded_signup', $instance->settings['cloud_api_authorization_flow']);
         $this->assertSame('completed', $user->organization->fresh()->settings['onboarding_status']);
 
         $raw = DB::table('whatsapp_instances')->where('id', $instance->id)->value('settings');
         $this->assertStringNotContainsString('customer-authorized-access-token', $raw);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/998800112233/register'));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/445566778899/subscribed_apps'));
+    }
+
+    public function test_coexistence_resolves_one_business_app_number_without_registration_or_pin(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        Http::fake([
+            '*/oauth/access_token*' => Http::response(['access_token' => 'private-coexistence-token']),
+            '*/445566778899/phone_numbers*' => Http::response(['data' => [
+                ['id' => '111', 'display_phone_number' => '+55 11 91111-1111', 'is_on_biz_app' => false],
+                ['id' => '222', 'display_phone_number' => '+55 11 92222-2222', 'is_on_biz_app' => true, 'verified_name' => 'Empresa'],
+            ]]),
+            '*/445566778899/subscribed_apps*' => Http::response(['success' => true]),
+        ]);
+        Log::spy();
+        $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $this->postJson(route('settings.whatsapp.meta.connect'), [
+            'code' => 'private-authorization-code', 'waba_id' => '445566778899',
+            'connection_mode' => 'coexistence', 'onboarding_token' => $token,
+        ])->assertOk();
+
+        $instance = WhatsappInstance::query()->sole();
+        $this->assertSame('222', $instance->cloudApiPhoneNumberId());
+        $this->assertSame('coexistence', $instance->settings['cloud_api_connection_mode']);
+        $this->assertSame('embedded_signup', $instance->settings['cloud_api_authorization_flow']);
+        $this->assertArrayNotHasKey('cloud_api_two_step_pin', $instance->settings);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/445566778899/subscribed_apps'));
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/register'));
+        Log::shouldNotHaveReceived('warning');
+        Log::shouldNotHaveReceived('error');
+    }
+
+    public function test_coexistence_rejects_ambiguous_numbers_without_registering(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        Log::spy();
+        Http::fake([
+            '*/oauth/access_token*' => Http::response(['access_token' => 'private-token']),
+            '*/445566778899/phone_numbers*' => Http::response(['data' => [
+                ['id' => '111', 'is_on_biz_app' => true], ['id' => '222', 'is_on_biz_app' => true],
+            ]]),
+        ]);
+        $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $response = $this->postJson(route('settings.whatsapp.meta.connect'), [
+            'code' => 'private-code', 'waba_id' => '445566778899',
+            'connection_mode' => 'coexistence', 'onboarding_token' => $token,
+        ])->assertStatus(422);
+        $this->assertStringContainsString('único telefone', $response->json('message'));
+        $this->assertDatabaseCount('whatsapp_instances', 0);
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/register'));
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) =>
+            $message === 'Meta Embedded Signup connection failed.'
+            && ! str_contains(json_encode($context), 'private-code')
+            && ! str_contains(json_encode($context), 'private-token')
+        )->once();
+    }
+
+    public function test_coexistence_accepts_a_single_number_when_graph_omits_business_app_field(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        Http::fake([
+            '*/oauth/access_token*' => Http::response(['access_token' => 'private-token']),
+            '*/445566778899/phone_numbers*' => Http::response(['data' => [['id' => '222']]]),
+            '*/445566778899/subscribed_apps*' => Http::response(['success' => true]),
+        ]);
+        $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $this->postJson(route('settings.whatsapp.meta.connect'), [
+            'code' => 'private-code', 'waba_id' => '445566778899',
+            'connection_mode' => 'coexistence', 'onboarding_token' => $token,
+        ])->assertOk();
+        $this->assertSame('222', WhatsappInstance::query()->sole()->cloudApiPhoneNumberId());
+    }
+
+    public function test_coexistence_falls_back_when_graph_rejects_business_app_field(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        Http::fake(function ($request) {
+            if (str_contains($request->url(), '/oauth/access_token')) {
+                return Http::response(['access_token' => 'private-token']);
+            }
+            if (str_contains($request->url(), '/phone_numbers')) {
+                return str_contains($request->url(), 'is_on_biz_app')
+                    ? Http::response(['error' => ['code' => 100, 'message' => 'Unknown field is_on_biz_app']], 400)
+                    : Http::response(['data' => [['id' => '222']]]);
+            }
+
+            return Http::response(['success' => true]);
+        });
+        $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $this->postJson(route('settings.whatsapp.meta.connect'), [
+            'code' => 'private-code', 'waba_id' => '445566778899',
+            'connection_mode' => 'coexistence', 'onboarding_token' => $token,
+        ])->assertOk();
+        $this->assertSame('222', WhatsappInstance::query()->sole()->cloudApiPhoneNumberId());
+        Http::assertSentCount(4);
+    }
+
+    public function test_coexistence_phone_cannot_be_claimed_by_another_tenant(): void
+    {
+        $owner = $this->tenantAdmin();
+        $other = $this->tenantAdmin();
+        $this->metaSetting();
+        WhatsappInstance::query()->create([
+            'organization_id' => $owner->organization_id, 'name' => 'Existing Meta',
+            'provider' => 'whatsapp_cloud_api', 'instance_key' => 'existing-meta',
+            'base_url' => 'https://graph.facebook.com', 'api_key' => '',
+            'status' => 'connected', 'is_active' => true,
+            'settings' => ['cloud_api_phone_number_id' => '222'],
+        ]);
+        Http::fake([
+            '*/oauth/access_token*' => Http::response(['access_token' => 'private-token']),
+            '*/445566778899/phone_numbers*' => Http::response(['data' => [['id' => '222', 'is_on_biz_app' => true]]]),
+        ]);
+        $token = $this->actingAs($other)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $this->postJson(route('settings.whatsapp.meta.connect'), [
+            'code' => 'private-code', 'waba_id' => '445566778899',
+            'connection_mode' => 'coexistence', 'onboarding_token' => $token,
+        ])->assertStatus(422)->assertSee('outra empresa');
+        $this->assertDatabaseCount('whatsapp_instances', 1);
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/register'));
+    }
+
+    public function test_cloud_api_requires_phone_and_connection_mode_is_validated(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $base = ['code' => 'private-code', 'waba_id' => '445566778899', 'onboarding_token' => $token];
+        $this->postJson(route('settings.whatsapp.meta.connect'), $base + ['connection_mode' => 'cloud_api'])
+            ->assertUnprocessable()->assertJsonValidationErrors('phone_number_id');
+        $this->postJson(route('settings.whatsapp.meta.connect'), $base + ['connection_mode' => 'embedded_signup'])
+            ->assertUnprocessable()->assertJsonValidationErrors('connection_mode');
+        Http::assertNothingSent();
     }
 
     public function test_signup_nonce_is_single_use(): void
@@ -213,7 +353,7 @@ class MetaEmbeddedSignupTest extends TestCase
         $user = $this->tenantAdmin();
         $this->metaSetting();
         $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
-        $payload = ['code' => 'code', 'waba_id' => '123', 'phone_number_id' => '456', 'onboarding_token' => $token];
+        $payload = ['code' => 'code', 'waba_id' => '123', 'phone_number_id' => '456', 'connection_mode' => 'cloud_api', 'onboarding_token' => $token];
 
         Http::fake(['*' => Http::response(['error' => ['message' => 'invalid']], 400)]);
         $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertStatus(422);
@@ -236,7 +376,7 @@ class MetaEmbeddedSignupTest extends TestCase
             'settings' => ['cloud_api_phone_number_id' => '998800112233'],
         ]);
         $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
-        $payload = ['code' => 'already-used-code', 'waba_id' => '445566778899', 'phone_number_id' => '998800112233', 'onboarding_token' => $token];
+        $payload = ['code' => 'already-used-code', 'waba_id' => '445566778899', 'phone_number_id' => '998800112233', 'connection_mode' => 'cloud_api', 'onboarding_token' => $token];
 
         $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertOk();
         $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertOk();

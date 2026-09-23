@@ -87,6 +87,16 @@ class WhatsappInstance extends Model
         return $this->provider === 'whatsapp_cloud_api';
     }
 
+    public function isMetaManagedCloudApi(): bool
+    {
+        $settings = $this->settings ?? [];
+
+        return $this->isCloudApiProvider() && (
+            ($settings['cloud_api_authorization_flow'] ?? null) === 'embedded_signup'
+            || ($settings['cloud_api_connection_mode'] ?? null) === 'embedded_signup'
+        );
+    }
+
     public function cloudApiAccessToken(): ?string
     {
         $settings = $this->settings ?? [];
