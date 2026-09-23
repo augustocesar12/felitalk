@@ -31,7 +31,12 @@
     const waitForCounterpart = () => {
         if (waitTimer !== null || !active || submitting) return;
         waitTimer = setTimeout(() => {
-            fail('A Meta não devolveu todos os dados de autorização. Inicie uma nova conexão.');
+            const missing = !authorizationCode
+                ? 'o código de autorização'
+                : !signupData?.waba_id
+                    ? 'os dados da conta WhatsApp'
+                    : 'o número de telefone';
+            fail(`A Meta não devolveu ${missing}. Inicie uma nova conexão.`);
         }, 90000);
     };
     const loadSdk = () => new Promise((resolve, reject) => {
@@ -137,7 +142,7 @@
                 config_id: publicConfig.configuration_id,
                 response_type: 'code',
                 override_default_response_type: true,
-                extras: {setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3'}
+                extras: {version: 'v4', sessionInfoVersion: '3'}
             });
         } catch (error) {
             if (currentAttempt === attempt) fail(error.message || 'Não foi possível abrir a Meta.');
