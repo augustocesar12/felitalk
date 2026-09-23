@@ -142,7 +142,7 @@
                 config_id: publicConfig.configuration_id,
                 response_type: 'code',
                 override_default_response_type: true,
-                extras: {version: 'v4', sessionInfoVersion: '3'}
+                extras: {version: 'v4', setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3'}
             });
         } catch (error) {
             if (currentAttempt === attempt) fail(error.message || 'Não foi possível abrir a Meta.');
