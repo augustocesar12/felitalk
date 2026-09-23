@@ -179,6 +179,6 @@
 
 @if($metaAllowed)
 @push('scripts')
-<script src="{{ asset('js/meta-embedded-signup.js') }}" data-configuration-url="{{ route('settings.whatsapp.meta.configuration') }}" data-connect-url="{{ route('settings.whatsapp.meta.connect') }}" data-return-to="onboarding"></script>
+<script src="{{ asset('js/meta-embedded-signup.js') }}?v={{ filemtime(public_path('js/meta-embedded-signup.js')) }}" data-configuration-url="{{ route('settings.whatsapp.meta.configuration') }}" data-connect-url="{{ route('settings.whatsapp.meta.connect') }}" data-return-to="onboarding"></script>
 @endpush
 @endif
