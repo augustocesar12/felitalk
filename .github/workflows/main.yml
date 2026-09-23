@@ -52,5 +52,5 @@ jobs:
           HEALTH_QUEUE_REQUIRED: 'false'
         run: php artisan test
 
-      - name: Test browser polling coordinator
-        run: node --test tests/js/conversation-sync.test.js
+      - name: Test browser scripts
+        run: node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs

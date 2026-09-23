@@ -1,9 +1,12 @@
 name: Deploy Felitalk via FTP
 
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: [FeliTalk CI]
+    types: [completed]
+
+permissions:
+  contents: read
 
 concurrency:
   group: felitalk-prod-deploy
@@ -11,14 +14,40 @@ concurrency:
 
 jobs:
   ftp-deploy:
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-latest
     environment: Prod
+    env:
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - name: Skip superseded release
+        id: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ -z "$latest" ]; then
+            echo '::error::Could not determine the current main revision.'
+            exit 1
+          fi
+          if [ "$latest" != "$DEPLOY_SHA" ]; then
+            echo "Release $DEPLOY_SHA was superseded by $latest"
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup PHP
+        if: steps.current.outputs.deploy == 'true'
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -26,6 +55,7 @@ jobs:
           coverage: none
 
       - name: Composer install
+        if: steps.current.outputs.deploy == 'true'
         run: |
           composer install \
             --no-dev \
@@ -34,21 +64,26 @@ jobs:
             --optimize-autoloader
 
       - name: Setup Node
+        if: steps.current.outputs.deploy == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
 
       - name: NPM install
+        if: steps.current.outputs.deploy == 'true'
         run: npm ci
 
       - name: Build frontend
+        if: steps.current.outputs.deploy == 'true'
         run: npm run build
 
       - name: Stamp release
-        run: printf '%s\n' "$GITHUB_SHA" > public/deploy-revision.txt
+        if: steps.current.outputs.deploy == 'true'
+        run: printf '%s\n' "$DEPLOY_SHA" | tee deploy-revision.txt public/deploy-revision.txt
 
       - name: Deploy FTP
+        if: steps.current.outputs.deploy == 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
           # aaPanel: /www/wwwroot/atendimento.felitalk.com.br
@@ -96,17 +131,31 @@ jobs:
             yarn-error.log
 
       - name: Verify live revision
+        if: steps.current.outputs.deploy == 'true'
         shell: bash
         run: |
+          expected_asset="$(sha256sum public/js/meta-embedded-signup.js | cut -d' ' -f1)"
           for attempt in 1 2 3 4 5; do
-            actual="$(curl --fail --silent --show-error --max-time 10 \
+            static_sha="$(curl --fail --silent --show-error --max-time 10 \
               -H 'Cache-Control: no-cache' \
-              "https://atendimento.felitalk.com.br/deploy-revision.txt?revision=${GITHUB_SHA}" || true)"
-            if [ "$actual" = "$GITHUB_SHA" ]; then
-              echo "Production is serving commit $GITHUB_SHA"
+              "https://atendimento.felitalk.com.br/deploy-revision.txt?revision=${DEPLOY_SHA}" || true)"
+            app_sha="$(curl --fail --silent --show-error --max-time 10 \
+              -H 'Cache-Control: no-cache' \
+              "https://atendimento.felitalk.com.br/health/release?revision=${DEPLOY_SHA}" \
+              | jq -r '.commit_sha // empty' || true)"
+            live_asset="$(curl --fail --silent --show-error --max-time 10 \
+              -H 'Cache-Control: no-cache' \
+              "https://atendimento.felitalk.com.br/js/meta-embedded-signup.js?revision=${DEPLOY_SHA}" \
+              | sha256sum | cut -d' ' -f1 || true)"
+            ready_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 \
+              "https://atendimento.felitalk.com.br/health/ready?revision=${DEPLOY_SHA}" || true)"
+            if [ "$static_sha" = "$DEPLOY_SHA" ] && [ "$app_sha" = "$DEPLOY_SHA" ] \
+              && [ "$live_asset" = "$expected_asset" ] && [ "$ready_status" = 200 ]; then
+              echo "Production revision markers and Embedded Signup asset match $DEPLOY_SHA; readiness passed"
               exit 0
             fi
+            echo "Attempt $attempt: static=$static_sha app=$app_sha asset_match=$([ "$live_asset" = "$expected_asset" ] && echo yes || echo no) ready=$ready_status"
             sleep 3
           done
-          echo '::error::FTP completed, but the live site is not serving this revision.'
+          echo '::error::FTP completed, but the revision markers, Embedded Signup asset or readiness do not match this release.'
           exit 1
