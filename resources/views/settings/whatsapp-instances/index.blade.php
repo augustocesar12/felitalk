@@ -12,8 +12,14 @@
 <div class="erpro-card" style="margin-bottom:18px;border-color:#bfdbfe;background:linear-gradient(135deg,#eff6ff,#fff);">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;">
         <div style="max-width:720px;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="color:#0f172a;font-size:17px;"><i class="bi bi-whatsapp"></i> Conectar um número</strong><span class="badge-erpro badge-green">Recomendado</span></div>
-            <p style="margin:7px 0 0;color:#475569;line-height:1.55;">Você entrará no ambiente seguro da Meta para escolher sua empresa e seu telefone. O FeliTalk não solicitará senhas ou chaves.</p>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="color:#0f172a;font-size:17px;"><i class="bi bi-whatsapp"></i> Conectar um número</strong>@if($metaAllowed)<span class="badge-erpro badge-green">Conexão oficial</span>@endif</div>
+            @if($metaAllowed)
+                <p style="margin:7px 0 0;color:#475569;line-height:1.55;">Você entrará no ambiente seguro da Meta para escolher sua empresa e seu telefone. O FeliTalk não solicitará senhas ou chaves.</p>
+            @elseif($evolutionAllowed)
+                <p style="margin:7px 0 0;color:#475569;line-height:1.55;">A conexão por QR Code está disponível. A opção Meta/Cloud API não está liberada para esta organização na licença atualmente reconhecida pelo FeliTalk.</p>
+            @else
+                <p style="margin:7px 0 0;color:#475569;line-height:1.55;">Nenhum provider de WhatsApp está liberado para esta organização na licença atualmente reconhecida pelo FeliTalk.</p>
+            @endif
             <div id="metaSignupStatus" role="status" style="font-size:13px;color:#475569;margin-top:8px;"></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">

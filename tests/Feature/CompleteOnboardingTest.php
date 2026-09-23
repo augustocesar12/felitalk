@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Department;
+use App\Models\MetaEmbeddedSignupSetting;
 use App\Models\OnboardingEvent;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
@@ -105,6 +106,48 @@ class CompleteOnboardingTest extends TestCase
             ->assertSee('Conectar por QR Code');
     }
 
+    public function test_admin_dashboard_shows_tenant_scoped_channel_indicators_and_meta_readiness(): void
+    {
+        [$organization, $admin] = $this->tenant('licensed');
+        $this->grant($organization, ['conversations' => true, 'evolution' => true, 'whatsapp-meta' => true]);
+        $other = $this->tenant('licensed')[0];
+
+        foreach ([$organization, $other] as $tenant) {
+            WhatsappInstance::query()->create([
+                'organization_id' => $tenant->id,
+                'name' => 'Evolution',
+                'provider' => 'evolution_go',
+                'instance_key' => 'evolution-'.$tenant->id,
+                'base_url' => 'https://evolution.example.test',
+                'api_key' => 'test-key',
+                'status' => 'connected',
+                'is_active' => true,
+            ]);
+        }
+
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk()
+            ->assertViewHas('activeChannels', 1)
+            ->assertViewHas('metaAllowed', true)
+            ->assertViewHas('metaReady', false)
+            ->assertSee('Configuração pendente');
+
+        MetaEmbeddedSignupSetting::query()->create([
+            'app_id' => '123456',
+            'app_secret' => 'test-secret',
+            'configuration_id' => '123456789',
+            'verify_token' => 'test-verify-token',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk()
+            ->assertViewHas('activeChannels', 1)
+            ->assertViewHas('metaReady', true)
+            ->assertSee('Meta / Cloud API')
+            ->assertSee('Disponível')
+            ->assertDontSee('test-secret')
+            ->assertDontSee('test-verify-token');
+    }
+
     public function test_empty_conversation_screen_only_links_to_licensed_providers(): void
     {
         [$organization, $admin] = $this->tenant('licensed');
@@ -122,6 +165,7 @@ class CompleteOnboardingTest extends TestCase
         $this->actingAs($admin)->get(route('settings.whatsapp-instances.index'))
             ->assertOk()
             ->assertDontSee('Conectar com a Meta')
+            ->assertSee('Meta/Cloud API não está liberada')
             ->assertSee('Conectar por QR Code');
     }
 
