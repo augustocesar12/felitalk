@@ -22,16 +22,24 @@
                 <div style="width:52px;height:52px;border-radius:16px;background:#dff6f0;color:#087f6d;display:grid;place-items:center;font-size:24px;margin-bottom:18px;"><i class="bi bi-whatsapp"></i></div>
                 <div style="font-size:12px;font-weight:800;letter-spacing:.08em;color:#087f6d;text-transform:uppercase;margin-bottom:7px;">Primeiro passo</div>
                 <h2 style="margin:0 0 8px;">Conecte o WhatsApp da empresa</h2>
-                <p style="margin:0 0 20px;max-width:440px;">Autorize sua empresa diretamente no ambiente seguro da Meta. Nenhuma senha, chave ou token será solicitado pelo FeliTalk.</p>
+                <p style="margin:0 0 20px;max-width:440px;">Conecte um canal de WhatsApp liberado para sua empresa. O FeliTalk não solicitará senhas ou tokens da Meta.</p>
                 @if($canManageWhatsappOnboarding)
-                    <div style="display:flex;gap:9px;flex-wrap:wrap;">
-                        <a href="{{ route('settings.whatsapp-instances.index') }}" class="atende-primary-action" style="text-decoration:none;">
-                            <i class="bi bi-facebook"></i> Conectar com a Meta
-                        </a>
-                        <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal">
-                            <i class="bi bi-qr-code"></i> Conectar por QR
-                        </button>
-                    </div>
+                    @if($metaAllowed || $evolutionAllowed)
+                        <div style="display:flex;gap:9px;flex-wrap:wrap;">
+                            @if($metaAllowed)
+                                <a href="{{ route('settings.whatsapp-instances.index') }}" class="atende-primary-action" style="text-decoration:none;">
+                                    <i class="bi bi-facebook"></i> Conectar com a Meta
+                                </a>
+                            @endif
+                            @if($evolutionAllowed)
+                                <button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal">
+                                    <i class="bi bi-qr-code"></i> Conectar por QR
+                                </button>
+                            @endif
+                        </div>
+                    @else
+                        <div style="font-size:13px;color:#64748b;background:#f3f6f8;border-radius:10px;padding:12px 14px;">Nenhum provider de WhatsApp está liberado nesta licença.</div>
+                    @endif
                 @else
                     <div style="font-size:13px;color:#64748b;background:#f3f6f8;border-radius:10px;padding:12px 14px;">Solicite ao administrador da empresa que conclua esta conexao.</div>
                 @endif
@@ -54,7 +62,7 @@
     </aside>
 </div>
 
-@if(!$whatsappConnected && $canManageWhatsappOnboarding)
+@if(!$whatsappConnected && $evolutionAllowed)
     @include('settings.whatsapp-instances.partials.qr-onboarding')
 @endif
 

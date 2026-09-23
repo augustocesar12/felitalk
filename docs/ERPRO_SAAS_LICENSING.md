@@ -10,7 +10,7 @@ Cada organização recebe `licensing_external_id` UUID estável e `licensing_sta
 
 Quando existe `organization_licenses`, o snapshot ERPRO é obrigatório. `feature_entitlements` local pode desligar operacionalmente um recurso contratado, mas nunca conceder um recurso negado ou ausente no ERPRO. Organizações antigas sem vínculo continuam temporariamente em `legacy_local` para compatibilidade.
 
-O provider Meta usa a chave interna `whatsapp_meta`. O ERPRO pode enviar o slug comercial `whatsapp-meta`, mapeado em `config/event_engine.php`; quando ambas as chaves vierem no snapshot, a chave interna explícita prevalece, inclusive para negação.
+O provider Meta usa a chave interna `whatsapp_meta`. O ERPRO pode enviar o slug comercial `whatsapp-meta`; o tradutor de licença aceita essa chave mesmo se o cache de configuração do deploy ainda não tiver carregado o mapeamento de `config/event_engine.php`. Quando ambas as chaves vierem no snapshot, a chave interna explícita prevalece, inclusive para negação.
 
 ## Snapshot e resiliência
 
