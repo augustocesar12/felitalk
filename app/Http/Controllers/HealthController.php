@@ -24,8 +24,8 @@ class HealthController extends Controller
 
     public function release(): JsonResponse
     {
-        // Read the marker from the running Laravel tree, not from a cached .env.
-        $revisionFile = base_path('deploy-revision.txt');
+        // Read the marker served by this installation, not from a cached .env.
+        $revisionFile = public_path('deploy-revision.txt');
         $commitSha = is_file($revisionFile)
             ? trim((string) file_get_contents($revisionFile))
             : config('release.commit_sha');
