@@ -55,6 +55,7 @@ test('FINISH waits for authorization code and submits Cloud API once', async () 
     const ui = setup();
     await ui.click();
     assert.equal(ui.options().extras.version, 'v4');
+    assert.equal(ui.options().extras.featureType, 'whatsapp_business_app_onboarding');
     assert.equal(ui.options().extras.sessionInfoVersion, '3');
     ui.login({status: 'unknown', authResponse: null});
     assert.equal(ui.button.disabled, true);
