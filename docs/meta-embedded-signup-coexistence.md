@@ -19,3 +19,11 @@ O Verify Token é o valor **exato** de `MetaEmbeddedSignupSetting::active()->ver
 ## Limites da auditoria
 
 O retorno observado em produção (`status=unknown`, `authResponse=null`) não fornece authorization code. O patch elimina a mensagem prematura e aceita eventos em qualquer ordem, mas não pode criar um code que a Meta não devolveu. Validar novamente o fluxo real com a configuração OAuth de produção. Nenhuma configuração externa foi modificada.
+
+## Validação em produção de 23/09/2026
+
+O release `cabfd31b81b826364cbea5d319ae3114c7536e0f` passou na CI e foi publicado com `auth_type=rerequest` no `FB.login`, para renovar a autorização quando o usuário já passou pelo cadastro. O arquivo JavaScript servido pelo host teve o mesmo SHA-256 da cópia local (`63f314f91abc71661acd30bcc1e3302dd3418452aefc6d9482e85e10002421d9`). `/health/release` mostrou o SHA novo, e `/health/ready` respondeu `ready` com todos os 11 checks `ok`.
+
+O usuário concluiu a janela da Meta após essa publicação. O FeliTalk voltou a mostrar `A Meta não devolveu o código de autorização`; nenhuma chamada de conexão chegou ao controller, nem um novo canal Meta foi criado. Assim, o `rerequest` isoladamente não resolveu o retorno OAuth. A tela de análise do app ERPRO mostra `whatsapp_business_messaging` e `whatsapp_business_management` aprovados, mas `business_management` apenas como `Pronto para teste`. O System User Token guardado no servidor tem as permissões WhatsApp, porém a consulta Graph `/{business_id}/owned_whatsapp_business_accounts` devolveu HTTP 403, código 200, exigindo `business_management`. Isso comprova uma limitação de acesso do token técnico, mas não comprova que ela seja a causa da ausência do `authResponse.code` do usuário.
+
+Não associar a WABA a um tenant com o System User Token da plataforma nem marcar o canal como conectado sem o code e a validação da conta/número no fluxo autorizado. O canal Evolution existente para o mesmo telefone permanece separado.
