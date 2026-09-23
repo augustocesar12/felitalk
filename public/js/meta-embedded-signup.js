@@ -1,0 +1,146 @@
+(() => {
+    const script = document.currentScript;
+    const button = document.getElementById('metaSignupButton');
+    const status = document.getElementById('metaSignupStatus');
+    if (!button || !status || !script) return;
+
+    let publicConfig = null;
+    let authorizationCode = null;
+    let signupData = null;
+    let connectionMode = null;
+    let submitting = false;
+    let submitted = false;
+    let active = false;
+    let attempt = 0;
+    let waitTimer = null;
+
+    const setStatus = (message, error = false) => {
+        status.textContent = message;
+        status.style.color = error ? '#b91c1c' : '#475569';
+    };
+    const stopWaiting = () => {
+        if (waitTimer !== null) clearTimeout(waitTimer);
+        waitTimer = null;
+    };
+    const fail = message => {
+        active = false;
+        stopWaiting();
+        button.disabled = false;
+        setStatus(message, true);
+    };
+    const waitForCounterpart = () => {
+        if (waitTimer !== null || !active || submitting) return;
+        waitTimer = setTimeout(() => {
+            fail('A Meta não devolveu todos os dados de autorização. Inicie uma nova conexão.');
+        }, 90000);
+    };
+    const loadSdk = () => new Promise((resolve, reject) => {
+        if (window.FB) return resolve();
+        window.fbAsyncInit = resolve;
+        const sdk = document.createElement('script');
+        sdk.src = 'https://connect.facebook.net/pt_BR/sdk.js';
+        sdk.async = true;
+        sdk.defer = true;
+        sdk.crossOrigin = 'anonymous';
+        sdk.onerror = () => reject(new Error('Não foi possível carregar a janela segura da Meta.'));
+        document.head.appendChild(sdk);
+    });
+
+    const trySubmitConnection = async () => {
+        if (!active || submitting || submitted || !authorizationCode || !signupData?.waba_id || !connectionMode) return;
+        if (connectionMode === 'cloud_api' && !signupData.phone_number_id) return;
+        submitting = true;
+        submitted = true;
+        stopWaiting();
+        setStatus('Validando a autorização e configurando o webhook…');
+        try {
+            const response = await fetch(script.dataset.connectUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                },
+                credentials: 'same-origin',
+                body: JSON.stringify({
+                    code: authorizationCode,
+                    waba_id: String(signupData.waba_id),
+                    phone_number_id: signupData.phone_number_id ? String(signupData.phone_number_id) : null,
+                    connection_mode: connectionMode,
+                    onboarding_token: publicConfig.onboarding_token,
+                    ...(script.dataset.returnTo ? {return_to: script.dataset.returnTo} : {})
+                })
+            });
+            const body = await response.json();
+            if (!response.ok) throw new Error(body.message || 'A Meta não concluiu a conexão.');
+            setStatus(body.message);
+            window.location.assign(body.redirect_url);
+        } catch (error) {
+            fail(error.message || 'Não foi possível concluir a conexão.');
+        } finally {
+            submitting = false;
+        }
+    };
+
+    window.addEventListener('message', event => {
+        if (!active || !/^https:\/\/([a-z0-9-]+\.)*facebook\.com$/i.test(event.origin)) return;
+        let payload = event.data;
+        if (typeof payload === 'string') {
+            try { payload = JSON.parse(payload); } catch (_) { return; }
+        }
+        if (payload?.type !== 'WA_EMBEDDED_SIGNUP') return;
+        if (payload.event === 'FINISH' || payload.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') {
+            signupData = payload.data || {};
+            connectionMode = payload.event === 'FINISH' ? 'cloud_api' : 'coexistence';
+            setStatus('Configuração concluída na Meta. Aguardando autorização…');
+            waitForCounterpart();
+            trySubmitConnection();
+        } else if (payload.event === 'CANCEL') {
+            fail('Conexão cancelada antes da conclusão.');
+        } else if (payload.event === 'ERROR') {
+            fail('A Meta informou um erro durante a configuração.');
+        }
+    });
+
+    button.addEventListener('click', async () => {
+        const currentAttempt = ++attempt;
+        button.disabled = true;
+        active = false;
+        stopWaiting();
+        authorizationCode = null;
+        signupData = null;
+        connectionMode = null;
+        submitting = false;
+        submitted = false;
+        setStatus('Abrindo o ambiente seguro da Meta…');
+        try {
+            const response = await fetch(script.dataset.configurationUrl, {
+                headers: {'Accept': 'application/json'}, credentials: 'same-origin'
+            });
+            publicConfig = await response.json();
+            if (!response.ok) throw new Error(publicConfig.message || 'Conexão indisponível.');
+            await loadSdk();
+            if (currentAttempt !== attempt) return;
+            window.FB.init({appId: publicConfig.app_id, cookie: true, xfbml: false, version: publicConfig.graph_version});
+            active = true;
+            window.FB.login(login => {
+                if (!active || currentAttempt !== attempt || submitted) return;
+                const code = login?.authResponse?.code;
+                if (code) {
+                    authorizationCode = code;
+                    setStatus('Autorização recebida. Aguardando os dados da conta…');
+                    trySubmitConnection();
+                }
+                // A Meta pode chamar este callback com status=unknown antes do evento final.
+                waitForCounterpart();
+            }, {
+                config_id: publicConfig.configuration_id,
+                response_type: 'code',
+                override_default_response_type: true,
+                extras: {setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3'}
+            });
+        } catch (error) {
+            if (currentAttempt === attempt) fail(error.message || 'Não foi possível abrir a Meta.');
+        }
+    });
+})();

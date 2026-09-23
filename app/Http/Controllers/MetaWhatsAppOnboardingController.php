@@ -11,6 +11,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use RuntimeException;
 use Throwable;
 
@@ -40,10 +41,15 @@ class MetaWhatsAppOnboardingController extends Controller
     public function connect(Request $request, MetaEmbeddedSignupService $meta, OnboardingManager $onboarding): JsonResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+        // Existing Cloud API clients sent no mode before Coexistence was introduced.
+        if (! $request->exists('connection_mode')) {
+            $request->merge(['connection_mode' => 'cloud_api']);
+        }
         $data = $request->validate([
             'code' => ['required', 'string', 'max:5000'],
             'waba_id' => ['required', 'string', 'regex:/^[0-9]+$/', 'max:40'],
-            'phone_number_id' => ['required', 'string', 'regex:/^[0-9]+$/', 'max:40'],
+            'connection_mode' => ['required', Rule::in(['cloud_api', 'coexistence'])],
+            'phone_number_id' => ['required_if:connection_mode,cloud_api', 'nullable', 'string', 'regex:/^[0-9]+$/', 'max:40'],
             'onboarding_token' => ['required', 'string', 'size:64'],
             'return_to' => ['nullable', 'in:onboarding'],
         ]);
@@ -53,9 +59,11 @@ class MetaWhatsAppOnboardingController extends Controller
             return response()->json(['message' => $exception->getMessage()], 403);
         }
 
-        $existing = WhatsappInstance::query()->where('organization_id', $request->user()->organization_id)
-            ->where('provider', 'whatsapp_cloud_api')->get()
-            ->first(fn (WhatsappInstance $instance) => $instance->cloudApiPhoneNumberId() === $data['phone_number_id']);
+        $existing = filled($data['phone_number_id'] ?? null)
+            ? WhatsappInstance::query()->where('organization_id', $request->user()->organization_id)
+                ->where('provider', 'whatsapp_cloud_api')->get()
+                ->first(fn (WhatsappInstance $instance) => $instance->cloudApiPhoneNumberId() === $data['phone_number_id'])
+            : null;
         if ($existing?->status === 'connected') {
             $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_connected', 'whatsapp_meta', ['instance_id' => $existing->id, 'status' => 'connected']);
             return response()->json(['message' => 'Este WhatsApp já está conectado.', 'instance_id' => $existing->id, 'redirect_url' => $this->redirectUrl($data)]);
@@ -73,7 +81,7 @@ class MetaWhatsAppOnboardingController extends Controller
                 'action' => 'whatsapp.meta.connected',
                 'route' => $request->route()?->getName(),
                 'ip_address' => $request->ip(),
-                'metadata' => ['whatsapp_instance_id' => $instance->id, 'phone_number_id_suffix' => substr($data['phone_number_id'], -4)],
+                'metadata' => ['whatsapp_instance_id' => $instance->id, 'phone_number_id_suffix' => substr((string) $instance->cloudApiPhoneNumberId(), -4)],
             ]);
 
             return response()->json([
@@ -81,6 +89,14 @@ class MetaWhatsAppOnboardingController extends Controller
                 'instance_id' => $instance->id,
                 'redirect_url' => $this->redirectUrl($data),
             ]);
+        } catch (RuntimeException $exception) {
+            $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_failed', 'whatsapp_meta', ['error_code' => class_basename($exception)]);
+            Log::warning('Meta Embedded Signup connection failed.', [
+                'organization_id' => $request->user()->organization_id,
+                'exception' => $exception::class,
+            ]);
+
+            return response()->json(['message' => $exception->getMessage()], 422);
         } catch (Throwable $exception) {
             $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_failed', 'whatsapp_meta', ['error_code' => class_basename($exception)]);
             Log::warning('Meta Embedded Signup connection failed.', [

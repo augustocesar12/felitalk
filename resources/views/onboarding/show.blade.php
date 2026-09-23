@@ -179,15 +179,6 @@
 
 @if($metaAllowed)
 @push('scripts')
-<script>
-(() => {
- const button=document.getElementById('metaSignupButton'),status=document.getElementById('metaSignupStatus'); if(!button||!status)return;
- let config,code,signup,busy=false; const say=(m,e=false)=>{status.textContent=m;status.style.color=e?'#b91c1c':'#475569'};
- const sdk=()=>new Promise((ok,no)=>{if(window.FB)return ok();window.fbAsyncInit=ok;const s=document.createElement('script');s.src='https://connect.facebook.net/pt_BR/sdk.js';s.async=true;s.defer=true;s.crossOrigin='anonymous';s.onerror=()=>no(new Error('Não foi possível carregar a janela segura da Meta.'));document.head.appendChild(s)});
- const submit=async()=>{if(busy||!code||!signup?.waba_id||!signup?.phone_number_id)return;busy=true;say('Configurando o webhook…');try{const r=await fetch(@json(route('settings.whatsapp.meta.connect')),{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':document.querySelector('meta[name="csrf-token"]').content},credentials:'same-origin',body:JSON.stringify({code,waba_id:String(signup.waba_id),phone_number_id:String(signup.phone_number_id),onboarding_token:config.onboarding_token,return_to:'onboarding'})});const b=await r.json();if(!r.ok)throw new Error(b.message||'A Meta não concluiu a conexão.');window.location.assign(b.redirect_url)}catch(e){say(e.message,true);button.disabled=false;busy=false}};
- window.addEventListener('message',e=>{if(!/^https:\/\/([a-z0-9-]+\.)*facebook\.com$/i.test(e.origin))return;let p=e.data;if(typeof p==='string'){try{p=JSON.parse(p)}catch(_){return}}if(p?.type!=='WA_EMBEDDED_SIGNUP')return;if(p.event==='FINISH'){signup=p.data||{};submit()}else{say('Conexão não concluída. Você pode tentar novamente.',true);button.disabled=false}});
- button.addEventListener('click',async()=>{button.disabled=true;code=null;signup=null;busy=false;say('Abrindo o ambiente seguro da Meta…');try{const r=await fetch(@json(route('settings.whatsapp.meta.configuration')),{headers:{Accept:'application/json'},credentials:'same-origin'});config=await r.json();if(!r.ok)throw new Error(config.message||'Conexão indisponível.');await sdk();FB.init({appId:config.app_id,cookie:true,xfbml:false,version:config.graph_version});FB.login(x=>{code=x?.authResponse?.code||null;if(!code){say('A autorização não foi concedida.',true);button.disabled=false;return}say('Autorização recebida…');submit()},{config_id:config.configuration_id,response_type:'code',override_default_response_type:true,extras:{setup:{},featureType:'',sessionInfoVersion:'3'}})}catch(e){say(e.message,true);button.disabled=false}});
-})();
-</script>
+<script src="{{ asset('js/meta-embedded-signup.js') }}" data-configuration-url="{{ route('settings.whatsapp.meta.configuration') }}" data-connect-url="{{ route('settings.whatsapp.meta.connect') }}" data-return-to="onboarding"></script>
 @endpush
 @endif

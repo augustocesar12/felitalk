@@ -6,6 +6,7 @@ use App\Models\MetaEmbeddedSignupSetting;
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -207,93 +208,154 @@ class MetaEmbeddedSignupService
 
         $accessToken = (string) $tokenResponse->json('access_token');
         $wabaId = (string) $payload['waba_id'];
-        $phoneNumberId = (string) $payload['phone_number_id'];
+        $connectionMode = (string) $payload['connection_mode'];
+        $phoneNumberId = (string) ($payload['phone_number_id'] ?? '');
         $request = $this->authorizedRequest($accessToken);
 
-        $phonesResponse = $request->get($this->endpoint($setting, '/'.$wabaId.'/phone_numbers'), [
-            'fields' => 'id,display_phone_number,verified_name,quality_rating,code_verification_status',
-            'limit' => 100,
-        ]);
-
-        if (! $phonesResponse->successful()) {
-            throw new RuntimeException($this->apiError($phonesResponse->json(), 'Não foi possível consultar os telefones autorizados.'));
+        $phones = $this->authorizedPhones($request, $setting, $wabaId, $connectionMode);
+        if ($phoneNumberId !== '') {
+            $phone = collect($phones)->first(fn ($item) => (string) ($item['id'] ?? '') === $phoneNumberId);
+            if (! is_array($phone)) {
+                throw new RuntimeException('O telefone selecionado não pertence à conta WhatsApp autorizada.');
+            }
+        } else {
+            $businessAppPhones = collect($phones)->filter(fn ($item) => ($item['is_on_biz_app'] ?? false) === true)->values();
+            $hasBusinessAppSignal = collect($phones)->contains(fn ($item) => array_key_exists('is_on_biz_app', $item));
+            $candidates = $hasBusinessAppSignal ? $businessAppPhones : collect($phones);
+            if ($candidates->count() !== 1) {
+                throw new RuntimeException('Não foi possível identificar um único telefone do WhatsApp Business App. Selecione o número na Meta e tente novamente.');
+            }
+            $phone = $candidates->first();
+            $phoneNumberId = (string) $phone['id'];
         }
 
-        $phone = collect($phonesResponse->json('data', []))
-            ->first(fn ($item) => is_array($item) && (string) ($item['id'] ?? '') === $phoneNumberId);
+        return Cache::lock('meta-phone:'.$phoneNumberId, 90)->block(15, function () use (
+            $organization, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $connectionMode, $request
+        ) {
+            $existing = WhatsappInstance::query()
+                ->where('provider', 'whatsapp_cloud_api')
+                ->get()
+                ->first(fn (WhatsappInstance $instance) => $instance->cloudApiPhoneNumberId() === $phoneNumberId);
 
-        if (! is_array($phone)) {
-            throw new RuntimeException('O telefone selecionado não pertence à conta WhatsApp autorizada.');
-        }
+            if ($existing && $existing->organization_id !== $organization->id) {
+                throw new RuntimeException('Este telefone já está conectado a outra empresa no FeliTalk.');
+            }
 
-        $existing = WhatsappInstance::query()
-            ->where('provider', 'whatsapp_cloud_api')
-            ->get()
-            ->first(fn (WhatsappInstance $instance) => $instance->cloudApiPhoneNumberId() === $phoneNumberId);
+            if ($existing?->status === 'connected') {
+                return $existing;
+            }
 
-        if ($existing && $existing->organization_id !== $organization->id) {
-            throw new RuntimeException('Este telefone já está conectado a outra empresa no FeliTalk.');
-        }
+            $twoStepPin = null;
+            if ($connectionMode === 'cloud_api') {
+                $twoStepPin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                $registration = $request->post($this->endpoint($setting, '/'.$phoneNumberId.'/register'), [
+                    'messaging_product' => 'whatsapp',
+                    'pin' => $twoStepPin,
+                ]);
+                if (! $registration->successful()) {
+                    throw new RuntimeException($this->apiError($registration->json(), 'A Meta autorizou a conta, mas não conseguiu registrar o telefone. Reinicie a conexão e confira a verificação do número.'));
+                }
+            }
 
-        $twoStepPin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $registration = $request->post($this->endpoint($setting, '/'.$phoneNumberId.'/register'), [
-            'messaging_product' => 'whatsapp',
-            'pin' => $twoStepPin,
-        ]);
-        if (! $registration->successful()) {
-            throw new RuntimeException($this->apiError($registration->json(), 'A Meta autorizou a conta, mas não conseguiu registrar o telefone. Reinicie a conexão e confira a verificação do número.'));
-        }
+            $subscribe = $request->post($this->endpoint($setting, '/'.$wabaId.'/subscribed_apps'));
+            if (! $subscribe->successful()) {
+                throw new RuntimeException($this->apiError($subscribe->json(), 'Não foi possível assinar os webhooks da conta WhatsApp.'));
+            }
 
-        $subscribe = $request->post($this->endpoint($setting, '/'.$wabaId.'/subscribed_apps'));
-        if (! $subscribe->successful()) {
-            throw new RuntimeException($this->apiError($subscribe->json(), 'Não foi possível assinar os webhooks da conta WhatsApp.'));
-        }
+            return DB::transaction(function () use ($organization, $existing, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $twoStepPin, $connectionMode) {
+                $instance = $existing ?: new WhatsappInstance;
+                $currentSettings = array_merge(AutomationSettingsService::defaultSettings(), $instance->settings ?? []);
+                $currentSettings['cloud_api_access_token'] = 'enc::'.Crypt::encryptString($accessToken);
+                $currentSettings['cloud_api_phone_number_id'] = $phoneNumberId;
+                $currentSettings['cloud_api_business_account_id'] = $wabaId;
+                $currentSettings['cloud_api_verify_token'] = $setting->verify_token;
+                $currentSettings['cloud_api_app_secret'] = 'enc::'.Crypt::encryptString($setting->app_secret);
+                $currentSettings['cloud_api_webhook_url'] = route('webhooks.whatsapp-cloud-api');
+                $currentSettings['cloud_api_version'] = $setting->graph_version;
+                $currentSettings['cloud_api_connection_mode'] = $connectionMode;
+                $currentSettings['cloud_api_authorization_flow'] = 'embedded_signup';
+                $currentSettings['cloud_api_verified_name'] = $phone['verified_name'] ?? null;
+                $currentSettings['cloud_api_quality_rating'] = $phone['quality_rating'] ?? null;
+                $currentSettings['cloud_api_code_verification_status'] = $phone['code_verification_status'] ?? null;
+                $currentSettings['cloud_api_connected_at'] = now()->toIso8601String();
+                if ($twoStepPin !== null) {
+                    $currentSettings['cloud_api_two_step_pin'] = 'enc::'.Crypt::encryptString($twoStepPin);
+                } else {
+                    unset($currentSettings['cloud_api_two_step_pin']);
+                }
+                $currentSettings['cloud_api_token_expires_at'] = $tokenResponse->json('expires_in')
+                    ? now()->addSeconds((int) $tokenResponse->json('expires_in'))->toIso8601String()
+                    : null;
 
-        return DB::transaction(function () use ($organization, $existing, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $twoStepPin) {
-            $instance = $existing ?: new WhatsappInstance;
-            $currentSettings = array_merge(AutomationSettingsService::defaultSettings(), $instance->settings ?? []);
-            $currentSettings['cloud_api_access_token'] = 'enc::'.Crypt::encryptString($accessToken);
-            $currentSettings['cloud_api_phone_number_id'] = $phoneNumberId;
-            $currentSettings['cloud_api_business_account_id'] = $wabaId;
-            $currentSettings['cloud_api_verify_token'] = $setting->verify_token;
-            $currentSettings['cloud_api_app_secret'] = 'enc::'.Crypt::encryptString($setting->app_secret);
-            $currentSettings['cloud_api_webhook_url'] = route('webhooks.whatsapp-cloud-api');
-            $currentSettings['cloud_api_version'] = $setting->graph_version;
-            $currentSettings['cloud_api_connection_mode'] = 'embedded_signup';
-            $currentSettings['cloud_api_verified_name'] = $phone['verified_name'] ?? null;
-            $currentSettings['cloud_api_quality_rating'] = $phone['quality_rating'] ?? null;
-            $currentSettings['cloud_api_code_verification_status'] = $phone['code_verification_status'] ?? null;
-            $currentSettings['cloud_api_connected_at'] = now()->toIso8601String();
-            $currentSettings['cloud_api_two_step_pin'] = 'enc::'.Crypt::encryptString($twoStepPin);
-            $currentSettings['cloud_api_token_expires_at'] = $tokenResponse->json('expires_in')
-                ? now()->addSeconds((int) $tokenResponse->json('expires_in'))->toIso8601String()
-                : null;
+                $instance->forceFill([
+                    'organization_id' => $organization->id,
+                    'name' => $instance->exists ? $instance->name : 'WhatsApp Meta · '.($phone['verified_name'] ?? 'Principal'),
+                    'provider' => 'whatsapp_cloud_api',
+                    'instance_key' => $instance->exists ? $instance->instance_key : 'meta-'.Str::lower(Str::random(16)),
+                    'base_url' => 'https://graph.facebook.com',
+                    'api_key' => '',
+                    'phone_number' => preg_replace('/\D+/', '', (string) ($phone['display_phone_number'] ?? '')),
+                    'status' => 'connected',
+                    'provisioning_error' => null,
+                    'settings' => $currentSettings,
+                    'is_active' => true,
+                    'last_connected_at' => now(),
+                ])->save();
 
-            $instance->forceFill([
-                'organization_id' => $organization->id,
-                'name' => $instance->exists ? $instance->name : 'WhatsApp Meta · '.($phone['verified_name'] ?? 'Principal'),
-                'provider' => 'whatsapp_cloud_api',
-                'instance_key' => $instance->exists ? $instance->instance_key : 'meta-'.Str::lower(Str::random(16)),
-                'base_url' => 'https://graph.facebook.com',
-                'api_key' => '',
-                'phone_number' => preg_replace('/\D+/', '', (string) ($phone['display_phone_number'] ?? '')),
-                'status' => 'connected',
-                'provisioning_error' => null,
-                'settings' => $currentSettings,
-                'is_active' => true,
-                'last_connected_at' => now(),
-            ])->save();
+                // Deprecated compatibility mirror. The authoritative onboarding state is
+                // organization_onboardings and is not completed by channel connection alone.
+                $organizationSettings = $organization->settings ?? [];
+                $organizationSettings['onboarding_status'] = 'completed';
+                $organizationSettings['onboarding_provider'] = 'whatsapp_cloud_api';
+                $organizationSettings['onboarding_updated_at'] = now()->toIso8601String();
+                $organization->forceFill(['settings' => $organizationSettings])->save();
 
-            // Deprecated compatibility mirror. The authoritative onboarding state is
-            // organization_onboardings and is not completed by channel connection alone.
-            $organizationSettings = $organization->settings ?? [];
-            $organizationSettings['onboarding_status'] = 'completed';
-            $organizationSettings['onboarding_provider'] = 'whatsapp_cloud_api';
-            $organizationSettings['onboarding_updated_at'] = now()->toIso8601String();
-            $organization->forceFill(['settings' => $organizationSettings])->save();
-
-            return $instance;
+                return $instance;
+            });
         });
+    }
+
+    private function authorizedPhones(PendingRequest $request, MetaEmbeddedSignupSetting $setting, string $wabaId, string $connectionMode): array
+    {
+        $phones = [];
+        $after = null;
+        $seenCursors = [];
+        do {
+            $params = [
+                'fields' => $connectionMode === 'coexistence'
+                    ? 'id,display_phone_number,verified_name,quality_rating,code_verification_status,is_on_biz_app'
+                    : 'id,display_phone_number,verified_name,quality_rating,code_verification_status',
+                'limit' => 100,
+            ];
+            if ($after !== null) {
+                $params['after'] = $after;
+            }
+            $response = $request->get($this->endpoint($setting, '/'.$wabaId.'/phone_numbers'), $params);
+            if (! $response->successful() && $connectionMode === 'coexistence'
+                && (int) $response->json('error.code') === 100
+                && str_contains((string) $response->json('error.message'), 'is_on_biz_app')) {
+                $params['fields'] = 'id,display_phone_number,verified_name,quality_rating,code_verification_status';
+                $response = $request->get($this->endpoint($setting, '/'.$wabaId.'/phone_numbers'), $params);
+            }
+            if (! $response->successful()) {
+                throw new RuntimeException($this->apiError($response->json(), 'Não foi possível consultar os telefones autorizados.'));
+            }
+            foreach ($response->json('data', []) as $phone) {
+                if (is_array($phone) && filled($phone['id'] ?? null)) {
+                    $phones[] = $phone;
+                }
+            }
+            $next = $response->json('paging.cursors.after');
+            $after = filled($response->json('paging.next')) && is_string($next) ? $next : null;
+            if ($after !== null && (isset($seenCursors[$after]) || count($seenCursors) >= 20)) {
+                throw new RuntimeException('A conta possui muitos telefones para identificar com segurança o número conectado.');
+            }
+            if ($after !== null) {
+                $seenCursors[$after] = true;
+            }
+        } while ($after !== null);
+
+        return $phones;
     }
 
     public function disconnect(WhatsappInstance $instance): void

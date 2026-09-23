@@ -35,7 +35,7 @@
             $defaultBrevoPort = config('services.brevo.smtp_port');
             $defaultBrevoScheme = config('services.brevo.smtp_scheme');
             $defaultBrevoApiUrl = config('services.brevo.api_url');
-            $isMetaManaged = ($instance->settings['cloud_api_connection_mode'] ?? null) === 'embedded_signup';
+            $isMetaManaged = $instance->isMetaManagedCloudApi();
             $showTechnical = ! $isEdit || request()->boolean('advanced');
         @endphp
 
