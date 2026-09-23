@@ -64,7 +64,7 @@ jobs:
 
           timeout: 120000
           log-level: standard
-          dry-run: true
+          dry-run: false
           dangerous-clean-slate: false
 
           exclude: |
@@ -90,10 +90,23 @@ jobs:
             README.md
             CHANGELOG.md
           
-            storage/logs/**
-            storage/framework/cache/**
-            storage/framework/sessions/**
-            storage/framework/views/**
+            storage/**
           
             npm-debug.log
             yarn-error.log
+
+      - name: Verify live revision
+        shell: bash
+        run: |
+          for attempt in 1 2 3 4 5; do
+            actual="$(curl --fail --silent --show-error --max-time 10 \
+              -H 'Cache-Control: no-cache' \
+              "https://atendimento.felitalk.com.br/deploy-revision.txt?revision=${GITHUB_SHA}" || true)"
+            if [ "$actual" = "$GITHUB_SHA" ]; then
+              echo "Production is serving commit $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo '::error::FTP completed, but the live site is not serving this revision.'
+          exit 1
