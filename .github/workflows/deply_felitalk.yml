@@ -45,13 +45,17 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Stamp release
+        run: printf '%s\n' "$GITHUB_SHA" > public/deploy-revision.txt
+
       - name: Deploy FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
+          # aaPanel: /www/wwwroot/atendimento.felitalk.com.br
+          server: 2.24.116.158
+          username: ftp_atendimento_felitalk_com_br
           password: ${{ secrets.FTP_PASSWORD }}
-          port: ${{ secrets.FTP_PORT }}
+          port: 21
 
           protocol: ftp
 
@@ -60,6 +64,8 @@ jobs:
 
           timeout: 120000
           log-level: standard
+          dry-run: true
+          dangerous-clean-slate: false
 
           exclude: |
             **/.git*
@@ -67,8 +73,15 @@ jobs:
             **/.github/**
             **/node_modules/**
             **/vendor/**
+
+            .current-release/**
+            .deploy-backups/**
+            .release-*/**
+            .rollback-*/**
           
             .env
+
+            bootstrap/cache/**
           
             tests/**
             phpunit.xml
