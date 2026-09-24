@@ -1,5 +1,12 @@
 name: FeliTalk CI
 
+permissions:
+  contents: read
+
+concurrency:
+  group: felitalk-production
+  cancel-in-progress: false
+
 on:
   push:
     branches:
@@ -67,3 +74,66 @@ jobs:
 
       - name: Test browser scripts
         run: node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs
+
+      - name: Package immutable release
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/felitalk-release"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/felitalk-release"
+          mkdir -p "$RUNNER_TEMP/felitalk-release/public/build"
+          cp -a public/build/. "$RUNNER_TEMP/felitalk-release/public/build/"
+          tar -czf "$RUNNER_TEMP/felitalk-${GITHUB_SHA}.tar.gz" \
+            --exclude='./storage' --exclude='./.env' \
+            -C "$RUNNER_TEMP/felitalk-release" .
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: felitalk-${{ github.sha }}
+          path: ${{ runner.temp }}/felitalk-${{ github.sha }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout deployment script
+        uses: actions/checkout@v4
+
+      - name: Download tested artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: felitalk-${{ github.sha }}
+          path: ${{ runner.temp }}
+
+      - name: Configure pinned SSH identity
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.FELITALK_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.FELITALK_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_SSH_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+
+      - name: Upload and deploy release
+        env:
+          DEPLOY_HOST: ${{ secrets.FELITALK_DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_HOST"
+          remote="deploy_felitalk@$DEPLOY_HOST"
+          ssh -o StrictHostKeyChecking=yes "$remote" \
+            'mkdir -p /home/deploy_felitalk/.deploy-incoming /home/deploy_felitalk/.deploy-bin'
+          scp -o StrictHostKeyChecking=yes \
+            "$RUNNER_TEMP/felitalk-${GITHUB_SHA}.tar.gz" \
+            "$remote:/home/deploy_felitalk/.deploy-incoming/${GITHUB_SHA}.tar.gz"
+          scp -o StrictHostKeyChecking=yes deployment/deploy-release.sh \
+            "$remote:/home/deploy_felitalk/.deploy-bin/deploy-release.sh"
+          ssh -o StrictHostKeyChecking=yes "$remote" \
+            "bash /home/deploy_felitalk/.deploy-bin/deploy-release.sh ${GITHUB_SHA} /home/deploy_felitalk/.deploy-incoming/${GITHUB_SHA}.tar.gz"

@@ -1,5 +1,7 @@
 # Release imediata: alinhar código PHP e arquivos públicos
 
+> Registro histórico da árvore mutável de 23/09/2026. A estabilização de 24/09 prepara a substituição por `current -> releases/<SHA>` e `shared/`. Não aplicar as instruções de FTP deste documento após o cutover; use `deployment/deploy-release.sh` e o baseline operacional.
+
 ## Diagnóstico de 23/09/2026
 
 Em leitura HTTP, `atendimento.felitalk.com.br` respondeu:

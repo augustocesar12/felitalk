@@ -1461,8 +1461,6 @@ class ConversationController extends Controller
     private function appendAiTransferSummaryMessage(Conversation $conversation, string $scope, ?string $targetName = null): void
     {
         $summary = trim((string) ($conversation->ai_summary ?? ''));
-        $sentiment = trim((string) ($conversation->ai_sentiment ?? ''));
-
         if ($summary === '') {
             return;
         }
@@ -1473,12 +1471,8 @@ class ConversationController extends Controller
 
         $lines = [
             $headline.':',
-            'Resumo: '.$summary,
+            $summary,
         ];
-
-        if ($sentiment !== '') {
-            $lines[] = 'Humor do responsavel: '.$sentiment;
-        }
 
         $lines[] = '';
         $lines[] = 'Mensagem interna do sistema. Nao enviada ao cliente.';

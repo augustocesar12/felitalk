@@ -109,6 +109,10 @@ class ConversationSaleContextAiService
 
     public function refreshIfStale(Conversation $conversation): void
     {
+        if (! $conversation->organization?->hasFeature('ai')) {
+            return;
+        }
+
         if (! $this->isConfigured()) {
             return;
         }
@@ -140,6 +144,10 @@ class ConversationSaleContextAiService
      */
     public function analyzeAndStore(Conversation $conversation, bool $force = false): ?array
     {
+        if (! $conversation->organization?->hasFeature('ai')) {
+            return null;
+        }
+
         if (! $this->isConfigured()) {
             return null;
         }

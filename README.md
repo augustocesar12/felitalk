@@ -1,6 +1,14 @@
-# Portal Escolar - Central WhatsApp
+# FeliTalk
 
-Painel Laravel para atendimento escolar com filas por departamento, atribuicao de conversas e integracao com Evolution Go.
+Aplicação SaaS multi-tenant de atendimento, integrada ao ERPRO para licenciamento e à Evolution/Meta para canais WhatsApp. O módulo escolar permanece por compatibilidade.
+
+## Operação de produção
+
+- Domínio canônico: `https://atendimento.felitalk.com.br`.
+- Consulte `docs/operations/production-baseline.md` para filas, scheduler e readiness.
+- O procedimento de backup e o exercício de restore estão em `docs/operations/restore-drill-2026-09-24.md`.
+- O deploy versionado usa `deployment/deploy-release.sh`, releases por SHA, `shared/.env`, `shared/storage` e o symlink `current`. A preparação inicial exige a troca controlada do root Nginx e dos processos existentes.
+- `messaging:health` é separado de `/health/ready`; uma entrega incerta deve ser investigada antes de qualquer retry.
 
 ## Modulos principais
 

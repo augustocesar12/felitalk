@@ -1,7 +1,7 @@
 [program:felitalk-realtime]
 process_name=%(program_name)s_%(process_num)02d
-command=/bin/bash /www/wwwroot/atendimento.erpro.cloud/.current-release/deployment/php83-exec.sh /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan queue:work rabbitmq --queue=realtime --sleep=1 --tries=1 --timeout=30 --max-time=3600
-directory=/www/wwwroot/atendimento.erpro.cloud/.current-release
+command=/bin/bash /www/wwwroot/atendimento.felitalk.com.br/current/deployment/php83-exec.sh /www/wwwroot/atendimento.felitalk.com.br/current/artisan queue:work rabbitmq --queue=realtime --sleep=1 --tries=1 --timeout=30 --max-time=3600
+directory=/www/wwwroot/atendimento.felitalk.com.br/current
 user=www
 numprocs=2
 autostart=true
@@ -9,7 +9,7 @@ autorestart=true
 stopasgroup=true
 killasgroup=true
 redirect_stderr=true
-stdout_logfile=/www/wwwroot/atendimento.erpro.cloud/storage/logs/realtime-worker.log
+stdout_logfile=/www/wwwroot/atendimento.felitalk.com.br/shared/storage/logs/realtime-worker.log
 stdout_logfile_maxbytes=20MB
 stdout_logfile_backups=5
 stopwaitsecs=35

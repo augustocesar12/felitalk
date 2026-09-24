@@ -17,8 +17,11 @@ O serviço acrescenta `/api/licensing/validate`; não coloque esse caminho na va
 Workers necessários:
 
 ```bash
-php artisan queue:work --queue=default,events --tries=5 --timeout=90
-php artisan schedule:work
+/www/server/php/83/bin/php artisan queue:work rabbitmq --queue=events --tries=1 --timeout=180
+/www/server/php/83/bin/php artisan queue:work rabbitmq --queue=automations --tries=1 --timeout=180
+/www/server/php/83/bin/php artisan queue:work rabbitmq --queue=default --tries=2 --timeout=180
+# Os demais workers seguem a matriz em docs/operations/production-baseline.md.
+# O unico acionador do scheduler em producao e o cron schedule:run a cada minuto.
 ```
 
 ## Fluxo e idempotência

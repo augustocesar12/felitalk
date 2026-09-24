@@ -270,8 +270,6 @@ class TransferNotificationService
         $phone = $conversation->contact?->phone ?: '-';
         $lastInboundMessage = trim((string) ($conversation->last_message ?: 'Sem mensagem.'));
         $transferSummary = $this->buildTransferSummary($conversation);
-        $recentCustomerMessages = $this->recentCustomerMessages($conversation);
-        $recentCustomerSummary = $this->buildRecentCustomerMessagesSummary($recentCustomerMessages);
         $transferAttachments = $this->collectTransferAttachments($conversation);
         $attachmentSummary = $this->buildAttachmentSummary($transferAttachments);
 
@@ -282,18 +280,10 @@ class TransferNotificationService
             $targetUserName
                 ? 'Atendimento transferido para '.$targetUserName.'.'
                 : 'Atendimento encaminhado para '.($departmentName ?: 'o departamento de destino').'.',
-            'Responsavel / aluno(a): '.$contactName,
-            'Telefone: '.$phone,
-            $departmentName ? 'Departamento: '.$departmentName : null,
-            $actor?->name ? 'Encaminhado por: '.$actor->name : null,
             filled($reason) ? 'Motivo: '.trim((string) $reason) : null,
             'Resumo do atendimento:',
             $transferSummary,
-            $recentCustomerSummary !== null ? 'Ultimas 3 mensagens do cliente/solicitante:'."\n".$recentCustomerSummary : null,
             $attachmentSummary !== null ? 'Anexos do atendimento: '.$attachmentSummary : null,
-            'Ultima mensagem: "'.$lastInboundMessage.'"',
-            filled($conversation->ai_summary) ? 'Resumo: '.trim((string) $conversation->ai_summary) : null,
-            filled($conversation->ai_sentiment) ? 'Humor do responsavel: '.trim((string) $conversation->ai_sentiment) : null,
             'Abrir atendimento: '.$portalLink,
         ]);
 
@@ -313,7 +303,7 @@ class TransferNotificationService
                 'reason' => filled($reason) ? trim((string) $reason) : '-',
                 'last_inbound_message' => $lastInboundMessage,
                 'transfer_summary' => $transferSummary,
-                'recent_customer_messages' => $recentCustomerSummary ?? '',
+                'recent_customer_messages' => '',
                 'transfer_attachments' => $attachmentSummary ?? '',
                 'portal_url' => $portalLink,
                 'contact_name' => $contactName,
@@ -335,33 +325,18 @@ class TransferNotificationService
             $rendered['body'] .= "\nAnexos do atendimento: ".$attachmentSummary;
         }
 
-        if ($recentCustomerSummary !== null && ! str_contains((string) $rendered['body'], 'Ultimas 3 mensagens do cliente/solicitante:')) {
-            $rendered['body'] = rtrim((string) $rendered['body']);
-            $rendered['body'] .= "\nUltimas 3 mensagens do cliente/solicitante:\n".$recentCustomerSummary;
-        }
-
         return $rendered;
     }
 
     private function buildTransferSummary(Conversation $conversation): string
     {
-        $conversation->loadMissing(['messages.senderUser', 'currentDepartment']);
-
-        $summaryLines = [];
+        $conversation->loadMissing(['messages.senderUser', 'messages.attachments.transcription']);
 
         if (filled($conversation->ai_summary)) {
-            $summaryLines[] = '- Resumo automatico: '.$this->truncateLine((string) $conversation->ai_summary, 220);
+            return trim((string) $conversation->ai_summary);
         }
 
-        if (filled($conversation->ai_sentiment)) {
-            $summaryLines[] = '- Humor do responsavel: '.$this->truncateLine((string) $conversation->ai_sentiment, 80);
-        }
-
-        $summaryLines[] = '- Status atual: '.Conversation::statusLabel($conversation->status);
-
-        if ($conversation->currentDepartment?->name) {
-            $summaryLines[] = '- Departamento atual: '.$conversation->currentDepartment->name;
-        }
+        $summaryLines = [];
 
         foreach ($this->recentCustomerMessages($conversation) as $message) {
             $summaryLines[] = '- '.$this->messageActorLabel($message).': '.$this->truncateLine($this->messageContentLabel($message), 180);
@@ -373,7 +348,7 @@ class TransferNotificationService
             $summaryLines[] = '- '.$this->messageActorLabel($latestAttendantMessage).': '.$this->truncateLine($this->messageContentLabel($latestAttendantMessage), 180);
         }
 
-        return implode("\n", array_slice($summaryLines, 0, 7));
+        return $summaryLines !== [] ? implode("\n", $summaryLines) : 'Ainda não há mensagens suficientes para resumir o atendimento.';
     }
 
     /**
@@ -432,7 +407,7 @@ class TransferNotificationService
      */
     private function recentCustomerMessages(Conversation $conversation): Collection
     {
-        $conversation->loadMissing(['messages.senderUser', 'messages.attachments']);
+        $conversation->loadMissing(['messages.senderUser', 'messages.attachments.transcription']);
 
         return $conversation->messages
             ->filter(function (ConversationMessage $message) {
@@ -466,7 +441,7 @@ class TransferNotificationService
 
     private function latestOperationalMessage(Conversation $conversation): ?ConversationMessage
     {
-        $conversation->loadMissing(['messages.senderUser', 'messages.attachments']);
+        $conversation->loadMissing(['messages.senderUser', 'messages.attachments.transcription']);
 
         return $conversation->messages
             ->filter(function (ConversationMessage $message) {
@@ -492,19 +467,19 @@ class TransferNotificationService
         }
 
         $body = trim((string) $message->body);
-        $message->loadMissing('attachments');
+        $message->loadMissing('attachments.transcription');
 
-        $attachmentLabels = $message->attachments
-            ->map(fn (ConversationAttachment $attachment) => $attachment->display_name ?: $attachment->original_name ?: ('Anexo #'.$attachment->id))
-            ->filter()
-            ->values();
-
-        if ($attachmentLabels->isNotEmpty()) {
-            $attachmentText = 'Anexo(s): '.$attachmentLabels->implode(', ');
-
-            return $body !== ''
-                ? $body.' ['.$attachmentText.']'
-                : '['.$attachmentText.']';
+        foreach ($message->attachments as $attachment) {
+            if ($attachment->media_type === 'audio') {
+                $transcription = $attachment->transcription;
+                $audioText = $transcription?->status === 'completed' && filled($transcription->transcript)
+                    ? 'Transcrição: '.mb_substr(trim($transcription->transcript), 0, 600)
+                    : 'Áudio recebido; transcrição indisponível.';
+                $body = trim($body."\n".$audioText);
+            } else {
+                $name = $attachment->display_name ?: $attachment->original_name ?: 'arquivo anexado';
+                $body = trim($body.' [Arquivo anexado: '.$name.']');
+            }
         }
 
         return $body;
@@ -513,10 +488,10 @@ class TransferNotificationService
     private function messageActorLabel(ConversationMessage $message): string
     {
         return match ($message->sender_type) {
-            'contact' => 'Responsavel',
-            'attendant' => $message->senderUser?->name ? 'Atendente '.$message->senderUser->name : 'Atendente',
-            'requester' => $message->senderUser?->name ? 'Solicitante '.$message->senderUser->name : 'Solicitante',
-            default => $message->senderUser?->name ?: 'Sistema',
+            'contact' => 'Pessoa atendida',
+            'attendant' => 'Atendente',
+            'requester' => 'Solicitante',
+            default => 'Sistema',
         };
     }
 

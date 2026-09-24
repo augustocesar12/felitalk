@@ -8,6 +8,8 @@
 - Os endpoints retornam apenas estado e latencia; mensagens de excecao e configuracao nunca sao expostas.
 - Em producao, configure `HEALTH_QUEUE_REQUIRED=true`. A readiness retorna HTTP 503 se uma dependencia obrigatoria falhar ou se a fila estiver em `sync`/`null`.
 
+Em `atendimento.felitalk.com.br`, PHP-FPM, workers e cron executam como www; o usuario SSH deploy_felitalk nao pertence ao grupo www e nao consegue sondar todo o storage privado. Execute o gate CLI como www por um executor administrativo controlado, em /www/wwwroot/atendimento.felitalk.com.br/current, com /www/server/php/83/bin/php artisan health:ready --json. Uma falha de permissao obtida como deploy_felitalk nao representa o estado do processo HTTP. Nunca corrija esse caso com chmod 777.
+
 Use liveness para reiniciar processos travados e readiness para retirar uma instancia do balanceador. Nao use `/health/live` como criterio de liberacao de trafego.
 
 ## Correlacao
@@ -15,6 +17,12 @@ Use liveness para reiniciar processos travados e readiness para retirar uma inst
 Toda resposta HTTP inclui `X-Request-ID` e `X-Correlation-ID`. Identificadores recebidos sao aceitos somente com 8 a 128 caracteres alfanumericos, ponto, `_` ou `-`; valores invalidos sao substituidos. Os mesmos campos entram no contexto dos logs.
 
 Em containers ou processos supervisionados, configure `LOG_CHANNEL=stack` e `LOG_STACK=stderr_json`. Esse canal emite um evento JSON por linha, adequado para coleta centralizada. Nao registre tokens, payloads integrais de webhook ou URLs com credenciais.
+
+## Entitlements e aliases
+
+`Organization::hasFeature()` consulta o snapshot local da licença ERPRO. O controller de transcrição e os caminhos automáticos de fila e execução exigem `audio_transcription`; OCR exige `document_ocr`; análise de vendas por IA exige `ai` (chave legada `ai_summary`). O provider é verificado depois do entitlement, e jobs consultam novamente a licença antes de qualquer chamada cobrada.
+
+O alias `whatsapp_meta` aceita `whatsapp-meta` via `ErproLicenseService`/`event_engine.module_map`; `attendance` lê `conversations` via `config/features.php`; `automation` lê `automation_advanced` no catálogo local. Não existe mapeamento comprovado de `automation_advanced` para `automacao` no snapshot ERPRO atual. Não renomear ou liberar essa permissão por inferência; confirmar o slug no ERPRO e acrescentar alias compatível em ambos os lados antes de ativá-la.
 
 ## Perfil de workers
 
@@ -64,7 +72,7 @@ O Supervisor versionado usa RabbitMQ explicitamente. `QUEUE_CONNECTION` alimenta
 | Reverb | processo proprio | — | `felitalk-reverb` | OPTIONAL no perfil AJAX | `reverb` somente quando habilitado |
 | Scheduler | cron `schedule:run` | — | `deployment/felitalk-scheduler.cron.example` | CORE | `scheduler` heartbeat |
 
-Todos os templates Supervisor usam `deployment/php83-exec.sh` e a mesma arvore `.current-release`. O wrapper escolhe `FELITALK_PHP_BIN` ou `/www/server/php/83/bin/php`, verifica PHP >=8.3 e recusa iniciar com versao menor. Validar o PHP-FPM separadamente no host; o wrapper nao controla FPM. Supervisor atual: `numprocs=1` para as cinco filas base, `tries=1` em events/automations e `tries=2` nas outras; `stopwaitsecs=185` para workers de 180 s. Realtime opcional ja tinha `numprocs=2`, timeout 30 s e stopwaitsecs 35. Nao alterar esses numeros sem medicao. Logs ficam em `storage/logs/*-worker.log`; `autorestart=true` e `autostart=true` em todos.
+Todos os templates Supervisor usam `deployment/php83-exec.sh` e o ponteiro `/www/wwwroot/atendimento.felitalk.com.br/current`. O wrapper escolhe `FELITALK_PHP_BIN` ou `/www/server/php/83/bin/php`, verifica PHP >=8.3 e recusa iniciar com versao menor. Validar o PHP-FPM separadamente no host; o wrapper nao controla FPM. Supervisor atual: `numprocs=1` para as cinco filas base, `tries=1` em events/automations e `tries=2` nas outras; `stopwaitsecs=185` para workers de 180 s. Realtime opcional ja tinha `numprocs=2`, timeout 30 s e stopwaitsecs 35. Nao alterar esses numeros sem medicao. Logs ficam em `storage/logs/*-worker.log`; `autorestart=true` e `autostart=true` em todos.
 
 `config/operations.php` ainda declara `QUEUE_MESSAGES`, `QUEUE_WEBHOOKS`, `QUEUE_AI`, `QUEUE_MEDIA` etc., mas os jobs atuais nao as consomem. `config/event_engine.php` declara `queue=events`, enquanto o job usa o literal `events`; a configuracao nominal nao roteia o job. Nao trocar nomes em producao isoladamente. `messaging:work` e uma ferramenta local e usa somente a conexao do event engine, portanto nao substitui os processos Supervisor separados. O retry automatico em ambiente `sync` escolhe `database`, outra razao para nao usar `sync` em producao.
 
