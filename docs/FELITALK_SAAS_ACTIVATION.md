@@ -51,6 +51,8 @@ Somente hosts canônicos ou domínios `active` resolvem tenant. Hosts desconheci
 
 O wizard salva diretamente nos models e services existentes: organização, Evolution/Meta, departamentos, equipe e configuração operacional. O diagnóstico final lê estado real e exige licença vigente, dados mínimos válidos, canal conectado, webhook, departamento ativo, administrador e configuração operacional salva. FeliMeet não contratado é informativo e não bloqueia.
 
+Em 24/09/2026, o tenant de produção passou pelo diagnóstico real com todos os itens obrigatórios válidos. A finalização via `OnboardingManager::complete()` persistiu `completed`/`review` e gravou auditoria. Uma leitura nova confirmou o estado. A validação de navegação com logout/login real ainda depende de sessão de teste interativa.
+
 ## Homologação
 
 1. No ERPRO, registre o app FeliTalk e confirme `registered`.
