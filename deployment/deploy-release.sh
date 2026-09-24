@@ -48,6 +48,10 @@ if tar -tzf "$artifact" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
   echo 'Artifact contains an unsafe path.' >&2
   exit 2
 fi
+if tar -tzf "$artifact" | grep -Eq '^\./(storage/|\.env$|felitalk-.*\.tar\.gz$)'; then
+  echo 'Artifact contains private or obsolete archive paths.' >&2
+  exit 2
+fi
 tar -xzf "$artifact" -C "$stage"
 test -f "$stage/artisan"
 test -f "$stage/composer.lock"

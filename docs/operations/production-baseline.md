@@ -92,6 +92,8 @@ O cutover inicial para `current -> releases/60e6f2f33e085eac6cc4f1602f51c5753901
 
 O workflow `.github/workflows/main.yml` constrói, testa, empacota e chama `deployment/deploy-release.sh` após push na `main`. Sua execução remota ainda depende dos secrets GitHub `FELITALK_DEPLOY_SSH_KEY`, `FELITALK_DEPLOY_KNOWN_HOSTS`, `FELITALK_DEPLOY_HOST` e de uma execução real observada; o bootstrap manual não prova o pipeline GitHub. O backup restaurado em isolamento está em `docs/operations/restore-drill-2026-09-24.md`; backup externo automático e retenção ainda são pendências.
 
+O pacote de release exclui `storage/`, `.env` e os arquivos legados `felitalk-*.tar.gz` da raiz, que existem no histórico Git mas não pertencem ao código executável. O script remoto também recusa um pacote que contenha esses caminhos.
+
 Comandos de inspeção (nao enviam mensagens):
 
 ```bash

@@ -83,7 +83,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/felitalk-release/public/build"
           cp -a public/build/. "$RUNNER_TEMP/felitalk-release/public/build/"
           tar -czf "$RUNNER_TEMP/felitalk-${GITHUB_SHA}.tar.gz" \
-            --exclude='./storage' --exclude='./.env' \
+            --exclude='./storage' --exclude='./.env' --exclude='./felitalk-*.tar.gz' \
             -C "$RUNNER_TEMP/felitalk-release" .
 
       - name: Upload release artifact
