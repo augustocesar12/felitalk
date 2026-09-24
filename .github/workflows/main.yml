@@ -97,7 +97,7 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
-    environment: production
+    environment: Prod
     steps:
       - name: Checkout deployment script
         uses: actions/checkout@v4

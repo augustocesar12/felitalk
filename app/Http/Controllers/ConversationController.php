@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\AI\ConversationAiSummaryService;
 use App\Services\Conversations\TimelineService;
+use App\Services\Meetings\MeetingAccess;
 use App\Services\Notifications\DepartmentMailNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Onboarding\OnboardingManager;
@@ -245,7 +246,7 @@ class ConversationController extends Controller
         $departmentTransferOptions = $this->buildDepartmentTransferOptions($departments, $conversation);
         $currentDepartmentUsers = $this->buildCurrentDepartmentUsers($users, $conversation->current_department_id, $conversation->assigned_user_id);
         $eventTimeline = $this->timelineService->forConversation($conversation);
-        $meetingsEnabled = ! $embeddedGrant && app(\App\Services\Meetings\MeetingAccess::class)->enabled($organization);
+        $meetingsEnabled = ! $embeddedGrant && app(MeetingAccess::class)->enabled($organization);
         $conversationMeetings = $meetingsEnabled
             ? $conversation->meetings()->latest('id')->limit(10)->get()
             : collect();

@@ -123,6 +123,8 @@ executa migrations compatíveis, aquece caches, troca o symlink e verifica readi
 Um health pós-deploy falho restaura o symlink anterior, sem rollback de migrations.
 Consulte `docs/operations/production-baseline.md` e o relatório de restore antes de publicar.
 O workflow GitHub requer secrets SSH e ainda deve ser validado em execução real.
+O FastCGI deste site usa `$realpath_root` para que o PHP-FPM veja cada release pelo
+seu caminho físico; consulte o baseline antes de alterar a configuração no aaPanel.
 
 ### Transcricao de audio sob demanda
 
