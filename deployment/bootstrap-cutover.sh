@@ -121,5 +121,7 @@ if [[ "$supervisor_ready" != 1 ]]; then
   awk '$2 != "RUNNING" { print $1, $2 }' "$backup/supervisor-status.txt" >&2
   false
 fi
+chgrp deploy_felitalk "$root"
+chmod 775 "$root"
 trap - ERR
 echo "Initial cutover healthy at commit ${sha}."
