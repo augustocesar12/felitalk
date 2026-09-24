@@ -19,6 +19,7 @@ use App\Models\Department;
 use App\Models\DepartmentBusinessHour;
 use App\Models\MessageTemplate;
 use App\Models\Organization;
+use App\Models\OrganizationLicense;
 use App\Models\Student;
 use App\Models\Tag;
 use App\Models\User;
@@ -180,6 +181,7 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.sales_analysis_enabled', true);
         config()->set('services.openai.api_key', 'test-key');
         $conversation = $this->createConversation();
+        $this->enableLegacyFeature($conversation, 'ai_summary');
         $conversation->forceFill([
             'metadata' => [
                 'sale_ai_analysis' => [
@@ -291,6 +293,7 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.sales_analysis_model', 'gpt-5-nano');
 
         $conversation = $this->createConversation();
+        $this->enableLegacyFeature($conversation, 'ai_summary');
         $message = ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -378,6 +381,7 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.sales_analysis_model', 'gpt-5-nano');
 
         $conversation = $this->createConversation();
+        $this->enableLegacyFeature($conversation, 'ai_summary');
 
         ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
@@ -462,6 +466,7 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.sales_analysis_model', 'gpt-5-nano');
 
         $conversation = $this->createConversation();
+        $this->enableLegacyFeature($conversation, 'ai_summary');
 
         ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
@@ -711,6 +716,7 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.api_key', 'test-key');
 
         $conversation = $this->createConversation();
+        $this->enableLegacyFeature($conversation, 'document_ocr');
         $message = ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -777,6 +783,7 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.api_key', 'test-key');
 
         $conversation = $this->createConversation();
+        $this->enableLegacyFeature($conversation, 'ai_summary');
         ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -1464,6 +1471,7 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.ocr_model', 'gpt-4.1-mini');
 
         $conversation = $this->createConversation();
+        $this->enableLegacyFeature($conversation, 'document_ocr');
         $message = ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -4012,6 +4020,16 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.transcription_language', 'pt');
 
         $conversation = $this->createConversation();
+        $license = OrganizationLicense::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'erpro_tenant_id' => 'test-tenant-audio',
+            'deployment_type' => 'saas_multitenant',
+            'credentials' => [],
+            'status' => 'active',
+            'snapshot' => ['valid' => true, 'entitlements' => ['conversations' => true], 'modules' => ['conversations']],
+            'last_validated_at' => now(),
+            'valid_until' => now()->addDay(),
+        ]);
         $message = ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -4051,6 +4069,14 @@ class ConversationInterfaceTest extends TestCase
         config()->set('services.openai.transcription_automatic', true);
         app(ConversationAttachmentService::class)->captureInboundAttachment($message);
 
+        Queue::assertNotPushed(ProcessConversationAudioTranscription::class);
+
+        $license->forceFill([
+            'snapshot' => ['valid' => true, 'entitlements' => ['conversations' => true, 'audio_transcription' => true],
+                'modules' => ['conversations', 'audio_transcription']],
+        ])->save();
+        app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+
         Queue::assertPushed(
             ProcessConversationAudioTranscription::class,
             fn (ProcessConversationAudioTranscription $job) => $job->attachmentId === $attachment->id
@@ -4081,6 +4107,17 @@ class ConversationInterfaceTest extends TestCase
             'model' => 'gpt-4o-mini-transcribe',
             'total_tokens' => 112,
         ]);
+
+        $license->forceFill([
+            'snapshot' => ['valid' => true, 'entitlements' => ['conversations' => true], 'modules' => ['conversations']],
+        ])->save();
+        $unlicensedAttachment = $attachment->replicate();
+        $unlicensedAttachment->storage_path = 'whatsapp-attachments/test/unlicensed-audio.ogg';
+        $unlicensedAttachment->save();
+        Storage::disk('local')->put($unlicensedAttachment->storage_path, $audio);
+        $skipped = app(ConversationAudioTranscriptionService::class)->process($unlicensedAttachment);
+        $this->assertSame(ConversationAttachmentTranscription::STATUS_SKIPPED, $skipped->status);
+        Http::assertSentCount(1);
     }
 
     public function test_audio_transcription_is_rendered_and_searchable(): void
@@ -4193,6 +4230,28 @@ class ConversationInterfaceTest extends TestCase
             'role' => User::ROLE_ADMIN,
         ]);
 
+        $license = OrganizationLicense::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'erpro_tenant_id' => 'test-tenant',
+            'deployment_type' => 'saas_multitenant',
+            'credentials' => [],
+            'status' => 'active',
+            'snapshot' => ['valid' => true, 'entitlements' => ['conversations' => true], 'modules' => ['conversations']],
+            'last_validated_at' => now(),
+            'valid_until' => now()->addDay(),
+        ]);
+        $this->actingAs($admin)
+            ->post(route('conversations.attachments.transcription.store', [$conversation, $attachment]))
+            ->assertForbidden();
+        Queue::assertNotPushed(ProcessConversationAudioTranscription::class);
+        $this->assertDatabaseCount('conversation_attachment_transcriptions', 0);
+
+        $license->forceFill([
+            'snapshot' => ['valid' => true, 'entitlements' => ['conversations' => true, 'audio_transcription' => true],
+                'modules' => ['conversations', 'audio_transcription']],
+        ])->save();
+        $admin->unsetRelation('organization');
+
         $this->actingAs($admin)
             ->get(route('conversations.show', $conversation))
             ->assertOk()
@@ -4234,6 +4293,14 @@ class ConversationInterfaceTest extends TestCase
             ->assertSessionHas('success', 'Áudio enviado para transcrição. O texto aparecerá abaixo do áudio quando estiver pronto.');
 
         Queue::assertPushed(ProcessConversationAudioTranscription::class, 2);
+    }
+
+    private function enableLegacyFeature(Conversation $conversation, string $feature): void
+    {
+        $organization = $conversation->organization;
+        $settings = $organization->settings ?? [];
+        $settings['feature_overrides'][$feature] = true;
+        $organization->forceFill(['settings' => $settings])->save();
     }
 
     private function createConversation(): Conversation

@@ -34,6 +34,25 @@ class HealthEndpointTest extends TestCase
         ]);
     }
 
+    public function test_release_uses_the_marker_served_with_the_current_assets(): void
+    {
+        $originalPublicPath = public_path();
+        $temporaryPublicPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'felitalk-release-'.bin2hex(random_bytes(8));
+        mkdir($temporaryPublicPath);
+        file_put_contents($temporaryPublicPath.DIRECTORY_SEPARATOR.'deploy-revision.txt', str_repeat('a', 40)."\n");
+
+        try {
+            app()->usePublicPath($temporaryPublicPath);
+            $this->getJson('/health/release')
+                ->assertOk()
+                ->assertJsonPath('commit_sha', str_repeat('a', 40));
+        } finally {
+            app()->usePublicPath($originalPublicPath);
+            unlink($temporaryPublicPath.DIRECTORY_SEPARATOR.'deploy-revision.txt');
+            rmdir($temporaryPublicPath);
+        }
+    }
+
     public function test_readiness_checks_required_local_dependencies(): void
     {
         config()->set('health.readiness.queue', false);

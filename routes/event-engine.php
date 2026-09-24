@@ -3,6 +3,7 @@
 use App\Jobs\DeliverDomainEvent;
 use App\Jobs\ProcessDomainEvent;
 use App\Models\AutomationWebhook;
+use App\Models\ConversationMessage;
 use App\Models\DomainEvent;
 use App\Models\EventDelivery;
 use App\Models\IntegrationApplication;
@@ -16,6 +17,7 @@ use App\Services\Billing\PlatformBillingService;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\DomainEventBus;
 use App\Services\Operations\MessagingOperationsReport;
+use App\Services\Operations\UncertainMessageReconciler;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
@@ -90,9 +92,10 @@ Artisan::command('messaging:inspect {id}', function (MessagingOperationsReport $
     $event = DomainEvent::query()->find((int) $this->argument('id'));
     if (! $event) {
         $this->error('Evento nao encontrado.');
+
         return 1;
     }
-    $message = \App\Models\ConversationMessage::query()->where('organization_id', $event->organization_id)
+    $message = ConversationMessage::query()->where('organization_id', $event->organization_id)
         ->find($event->payload['message_id'] ?? 0);
     $this->table(['Campo', 'Valor'], [
         ['event_id', $event->id], ['type', $event->type], ['status', $event->status],
@@ -104,6 +107,7 @@ Artisan::command('messaging:inspect {id}', function (MessagingOperationsReport $
         ['delivery_uncertain', $message?->payload['delivery_uncertain'] ?? false],
     ]);
     $this->warn('Read-only. Confirme efeitos parciais no provider antes de messaging:resolve retry|skip.');
+
     return 0;
 });
 
@@ -111,7 +115,7 @@ Artisan::command('messaging:uncertain {--minutes=15} {--limit=100} {--include-fa
     $minutes = max(1, (int) $this->option('minutes'));
     $limit = min(500, max(1, (int) $this->option('limit')));
     $olderThan = now()->subMinutes($minutes);
-    $messages = \App\Models\ConversationMessage::query()->with('whatsappInstance')
+    $messages = ConversationMessage::query()->with('whatsappInstance')
         ->where('direction', 'outbound')
         ->where(function ($query) use ($olderThan): void {
             $query->where('payload->delivery_uncertain', true)
@@ -127,6 +131,7 @@ Artisan::command('messaging:uncertain {--minutes=15} {--limit=100} {--include-fa
             data_get($message->payload, 'send_error.reason') ?: data_get($message->payload, 'send_error.status') ?: 'n/a'])->all());
     $this->line('Mensagens failed totais: '.$report->counts($minutes)['failed_messages']);
     $this->warn('Nenhuma mensagem incerta deve ser reenviada sem inspecao humana no provider.');
+
     return 0;
 });
 
@@ -140,12 +145,15 @@ Artisan::command('messaging:health', function (MessagingOperationsReport $report
     $breaches = [];
     foreach ($limits as $name => $setting) {
         $threshold = max(1, (int) config('health.messaging.'.$setting, 1));
-        if ($counts[$name] >= $threshold) $breaches[$name] = $counts[$name];
+        if ($counts[$name] >= $threshold) {
+            $breaches[$name] = $counts[$name];
+        }
     }
     $this->line((string) json_encode(['status' => $breaches ? 'attention_required' : 'ok', 'counts' => $counts, 'breaches' => $breaches]));
     if ($breaches) {
         Log::warning('Messaging operational thresholds exceeded.', ['breaches' => $breaches]);
     }
+
     return $breaches ? 1 : 0;
 });
 Schedule::command('messaging:health')->everyFiveMinutes()->withoutOverlapping();
@@ -163,6 +171,32 @@ Artisan::command('messaging:resolve {id} {action : retry or skip}', function () 
     $event->update(['status' => $this->argument('action') === 'retry' ? 'pending' : 'completed', 'error' => null]);
     $this->info('Evento atualizado. Retry pode repetir efeitos parciais: confira o historico antes.');
 });
+
+Artisan::command('messaging:reconcile {id} {outcome : delivered or not_sent} {--operator=} {--evidence=} {--external-id=} {--confirm}', function (UncertainMessageReconciler $reconciler): int {
+    if (! $this->option('confirm')) {
+        $this->error('Nenhuma alteracao realizada. Confirme o resultado no provider e use --confirm com referencia de evidencia.');
+
+        return 1;
+    }
+
+    try {
+        $reconciler->reconcile(
+            (int) $this->argument('id'),
+            (string) $this->argument('outcome'),
+            (string) $this->option('operator'),
+            (string) $this->option('evidence'),
+            $this->option('external-id') ?: null,
+        );
+    } catch (InvalidArgumentException $exception) {
+        $this->error($exception->getMessage());
+
+        return 1;
+    }
+
+    $this->info('Conciliacao registrada com auditoria. Nenhum envio foi disparado.');
+
+    return 0;
+})->purpose('Concilia um envio incerto somente apos comprovacao externa e sem retransmitir.');
 
 Artisan::command('integrations:grant {client_id} {permission}', function () {
     if (! in_array($this->argument('permission'), ['read', 'messages:send', 'crm:write'], true)) {

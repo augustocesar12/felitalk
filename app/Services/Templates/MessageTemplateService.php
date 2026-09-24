@@ -60,14 +60,14 @@ class MessageTemplateService
                 'name' => 'WhatsApp - transferência para departamento',
                 'category' => 'Transferências',
                 'subject' => null,
-                'body' => "Atendimento encaminhado para {{department_name}}.\nCliente: {{contact_name}}\nTelefone: {{contact_phone}}\nEncaminhado por: {{actor_name}}\nMotivo: {{reason}}\nÚltima mensagem: \"{{last_inbound_message}}\"\nAbrir atendimento: {{portal_url}}",
+                'body' => "Atendimento encaminhado para {{department_name}}.\nMotivo informado: {{reason}}\n\nResumo do atendimento:\n{{transfer_summary}}\n\nAbrir atendimento: {{portal_url}}",
             ],
             'whatsapp.transfer_user' => [
                 'channel' => MessageTemplate::CHANNEL_WHATSAPP,
                 'name' => 'WhatsApp - transferência para atendente',
                 'category' => 'Transferências',
                 'subject' => null,
-                'body' => "Atendimento transferido para {{target_user_name}}.\nCliente: {{contact_name}}\nTelefone: {{contact_phone}}\nDepartamento: {{department_name}}\nEncaminhado por: {{actor_name}}\nMotivo: {{reason}}\nÚltima mensagem: \"{{last_inbound_message}}\"\nAbrir atendimento: {{portal_url}}",
+                'body' => "Atendimento transferido para {{target_user_name}}.\nMotivo informado: {{reason}}\n\nResumo do atendimento:\n{{transfer_summary}}\n\nAbrir atendimento: {{portal_url}}",
             ],
         ];
     }

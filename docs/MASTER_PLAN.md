@@ -13,6 +13,8 @@ Este documento **não significa que todas as fases devem ser executadas de uma v
 
 A execução deve ocorrer incrementalmente, por fase, conforme solicitado.
 
+O baseline operacional e o mecanismo de release do FeliTalk ficam em `docs/operations/production-baseline.md` e `deployment/deploy-release.sh`. A autoridade de licenças continua sendo o ERPRO; o deploy de um produto não deve modificar configurações ou dados de outro produto.
+
 ---
 
 # 1. PRINCÍPIOS GERAIS

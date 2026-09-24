@@ -784,3 +784,7 @@ Informar:
 17. Não executar todas as fases do MASTER PLAN automaticamente.
 
 18. Trabalhar incrementalmente e preservar compatibilidade.
+
+## OPERAÇÃO DE RELEASE
+
+Antes de publicar, consulte `docs/operations/production-baseline.md` e o último relatório de restore. O root de produção deve apontar para `current/public` após o bootstrap do layout `releases/` e `shared/`. Não publique por FTP na árvore ativa. Use o artefato do commit testado, mantenha `.env` e storage em `shared/`, execute um único cron `schedule:run` e faça rollback apenas do symlink de código. Migrations aplicadas não devem sofrer rollback automático. Não reenvie mensagens em `delivery_uncertain` durante ou após um deploy.
