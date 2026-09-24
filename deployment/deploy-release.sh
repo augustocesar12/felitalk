@@ -32,6 +32,8 @@ release="$root/releases/$sha"
 if [[ -e "$release" ]]; then
   if [[ "$mode" == deploy && "$(readlink "$root/current")" == "releases/$sha" ]]; then
     curl -fsS --max-time 20 https://atendimento.felitalk.com.br/health/ready > "$root/shared/last-ready.json"
+    curl -fsS --max-time 20 https://atendimento.felitalk.com.br/health/release > "$root/shared/last-release.json"
+    "$php" -r '$j=json_decode(file_get_contents($argv[1]),true); exit(($j["commit_sha"]??null)===$argv[2]?0:1);' "$root/shared/last-release.json" "$sha"
     echo "Release ${sha} is already active and healthy."
     exit 0
   fi
@@ -63,9 +65,11 @@ printf '{"commit_sha":"%s","built_at":"%s"}\n' "$sha" "$(date -u +%FT%TZ)" > "$s
 cd "$stage"
 "$php" /usr/bin/composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 "$php" artisan migrate --force
-"$php" artisan optimize
 mv -- "$stage" "$release"
 stage=''
+cd "$release"
+"$php" artisan optimize
+chmod 2775 "$release/bootstrap/cache"
 
 if [[ "$mode" == prepare-only ]]; then
   echo "Release prepared at $release; current and Nginx were not changed."
@@ -90,7 +94,15 @@ rollback() {
 
 cd "$root/current"
 if ! "$php" artisan queue:restart; then rollback; exit 1; fi
-if ! curl -fsS --max-time 20 https://atendimento.felitalk.com.br/health/ready > "$root/shared/last-ready.json"; then rollback; exit 1; fi
+ready=0
+for attempt in 1 2 3 4 5 6; do
+  if curl -fsS --max-time 20 https://atendimento.felitalk.com.br/health/ready > "$root/shared/last-ready.json"; then
+    ready=1
+    break
+  fi
+  sleep 10
+done
+if [[ "$ready" != 1 ]]; then rollback; exit 1; fi
 if ! curl -fsS --max-time 20 https://atendimento.felitalk.com.br/health/release > "$root/shared/last-release.json"; then rollback; exit 1; fi
 if ! "$php" -r '$j=json_decode(file_get_contents($argv[1]),true); exit(($j["commit_sha"]??null)===$argv[2]?0:1);' "$root/shared/last-release.json" "$sha"; then rollback; exit 1; fi
 echo "Deploy healthy for ${sha} at $(date -u +%FT%TZ)"
