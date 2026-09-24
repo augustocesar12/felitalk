@@ -1,6 +1,6 @@
 # Release imediata: alinhar código PHP e arquivos públicos
 
-> Registro histórico da árvore mutável de 23/09/2026. A estabilização de 24/09 prepara a substituição por `current -> releases/<SHA>` e `shared/`. Não aplicar as instruções de FTP deste documento após o cutover; use `deployment/deploy-release.sh` e o baseline operacional.
+> Registro histórico da árvore mutável de 23/09/2026. O cutover foi concluído em 24/09/2026 na revisão `60e6f2f33e085eac6cc4f1602f51c575390117d7`. As instruções abaixo são evidência histórica, não um procedimento vigente. Use `deployment/deploy-release.sh` e o baseline operacional para novos releases.
 
 ## Diagnóstico de 23/09/2026
 
@@ -29,6 +29,6 @@ Entre o SHA público observado (`5f21c50`) e `HEAD` (`ccd90b7`), não há altera
 
 O marcador público é a fonte de revisão usada também por `/health/release`. O release atual já tem indicadores divergentes, então a verificação ocorre após a publicação para permitir a correção. Marcadores iguais não provam que todos os arquivos PHP foram transferidos nem que processos em memória foram reiniciados; a checagem operacional acima continua necessária. A automação de deploy deve ser recriada somente quando houver uma credencial de publicação com acesso coerente à árvore ativa e uma etapa pós-deploy capaz de reiniciar os processos.
 
-## Evolução posterior
+## Arquitetura vigente desde 24/09/2026
 
-Substituir a atualização FTP da árvore ativa por releases imutáveis e troca atômica de ponteiro, com rollback de código e assets juntos. Migrations devem permanecer aditivas e não ser revertidas automaticamente em rollback de aplicação.
+Nginx serve `current/public`; `current` aponta para `releases/<SHA>`, com `.env` e storage em `shared/`. O único cron FeliTalk executa `schedule:run` como `www` a cada minuto. Supervisor continua operando os workers e Reverb com `current/artisan`. O bootstrap inicial foi realizado por `deployment/bootstrap-cutover.sh`; novos releases usam `deployment/deploy-release.sh`. O deploy troca código e assets pelo symlink e restaura o ponteiro anterior se o health falhar. Migrations permanecem aditivas e não são revertidas automaticamente.

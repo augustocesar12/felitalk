@@ -116,26 +116,18 @@ Envie o segredo em um destes headers:
 
 ## Deploy
 
-Para deploy via GitHub:
-
-- aponte o site para a pasta `public`
-- nao versione `.env`
-- nao versione arquivos gerados de `bootstrap/cache`
-- rode os comandos abaixo apos atualizar o codigo
-
-```bash
-composer install --no-dev --optimize-autoloader
-php artisan migrate --force
-php artisan optimize:clear
-php artisan config:cache
-php artisan route:cache
-php artisan view:cache
-```
+Em produção, Nginx serve `/www/wwwroot/atendimento.felitalk.com.br/current/public` e
+`current` aponta para `releases/<commit SHA>`. O artefato testado contém os assets;
+`deployment/deploy-release.sh` instala `vendor`, conecta `.env` e storage em `shared/`,
+executa migrations compatíveis, aquece caches, troca o symlink e verifica readiness.
+Um health pós-deploy falho restaura o symlink anterior, sem rollback de migrations.
+Consulte `docs/operations/production-baseline.md` e o relatório de restore antes de publicar.
+O workflow GitHub requer secrets SSH e ainda deve ser validado em execução real.
 
 ### Transcricao de audio sob demanda
 
-Para transcrever somente quando um usuario clicar no botao da conversa, use uma
-fila exclusiva que inicia pelo cron e encerra quando estiver vazia:
+Para transcrever somente quando um usuário clicar no botão da conversa, mantenha
+o worker Supervisor da fila `transcriptions` e a licença `audio_transcription` ativa:
 
 ```env
 QUEUE_CONNECTION=rabbitmq
@@ -144,16 +136,9 @@ OPENAI_TRANSCRIPTION_AUTOMATIC=false
 OPENAI_TRANSCRIPTION_QUEUE=transcriptions
 ```
 
-Adicione ao `crontab` do usuario proprietario do projeto, substituindo os
-caminhos absolutos:
-
-```cron
-* * * * * flock -n /tmp/atendimento-transcriptions.lock bash -lc 'cd /caminho/absoluto/do/projeto && /caminho/do/php artisan queue:work rabbitmq --queue=transcriptions --stop-when-empty --tries=3 --timeout=180 --no-interaction' >> /caminho/absoluto/do/projeto/storage/logs/transcription-worker.log 2>&1
-```
-
-O cron pode levar ate um minuto para iniciar. O processo termina assim que nao
-existirem mais transcricoes pendentes. O `flock` impede que duas execucoes
-trabalhem na mesma fila ao mesmo tempo.
+Não instale um cron separado para transcrição. O único cron FeliTalk executa
+`schedule:run`; o Supervisor processa `transcriptions`. O backend recusa a solicitação
+e o job sem entitlement, antes de chamar o provider.
 
 Exemplo de `.env` para VPS sem Redis, com RabbitMQ e workers provisionados:
 

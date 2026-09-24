@@ -86,7 +86,11 @@ Todos os templates Supervisor usam `deployment/php83-exec.sh` e o ponteiro `/www
 
 Instalar **um** cron `schedule:run` por instalacao usando o exemplo versionado; confirmar que nao haja outro cron duplicado. Rotinas agendadas: `messaging:dispatch` e `events:expire-carts` a cada minuto; heartbeat do scheduler e jobs de heartbeat de workers a cada minuto; `messaging:health` a cada cinco minutos; `erpro:sync` a cada quinze; auditoria de credenciais de automacao diaria; `billing:renew` diario as 06:00. Sem scheduler, event/delivery pendentes podem nao ser recuperados e expiracoes deixam de ocorrer. Readiness deve passar a 503 apos o TTL se o heartbeat parar.
 
-Em 24/09/2026, o processo Supervisor `schedule:work` foi removido. A verificação dos crons do aaPanel revelou que o `schedule:run` observado inicialmente era de outro site. Foi instalado exatamente um cron FeliTalk no crontab do usuario `www`, apontando para a árvore ativa; após a troca do Nginx, atualizar o mesmo cron para `current` e os logs para `shared/storage/logs`. Os heartbeats expiraram no intervalo sem acionador e voltaram a `ready` após o primeiro ciclo do cron. Não criar um segundo cron no aaPanel.
+Em 24/09/2026, o processo Supervisor `schedule:work` foi removido. A verificação dos crons do aaPanel revelou que o `schedule:run` observado inicialmente era de outro site. Foi instalado exatamente um cron FeliTalk no crontab do usuario `www`, agora apontando para `current` e `shared/storage/logs`. Os heartbeats expiraram no intervalo sem acionador e voltaram a `ready` após o primeiro ciclo do cron. Não criar um segundo cron no aaPanel.
+
+O cutover inicial para `current -> releases/60e6f2f33e085eac6cc4f1602f51c575390117d7` passou em HTTP readiness, revisão pública/PHP, CLI como `www` e processos Supervisor RUNNING. O script de bootstrap guardou Nginx, cron e perfis anteriores sob `/home/deploy_felitalk/felitalk-cutover-<SHA>`; duas tentativas anteriores foram revertidas automaticamente quando os gates não passaram a tempo. Depois do cutover, o Nginx foi restringido a TLS 1.2/1.3 e HTTP 301 para HTTPS; configuração anterior em `nginx-before-hardening.conf` no mesmo diretório. O `public/` atual não contém ZIP nem `meta.php` da árvore antiga. Não apagar a árvore antiga até concluir retenção e auditoria.
+
+O workflow `.github/workflows/main.yml` constrói, testa, empacota e chama `deployment/deploy-release.sh` após push na `main`. Sua execução remota ainda depende dos secrets GitHub `FELITALK_DEPLOY_SSH_KEY`, `FELITALK_DEPLOY_KNOWN_HOSTS`, `FELITALK_DEPLOY_HOST` e de uma execução real observada; o bootstrap manual não prova o pipeline GitHub. O backup restaurado em isolamento está em `docs/operations/restore-drill-2026-09-24.md`; backup externo automático e retenção ainda são pendências.
 
 Comandos de inspeção (nao enviam mensagens):
 
@@ -122,8 +126,8 @@ php -v  # detectar PATH divergente; nao usar este binario se estiver em 8.2
 /bin/bash deployment/php83-exec.sh artisan messaging:uncertain --minutes=15
 /bin/bash deployment/php83-exec.sh artisan messaging:health
 /bin/bash deployment/php83-exec.sh artisan queue:failed
-supervisorctl status felitalk-events felitalk-automation felitalk-background felitalk-payments felitalk-transcriptions
-crontab -l
+/www/server/panel/pyenv/bin/supervisorctl -c /etc/supervisor/supervisord.conf status
+crontab -u www -l
 curl -fsS https://SEU_HOST/health/live
 curl -fsS https://SEU_HOST/health/ready
 ```

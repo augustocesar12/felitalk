@@ -788,3 +788,5 @@ Informar:
 ## OPERAÇÃO DE RELEASE
 
 Antes de publicar, consulte `docs/operations/production-baseline.md` e o último relatório de restore. O root de produção deve apontar para `current/public` após o bootstrap do layout `releases/` e `shared/`. Não publique por FTP na árvore ativa. Use o artefato do commit testado, mantenha `.env` e storage em `shared/`, execute um único cron `schedule:run` e faça rollback apenas do symlink de código. Migrations aplicadas não devem sofrer rollback automático. Não reenvie mensagens em `delivery_uncertain` durante ou após um deploy.
+
+O bootstrap inicial para esse layout foi concluído em 24/09/2026. O script `deployment/bootstrap-cutover.sh` é de uso único; não o execute novamente. Novos deploys usam `deployment/deploy-release.sh`, após confirmar que o workflow GitHub tem credenciais SSH configuradas e uma execução real validada. A árvore mutável anterior foi preservada apenas para auditoria e retenção.
