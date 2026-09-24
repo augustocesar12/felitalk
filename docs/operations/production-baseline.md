@@ -86,6 +86,8 @@ Todos os templates Supervisor usam `deployment/php83-exec.sh` e o ponteiro `/www
 
 Instalar **um** cron `schedule:run` por instalacao usando o exemplo versionado; confirmar que nao haja outro cron duplicado. Rotinas agendadas: `messaging:dispatch` e `events:expire-carts` a cada minuto; heartbeat do scheduler e jobs de heartbeat de workers a cada minuto; `messaging:health` a cada cinco minutos; `erpro:sync` a cada quinze; auditoria de credenciais de automacao diaria; `billing:renew` diario as 06:00. Sem scheduler, event/delivery pendentes podem nao ser recuperados e expiracoes deixam de ocorrer. Readiness deve passar a 503 apos o TTL se o heartbeat parar.
 
+Em 24/09/2026, o processo Supervisor `schedule:work` foi removido. A verificação dos crons do aaPanel revelou que o `schedule:run` observado inicialmente era de outro site. Foi instalado exatamente um cron FeliTalk no crontab do usuario `www`, apontando para a árvore ativa; após a troca do Nginx, atualizar o mesmo cron para `current` e os logs para `shared/storage/logs`. Os heartbeats expiraram no intervalo sem acionador e voltaram a `ready` após o primeiro ciclo do cron. Não criar um segundo cron no aaPanel.
+
 Comandos de inspeção (nao enviam mensagens):
 
 ```bash
