@@ -30,7 +30,7 @@ Nenhuma migration nova. Em produção, o deploy informou `Nothing to migrate`. N
 
 ## 5. Resultado dos testes
 
-Suite PHP completa após as alterações de código: **563 testes, 2.971 assertions, 0 failures, 0 skipped, 24,742 s**. Testes JavaScript: **8 pass, 0 fail, 0 skipped**. Pint nos PHP modificados, `bash -n` dos scripts e build Vite passaram. Abrangência nova: conciliação, entitlement de transcrição, readiness/release, onboarding e fallback de e-mail. O restore foi testado separadamente em MySQL isolado.
+Suite PHP completa após as alterações de código: **563 testes, 2.971 assertions, 0 failures, 0 skipped, 24,742 s**. Testes JavaScript: **8 pass, 0 fail, 0 skipped**. Pint nos PHP modificados, `bash -n` dos scripts e build Vite passaram. O job `test` do GitHub Actions no PR #1, run `36058204928`, concluiu com `success`; o job de deploy foi ignorado nesse evento de PR. Abrangência nova: conciliação, entitlement de transcrição, readiness/release, onboarding e fallback de e-mail. O restore foi testado separadamente em MySQL isolado.
 
 ## 6. Resultado do readiness
 
@@ -50,7 +50,7 @@ Snapshot MySQL, storage, `.env` e configuração criado fora do webroot, cifrado
 
 ## 10. Deploy e rollback
 
-Cutover para `releases/` concluído; `current` aponta para `5736a93`. O script de deploy instala dependências, aplica migrations compatíveis, otimiza, troca symlink atomicamente, reinicia filas, exige readiness e SHA HTTP/estático. Tentativas com gate falho restauraram `current` anterior; nenhuma migration foi revertida. Páginas públicas legais e endpoints de health respondem 200. Workflow GitHub Actions foi versionado para testes, build e deploy na `main`, mas **não foi executado de ponta a ponta**: faltam secrets SSH no ambiente `Prod` e uma execução observada.
+Cutover para `releases/` concluído; `current` aponta para `5736a93`. O script de deploy instala dependências, aplica migrations compatíveis, otimiza, troca symlink atomicamente, reinicia filas, exige readiness e SHA HTTP/estático. Tentativas com gate falho restauraram `current` anterior; nenhuma migration foi revertida. Páginas públicas legais e endpoints de health respondem 200. Workflow GitHub Actions foi versionado para testes, build e deploy na `main`; o job de testes do PR #1 passou. O **deploy pelo GitHub não foi executado de ponta a ponta**: faltam secrets SSH no ambiente `Prod` e uma execução observada.
 
 ## 11. Pendências restantes
 
