@@ -7,7 +7,7 @@
     $currentIndex = array_search($state->current_step, array_keys($steps), true);
 @endphp
 <style>
-    .ob-shell { max-width: 1180px; margin: 0 auto; }
+    .ob-shell { max-width: 1180px; margin: 0 auto; container-type: inline-size; }
     .ob-stepper { display: grid; grid-template-columns: repeat(6, minmax(120px, 1fr)); gap: 10px; margin: 20px 0 24px; }
     .ob-step { min-width: 0; padding: 12px 10px; border: 1px solid #e7ecef; border-radius: 12px; background: #f7f9fa; color: #667781; text-align: center; font-size: 12px; font-weight: 700; }
     .ob-step.active { border-color: #b7d5ff; background: #eaf3ff; color: #1d4ed8; box-shadow: 0 4px 12px rgba(37, 99, 235, .08); }
@@ -24,15 +24,30 @@
     .ob-form-caption { margin: 0 0 16px; color: #71808a; font-size: 12.5px; }
     .ob-organization-form { margin-top: 0; }
     .ob-form-grid-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 18px; }
+    .ob-field-full { grid-column: 1 / -1; }
     .ob-field { display: grid; gap: 7px; min-width: 0; color: #34434d; font-size: 12.5px; font-weight: 750; }
-    .ob-field input, .ob-shell .stack-form input, .ob-shell .stack-form select, .ob-shell .stack-form textarea { width: 100%; min-width: 0; border: 1px solid #ced8dd; border-radius: 9px; background: #fff; color: #17212b; font: inherit; font-weight: 500; outline: none; transition: border-color .15s, box-shadow .15s; }
-    .ob-field input, .ob-shell .stack-form input, .ob-shell .stack-form select { min-height: 42px; padding: 9px 11px; }
+    .ob-field input, .ob-shell .stack-form input:not([type="checkbox"]), .ob-shell .stack-form select, .ob-shell .stack-form textarea { width: 100%; min-width: 0; border: 1px solid #ced8dd; border-radius: 9px; background: #fff; color: #17212b; font: inherit; font-weight: 500; outline: none; transition: border-color .15s, box-shadow .15s; }
+    .ob-field input, .ob-shell .stack-form input:not([type="checkbox"]), .ob-shell .stack-form select { min-height: 42px; padding: 9px 11px; }
     .ob-shell .stack-form textarea { padding: 10px 11px; resize: vertical; }
     .ob-field input:focus, .ob-shell .stack-form input:focus, .ob-shell .stack-form select:focus, .ob-shell .stack-form textarea:focus { border-color: #4f91e8; box-shadow: 0 0 0 3px rgba(79, 145, 232, .13); }
     .ob-field small { color: #83919a; font-size: 11px; font-weight: 500; line-height: 1.35; }
     .ob-shell .stack-form { display: grid; gap: 14px; margin-top: 18px; }
     .ob-shell .stack-form label { display: grid; gap: 7px; font-weight: 700; }
+    .ob-shell .stack-form label.check-line { display: inline-flex; align-items: center; gap: 9px; width: fit-content; min-height: 28px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .ob-shell .stack-form label.check-line input[type="checkbox"] { flex: 0 0 18px; width: 18px; min-width: 18px; height: 18px; min-height: 18px; margin: 0; padding: 0; border-radius: 4px; cursor: pointer; }
     .ob-shell .stack-form button { justify-self: start; }
+    .ob-options { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+    .ob-options-label { margin: 0 0 9px; color: #34434d; font-size: 12.5px; font-weight: 750; }
+    .ob-entity-form { padding: 17px; border: 1px solid #e2e9ed; border-radius: 11px; background: #fbfcfd; }
+    .ob-entity-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 2px; }
+    .ob-entity-heading strong { color: #263640; font-size: 14px; }
+    .ob-entity-heading span { padding: 3px 7px; border-radius: 999px; background: #eaf3ff; color: #1d4ed8; font-size: 11px; font-weight: 700; }
+    .ob-section-divider { margin: 24px 0 18px; border: 0; border-top: 1px solid #e2e9ed; }
+    .ob-section-subtitle { margin: 0; color: #263640; font-size: 18px; font-weight: 750; }
+    .ob-progress-card { overflow-wrap: anywhere; }
+    .ob-progress-card h3 { margin: 0 0 14px; font-size: 17px; }
+    .ob-progress-card p { margin: 0 0 10px; color: #52626d; font-size: 13px; line-height: 1.5; }
+    .ob-progress-card .ob-progress-status { display: inline-block; padding: 5px 9px; border-radius: 999px; background: #eaf3ff; color: #1d4ed8; font-size: 12px; font-weight: 750; }
     .ob-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 20px; padding-top: 18px; border-top: 1px solid #e9eef1; }
     .ob-form-note { margin: 0; color: #7a8992; font-size: 11.5px; line-height: 1.4; }
     .ob-license-summary { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 22px; padding: 16px 18px; border: 1px solid #dce9e4; border-radius: 11px; background: #f7fcfa; }
@@ -43,6 +58,10 @@
     .ob-list { display: grid; gap: 10px; }
     .ob-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e5e7eb; }
     .ob-actions { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 22px; }
+    @container (max-width: 980px) {
+        .ob-grid { grid-template-columns: 1fr; }
+        .ob-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
     @media (max-width: 1040px) {
         .ob-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         .ob-grid { grid-template-columns: 1fr; }
@@ -52,6 +71,7 @@
         .ob-main-card { padding: 20px 16px; }
         .ob-section-heading, .ob-form-footer, .ob-license-summary { align-items: stretch; flex-direction: column; }
         .ob-form-grid-fields { grid-template-columns: 1fr; gap: 14px; }
+        .ob-options { flex-direction: column; align-items: flex-start; gap: 10px; }
         .ob-form-footer .btn-outline-erpro, .ob-actions .btn-primary-erpro, .ob-actions .btn-outline-erpro { width: 100%; justify-content: center; }
         .ob-status-ok { align-self: flex-start; }
         .ob-row { align-items: flex-start; flex-direction: column; }
@@ -125,23 +145,47 @@
                 @elseif($state->current_step === 'departments')
                     <h2>Departamentos</h2><p>O menu inicial continuará sendo construído dinamicamente a partir destes departamentos.</p>
                     @foreach($departments as $department)
-                        <form method="post" action="{{ route('onboarding.departments.update', $department) }}" class="stack-form" style="border-bottom:1px solid #e5e7eb;padding-bottom:14px;margin-bottom:14px">@csrf @method('PUT')
-                            <input name="name" value="{{ $department->name }}" required><input name="description" value="{{ $department->description }}" placeholder="Descrição">
-                            <input type="number" min="0" name="sort_order" value="{{ $department->sort_order }}"><label class="check-line"><input type="checkbox" name="is_active" value="1" @checked($department->is_active)> Ativo</label><label class="check-line"><input type="checkbox" name="is_public_entry" value="1" @checked($department->is_public_entry)> Exibir no menu inicial</label>
+                        <form method="post" action="{{ route('onboarding.departments.update', $department) }}" class="stack-form ob-entity-form">@csrf @method('PUT')
+                            <div class="ob-entity-heading"><strong>{{ $department->name }}</strong>@if($department->is_default)<span>Padrão</span>@endif</div>
+                            <div class="ob-form-grid-fields">
+                                <label class="ob-field">Nome<input name="name" value="{{ $department->name }}" required></label>
+                                <label class="ob-field">Ordem de exibição<input type="number" min="0" name="sort_order" value="{{ $department->sort_order }}"></label>
+                                <label class="ob-field ob-field-full">Descrição<input name="description" value="{{ $department->description }}" placeholder="Descreva quando encaminhar para este departamento"></label>
+                            </div>
+                            <div class="ob-options">
+                                <label class="check-line"><input type="checkbox" name="is_active" value="1" @checked($department->is_active)> Ativo</label>
+                                <label class="check-line"><input type="checkbox" name="is_public_entry" value="1" @checked($department->is_public_entry)> Exibir no menu inicial</label>
+                            </div>
                             <button class="btn-outline-erpro">Atualizar {{ $department->name }}</button>
                         </form>
                         @if(!$department->is_default)
-                            <form method="post" action="{{ route('onboarding.departments.destroy', $department) }}" style="margin:-8px 0 14px">@csrf @method('DELETE')<button class="btn-outline-erpro" onclick="return confirm('Remover este departamento?')">Remover</button></form>
+                            <form method="post" action="{{ route('onboarding.departments.destroy', $department) }}" style="margin:8px 0 14px">@csrf @method('DELETE')<button class="btn-outline-erpro" onclick="return confirm('Remover este departamento?')">Remover {{ $department->name }}</button></form>
                         @endif
                     @endforeach
-                    <h3>Novo departamento</h3><form method="post" action="{{ route('onboarding.departments.store') }}" class="stack-form">@csrf<input name="name" placeholder="Nome" required><input name="description" placeholder="Descrição"><input type="number" name="sort_order" min="0" value="{{ $departments->count() }}"><label class="check-line"><input type="checkbox" name="is_active" value="1" checked> Ativo</label><label class="check-line"><input type="checkbox" name="is_public_entry" value="1"> Exibir no menu inicial</label><button class="btn-outline-erpro">Adicionar departamento</button></form>
+                    <hr class="ob-section-divider">
+                    <h3 class="ob-section-subtitle">Novo departamento</h3>
+                    <form method="post" action="{{ route('onboarding.departments.store') }}" class="stack-form">@csrf
+                        <div class="ob-form-grid-fields">
+                            <label class="ob-field">Nome<input name="name" placeholder="Ex.: Financeiro" required></label>
+                            <label class="ob-field">Ordem de exibição<input type="number" name="sort_order" min="0" value="{{ $departments->count() }}"></label>
+                            <label class="ob-field ob-field-full">Descrição<input name="description" placeholder="Descreva quando encaminhar para este departamento"></label>
+                        </div>
+                        <div class="ob-options">
+                            <label class="check-line"><input type="checkbox" name="is_active" value="1" checked> Ativo</label>
+                            <label class="check-line"><input type="checkbox" name="is_public_entry" value="1"> Exibir no menu inicial</label>
+                        </div>
+                        <button class="btn-outline-erpro">Adicionar departamento</button>
+                    </form>
                 @elseif($state->current_step === 'team')
                     <h2>Equipe</h2><p>Convide usuários e vincule-os aos departamentos sem sair do onboarding.</p>
                     @foreach($users as $member)<div class="ob-row"><span>{{ $member->name }}</span><span>{{ $member->systemRoleLabel() }}</span></div>@endforeach
                     <form method="post" action="{{ route('onboarding.team.store') }}" class="stack-form">@csrf
-                        <input name="name" placeholder="Nome" required><input type="email" name="email" placeholder="E-mail" required>
-                        <select name="role" required>@foreach($roles as $key => $label)<option value="{{ $key }}">{{ $label }}</option>@endforeach</select>
-                        <div>@foreach($departments as $department)<label class="check-line"><input type="checkbox" name="department_ids[]" value="{{ $department->id }}"> {{ $department->name }}</label>@endforeach</div>
+                        <div class="ob-form-grid-fields">
+                            <label class="ob-field">Nome<input name="name" placeholder="Nome do membro" required></label>
+                            <label class="ob-field">E-mail<input type="email" name="email" placeholder="email@empresa.com" required></label>
+                            <label class="ob-field ob-field-full">Perfil<select name="role" required>@foreach($roles as $key => $label)<option value="{{ $key }}">{{ $label }}</option>@endforeach</select></label>
+                        </div>
+                        <div><p class="ob-options-label">Departamentos</p><div class="ob-options">@foreach($departments as $department)<label class="check-line"><input type="checkbox" name="department_ids[]" value="{{ $department->id }}"> {{ $department->name }}</label>@endforeach</div></div>
                         <button class="btn-outline-erpro">Convidar membro</button>
                     </form>
                 @elseif($state->current_step === 'operations')
@@ -149,8 +193,10 @@
                     <form method="post" action="{{ route('onboarding.operations.update') }}" class="stack-form">@csrf @method('PUT')
                         <label>Departamento<select name="department_id">@foreach($departments as $department)<option value="{{ $department->id }}" @selected($defaultDepartment?->id === $department->id)>{{ $department->name }}</option>@endforeach</select></label>
                         <label>Mensagem inicial<textarea name="initial_message" rows="5">{{ old('initial_message', $defaultDepartment?->initial_message) }}</textarea></label>
-                        <label class="check-line"><input type="checkbox" name="is_public_entry" value="1" @checked($defaultDepartment?->is_public_entry)> Exibir no menu inicial</label>
-                        <label class="check-line"><input type="checkbox" name="show_attendant_name_on_messages" value="1" @checked($defaultDepartment?->show_attendant_name_on_messages)> Mostrar nome do atendente</label>
+                        <div class="ob-options">
+                            <label class="check-line"><input type="checkbox" name="is_public_entry" value="1" @checked($defaultDepartment?->is_public_entry)> Exibir no menu inicial</label>
+                            <label class="check-line"><input type="checkbox" name="show_attendant_name_on_messages" value="1" @checked($defaultDepartment?->show_attendant_name_on_messages)> Mostrar nome do atendente</label>
+                        </div>
                         <button class="btn-outline-erpro">Salvar configuração</button>
                     </form>
                 @else
@@ -168,7 +214,7 @@
                     @if($previous)<form method="post" action="{{ route('onboarding.steps.revisit', $previous) }}" style="margin-top:9px">@csrf<button class="btn-outline-erpro">Voltar</button></form>@endif
                 @endif
             </section>
-            <aside class="erpro-card"><h3>Progresso persistente</h3><p>Status: <strong>{{ $state->status }}</strong></p><p>Última atividade: {{ optional($state->last_activity_at)->format('d/m/Y H:i') ?: 'agora' }}</p>
+            <aside class="erpro-card ob-progress-card"><h3>Progresso salvo</h3><p>Status: <span class="ob-progress-status">{{ ['not_started' => 'Não iniciado', 'in_progress' => 'Em andamento', 'completed' => 'Concluído', 'blocked' => 'Bloqueado', 'error' => 'Erro'][$state->status] ?? $state->status }}</span></p><p>Última atividade: {{ optional($state->last_activity_at)->format('d/m/Y H:i') ?: 'agora' }}</p>
                 @if($state->last_error)<div class="alert alert-warning">{{ $state->last_error }}</div>@endif
                 <p style="color:#64748b;font-size:13px">Alterações futuras em canais, departamentos ou equipe continuam disponíveis nas telas normais e não reiniciam este onboarding.</p></aside>
         </div>
