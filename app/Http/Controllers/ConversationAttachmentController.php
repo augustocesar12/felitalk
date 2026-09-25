@@ -207,6 +207,7 @@ class ConversationAttachmentController extends Controller
             $this->attachmentService->canUserViewAttachment($user, $attachment, $this->departmentHierarchyService),
             403
         );
+        abort_unless($user->hasFeature('audio_transcription'), 403, 'Transcrição de áudio indisponível na licença.');
 
         if (! $this->transcriptionService->isConfigured()) {
             return back()->with('error', 'A transcrição de áudio está indisponível. Avise o administrador do sistema.');

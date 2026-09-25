@@ -4,9 +4,11 @@ set -euo pipefail
 
 : "${RABBIT_ADMIN_PASSWORD:?RABBIT_ADMIN_PASSWORD is required}"
 
-app_dir="/www/wwwroot/atendimento.erpro.cloud"
+app_dir="/www/wwwroot/atendimento.felitalk.com.br/current"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-env_file="${app_dir}/.env"
+env_file="/www/wwwroot/atendimento.felitalk.com.br/shared/.env"
+test -L /www/wwwroot/atendimento.felitalk.com.br/current
+test -f "${env_file}"
 /bin/bash "${script_dir}/php83-exec.sh" -v >/dev/null
 rabbit_password="$(openssl rand -base64 48 | tr -d '\n' | tr '/+' '_-')"
 reverb_secret="$(openssl rand -base64 48 | tr -d '\n' | tr '/+' '_-')"
@@ -60,14 +62,14 @@ set_env BROADCAST_CONNECTION reverb
 set_env REVERB_APP_ID felitalk-production
 set_env REVERB_APP_KEY felitalk-production
 set_env REVERB_APP_SECRET "${reverb_secret}"
-set_env REVERB_HOST atendimento.erpro.cloud
+set_env REVERB_HOST atendimento.felitalk.com.br
 set_env REVERB_PORT 443
 set_env REVERB_SCHEME https
 set_env REVERB_SERVER_HOST 127.0.0.1
 set_env REVERB_SERVER_PORT 8081
-set_env REVERB_ALLOWED_ORIGINS atendimento.erpro.cloud
+set_env REVERB_ALLOWED_ORIGINS atendimento.felitalk.com.br
 set_env VITE_REVERB_APP_KEY felitalk-production
-set_env VITE_REVERB_HOST atendimento.erpro.cloud
+set_env VITE_REVERB_HOST atendimento.felitalk.com.br
 set_env VITE_REVERB_PORT 443
 set_env VITE_REVERB_SCHEME https
 

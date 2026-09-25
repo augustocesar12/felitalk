@@ -108,6 +108,7 @@ class ConversationContextSearchController extends Controller
     {
         $user = $request->user();
         abort_unless($user?->isAdmin(), 403);
+        abort_unless($user->hasFeature('ai'), 403, 'Analise por IA indisponivel na licenca.');
 
         $validated = $request->validate([
             'limit' => ['nullable', 'integer', 'min:1', 'max:5000'],
@@ -252,6 +253,7 @@ class ConversationContextSearchController extends Controller
     {
         $user = $request->user();
         abort_unless($user?->isAdmin(), 403);
+        abort_unless($user->hasFeature('document_ocr'), 403, 'OCR indisponivel na licenca.');
 
         $validated = $request->validate([
             'limit' => ['nullable', 'integer', 'min:1', 'max:500'],

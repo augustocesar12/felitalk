@@ -237,6 +237,38 @@ class NotificationAndAccessTest extends TestCase
         });
     }
 
+    public function test_resend_uses_platform_brevo_when_tenant_has_no_mail_instance(): void
+    {
+        Mail::fake();
+        Http::fake(['https://api.brevo.com/*' => Http::response(['messageId' => 'welcome123'], 201)]);
+        config()->set('services.brevo.api_key', 'test-platform-key');
+        config()->set('services.brevo.api_url', 'https://api.brevo.com/v3/smtp/email');
+        config()->set('services.brevo.from_address', 'no-reply@example.test');
+        config()->set('services.brevo.from_name', 'FeliTalk');
+
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Sem Mailer',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+        $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN]);
+        $attendant = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'email' => 'atendente@example.test',
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/settings/attendants/{$attendant->id}/resend-welcome")
+            ->assertRedirect("/settings/attendants/{$attendant->id}/edit")
+            ->assertSessionHas('success', fn (string $message) => str_contains($message, 'reenviado com sucesso'));
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.brevo.com/v3/smtp/email'
+            && $request['to'][0]['email'] === 'atendente@example.test'
+            && str_contains($request['htmlContent'], '/reset-password/'));
+        Mail::assertNothingSent();
+    }
+
     public function test_user_can_request_password_reset_email(): void
     {
         Mail::fake();

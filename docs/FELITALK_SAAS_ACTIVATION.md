@@ -17,8 +17,11 @@ O serviço acrescenta `/api/licensing/validate`; não coloque esse caminho na va
 Workers necessários:
 
 ```bash
-php artisan queue:work --queue=default,events --tries=5 --timeout=90
-php artisan schedule:work
+/www/server/php/83/bin/php artisan queue:work rabbitmq --queue=events --tries=1 --timeout=180
+/www/server/php/83/bin/php artisan queue:work rabbitmq --queue=automations --tries=1 --timeout=180
+/www/server/php/83/bin/php artisan queue:work rabbitmq --queue=default --tries=2 --timeout=180
+# Os demais workers seguem a matriz em docs/operations/production-baseline.md.
+# O unico acionador do scheduler em producao e o cron schedule:run a cada minuto.
 ```
 
 ## Fluxo e idempotência
@@ -47,6 +50,8 @@ Somente hosts canônicos ou domínios `active` resolvem tenant. Hosts desconheci
 ## Onboarding
 
 O wizard salva diretamente nos models e services existentes: organização, Evolution/Meta, departamentos, equipe e configuração operacional. O diagnóstico final lê estado real e exige licença vigente, dados mínimos válidos, canal conectado, webhook, departamento ativo, administrador e configuração operacional salva. FeliMeet não contratado é informativo e não bloqueia.
+
+Em 24/09/2026, o tenant de produção passou pelo diagnóstico real com todos os itens obrigatórios válidos. A finalização via `OnboardingManager::complete()` persistiu `completed`/`review` e gravou auditoria. Uma leitura nova confirmou o estado. A validação de navegação com logout/login real ainda depende de sessão de teste interativa.
 
 ## Homologação
 

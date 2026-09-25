@@ -7,6 +7,7 @@ use App\Models\ApiUsageLog;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
+use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\DepartmentBusinessHour;
@@ -209,8 +210,8 @@ class ConversationTransferTest extends TestCase
         $this->assertSame($responsibleUser->phone, $request['number']);
         $this->assertStringContainsString('Encaminhado para analise pedagogica.', $request['text']);
         $this->assertStringContainsString('Resumo do atendimento:', $request['text']);
-        $this->assertStringContainsString('Responsavel: Preciso de ajuda com a matricula do meu filho.', $request['text']);
-        $this->assertStringContainsString('Atendente '.$assignedUser->name.': Estou verificando a turma correta para encaminhar voce.', $request['text']);
+        $this->assertStringContainsString('Pessoa atendida: Preciso de ajuda com a matricula do meu filho.', $request['text']);
+        $this->assertStringContainsString('Atendente: Estou verificando a turma correta para encaminhar voce.', $request['text']);
         $this->assertStringContainsString('Abrir atendimento:', $request['text']);
 
         $this->assertDatabaseHas('conversation_events', [
@@ -284,14 +285,14 @@ class ConversationTransferTest extends TestCase
 
         $this->assertSame('https://evolution.example.test/message/sendText/school-main', $request->url());
         $this->assertSame($targetUser->phone, $request['number']);
-        $this->assertStringContainsString('Transferido para', $request['text']);
+        $this->assertStringContainsString('transferido para '.mb_strtolower($targetUser->name), mb_strtolower($request['text']));
         $this->assertStringContainsString($targetUser->name, $request['text']);
         $this->assertStringContainsString('Resumo do atendimento:', $request['text']);
-        $this->assertStringContainsString('Resumo automatico: Cliente precisa de retorno sobre matricula e documentos pendentes.', $request['text']);
-        $this->assertStringContainsString('Responsavel: Quais documentos faltam para concluir?', $request['text']);
-        $this->assertStringContainsString('Responsavel: Tambem preciso confirmar a turma correta.', $request['text']);
-        $this->assertStringContainsString('Responsavel: Enviei o comprovante e aguardo retorno.', $request['text']);
-        $this->assertStringContainsString('Atendimento em andamento com retorno recente.', $request['text']);
+        $this->assertStringContainsString('Cliente precisa de retorno sobre matricula e documentos pendentes.', $request['text']);
+        $this->assertStringNotContainsString('Quais documentos faltam para concluir?', $request['text']);
+        $this->assertStringNotContainsString('Tambem preciso confirmar a turma correta.', $request['text']);
+        $this->assertStringNotContainsString('Enviei o comprovante e aguardo retorno.', $request['text']);
+        $this->assertStringNotContainsString('Atendimento em andamento com retorno recente.', $request['text']);
     }
 
     public function test_user_transfer_forwards_current_conversation_attachments_via_whatsapp(): void
@@ -458,6 +459,45 @@ class ConversationTransferTest extends TestCase
             'original_name' => 'Comprovante Portal.pdf',
             'metadata' => [],
         ]);
+        $audioMessage = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'audio',
+            'body' => '',
+            'status' => 'read',
+            'received_at' => now()->subMinutes(4),
+        ]);
+        $audioAttachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $audioMessage->id,
+            'department_id' => $secretaria->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'audio',
+            'mime_type' => 'audio/ogg',
+            'file_size' => 100,
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/audio.ogg',
+            'stored_name' => 'audio.ogg',
+            'display_name' => 'audio.ogg',
+            'original_name' => 'audio.ogg',
+            'metadata' => [],
+        ]);
+        ConversationAttachmentTranscription::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $audioMessage->id,
+            'conversation_attachment_id' => $audioAttachment->id,
+            'provider' => 'openai',
+            'status' => ConversationAttachmentTranscription::STATUS_COMPLETED,
+            'transcript' => 'O portal informa senha incorreta e preciso redefinir o acesso antes da matrícula.',
+            'processed_at' => now(),
+        ]);
         ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -480,7 +520,7 @@ class ConversationTransferTest extends TestCase
                     'type' => 'message',
                     'content' => [[
                         'type' => 'output_text',
-                        'text' => "Resumo: Responsavel relata que nao consegue acessar o portal do aluno e ja recebeu orientacao inicial.\nHumor: preocupado",
+                        'text' => "Resumo: A pessoa não consegue acessar o portal porque a senha é recusada; precisa redefinir o acesso antes de concluir a matrícula.\nPróximo passo: orientar a redefinição da senha e confirmar se conseguiu entrar.\nHumor: preocupado",
                     ]],
                 ]],
                 'usage' => [
@@ -504,7 +544,7 @@ class ConversationTransferTest extends TestCase
         $conversation->refresh();
 
         $this->assertSame(
-            'Responsavel relata que nao consegue acessar o portal do aluno e ja recebeu orientacao inicial.',
+            "Resumo: A pessoa não consegue acessar o portal porque a senha é recusada; precisa redefinir o acesso antes de concluir a matrícula.\nPróximo passo: orientar a redefinição da senha e confirmar se conseguiu entrar.",
             $conversation->ai_summary
         );
         $this->assertSame('preocupado', $conversation->ai_sentiment);
@@ -518,7 +558,10 @@ class ConversationTransferTest extends TestCase
             $input = json_encode($payload['input'] ?? [], JSON_UNESCAPED_UNICODE);
 
             return str_contains((string) $input, 'Meu login do portal nao entra.')
+                && str_contains((string) $input, 'O portal informa senha incorreta e preciso redefinir o acesso antes da matrícula.')
                 && str_contains((string) $input, 'Estou validando seu acesso e vou encaminhar para continuidade.')
+                && ! str_contains((string) $input, 'Telefone:')
+                && ! str_contains((string) $input, 'Setor atual:')
                 && ! str_contains((string) $input, 'Atendimento antigo sobre historico escolar.');
         });
 
@@ -540,7 +583,7 @@ class ConversationTransferTest extends TestCase
             'conversation_id' => $conversation->id,
             'sender_type' => 'system',
             'status' => 'sent_simulated',
-            'body' => "Resumo da transferencia para o atendente {$targetUser->name}:\nResumo: Responsavel relata que nao consegue acessar o portal do aluno e ja recebeu orientacao inicial.\nHumor do responsavel: preocupado\n\nMensagem interna do sistema. Nao enviada ao cliente.",
+            'body' => "Resumo da transferencia para o atendente {$targetUser->name}:\nResumo: A pessoa não consegue acessar o portal porque a senha é recusada; precisa redefinir o acesso antes de concluir a matrícula.\nPróximo passo: orientar a redefinição da senha e confirmar se conseguiu entrar.\n\nMensagem interna do sistema. Nao enviada ao cliente.",
         ]);
     }
 

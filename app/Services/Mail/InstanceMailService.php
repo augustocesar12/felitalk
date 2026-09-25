@@ -23,6 +23,7 @@ class InstanceMailService
 {
     public function __construct(
         private readonly MessageTemplateService $messageTemplateService,
+        private readonly PlatformBrevoMailService $platformBrevoMailService,
     ) {}
 
     public function isConfigured(?WhatsappInstance $instance): bool
@@ -76,9 +77,22 @@ class InstanceMailService
             return true;
         }
 
-        $this->logFallbackMailer('department', $department->organization_id);
-
         $rendered = $this->messageTemplateService->renderForMailable($department->organization_id, $mailable, $department->notification_email);
+        if ($this->platformBrevoMailService->isConfigured()) {
+            $this->sendUsingPlatformBrevo($department->notification_email, $department->name, $department->organization?->name, $rendered);
+            $this->messageTemplateService->recordUsage(
+                template: $rendered['template'],
+                organizationId: $department->organization_id,
+                channel: MessageTemplate::CHANNEL_EMAIL,
+                purpose: $rendered['system_key'],
+                recipient: $department->notification_email,
+                conversation: $rendered['template'] ? ($mailable->conversation ?? null) : null,
+            );
+
+            return true;
+        }
+
+        $this->logFallbackMailer('department', $department->organization_id);
         Mail::to($department->notification_email)->send(new RenderedTemplateMail(
             $rendered['subject'],
             $rendered['body'],
@@ -118,9 +132,22 @@ class InstanceMailService
             return true;
         }
 
-        $this->logFallbackMailer('user', $user->organization_id);
-
         $rendered = $this->messageTemplateService->renderForMailable($user->organization_id, $mailable, $user->email);
+        if ($this->platformBrevoMailService->isConfigured()) {
+            $this->sendUsingPlatformBrevo($user->email, $user->name, $user->organization?->name, $rendered);
+            $this->messageTemplateService->recordUsage(
+                template: $rendered['template'],
+                organizationId: $user->organization_id,
+                channel: MessageTemplate::CHANNEL_EMAIL,
+                purpose: $rendered['system_key'],
+                recipient: $user->email,
+                user: $user,
+            );
+
+            return true;
+        }
+
+        $this->logFallbackMailer('user', $user->organization_id);
         Mail::to($user->email)->send(new RenderedTemplateMail(
             $rendered['subject'],
             $rendered['body'],
@@ -196,6 +223,21 @@ class InstanceMailService
         if ($response->failed()) {
             throw new RuntimeException('Falha ao enviar e-mail pela API do Brevo: '.$response->body());
         }
+    }
+
+    private function sendUsingPlatformBrevo(string $to, string $name, ?string $brandName, array $rendered): void
+    {
+        $html = view('emails.rendered-template', [
+            'templateSubject' => $rendered['subject'],
+            'templateHtml' => $rendered['body'],
+            'brandName' => $brandName,
+        ])->render();
+
+        $this->platformBrevoMailService->send($to, $name, $rendered['subject'], $html);
+        Log::info('Portal email accepted by platform Brevo API.', [
+            'recipient_domain' => $this->domainFromEmail($to),
+            'transport' => 'brevo-platform',
+        ]);
     }
 
     private function wrapEmailHtml(WhatsappInstance $instance, array $rendered): string

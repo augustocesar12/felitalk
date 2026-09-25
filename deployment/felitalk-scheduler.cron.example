@@ -1,3 +1,3 @@
 # Install for the application user only after verifying the release path and PHP binary.
 # FELITALK_PHP_BIN may be exported in the crontab if PHP 8.3 lives elsewhere.
-* * * * * /bin/bash /www/wwwroot/atendimento.erpro.cloud/.current-release/deployment/php83-exec.sh /www/wwwroot/atendimento.erpro.cloud/.current-release/artisan schedule:run >> /www/wwwroot/atendimento.erpro.cloud/storage/logs/scheduler.log 2>&1
+* * * * * cd /www/wwwroot/atendimento.felitalk.com.br/current && /bin/bash deployment/php83-exec.sh artisan schedule:run >> /www/wwwroot/atendimento.felitalk.com.br/shared/storage/logs/scheduler.log 2>&1

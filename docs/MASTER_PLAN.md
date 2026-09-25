@@ -13,6 +13,10 @@ Este documento **não significa que todas as fases devem ser executadas de uma v
 
 A execução deve ocorrer incrementalmente, por fase, conforme solicitado.
 
+O baseline operacional e o mecanismo de release do FeliTalk ficam em `docs/operations/production-baseline.md` e `deployment/deploy-release.sh`. A autoridade de licenças continua sendo o ERPRO; o deploy de um produto não deve modificar configurações ou dados de outro produto.
+
+Em 24/09/2026, o FeliTalk passou a servir `current/public`, com releases versionadas por SHA e `.env`/storage em `shared/`. O scheduler único é cron `schedule:run`; Supervisor mantém os workers. O onboarding do tenant atual foi concluído pelo diagnóstico e serviço existentes. A mensagem outbound incerta permanece em investigação e o smoke real Evolution ainda deve ser comprovado antes da declaração de produção pronta.
+
 ---
 
 # 1. PRINCÍPIOS GERAIS

@@ -75,6 +75,10 @@ class ConversationAttachmentOcrService
             return $result;
         }
 
+        if (! $attachment->organization?->hasFeature('document_ocr')) {
+            return $this->markSkipped($result, 'OCR indisponivel na licenca.');
+        }
+
         if (! $this->isConfigured()) {
             return $this->markSkipped($result, 'OCR OpenAI desativado ou sem OPENAI_API_KEY.');
         }
