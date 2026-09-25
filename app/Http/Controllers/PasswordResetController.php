@@ -8,6 +8,7 @@ use App\Services\Mail\PlatformBrevoMailService;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
@@ -83,6 +84,8 @@ class PasswordResetController extends Controller
 
     public function showResetForm(Request $request, string $token): View
     {
+        $this->ensureResetBelongsToDomain($request, (string) $request->string('email'));
+
         return view('auth.reset-password', [
             'token' => $token,
             'email' => (string) $request->string('email'),
@@ -96,6 +99,7 @@ class PasswordResetController extends Controller
             'email' => ['required', 'email'],
             'password' => ['required', 'string', 'min:6', 'confirmed'],
         ]);
+        $this->ensureResetBelongsToDomain($request, $validated['email']);
 
         $status = Password::broker()->reset(
             $validated,
@@ -115,11 +119,50 @@ class PasswordResetController extends Controller
             ]);
         }
 
-        return redirect()->route('login')->with('success', 'Senha redefinida com sucesso. Você já pode entrar.');
+        $user = User::query()->where('email', $validated['email'])->first();
+        $emailDeliveryFailed = false;
+        if ($user && ! $user->hasVerifiedEmail()) {
+            try {
+                $user->sendEmailVerificationNotification();
+            } catch (Throwable $exception) {
+                $emailDeliveryFailed = true;
+                Log::error('Verification email after password setup failed.', [
+                    'user_id' => $user->id,
+                    'organization_id' => $user->organization_id,
+                    'exception' => $exception::class,
+                ]);
+            }
+        }
+
+        if (Auth::check()) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
+
+        $response = redirect()->route('login')->with('success', 'Senha redefinida com sucesso. Você já pode entrar.');
+
+        return $emailDeliveryFailed
+            ? $response->with('email_delivery_error', true)
+            : $response;
     }
 
     private function domainFromEmail(string $email): ?string
     {
         return str_contains($email, '@') ? Str::of($email)->after('@')->lower()->toString() : null;
+    }
+
+    private function ensureResetBelongsToDomain(Request $request, string $email): void
+    {
+        $domainOrganization = $request->attributes->get('domain_organization');
+        if (! $domainOrganization) {
+            return;
+        }
+
+        $belongsToDomain = User::query()
+            ->where('email', $email)
+            ->where('organization_id', $domainOrganization->id)
+            ->exists();
+        abort_unless($belongsToDomain, 404);
     }
 }
