@@ -25,14 +25,16 @@ class VerifyEmailViaBrevo extends Notification
      */
     public function toBrevo(object $notifiable): array
     {
-        $verificationUrl = URL::temporarySignedRoute(
+        $verificationPath = URL::temporarySignedRoute(
             'verification.verify',
             now()->addMinutes((int) Config::get('auth.verification.expire', 60)),
             [
                 'id' => $notifiable->getKey(),
                 'hash' => sha1($notifiable->getEmailForVerification()),
             ],
+            false,
         );
+        $verificationUrl = rtrim((string) config('app.url'), '/').$verificationPath;
 
         return [
             'subject' => 'Confirme seu e-mail para ativar sua conta',

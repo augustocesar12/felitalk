@@ -40,7 +40,8 @@ class ResolveOrganizationDomain
             app()->instance('domain.organization', $domain->organization);
 
             $user = $request->user();
-            if ($user && ! $user->isSuperAdmin() && $user->organization_id !== $domain->organization_id) {
+            $isAccountRecovery = $request->routeIs('password.reset.form', 'password.update', 'verification.verify', 'logout');
+            if ($user && ! $user->isSuperAdmin() && $user->organization_id !== $domain->organization_id && ! $isAccountRecovery) {
                 abort(403, 'Esta conta não pertence à empresa deste domínio.');
             }
         }

@@ -16,13 +16,14 @@ use App\Http\Controllers\ConversationSyncController;
 use App\Http\Controllers\CrmOpportunityController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentSettingsController;
+use App\Http\Controllers\EmailVerificationController;
+use App\Http\Controllers\ErproLicenseWebhookController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EvolutionGoWebhookController;
-use App\Http\Controllers\ErproLicenseWebhookController;
 use App\Http\Controllers\FeliMeetWebhookController;
-use App\Http\Controllers\MeetingController;
 use App\Http\Controllers\HelpController;
 use App\Http\Controllers\InternalRequestController;
+use App\Http\Controllers\MeetingController;
 use App\Http\Controllers\MessageTemplateController;
 use App\Http\Controllers\MetaWhatsAppOnboardingController;
 use App\Http\Controllers\NotificationController;
@@ -47,7 +48,7 @@ use App\Http\Controllers\TutorialProgressController;
 use App\Http\Controllers\WhatsAppCloudApiWebhookController;
 use App\Http\Controllers\WhatsappInstanceController;
 use App\Http\Controllers\WhatsAppOnboardingController;
-use Illuminate\Foundation\Auth\EmailVerificationRequest;
+use App\Services\Onboarding\OnboardingManager;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -55,13 +56,18 @@ require __DIR__.'/embed.php';
 require __DIR__.'/platform.php';
 
 Route::get('/', function () {
-    if (! auth()->check()) return redirect()->route('login');
-    if (auth()->user()->isSuperAdmin()) return redirect()->route('platform.dashboard');
+    if (! auth()->check()) {
+        return redirect()->route('login');
+    }
+    if (auth()->user()->isSuperAdmin()) {
+        return redirect()->route('platform.dashboard');
+    }
     $organization = auth()->user()->organization;
     if ($organization && ! $organization->usesLegacyLocalLicensing()
-        && app(\App\Services\Onboarding\OnboardingManager::class)->state($organization)->status !== 'completed') {
+        && app(OnboardingManager::class)->state($organization)->status !== 'completed') {
         return redirect()->route('onboarding.show');
     }
+
     return redirect()->route('conversations.index');
 });
 
@@ -71,23 +77,13 @@ Route::get('/register', [RegistrationController::class, 'create'])->middleware('
 Route::post('/register', [RegistrationController::class, 'store'])->middleware(['guest', 'throttle:5,1'])->name('register.store');
 Route::get('/forgot-password', [PasswordResetController::class, 'showForgotForm'])->middleware('guest')->name('password.request');
 Route::post('/forgot-password', [PasswordResetController::class, 'sendResetLink'])->middleware(['guest', 'throttle:30,1'])->name('password.email');
-Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->middleware('guest')->name('password.reset.form');
-Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middleware(['guest', 'throttle:30,1'])->name('password.update');
+Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->name('password.reset.form');
+Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middleware('throttle:30,1')->name('password.update');
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 Route::get('/email/verify', fn () => view('auth.verify-email'))
     ->middleware('auth')
     ->name('verification.notice');
-Route::get('/email/verify/{id}/{hash}', function (EmailVerificationRequest $request) {
-    $request->fulfill();
-
-    $organization = $request->user()->organization;
-    $settings = $organization?->settings ?? [];
-    $settings['onboarding_status'] = 'whatsapp_pending';
-    $settings['email_verified_at'] = now()->toIso8601String();
-    $organization?->forceFill(['settings' => $settings])->save();
-
-    return redirect()->route('onboarding.show')->with('success', 'E-mail confirmado. Continue a configuração inicial da sua empresa.');
-})->middleware(['auth', 'signed'])->name('verification.verify');
+Route::get('/email/verify/{id}/{hash}', EmailVerificationController::class)->name('verification.verify');
 Route::post('/email/verification-notification', function (Request $request) {
     if ($request->user()->hasVerifiedEmail()) {
         return redirect()->route('conversations.index');

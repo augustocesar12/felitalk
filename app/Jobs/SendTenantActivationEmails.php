@@ -45,6 +45,17 @@ class SendTenantActivationEmails implements ShouldQueue
             ]);
         }
 
+        $state = $state?->fresh();
+        if (! $administrator->hasVerifiedEmail()
+            && (! data_get($state?->metadata, 'activation_verification_sent_at')
+                || data_get($state?->metadata, 'activation_verification_sent_email') !== $administrator->email)) {
+            $administrator->sendEmailVerificationNotification();
+            $this->mark('sent', [
+                'activation_verification_sent_at' => now()->toIso8601String(),
+                'activation_verification_sent_email' => $administrator->email,
+            ]);
+        }
+
         if ($this->customerEmail && strcasecmp($this->customerEmail, $administrator->email) !== 0) {
             $confirmation = new TenantActivatedMail($organization, $administrator, $accessUrl);
             $this->send($brevo, $this->customerEmail, $organization->name, $confirmation);
@@ -56,7 +67,11 @@ class SendTenantActivationEmails implements ShouldQueue
     {
         $state = OrganizationOnboarding::query()->where('organization_id', $this->organizationId)->first();
         if (data_get($state?->metadata, 'activation_invitation_sent_at')) {
-            $this->mark('sent', ['activation_customer_notification_error' => $exception ? $exception::class : 'delivery_failed']);
+            $administrator = User::query()->where('organization_id', $this->organizationId)->find($this->administratorId);
+            $stage = $administrator?->hasVerifiedEmail() || data_get($state?->metadata, 'activation_verification_sent_at')
+                ? 'activation_customer_notification_error'
+                : 'activation_verification_error';
+            $this->mark('sent', [$stage => $exception ? $exception::class : 'delivery_failed']);
 
             return;
         }
