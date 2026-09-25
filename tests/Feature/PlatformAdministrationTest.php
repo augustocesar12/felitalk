@@ -55,7 +55,7 @@ class PlatformAdministrationTest extends TestCase
         [$operator, $org] = $this->fixture();
         $this->actingAs($operator)->get('/platform')->assertOk()->assertSee('Visão geral')->assertDontSee('Mensagem privada');
         $this->get('/platform/organizations')->assertOk()->assertSee('Empresa teste');
-        $this->get('/platform/organizations/'.$org->id)->assertOk()->assertSee('Visualizar como usuário');
+        $this->get('/platform/organizations/'.$org->id)->assertOk()->assertSee('Acesso assistido ao cliente');
         $this->get('/platform/automations')->assertOk()->assertSee('Para que serve esta tela?')->assertSee('Abrir guia completo de operação');
         $this->get('/platform/automations/guide')->assertOk()->assertSee('Sequência segura de implantação')->assertSee('Rollback imediato');
         $this->get('/')->assertRedirect('/platform');
@@ -200,6 +200,79 @@ class PlatformAdministrationTest extends TestCase
         $operator->forceFill(['is_platform_admin' => false])->save();
         $this->get('/platform')->assertForbidden();
         $this->get('/conversations')->assertForbidden();
+    }
+
+    public function test_super_admin_can_start_audited_configuration_support_for_tenant_admin_only(): void
+    {
+        [$operator, $org, $target, $conversation] = $this->fixture();
+
+        $this->actingAs($operator)->from('/platform/organizations/'.$org->id)
+            ->post('/platform/organizations/'.$org->id.'/view', [
+                'user_id' => $target->id,
+                'access_mode' => 'configure',
+                'reason' => 'Ajustar configuração solicitada pelo cliente',
+            ])->assertRedirect('/platform/organizations/'.$org->id)->assertSessionHasErrors('current_password');
+
+        $this->post('/platform/organizations/'.$org->id.'/view', [
+            'user_id' => $target->id,
+            'access_mode' => 'configure',
+            'reason' => 'Ajustar configuração solicitada pelo cliente',
+            'current_password' => 'password',
+        ])->assertRedirect(route('settings.organization.edit'));
+
+        $access = PlatformAccessSession::sole();
+        $this->assertSame('configure', $access->access_mode);
+        $this->assertTrue($access->expires_at->between(now()->addMinutes(14), now()->addMinutes(16)));
+        $this->get(route('settings.organization.edit'))->assertOk()->assertSee('Edição temporária auditada');
+        $this->put(route('settings.organization.update'), [
+            'name' => 'Empresa configurada',
+            'timezone' => 'America/Sao_Paulo',
+        ])->assertRedirect(route('settings.organization.edit'));
+        $this->assertSame('Empresa configurada', $org->fresh()->name);
+        $this->get('/conversations')->assertForbidden();
+        $this->postJson('/conversations/'.$conversation->id.'/messages', ['body' => 'Proibido'])->assertForbidden();
+        $this->put(route('settings.attendants.update', $target), [
+            'name' => $target->name,
+            'email' => $target->email,
+            'role' => 'admin',
+            'password' => 'senha-trocada',
+        ])->assertForbidden();
+        $this->assertTrue(password_verify('password', $target->fresh()->password));
+        $this->assertDatabaseCount('conversation_messages', 1);
+        $this->assertDatabaseHas('platform_audit_logs', [
+            'actor_id' => $operator->id,
+            'organization_id' => $org->id,
+            'action' => 'support.request',
+            'route' => 'settings.organization.update',
+            'http_status' => 302,
+        ]);
+        $this->assertDatabaseHas('platform_audit_logs', [
+            'actor_id' => $operator->id,
+            'organization_id' => $org->id,
+            'action' => 'support.blocked',
+            'route' => 'conversations.messages.store',
+            'http_status' => 403,
+        ]);
+        $this->assertAuthenticatedAs($operator);
+    }
+
+    public function test_configuration_support_rejects_non_admin_target(): void
+    {
+        [$operator, $org] = $this->fixture();
+        $attendant = User::factory()->create([
+            'organization_id' => $org->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($operator)->post('/platform/organizations/'.$org->id.'/view', [
+            'user_id' => $attendant->id,
+            'access_mode' => 'configure',
+            'reason' => 'Tentativa de suporte sem administrador',
+            'current_password' => 'password',
+        ])->assertForbidden();
+
+        $this->assertDatabaseCount('platform_access_sessions', 0);
     }
 
     public function test_platform_flag_cannot_be_mass_assigned_or_changed_by_tenant_admin(): void

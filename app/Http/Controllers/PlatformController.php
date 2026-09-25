@@ -99,24 +99,36 @@ class PlatformController extends Controller
 
     public function startView(Request $request, Organization $organization)
     {
-        $data = $request->validate(['user_id' => 'required|integer', 'reason' => 'required|string|min:10|max:500']);
+        $request->merge(['access_mode' => $request->input('access_mode', 'view')]);
+        $passwordRules = $request->input('access_mode') === 'configure'
+            ? ['required', 'current_password']
+            : ['nullable'];
+        $data = $request->validate([
+            'user_id' => ['required', 'integer'],
+            'reason' => ['required', 'string', 'min:10', 'max:500'],
+            'access_mode' => ['required', Rule::in(['view', 'configure'])],
+            'current_password' => $passwordRules,
+        ]);
         abort_if($request->session()->has('platform_view_id'), 409, 'Encerre a visualizacao atual antes de iniciar outra.');
         abort_unless($organization->is_active, 403, 'Empresa inativa.');
         $target = $organization->users()->where('is_active', true)->where('is_platform_admin', false)->findOrFail($data['user_id']);
+        abort_if($data['access_mode'] === 'configure' && ! $target->isAdmin(), 403, 'A configuração assistida exige um administrador ativo do cliente.');
         $access = DB::transaction(function () use ($request, $organization, $target, $data) {
             $access = PlatformAccessSession::create(['id' => (string) Str::uuid(), 'actor_id' => $request->user()->id,
                 'target_user_id' => $target->id, 'organization_id' => $organization->id,
-                'reason' => $data['reason'], 'ip_address' => $request->ip(), 'expires_at' => now()->addMinutes(30)]);
+                'access_mode' => $data['access_mode'], 'reason' => $data['reason'], 'ip_address' => $request->ip(),
+                'expires_at' => now()->addMinutes($data['access_mode'] === 'configure' ? 15 : 30)]);
             PlatformAuditLog::create(['actor_id' => $request->user()->id, 'target_user_id' => $target->id,
-                'organization_id' => $organization->id, 'access_session_id' => $access->id, 'action' => 'view.started',
-                'ip_address' => $request->ip(), 'metadata' => ['reason' => $data['reason']]]);
+                'organization_id' => $organization->id, 'access_session_id' => $access->id,
+                'action' => $data['access_mode'] === 'configure' ? 'support.started' : 'view.started',
+                'ip_address' => $request->ip(), 'metadata' => ['reason' => $data['reason'], 'access_mode' => $data['access_mode']]]);
 
             return $access;
         });
         $request->session()->regenerate();
         $request->session()->put('platform_view_id', $access->id);
 
-        return redirect()->route('conversations.index');
+        return redirect()->route($data['access_mode'] === 'configure' ? 'settings.organization.edit' : 'conversations.index');
     }
 
     public function stopView(Request $request)
@@ -125,7 +137,8 @@ class PlatformController extends Controller
         if ($access && ! $access->ended_at) {
             $access->update(['ended_at' => now(), 'end_reason' => 'operator_return']);
             PlatformAuditLog::create(['actor_id' => $request->user()->id, 'target_user_id' => $access->target_user_id,
-                'organization_id' => $access->organization_id, 'access_session_id' => $access->id, 'action' => 'view.ended', 'ip_address' => $request->ip()]);
+                'organization_id' => $access->organization_id, 'access_session_id' => $access->id,
+                'action' => $access->access_mode === 'configure' ? 'support.ended' : 'view.ended', 'ip_address' => $request->ip()]);
         }
         $request->session()->forget('platform_view_id');
         $request->session()->regenerate();
