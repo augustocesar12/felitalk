@@ -6,6 +6,7 @@ use App\Models\Contact;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
+use App\Services\Messaging\MessagingAccessPolicy;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -17,7 +18,7 @@ class EvolutionGoService
 {
     private function assertOutboundAllowed(WhatsappInstance $instance): void
     {
-        if (! app(\App\Services\Messaging\MessagingAccessPolicy::class)->allows($instance, true)) {
+        if (! app(MessagingAccessPolicy::class)->allows($instance, true)) {
             throw new \RuntimeException('WhatsApp outbound operation is not authorized.');
         }
     }
@@ -253,11 +254,17 @@ class EvolutionGoService
         }
 
         $mediaType = strtolower((string) ($info['MediaType'] ?? $info['mediaType'] ?? ''));
-        $messageType = $mediaType !== '' ? $mediaType : 'text';
-        $mediaNode = $mediaType !== '' ? ($message[$mediaType.'Message'] ?? []) : [];
+        $messageType = match ($mediaType) {
+            'ptt', 'voice', 'voice_note', 'voicenote' => 'audio',
+            'file' => 'document',
+            default => $mediaType !== '' ? $mediaType : 'text',
+        };
+        $mediaNode = $messageType !== 'text' ? ($message[$messageType.'Message'] ?? []) : [];
         $mimeType = is_array($mediaNode) ? ($mediaNode['mimetype'] ?? null) : null;
         $base64 = is_string($message['base64'] ?? null) ? $message['base64'] : null;
-        $mediaUrl = $message['mediaUrl'] ?? (is_array($mediaNode) ? ($mediaNode['url'] ?? null) : null);
+        $mediaUrl = $message['mediaUrl']
+            ?? $message['media_url']
+            ?? (is_array($mediaNode) ? ($mediaNode['mediaUrl'] ?? $mediaNode['media_url'] ?? $mediaNode['url'] ?? null) : null);
 
         if ($base64 && is_string($mimeType)) {
             $mediaUrl = 'data:'.$mimeType.';base64,'.$base64;

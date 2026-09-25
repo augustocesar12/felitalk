@@ -17,17 +17,17 @@ use App\Services\WhatsApp\ContactService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\DepartmentSelectionService;
-use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\EvolutionGoProvisioningService;
+use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
@@ -141,6 +141,7 @@ class EvolutionGoWebhookController extends Controller
                 Log::notice('Evolution webhook ignored for unauthorized tenant.', [
                     'organization_id' => $instance->organization_id, 'instance_id' => $instance->id,
                 ]);
+
                 return response()->json(['success' => true, 'ignored' => true, 'reason' => 'entitlement_denied']);
             }
 
@@ -161,16 +162,16 @@ class EvolutionGoWebhookController extends Controller
 
             try {
                 $result = DB::transaction(function () use ($instance, $messageData) {
-                $contact = $this->contactService->findOrCreateFromWhatsapp($instance->organization, $messageData);
-                $conversation = $this->conversationService->findOrCreateForIncomingMessage($contact, $instance, $messageData);
-                $message = $this->messageService->createInboundMessage($conversation, $messageData);
+                    $contact = $this->contactService->findOrCreateFromWhatsapp($instance->organization, $messageData);
+                    $conversation = $this->conversationService->findOrCreateForIncomingMessage($contact, $instance, $messageData);
+                    $message = $this->messageService->createInboundMessage($conversation, $messageData);
 
-                $this->conversationService->registerMessageReceived($conversation, $message);
+                    $this->conversationService->registerMessageReceived($conversation, $message);
 
-                app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
-                    'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);
+                    app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
+                        'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);
 
-                return compact('contact', 'conversation', 'message');
+                    return compact('contact', 'conversation', 'message');
                 });
             } catch (UniqueConstraintViolationException $exception) {
                 if ($this->messageService->isDuplicate($instance->organization_id, $messageData['external_message_id'], $instance->id)) {
@@ -359,7 +360,10 @@ class EvolutionGoWebhookController extends Controller
         }
 
         $instance = $this->findWhatsappInstanceFromRequest($request);
-        $payloadApiKey = $request->input('apikey') ?? $request->input('api_key');
+        $payloadApiKey = $request->input('apikey')
+            ?? $request->input('api_key')
+            ?? $request->input('instanceToken')
+            ?? $request->input('instance_token');
 
         if (
             $instance
@@ -441,8 +445,10 @@ class EvolutionGoWebhookController extends Controller
             'instance_key' => $payload['instance']
                 ?? $payload['instanceKey']
                 ?? $payload['instance_key']
+                ?? $payload['instanceId']
                 ?? $data['instance']
                 ?? $data['instanceKey']
+                ?? $data['instanceId']
                 ?? null,
             'instance_name' => $payload['instanceName']
                 ?? $payload['instance_name']

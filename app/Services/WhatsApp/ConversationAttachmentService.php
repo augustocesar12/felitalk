@@ -488,6 +488,16 @@ class ConversationAttachmentService
 
     private function fetchInboundAttachmentBinary(ConversationMessage $message, string $mediaUrl): string
     {
+        if (preg_match('/^data:[^;]+;base64,(.+)$/s', $mediaUrl, $matches) === 1) {
+            $binary = base64_decode($matches[1], true);
+
+            if (is_string($binary) && $binary !== '') {
+                return $binary;
+            }
+
+            throw new RuntimeException('O anexo recebido possui conteúdo base64 inválido.');
+        }
+
         $message->loadMissing('whatsappInstance');
 
         $instance = $message->whatsappInstance;
