@@ -17,6 +17,7 @@ use App\Models\WhatsappInstance;
 use App\Notifications\PortalAlertNotification;
 use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -2076,6 +2077,62 @@ class EvolutionGoWebhookTest extends TestCase
         ]);
     }
 
+    public function test_it_processes_native_voice_note_as_audio_and_registers_the_attachment(): void
+    {
+        Storage::fake('local');
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => [
+                'driver' => 'evolution_go_native',
+                'auto_reply_enabled' => false,
+            ],
+        ])->save();
+
+        Http::fake([
+            'https://media.example.test/voice-note.ogg' => Http::response('ogg-audio-content', 200, [
+                'Content-Type' => 'audio/ogg; codecs=opus',
+            ]),
+            '*' => Http::response([], 404),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instanceId' => 'native-instance-123',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-PTT-001',
+                    'Sender' => '5511987654321@s.whatsapp.net',
+                    'PushName' => 'Cliente Native',
+                    'IsFromMe' => false,
+                    'IsGroup' => false,
+                    'MediaType' => 'ptt',
+                    'Timestamp' => now()->toIso8601String(),
+                ],
+                'Message' => [
+                    'mediaUrl' => 'https://media.example.test/voice-note.ogg',
+                    'audioMessage' => [
+                        'mimetype' => 'audio/ogg; codecs=opus',
+                        'ptt' => true,
+                        'seconds' => 4,
+                    ],
+                ],
+            ],
+        ], $this->headers())->assertOk()->assertJson(['success' => true]);
+
+        $message = ConversationMessage::query()
+            ->where('external_message_id', 'NATIVE-PTT-001')
+            ->firstOrFail();
+        $attachment = ConversationAttachment::query()
+            ->where('conversation_message_id', $message->id)
+            ->firstOrFail();
+
+        $this->assertSame('audio', $message->message_type);
+        $this->assertSame('audio', $attachment->media_type);
+        $this->assertSame('audio/ogg; codecs=opus', $attachment->mime_type);
+        Storage::disk('local')->assertExists($attachment->storage_path);
+    }
+
     public function test_native_payload_prefers_phone_jid_over_lid_and_persists_provider_identity(): void
     {
         $instance = $this->createWhatsappInstance();
@@ -2159,7 +2216,7 @@ class EvolutionGoWebhookTest extends TestCase
             ]),
         ]);
 
-        app(\App\Tenancy\TenantContext::class)->run($instance->organization_id,
+        app(TenantContext::class)->run($instance->organization_id,
             fn () => app(EvolutionGoService::class)->sendText($instance, '179667189428316', 'Resposta'));
 
         Http::assertSent(fn ($request) => $request->url() === 'https://evolution.example.test/send/text'
@@ -2283,6 +2340,39 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'organization_id' => $instance->organization_id,
             'external_message_id' => 'MSG-APIKEY-001',
+            'direction' => 'inbound',
+            'status' => 'received',
+        ]);
+    }
+
+    public function test_it_accepts_native_webhook_authenticated_by_instance_token(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => ['driver' => 'evolution_go_native', 'auto_reply_enabled' => false],
+        ])->save();
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instanceId' => 'native-instance-123',
+            'instanceName' => $instance->instance_key,
+            'instanceToken' => 'secret',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-TOKEN-001',
+                    'Sender' => '5511987654321@s.whatsapp.net',
+                    'PushName' => 'Cliente Native',
+                    'IsFromMe' => false,
+                    'IsGroup' => false,
+                ],
+                'Message' => ['conversation' => 'Webhook nativo autenticado.'],
+            ],
+        ])->assertOk()->assertJson(['success' => true]);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'external_message_id' => 'NATIVE-TOKEN-001',
             'direction' => 'inbound',
             'status' => 'received',
         ]);
