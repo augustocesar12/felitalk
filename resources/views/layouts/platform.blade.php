@@ -14,6 +14,7 @@
         <a href="{{ route('platform.organizations') }}" @class(['active' => request()->routeIs('platform.organization*')])>Empresas</a>
         <a href="{{ route('platform.automations') }}" @class(['active' => request()->routeIs('platform.automations', 'platform.automations.guide')])>Automações</a>
         <a href="{{ route('platform.automations.deliveries') }}" @class(['active' => request()->routeIs('platform.automations.deliveries*')])>Entregas e alertas</a>
+        <a href="{{ route('platform.operations') }}" @class(['active' => request()->routeIs('platform.operations')])>Diagnóstico e registros</a>
         <a href="{{ route('platform.audit') }}" @class(['active' => request()->routeIs('platform.audit')])>Auditoria de acessos</a>
         <a href="{{ route('platform.domains') }}" @class(['active' => request()->routeIs('platform.domains*')])>Domínios dos clientes</a>
         <a href="{{ route('platform.meta.edit') }}" @class(['active' => request()->routeIs('platform.meta.*')])>Meta WhatsApp</a>

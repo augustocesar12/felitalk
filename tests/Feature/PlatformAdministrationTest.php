@@ -61,6 +61,53 @@ class PlatformAdministrationTest extends TestCase
         $this->get('/')->assertRedirect('/platform');
     }
 
+    public function test_operations_screen_exposes_safe_indicators_only_to_super_admin(): void
+    {
+        [$operator, $organization, $tenantAdmin, $conversation] = $this->fixture();
+        DomainEvent::create([
+            'event_id' => (string) Str::uuid(),
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'type' => 'message.send_requested',
+            'deduplication_key' => 'operations-screen-test',
+            'payload' => ['secret' => 'domain-event-secret'],
+            'status' => 'failed',
+            'error' => 'provider-secret-error',
+        ]);
+        ConversationMessage::create([
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => 'Conteúdo que não pode aparecer',
+            'status' => 'sending',
+            'payload' => ['delivery_uncertain' => true, 'token' => 'message-secret-token'],
+        ]);
+        \DB::table('failed_jobs')->insert([
+            'uuid' => (string) Str::uuid(),
+            'connection' => 'rabbitmq',
+            'queue' => 'default',
+            'payload' => json_encode(['displayName' => 'App\\Jobs\\SendTenantActivationEmails', 'secret' => 'job-secret-token']),
+            'exception' => 'Exception containing private-data',
+            'failed_at' => now(),
+        ]);
+
+        $this->actingAs($operator)->get(route('platform.operations'))->assertOk()
+            ->assertSee('Diagnóstico e registros')
+            ->assertSee('SendTenantActivationEmails')
+            ->assertSee('Envios que exigem conferência')
+            ->assertDontSee('Conteúdo que não pode aparecer')
+            ->assertDontSee('domain-event-secret')
+            ->assertDontSee('message-secret-token')
+            ->assertDontSee('job-secret-token')
+            ->assertDontSee('private-data');
+
+        $this->actingAs($tenantAdmin)->get(route('platform.operations'))->assertForbidden();
+        auth()->logout();
+        $this->get(route('platform.operations'))->assertRedirect(route('login'));
+    }
+
     public function test_tenant_hard_deletion_is_disabled_by_default(): void
     {
         [$operator, $organization] = $this->fixture();
