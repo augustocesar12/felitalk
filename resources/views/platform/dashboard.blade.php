@@ -2,7 +2,7 @@
 @section('title', 'Visão geral')
 @section('description', 'Empresas, atendimento e saúde do motor de mensagens em um só lugar.')
 @section('content')
-<form class="toolbar" method="GET"><label for="days">Volume de mensagens nos últimos</label><select id="days" name="days"><option value="7" @selected($days===7)>7 dias</option><option value="30" @selected($days===30)>30 dias</option><option value="90" @selected($days===90)>90 dias</option></select><button type="submit">Atualizar</button></form>
+<form class="toolbar" method="GET"><label for="days">Volume de mensagens nos últimos</label><select id="days" name="days"><option value="7" @selected($days===7)>7 dias</option><option value="30" @selected($days===30)>30 dias</option><option value="90" @selected($days===90)>90 dias</option></select><button type="submit">Atualizar</button><a class="button secondary" href="{{ route('platform.operations') }}">Consultar diagnóstico e registros</a></form>
 <div class="cards">
     <div class="card"><span>Empresas</span><strong>{{ number_format($metrics['organizations'],0,',','.') }}</strong><small>{{ $metrics['active_organizations'] }} ativas</small></div>
     <div class="card"><span>Usuários ativos</span><strong>{{ $metrics['users'] }}</strong><small>Contas das empresas</small></div>

@@ -5,6 +5,7 @@ use App\Http\Controllers\PlatformBillingController;
 use App\Http\Controllers\PlatformController;
 use App\Http\Controllers\PlatformDomainController;
 use App\Http\Controllers\PlatformMetaController;
+use App\Http\Controllers\PlatformOperationsController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('platform')->name('platform.')->middleware(['auth', 'platform.admin'])->group(function () {
@@ -16,6 +17,7 @@ Route::prefix('platform')->name('platform.')->middleware(['auth', 'platform.admi
     Route::post('/organizations/{organization}/view', [PlatformController::class, 'startView'])->middleware('throttle:10,1')->name('view.start');
     Route::post('/view/stop', [PlatformController::class, 'stopView'])->name('view.stop');
     Route::get('/audit', [PlatformController::class, 'audit'])->name('audit');
+    Route::get('/operations', [PlatformOperationsController::class, 'index'])->name('operations');
     Route::get('/domains', [PlatformDomainController::class, 'index'])->name('domains');
     Route::post('/domains', [PlatformDomainController::class, 'store'])->name('domains.store');
     Route::post('/domains/{domain}/verify', [PlatformDomainController::class, 'verify'])->middleware('throttle:10,1')->name('domains.verify');
