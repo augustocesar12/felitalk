@@ -39,7 +39,7 @@
         @endif
 
         @if(session('email_delivery_error'))
-            <div class="alert-erpro" style="background:#fff4e5;color:#9a5b00;margin-bottom:18px;">Não foi possível enviar a confirmação de e-mail agora. Entre na conta e use a opção de reenvio.</div>
+            <div class="alert-erpro" style="background:#fff4e5;color:#9a5b00;margin-bottom:18px;">Sua senha foi alterada, mas não foi possível enviar o aviso de segurança por e-mail. Você já pode entrar normalmente.</div>
         @endif
 
         <form method="POST" action="{{ route('login.store') }}">

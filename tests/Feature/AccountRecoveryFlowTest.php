@@ -2,12 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Mail\AccountAccessConfirmedMail;
 use App\Models\Organization;
 use App\Models\OrganizationDomain;
 use App\Models\User;
 use App\Notifications\VerifyEmailViaBrevo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
@@ -69,10 +70,19 @@ class AccountRecoveryFlowTest extends TestCase
         $this->assertAuthenticatedAs($other);
     }
 
-    public function test_password_setup_sends_verification_and_works_with_an_existing_session(): void
+    public function test_password_setup_confirms_account_sends_notice_and_works_with_an_existing_session(): void
     {
-        Notification::fake();
-        $user = User::factory()->create(['email_verified_at' => null]);
+        Mail::fake();
+        $organization = Organization::query()->create([
+            'name' => 'Empresa',
+            'is_active' => true,
+            'settings' => ['onboarding_status' => 'email_pending'],
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => 'admin',
+            'email_verified_at' => null,
+        ]);
         $other = User::factory()->create();
         $token = Password::broker()->createToken($user);
 
@@ -84,7 +94,9 @@ class AccountRecoveryFlowTest extends TestCase
         ])->assertRedirect(route('login'));
 
         $this->assertGuest();
-        Notification::assertSentTo($user, VerifyEmailViaBrevo::class);
+        $this->assertTrue($user->fresh()->hasVerifiedEmail());
+        $this->assertSame('whatsapp_pending', $organization->fresh()->settings['onboarding_status']);
+        Mail::assertSent(AccountAccessConfirmedMail::class, fn (AccountAccessConfirmedMail $mail) => $mail->hasTo($user->email));
     }
 
     public function test_account_links_cannot_be_redeemed_on_another_tenants_domain(): void

@@ -2,15 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\AccountAccessConfirmedMail;
 use App\Models\User;
 use App\Services\Mail\InstanceMailService;
 use App\Services\Mail\PlatformBrevoMailService;
 use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -121,12 +124,28 @@ class PasswordResetController extends Controller
 
         $user = User::query()->where('email', $validated['email'])->first();
         $emailDeliveryFailed = false;
-        if ($user && ! $user->hasVerifiedEmail()) {
+        if ($user) {
+            if (! $user->hasVerifiedEmail()) {
+                $user->markEmailAsVerified();
+                event(new Verified($user));
+                $this->advanceOnboardingAfterVerification($user);
+            }
+
             try {
-                $user->sendEmailVerificationNotification();
+                $confirmation = new AccountAccessConfirmedMail($user, $this->accessUrl($user));
+                if ($this->platformMailService->isConfigured()) {
+                    $this->platformMailService->send(
+                        $user->email,
+                        $user->name,
+                        $confirmation->build()->subject,
+                        $confirmation->render(),
+                    );
+                } else {
+                    Mail::to($user->email)->send($confirmation);
+                }
             } catch (Throwable $exception) {
                 $emailDeliveryFailed = true;
-                Log::error('Verification email after password setup failed.', [
+                Log::error('Password change notice delivery failed.', [
                     'user_id' => $user->id,
                     'organization_id' => $user->organization_id,
                     'exception' => $exception::class,
@@ -164,5 +183,30 @@ class PasswordResetController extends Controller
             ->where('organization_id', $domainOrganization->id)
             ->exists();
         abort_unless($belongsToDomain, 404);
+    }
+
+    private function advanceOnboardingAfterVerification(User $user): void
+    {
+        $organization = $user->organization;
+        if (! $organization || ! $user->isAdmin()) {
+            return;
+        }
+
+        $settings = $organization->settings ?? [];
+        if (($settings['onboarding_status'] ?? null) === 'email_pending') {
+            $settings['onboarding_status'] = 'whatsapp_pending';
+        }
+        $settings['email_verified_at'] = now()->toIso8601String();
+        $organization->forceFill(['settings' => $settings])->save();
+    }
+
+    private function accessUrl(User $user): string
+    {
+        $domain = $user->organization?->domains()
+            ->where('is_primary', true)
+            ->where('status', 'active')
+            ->first();
+
+        return $domain ? 'https://'.$domain->domain : rtrim((string) config('app.url'), '/');
     }
 }
