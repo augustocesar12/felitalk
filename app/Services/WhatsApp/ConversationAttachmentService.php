@@ -563,6 +563,10 @@ class ConversationAttachmentService
             return;
         }
 
+        if (! $attachment->organization?->hasFeature('document_ocr')) {
+            return;
+        }
+
         if (! $this->ocrService->isConfigured() || ! $this->ocrService->isEligible($attachment)) {
             return;
         }
@@ -577,6 +581,10 @@ class ConversationAttachmentService
     private function queueTranscriptionIfEligible(ConversationAttachment $attachment): void
     {
         if ($attachment->direction !== 'inbound') {
+            return;
+        }
+
+        if (! $attachment->organization?->hasFeature('audio_transcription')) {
             return;
         }
 

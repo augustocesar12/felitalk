@@ -47,7 +47,7 @@ class ConversationAiSummaryService
             'requesterUser',
             'currentDepartment',
             'messages.senderUser',
-            'messages.attachments',
+            'messages.attachments.transcription',
         ]);
 
         $messages = $this->eligibleMessages($conversation);
@@ -278,7 +278,7 @@ class ConversationAiSummaryService
      */
     private function eligibleMessages(Conversation $conversation): Collection
     {
-        $conversation->messages->each->loadMissing('attachments');
+        $conversation->messages->each->loadMissing('attachments.transcription');
 
         return $conversation->messages
             ->filter(fn (ConversationMessage $message) => filled($message->body) || $message->attachments->isNotEmpty())
@@ -292,6 +292,7 @@ class ConversationAiSummaryService
                     'ai_transfer_summary',
                 ], true);
             })
+            ->sortBy('id')
             ->take(-18)
             ->values();
     }
@@ -327,7 +328,7 @@ class ConversationAiSummaryService
                     ],
                 ],
             ],
-            'max_output_tokens' => 180,
+            'max_output_tokens' => 260,
         ];
 
         if (str_starts_with((string) $settings['model'], 'gpt-5')) {
@@ -395,31 +396,7 @@ class ConversationAiSummaryService
      */
     private function buildConversationPrompt(Conversation $conversation, Collection $messages): string
     {
-        $lines = [
-            'Atendimento atual ID: '.$conversation->id,
-            'Responsavel / aluno(a): '.($conversation->contact?->name ?: 'Nao identificado'),
-            'Telefone: '.($conversation->contact?->phone ?: '-'),
-            'Setor atual: '.($conversation->currentDepartment?->name ?: '-'),
-            'Status atual: '.Conversation::statusLabel($conversation->status),
-            'Assunto: '.($conversation->subject ?: '-'),
-            'Total de mensagens consideradas: '.$messages->count(),
-            'Ultimas 3 mensagens do cliente/solicitante:',
-        ];
-
-        $recentCustomerMessages = $messages
-            ->filter(fn (ConversationMessage $message) => in_array($message->sender_type, ['contact', 'requester'], true))
-            ->take(-3)
-            ->values();
-
-        if ($recentCustomerMessages->isEmpty()) {
-            $lines[] = '- Nenhuma mensagem recente do cliente/solicitante.';
-        } else {
-            foreach ($recentCustomerMessages as $message) {
-                $lines[] = '- '.$this->messageActorLabel($message).': '.$this->messageContentLabel($message);
-            }
-        }
-
-        $lines[] = 'Transcricao do atendimento atual:';
+        $lines = ['Conversa atual em ordem cronologica:'];
 
         foreach ($messages as $message) {
             $lines[] = '- '.$this->messageActorLabel($message).': '.$this->messageContentLabel($message);
@@ -464,6 +441,7 @@ class ConversationAiSummaryService
         }
 
         $summary = '';
+        $nextStep = '';
         $sentiment = null;
 
         foreach (preg_split("/\n+/", $normalized) ?: [] as $line) {
@@ -481,6 +459,12 @@ class ConversationAiSummaryService
 
             if (preg_match('/^humor\s*:\s*(.+)$/iu', $line, $matches) === 1) {
                 $sentiment = $this->normalizeSentimentLabel($matches[1]);
+
+                continue;
+            }
+
+            if (preg_match('/^pr[oó]ximo passo\s*:\s*(.+)$/iu', $line, $matches) === 1) {
+                $nextStep = trim($matches[1]);
             }
         }
 
@@ -488,8 +472,14 @@ class ConversationAiSummaryService
             $summary = $normalized;
         }
 
+        $formattedSummary = 'Resumo: '.$summary;
+
+        if ($nextStep !== '') {
+            $formattedSummary .= "\nPróximo passo: ".$nextStep;
+        }
+
         return [
-            'summary' => $summary,
+            'summary' => $formattedSummary,
             'sentiment' => $sentiment,
         ];
     }
@@ -517,31 +507,35 @@ class ConversationAiSummaryService
     private function messageActorLabel(ConversationMessage $message): string
     {
         return match ($message->sender_type) {
-            'contact' => 'Responsavel',
-            'attendant' => $message->senderUser?->name ? 'Atendente '.$message->senderUser->name : 'Atendente',
-            'requester' => $message->senderUser?->name ? 'Solicitante '.$message->senderUser->name : 'Solicitante',
-            default => $message->senderUser?->name ?: 'Sistema',
+            'contact' => 'Pessoa atendida',
+            'attendant' => 'Atendente',
+            'requester' => 'Solicitante',
+            default => 'Sistema',
         };
     }
 
     private function messageContentLabel(ConversationMessage $message): string
     {
         $body = trim((string) $message->body);
-        $message->loadMissing('attachments');
-        $attachmentLabels = $message->attachments
-            ->map(fn ($attachment) => $attachment->display_name ?: $attachment->original_name ?: ('Anexo #'.$attachment->id))
-            ->filter()
-            ->values();
+        $message->loadMissing('attachments.transcription');
+        $content = $body;
 
-        if ($attachmentLabels->isNotEmpty()) {
-            $attachmentText = 'Anexo(s): '.$attachmentLabels->implode(', ');
+        foreach ($message->attachments as $attachment) {
+            if ($attachment->media_type === 'audio') {
+                $transcription = $attachment->transcription;
+                $audioText = $transcription?->status === 'completed' && filled($transcription->transcript)
+                    ? 'Transcrição do áudio: '.mb_substr(trim($transcription->transcript), 0, 1800)
+                    : 'Áudio recebido; transcrição indisponível.';
+                $content = trim($content."\n".$audioText);
 
-            return $body !== ''
-                ? $body.' ['.$attachmentText.']'
-                : '['.$attachmentText.']';
+                continue;
+            }
+
+            $name = $attachment->display_name ?: $attachment->original_name ?: 'arquivo anexado';
+            $content = trim($content.' [Arquivo anexado: '.$name.']');
         }
 
-        return $body;
+        return $content;
     }
 
     private function estimateCostUsd(string $model, int $inputTokens, int $outputTokens): float

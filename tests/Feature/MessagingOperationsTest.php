@@ -8,6 +8,7 @@ use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\DomainEvent;
 use App\Models\Organization;
+use App\Models\PlatformAuditLog;
 use App\Models\WhatsappInstance;
 use App\Services\Operations\MessagingOperationsReport;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -63,6 +64,71 @@ class MessagingOperationsTest extends TestCase
         $this->assertSame(0, Artisan::call('messaging:uncertain', ['--include-failed' => true]));
         $this->assertStringContainsString((string) $failed->id, Artisan::output());
         $this->assertStringNotContainsString('private-failed-body', Artisan::output());
+    }
+
+    public function test_uncertain_message_requires_explicit_evidence_and_never_resends(): void
+    {
+        [$organization, $conversation, $instance] = $this->fixture();
+        $message = ConversationMessage::create([
+            'organization_id' => $organization->id, 'conversation_id' => $conversation->id,
+            'whatsapp_instance_id' => $instance->id, 'direction' => 'outbound',
+            'sender_type' => 'system', 'body' => 'private-body', 'status' => 'sending',
+            'payload' => ['delivery_uncertain' => true],
+        ]);
+        $event = DomainEvent::create([
+            'event_id' => (string) Str::uuid(), 'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id, 'type' => 'message.send_requested',
+            'deduplication_key' => (string) Str::uuid(), 'payload' => ['message_id' => $message->id],
+            'status' => 'failed', 'error' => 'ConnectionException',
+        ]);
+
+        $options = ['id' => $event->id, 'outcome' => 'delivered', '--operator' => 'ops@example.test',
+            '--evidence' => 'INC-2026-001', '--external-id' => 'provider-message-123'];
+        $this->assertSame(1, Artisan::call('messaging:reconcile', $options));
+        $this->assertSame('sending', $message->fresh()->status);
+        $this->assertSame(0, Artisan::call('messaging:reconcile', $options + ['--confirm' => true]));
+        $this->assertSame('sent', $message->fresh()->status);
+        $this->assertSame('provider-message-123', $message->fresh()->external_message_id);
+        $this->assertFalse($message->fresh()->payload['delivery_uncertain']);
+        $this->assertSame('completed', $event->fresh()->status);
+        $this->assertDatabaseHas('platform_audit_logs', [
+            'organization_id' => $organization->id, 'action' => 'messaging.uncertain_reconciled',
+        ]);
+        $this->assertSame(1, PlatformAuditLog::count());
+        $this->assertSame(1, Artisan::call('messaging:reconcile', $options + ['--confirm' => true]));
+        $this->assertDatabaseCount('conversation_messages', 1);
+    }
+
+    public function test_not_sent_reconciliation_requires_matching_tenant_and_never_queues_retry(): void
+    {
+        [$organization, $conversation, $instance] = $this->fixture();
+        $message = ConversationMessage::create([
+            'organization_id' => $organization->id, 'conversation_id' => $conversation->id,
+            'whatsapp_instance_id' => $instance->id, 'direction' => 'outbound',
+            'sender_type' => 'system', 'body' => 'private-body', 'status' => 'sending',
+            'payload' => ['delivery_uncertain' => true],
+        ]);
+        $event = DomainEvent::create([
+            'event_id' => (string) Str::uuid(), 'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id, 'type' => 'message.send_requested',
+            'deduplication_key' => (string) Str::uuid(), 'payload' => ['message_id' => $message->id],
+            'status' => 'failed', 'error' => 'ConnectionException',
+        ]);
+        $options = ['id' => $event->id, 'outcome' => 'not_sent', '--operator' => 'ops@example.test',
+            '--evidence' => 'INC-2026-002', '--confirm' => true];
+
+        $otherOrganization = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        $message->forceFill(['organization_id' => $otherOrganization->id])->save();
+        $this->assertSame(1, Artisan::call('messaging:reconcile', $options));
+        $this->assertSame('failed', $event->fresh()->status);
+        $message->forceFill(['organization_id' => $organization->id])->save();
+
+        $this->assertSame(0, Artisan::call('messaging:reconcile', $options));
+        $this->assertSame('failed', $message->fresh()->status);
+        $this->assertFalse($message->fresh()->payload['delivery_uncertain']);
+        $this->assertNull($message->fresh()->external_message_id);
+        $this->assertSame('completed', $event->fresh()->status);
+        $this->assertDatabaseCount('jobs', 0);
     }
 
     private function fixture(): array

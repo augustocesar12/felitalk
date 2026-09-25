@@ -8,6 +8,8 @@
 - Os endpoints retornam apenas estado e latencia; mensagens de excecao e configuracao nunca sao expostas.
 - Em producao, configure `HEALTH_QUEUE_REQUIRED=true`. A readiness retorna HTTP 503 se uma dependencia obrigatoria falhar ou se a fila estiver em `sync`/`null`.
 
+Em `atendimento.felitalk.com.br`, PHP-FPM, workers e cron executam como www; o usuario SSH deploy_felitalk nao pertence ao grupo www e nao consegue sondar todo o storage privado. Execute o gate CLI como www por um executor administrativo controlado, em /www/wwwroot/atendimento.felitalk.com.br/current, com /www/server/php/83/bin/php artisan health:ready --json. Uma falha de permissao obtida como deploy_felitalk nao representa o estado do processo HTTP. Nunca corrija esse caso com chmod 777.
+
 Use liveness para reiniciar processos travados e readiness para retirar uma instancia do balanceador. Nao use `/health/live` como criterio de liberacao de trafego.
 
 ## Correlacao
@@ -15,6 +17,14 @@ Use liveness para reiniciar processos travados e readiness para retirar uma inst
 Toda resposta HTTP inclui `X-Request-ID` e `X-Correlation-ID`. Identificadores recebidos sao aceitos somente com 8 a 128 caracteres alfanumericos, ponto, `_` ou `-`; valores invalidos sao substituidos. Os mesmos campos entram no contexto dos logs.
 
 Em containers ou processos supervisionados, configure `LOG_CHANNEL=stack` e `LOG_STACK=stderr_json`. Esse canal emite um evento JSON por linha, adequado para coleta centralizada. Nao registre tokens, payloads integrais de webhook ou URLs com credenciais.
+
+## Entitlements e aliases
+
+`Organization::hasFeature()` consulta o snapshot local da licença ERPRO. O controller de transcrição e os caminhos automáticos de fila e execução exigem `audio_transcription`; OCR exige `document_ocr`; análise de vendas por IA exige `ai` (chave legada `ai_summary`). O provider é verificado depois do entitlement, e jobs consultam novamente a licença antes de qualquer chamada cobrada.
+
+O alias `whatsapp_meta` aceita `whatsapp-meta` via `ErproLicenseService`/`event_engine.module_map`; `attendance` lê `conversations` via `config/features.php`; `automation` lê `automation_advanced` no catálogo local. Não existe mapeamento comprovado de `automation_advanced` para `automacao` no snapshot ERPRO atual. Não renomear ou liberar essa permissão por inferência; confirmar o slug no ERPRO e acrescentar alias compatível em ambos os lados antes de ativá-la.
+
+E-mail transacional: a instância WhatsApp pode ter Brevo SMTP/API próprio, mesmo se o canal WhatsApp estiver inativo. Sem instância de e-mail configurada, `InstanceMailService` usa a API Brevo global da plataforma quando `BREVO_API_KEY` e remetente estão configurados; somente se ambos faltarem usa o mailer Laravel. `MAIL_MAILER=log` nunca entrega e-mail. Em 24/09/2026, o tenant sem instância de e-mail caía nesse mailer e exibia o aviso de reenvio sem entrega; o fallback Brevo foi adicionado com teste. A resposta HTTP 201 da Brevo comprova aceitação pela API, não entrega na caixa postal; conferir o status no painel Brevo para homologação.
 
 ## Perfil de workers
 
@@ -64,7 +74,7 @@ O Supervisor versionado usa RabbitMQ explicitamente. `QUEUE_CONNECTION` alimenta
 | Reverb | processo proprio | — | `felitalk-reverb` | OPTIONAL no perfil AJAX | `reverb` somente quando habilitado |
 | Scheduler | cron `schedule:run` | — | `deployment/felitalk-scheduler.cron.example` | CORE | `scheduler` heartbeat |
 
-Todos os templates Supervisor usam `deployment/php83-exec.sh` e a mesma arvore `.current-release`. O wrapper escolhe `FELITALK_PHP_BIN` ou `/www/server/php/83/bin/php`, verifica PHP >=8.3 e recusa iniciar com versao menor. Validar o PHP-FPM separadamente no host; o wrapper nao controla FPM. Supervisor atual: `numprocs=1` para as cinco filas base, `tries=1` em events/automations e `tries=2` nas outras; `stopwaitsecs=185` para workers de 180 s. Realtime opcional ja tinha `numprocs=2`, timeout 30 s e stopwaitsecs 35. Nao alterar esses numeros sem medicao. Logs ficam em `storage/logs/*-worker.log`; `autorestart=true` e `autostart=true` em todos.
+Todos os templates Supervisor usam `deployment/php83-exec.sh` e o ponteiro `/www/wwwroot/atendimento.felitalk.com.br/current`. O wrapper escolhe `FELITALK_PHP_BIN` ou `/www/server/php/83/bin/php`, verifica PHP >=8.3 e recusa iniciar com versao menor. Validar o PHP-FPM separadamente no host; o wrapper nao controla FPM. Supervisor atual: `numprocs=1` para as cinco filas base, `tries=1` em events/automations e `tries=2` nas outras; `stopwaitsecs=185` para workers de 180 s. Realtime opcional ja tinha `numprocs=2`, timeout 30 s e stopwaitsecs 35. Nao alterar esses numeros sem medicao. Logs ficam em `storage/logs/*-worker.log`; `autorestart=true` e `autostart=true` em todos.
 
 `config/operations.php` ainda declara `QUEUE_MESSAGES`, `QUEUE_WEBHOOKS`, `QUEUE_AI`, `QUEUE_MEDIA` etc., mas os jobs atuais nao as consomem. `config/event_engine.php` declara `queue=events`, enquanto o job usa o literal `events`; a configuracao nominal nao roteia o job. Nao trocar nomes em producao isoladamente. `messaging:work` e uma ferramenta local e usa somente a conexao do event engine, portanto nao substitui os processos Supervisor separados. O retry automatico em ambiente `sync` escolhe `database`, outra razao para nao usar `sync` em producao.
 
@@ -77,6 +87,16 @@ Todos os templates Supervisor usam `deployment/php83-exec.sh` e a mesma arvore `
 ## Scheduler, falhas e comandos seguros
 
 Instalar **um** cron `schedule:run` por instalacao usando o exemplo versionado; confirmar que nao haja outro cron duplicado. Rotinas agendadas: `messaging:dispatch` e `events:expire-carts` a cada minuto; heartbeat do scheduler e jobs de heartbeat de workers a cada minuto; `messaging:health` a cada cinco minutos; `erpro:sync` a cada quinze; auditoria de credenciais de automacao diaria; `billing:renew` diario as 06:00. Sem scheduler, event/delivery pendentes podem nao ser recuperados e expiracoes deixam de ocorrer. Readiness deve passar a 503 apos o TTL se o heartbeat parar.
+
+Em 24/09/2026, o processo Supervisor `schedule:work` foi removido. A verificação dos crons do aaPanel revelou que o `schedule:run` observado inicialmente era de outro site. Foi instalado exatamente um cron FeliTalk no crontab do usuario `www`, agora apontando para `current` e `shared/storage/logs`. Os heartbeats expiraram no intervalo sem acionador e voltaram a `ready` após o primeiro ciclo do cron. Não criar um segundo cron no aaPanel.
+
+O cutover inicial para `current -> releases/60e6f2f33e085eac6cc4f1602f51c575390117d7` passou em HTTP readiness, revisão pública/PHP, CLI como `www` e processos Supervisor RUNNING. O script de bootstrap guardou Nginx, cron e perfis anteriores sob `/home/deploy_felitalk/felitalk-cutover-<SHA>`; duas tentativas anteriores foram revertidas automaticamente quando os gates não passaram a tempo. Depois do cutover, o Nginx foi restringido a TLS 1.2/1.3 e HTTP 301 para HTTPS; configuração anterior em `nginx-before-hardening.conf` no mesmo diretório. O `public/` atual não contém ZIP nem `meta.php` da árvore antiga. Não apagar a árvore antiga até concluir retenção e auditoria.
+
+O workflow `.github/workflows/main.yml` constrói, testa, empacota e chama `deployment/deploy-release.sh` após push na `main`, usando o ambiente GitHub existente `Prod`. Sua execução remota ainda depende dos secrets GitHub `FELITALK_DEPLOY_SSH_KEY`, `FELITALK_DEPLOY_KNOWN_HOSTS`, `FELITALK_DEPLOY_HOST` nesse ambiente e de uma execução real observada; o bootstrap manual não prova o pipeline GitHub. O ambiente `Prod` contém somente secrets FTP legados, que o workflow atual não usa. O backup restaurado em isolamento está em `docs/operations/restore-drill-2026-09-24.md`; backup externo automático e retenção ainda são pendências.
+
+O pacote de release exclui `storage/`, `.env` e os arquivos legados `felitalk-*.tar.gz` da raiz, que existem no histórico Git mas não pertencem ao código executável. O script remoto também recusa um pacote que contenha esses caminhos.
+
+O primeiro deploy após o cutover expôs dois requisitos do host: o diretório raiz do site precisa permitir ao grupo `deploy_felitalk` criar/trocar o symlink `current` (`www:deploy_felitalk`, modo `775`), e o FastCGI **deste site** deve passar `$realpath_root` em `SCRIPT_FILENAME` para que o PHP-FPM use o caminho físico da release. O ajuste foi aplicado com `deployment/configure-fastcgi-realpath.py`, criando snippets isolados em `/www/server/panel/vhost/felitalk-fastcgi/`; não alterou os snippets globais de outros sites. Sem isso, o arquivo público mudava de SHA e o endpoint PHP mantinha o SHA anterior por cache. `deployment/harden-felitalk-nginx.py` documenta o ajuste TLS/HTTP. Ambos são scripts de configuração de uso único, não etapas de cada deploy; o aaPanel pode sobrescrever o include do site ao salvar sua configuração, então revalidar após alterações pelo painel. A release `9d05592df01c33accb0b2d656db848578d81f2bd` passou pelo script atômico, com `/health/release`, marcador estático e as três páginas públicas legais em HTTP 200. As tentativas anteriores falharam no gate de revisão e restauraram `current` sem rollback de migrations.
 
 Comandos de inspeção (nao enviam mensagens):
 
@@ -112,8 +132,8 @@ php -v  # detectar PATH divergente; nao usar este binario se estiver em 8.2
 /bin/bash deployment/php83-exec.sh artisan messaging:uncertain --minutes=15
 /bin/bash deployment/php83-exec.sh artisan messaging:health
 /bin/bash deployment/php83-exec.sh artisan queue:failed
-supervisorctl status felitalk-events felitalk-automation felitalk-background felitalk-payments felitalk-transcriptions
-crontab -l
+/www/server/panel/pyenv/bin/supervisorctl -c /etc/supervisor/supervisord.conf status
+crontab -u www -l
 curl -fsS https://SEU_HOST/health/live
 curl -fsS https://SEU_HOST/health/ready
 ```

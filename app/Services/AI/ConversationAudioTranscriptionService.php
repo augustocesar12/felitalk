@@ -93,6 +93,11 @@ class ConversationAudioTranscriptionService
             return $result;
         }
 
+        // Jobs can outlive a license snapshot; check again before any provider call.
+        if (! $attachment->organization?->hasFeature('audio_transcription')) {
+            return $this->markSkipped($result, 'Transcricao de audio indisponivel na licenca.');
+        }
+
         if (! $this->isConfigured()) {
             return $this->markSkipped($result, 'Transcricao OpenAI desativada ou sem OPENAI_API_KEY.');
         }
