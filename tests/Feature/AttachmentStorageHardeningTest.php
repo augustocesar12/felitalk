@@ -24,6 +24,7 @@ use App\Services\Storage\StorageQuotaService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Tenancy\TenantContext;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
@@ -35,6 +36,21 @@ use Tests\TestCase;
 class AttachmentStorageHardeningTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_attachment_recovery_commands_are_scheduled_without_overlap(): void
+    {
+        $events = collect(app(Schedule::class)->events());
+
+        $deletions = $events->first(fn ($event) => str_contains($event->command ?? '', 'attachments:retry-deletions --limit=100'));
+        $pending = $events->first(fn ($event) => str_contains($event->command ?? '', 'attachments:retry-pending --limit=100'));
+
+        $this->assertNotNull($deletions);
+        $this->assertSame('*/15 * * * *', $deletions->expression);
+        $this->assertTrue($deletions->withoutOverlapping);
+        $this->assertNotNull($pending);
+        $this->assertSame('0 * * * *', $pending->expression);
+        $this->assertTrue($pending->withoutOverlapping);
+    }
 
     public function test_inbound_quota_block_is_auditable_and_retry_is_idempotent(): void
     {
