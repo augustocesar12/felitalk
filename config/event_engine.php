@@ -23,5 +23,6 @@ return [
     'license_refresh_queue_ttl_seconds' => 60,
     'module_map' => [
         'whatsapp_meta' => 'whatsapp-meta',
+        'audio_transcription' => 'audio-transcription',
     ], // Local feature => ERPro module slug; canonical local keys remain accepted.
 ];

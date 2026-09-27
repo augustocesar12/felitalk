@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Jobs\CaptureInboundConversationAttachment;
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
 use App\Models\Conversation;
@@ -11,27 +12,27 @@ use App\Models\User;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
+use Throwable;
 
 class ConversationAttachmentService
 {
     public const STORAGE_DISK = 'local';
 
     /**
-     * @var array<string, array{label:string, extensions:array<int, string>, mime_prefixes:array<int, string>, max_bytes:int, default_extension:string}>
+     * @var array<string, array{label:string, extensions:array<int, string>, mime_prefixes:array<int, string>}>
      */
     private const DEFINITIONS = [
         'image' => [
             'label' => 'imagem',
             'extensions' => ['jpg', 'jpeg', 'png', 'webp'],
             'mime_prefixes' => ['image/jpeg', 'image/png', 'image/webp'],
-            'max_bytes' => 10 * 1024 * 1024,
-            'default_extension' => 'jpg',
         ],
         'document' => [
             'label' => 'documento',
@@ -43,22 +44,16 @@ class ConversationAttachmentService
                 'application/vnd.ms-excel',
                 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             ],
-            'max_bytes' => 20 * 1024 * 1024,
-            'default_extension' => 'pdf',
         ],
         'audio' => [
             'label' => 'audio',
             'extensions' => ['mp3', 'ogg', 'm4a'],
             'mime_prefixes' => ['audio/mpeg', 'audio/ogg', 'audio/mp4', 'audio/x-m4a'],
-            'max_bytes' => 20 * 1024 * 1024,
-            'default_extension' => 'mp3',
         ],
         'video' => [
             'label' => 'video',
             'extensions' => ['mp4', 'webm'],
             'mime_prefixes' => ['video/mp4', 'video/webm'],
-            'max_bytes' => 30 * 1024 * 1024,
-            'default_extension' => 'mp4',
         ],
     ];
 
@@ -81,7 +76,37 @@ class ConversationAttachmentService
 
     public function rulesSummary(): string
     {
-        return 'Imagens: jpg, jpeg, png, webp ate 10 MB. Documentos: pdf, doc, docx, xls, xlsx ate 20 MB. Audios: mp3, ogg, m4a ate 20 MB. Videos: mp4, webm ate 30 MB.';
+        return collect(self::DEFINITIONS)->map(fn ($definition, $type) => ucfirst($definition['label']).': '.implode(', ', $definition['extensions']).' ate '.$this->formatBytes($this->maxBytes($type)).'.'
+        )->implode(' ');
+    }
+
+    public function maximumUploadKilobytes(): int
+    {
+        return (int) (max(array_map(fn ($type) => $this->maxBytes($type), array_keys(self::DEFINITIONS))) / 1024);
+    }
+
+    private function maxBytes(string $mediaType): int
+    {
+        return min(100, max(1, (int) config('attachments.max_mb.'.$mediaType, 20))) * 1024 * 1024;
+    }
+
+    public function queueInboundCapture(ConversationMessage $message): void
+    {
+        if ($message->direction !== 'inbound' || ! isset(self::DEFINITIONS[$message->message_type]) || blank($message->media_url)) {
+            return;
+        }
+
+        try {
+            CaptureInboundConversationAttachment::dispatch($message->id, (int) $message->organization_id)->afterCommit();
+        } catch (Throwable $exception) {
+            // The persisted inbound event also schedules capture when processed.
+            Log::warning('Inbound attachment capture could not be queued.', [
+                'organization_id' => $message->organization_id,
+                'conversation_id' => $message->conversation_id,
+                'message_id' => $message->id,
+                'exception' => $exception::class,
+            ]);
+        }
     }
 
     /**
@@ -116,11 +141,14 @@ class ConversationAttachmentService
             now()->format('Y/m')
         );
 
-        Storage::disk(self::STORAGE_DISK)->putFileAs(
+        $written = Storage::disk(self::STORAGE_DISK)->putFileAs(
             dirname($stored['storage_path']),
             $file,
             $stored['stored_name']
         );
+        if ($written === false) {
+            throw new RuntimeException('Nao foi possivel armazenar o anexo enviado.');
+        }
 
         return [
             'media_type' => $mediaType,
@@ -161,6 +189,14 @@ class ConversationAttachmentService
 
     public function captureInboundAttachment(ConversationMessage $message): ?ConversationAttachment
     {
+        // All providers and retries share the same lock. No duplicate record or
+        // concurrent file write while another worker is downloading this media.
+        return Cache::lock('inbound-attachment:'.$message->organization_id.':'.$message->id, 240)
+            ->block(5, fn () => $this->captureInboundAttachmentLocked($message));
+    }
+
+    private function captureInboundAttachmentLocked(ConversationMessage $message): ?ConversationAttachment
+    {
         if (! in_array($message->message_type, array_keys(self::DEFINITIONS), true)) {
             return null;
         }
@@ -182,8 +218,9 @@ class ConversationAttachmentService
         }
 
         $binary = $this->fetchInboundAttachmentBinary($message, $mediaUrl);
-        $fileSize = $this->normalizeInboundFileSize($metadata['file_size'] ?? null) ?: strlen($binary);
-        $mimeType = strtolower((string) ($metadata['mime_type'] ?? $message->media_mime_type ?? 'application/octet-stream'));
+        // Provider-reported lengths may be stale or incorrect.
+        $fileSize = strlen($binary);
+        $mimeType = strtolower((string) ($metadata['mime_type'] ?? $message->media_mime_type ?? $this->dataUriMimeType($mediaUrl) ?? 'application/octet-stream'));
         $mediaType = $this->detectMediaTypeFromMessage($message->message_type, $mimeType);
 
         if (! $mediaType) {
@@ -192,7 +229,10 @@ class ConversationAttachmentService
 
         $this->assertSupportedSize($mediaType, $fileSize);
 
-        $displayName = $this->friendlyDisplayName($metadata['original_name'] ?? null, $mediaType, $mimeType);
+        $originalName = filled($metadata['original_name'] ?? null)
+            ? $metadata['original_name']
+            : ucfirst(self::DEFINITIONS[$mediaType]['label']).' '.($message->created_at?->format('Ymd-His') ?? $message->id);
+        $displayName = $this->friendlyDisplayName($originalName, $mediaType, $mimeType);
         $stored = $this->buildStoredPath(
             $message->organization_id,
             $message->conversation_id,
@@ -200,10 +240,12 @@ class ConversationAttachmentService
             $displayName,
             $mimeType,
             sha1($binary),
-            now()->format('Y/m')
+            $message->created_at?->format('Y/m') ?? now()->format('Y/m')
         );
 
-        Storage::disk(self::STORAGE_DISK)->put($stored['storage_path'], $binary);
+        if (! Storage::disk(self::STORAGE_DISK)->put($stored['storage_path'], $binary)) {
+            throw new RuntimeException('Nao foi possivel armazenar o anexo recebido.');
+        }
 
         $attachment = $this->createAttachmentRecord($message, [
             'media_type' => $mediaType,
@@ -216,7 +258,7 @@ class ConversationAttachmentService
             'storage_disk' => self::STORAGE_DISK,
             'metadata' => [
                 'source' => 'webhook_download',
-                'provider_url' => $mediaUrl,
+                'provider_url' => str_starts_with(strtolower(ltrim($mediaUrl)), 'data:') ? null : $mediaUrl,
                 'caption' => $metadata['caption'] ?? null,
             ],
         ]);
@@ -288,7 +330,7 @@ class ConversationAttachmentService
     {
         $payload = $message->payload ?? [];
         $data = $payload['data'] ?? $payload;
-        $innerMessage = $data['message'] ?? [];
+        $innerMessage = $data['message'] ?? $data['Message'] ?? [];
 
         $messageNode = match ($message->message_type) {
             'image' => $innerMessage['imageMessage'] ?? [],
@@ -301,6 +343,8 @@ class ConversationAttachmentService
         return [
             'provider_url' => $data['mediaUrl']
                 ?? $data['media_url']
+                ?? $innerMessage['mediaUrl']
+                ?? $innerMessage['media_url']
                 ?? $messageNode['url']
                 ?? $messageNode['directPath']
                 ?? null,
@@ -337,14 +381,16 @@ class ConversationAttachmentService
     private function detectMediaType(string $extension, string $mimeType): ?string
     {
         foreach (self::DEFINITIONS as $mediaType => $definition) {
-            if (in_array($extension, $definition['extensions'], true)) {
-                return $mediaType;
-            }
-
             foreach ($definition['mime_prefixes'] as $allowedMime) {
                 if ($mimeType === $allowedMime || str_starts_with($mimeType, $allowedMime.';')) {
                     return $mediaType;
                 }
+            }
+        }
+
+        foreach (self::DEFINITIONS as $mediaType => $definition) {
+            if (in_array($extension, $definition['extensions'], true)) {
+                return $mediaType;
             }
         }
 
@@ -370,13 +416,13 @@ class ConversationAttachmentService
             ]);
         }
 
-        if ($fileSize > $definition['max_bytes']) {
+        if ($fileSize > $this->maxBytes($mediaType)) {
             throw ValidationException::withMessages([
                 'attachment' => [
                     sprintf(
                         'O arquivo excede o limite para %s (%s).',
                         $definition['label'],
-                        $this->formatBytes($definition['max_bytes'])
+                        $this->formatBytes($this->maxBytes($mediaType))
                     ),
                 ],
             ]);
@@ -436,7 +482,6 @@ class ConversationAttachmentService
         $sanitizedOriginal = trim((string) $originalName);
 
         $baseName = pathinfo($sanitizedOriginal, PATHINFO_FILENAME);
-        $extension = pathinfo($sanitizedOriginal, PATHINFO_EXTENSION);
 
         $baseName = preg_replace('/[^\pL\pN\-\._ ]+/u', '', $baseName) ?? '';
         $baseName = preg_replace('/\s+/', ' ', trim($baseName)) ?? '';
@@ -445,9 +490,7 @@ class ConversationAttachmentService
             $baseName = ucfirst($defaultBaseName).' '.now()->format('Ymd-His');
         }
 
-        $resolvedExtension = strtolower($extension !== ''
-            ? $extension
-            : $this->extensionFromNameOrMime($sanitizedOriginal, $mimeType));
+        $resolvedExtension = $this->extensionFromNameOrMime($sanitizedOriginal, $mimeType);
 
         return $resolvedExtension !== ''
             ? sprintf('%s.%s', $baseName, $resolvedExtension)
@@ -456,18 +499,16 @@ class ConversationAttachmentService
 
     private function extensionFromNameOrMime(string $name, string $mimeType): string
     {
+        $normalizedMime = strtolower(trim(explode(';', $mimeType, 2)[0]));
+        $mimeExtension = config('attachments.mime_extensions', [])[$normalizedMime] ?? null;
+        if (is_string($mimeExtension) && $mimeExtension !== '') {
+            return $mimeExtension;
+        }
+
         $extension = strtolower((string) pathinfo($name, PATHINFO_EXTENSION));
 
         if ($extension !== '') {
             return $extension;
-        }
-
-        foreach (self::DEFINITIONS as $definition) {
-            foreach ($definition['mime_prefixes'] as $allowedMime) {
-                if ($mimeType === $allowedMime || str_starts_with($mimeType, $allowedMime.';')) {
-                    return $definition['default_extension'];
-                }
-            }
         }
 
         return 'bin';
@@ -488,8 +529,19 @@ class ConversationAttachmentService
 
     private function fetchInboundAttachmentBinary(ConversationMessage $message, string $mediaUrl): string
     {
-        if (preg_match('/^data:[^;]+;base64,(.+)$/s', $mediaUrl, $matches) === 1) {
-            $binary = base64_decode($matches[1], true);
+        $mediaUrl = ltrim($mediaUrl);
+        if (str_starts_with(strtolower($mediaUrl), 'data:')) {
+            $comma = strpos($mediaUrl, ',');
+            if ($comma === false || ! preg_match('/;base64\s*$/i', substr($mediaUrl, 0, $comma))) {
+                throw new RuntimeException('Data URI do anexo recebido e invalido ou nao utiliza Base64.');
+            }
+
+            $encoded = preg_replace('/\s+/', '', substr($mediaUrl, $comma + 1)) ?? '';
+            $maxBytes = $this->maxBytes($message->message_type);
+            if (strlen($encoded) > 4 * (int) ceil($maxBytes / 3)) {
+                throw new RuntimeException('O anexo recebido excede o limite de tamanho.');
+            }
+            $binary = base64_decode($encoded, true);
 
             if (is_string($binary) && $binary !== '') {
                 return $binary;
@@ -523,32 +575,11 @@ class ConversationAttachmentService
         return $response->body();
     }
 
-    private function normalizeInboundFileSize(mixed $value): ?int
+    private function dataUriMimeType(string $mediaUrl): ?string
     {
-        if (is_int($value)) {
-            return $value;
-        }
-
-        if (is_numeric($value)) {
-            return (int) $value;
-        }
-
-        if (is_array($value)) {
-            if (isset($value['low']) && is_numeric($value['low'])) {
-                $low = (int) $value['low'];
-                $high = isset($value['high']) && is_numeric($value['high'])
-                    ? (int) $value['high']
-                    : 0;
-
-                return $low + ($high * 4294967296);
-            }
-
-            if (isset($value['unsigned']) && is_numeric($value['unsigned']) && (int) $value['unsigned'] > 1) {
-                return (int) $value['unsigned'];
-            }
-        }
-
-        return null;
+        return preg_match('/^data:([^,]+);base64,/i', ltrim($mediaUrl), $matches) === 1
+            ? trim($matches[1])
+            : null;
     }
 
     private function contentMatchesMime(string $content, string $mimeType): bool

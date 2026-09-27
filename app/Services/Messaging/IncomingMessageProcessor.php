@@ -17,8 +17,6 @@ use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
-use Illuminate\Support\Facades\Log;
-use Throwable;
 
 class IncomingMessageProcessor
 {
@@ -40,53 +38,39 @@ class IncomingMessageProcessor
 
     public function process(ConversationMessage $message, array $messageData): void
     {
+        $this->attachmentService->queueInboundCapture($message);
         $organization = $message->conversation->organization;
         if (! $organization->hasFeature('conversations') || ($organization->settings['automation_engine'] ?? 'internal') === 'external') {
-            $this->dispatchAttachmentCaptureIfNeeded($message->id);
             $this->notifyPortalAboutNewArrivalIfNeeded($message->conversation);
 
             return;
         }
         $result = ['message' => $message, 'conversation' => $message->conversation, 'contact' => $message->conversation->contact];
         if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
             return;
         }
 
         if ($this->departmentSelectionService->handleIncomingMessage($result['conversation'], $result['message'])) {
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
             return;
         }
 
         if ($this->eventSalesFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
             return;
         }
 
         if ($this->salesMenuService->handleIncomingMessage($result['conversation'], $result['message'])) {
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
             return;
         }
 
         if ($this->paymentFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
             return;
         }
 
         if ($this->eventSalesFlowService->promptIfEligible($result['conversation'], $result['message'])) {
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
             return;
         }
 
         if ($this->salesMenuService->promptMenuIfEligible($result['conversation'], $result['message'])) {
-            $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
             return;
         }
 
@@ -94,19 +78,14 @@ class IncomingMessageProcessor
             $routedConversation = $result['conversation']->fresh(['currentDepartment', 'contact', 'whatsappInstance']);
 
             if ($routedConversation && $this->eventSalesFlowService->promptIfEligible($routedConversation, $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
                 return;
             }
 
             if ($routedConversation && $this->salesMenuService->promptMenuIfEligible($routedConversation, $result['message'])) {
-                $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
-
                 return;
             }
         }
         $this->notifyPortalAboutNewArrivalIfNeeded($result['conversation']);
-        $this->dispatchAttachmentCaptureIfNeeded($result['message']->id);
 
         (function () use ($result, $messageData) {
             $conversation = Conversation::query()->find($result['conversation']->id);
@@ -119,28 +98,6 @@ class IncomingMessageProcessor
             $this->autoReplyService->sendForIncomingMessage($conversation, $message, $messageData);
         })();
 
-    }
-
-    private function dispatchAttachmentCaptureIfNeeded(int $messageId): void
-    {
-        (function () use ($messageId) {
-            $message = ConversationMessage::query()->find($messageId);
-
-            if (! $message || blank($message->media_url)) {
-                return;
-            }
-
-            try {
-                $this->attachmentService->captureInboundAttachment($message);
-            } catch (Throwable $exception) {
-                Log::warning('Failed to capture inbound attachment.', [
-                    'message_id' => $messageId,
-                    'conversation_id' => $message->conversation_id,
-                    'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
-                ]);
-            }
-        })();
     }
 
     private function notifyPortalAboutNewArrivalIfNeeded(Conversation $conversation): void

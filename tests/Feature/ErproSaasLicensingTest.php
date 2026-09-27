@@ -198,6 +198,21 @@ class ErproSaasLicensingTest extends TestCase
         Queue::assertPushed(RefreshErproLicense::class, 1);
     }
 
+    public function test_audio_transcription_accepts_erpro_slug_without_bypassing_explicit_denial(): void
+    {
+        [$organization, $license] = $this->fixture();
+        $snapshot = $this->validPayload($organization);
+        $snapshot['entitlements'] = ['audio-transcription' => true];
+        $license->update(['status' => 'active', 'snapshot' => $snapshot, 'checked_at' => now(), 'last_validated_at' => now(), 'valid_until' => now()->addHour()]);
+        Http::fake();
+        $service = app(ErproLicenseService::class);
+        $this->assertTrue($service->allows($license, 'audio_transcription'));
+        $snapshot['entitlements']['audio_transcription'] = false;
+        $license->update(['snapshot' => $snapshot]);
+        $this->assertFalse($service->allows($license, 'audio_transcription'));
+        Http::assertNothingSent();
+    }
+
     private function fixture(): array
     {
         $organization = Organization::create([

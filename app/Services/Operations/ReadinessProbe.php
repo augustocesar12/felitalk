@@ -41,11 +41,11 @@ class ReadinessProbe
 
         if (config('health.readiness.storage', true)) {
             $checks['storage'] = $this->check(function (): void {
-                // Keep the probe in the configured disk root. Some production
-                // Flysystem adapters create new directories with owner-only
-                // permissions, which makes CLI and PHP-FPM disagree about
-                // readiness when they run as different users.
-                $path = 'readiness-'.Str::uuid().'.tmp';
+                // Probe the private media root used by inbound and outbound
+                // attachments. A root-only check can stay green while this
+                // nested directory is owned by the deploy user and PHP-FPM
+                // cannot create a conversation directory below it.
+                $path = 'whatsapp-attachments/.readiness-'.Str::uuid().'.tmp';
                 $disk = Storage::disk();
 
                 try {

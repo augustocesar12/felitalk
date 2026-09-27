@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\CaptureInboundConversationAttachment;
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
 use App\Jobs\ProcessConversationSaleAnalysis;
@@ -29,12 +30,14 @@ use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\AI\ConversationSaleContextAiService;
 use App\Services\Conversations\ConversationSaleItemExtractor;
 use App\Services\WhatsApp\ConversationAttachmentService;
+use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class ConversationInterfaceTest extends TestCase
@@ -4301,6 +4304,219 @@ class ConversationInterfaceTest extends TestCase
         $settings = $organization->settings ?? [];
         $settings['feature_overrides'][$feature] = true;
         $organization->forceFill(['settings' => $settings])->save();
+    }
+
+    public function test_inbound_data_uri_media_uses_real_mime_extension_and_is_idempotent(): void
+    {
+        Storage::fake('local');
+        Http::fake();
+        $conversation = $this->createConversation();
+        $service = app(ConversationAttachmentService::class);
+        $cases = [
+            ['image', 'image/jpeg', 'jpg'],
+            ['image', 'image/png', 'png'],
+            ['document', 'application/pdf', 'pdf'],
+            ['audio', 'audio/ogg; codecs=opus', 'ogg'],
+            ['audio', 'audio/mpeg', 'mp3'],
+            ['audio', 'audio/mp4', 'm4a'],
+            ['video', 'video/mp4', 'mp4'],
+        ];
+        foreach ($cases as [$type, $mime, $extension]) {
+            $message = $this->inboundMediaFixture($conversation, $type, $mime, 'arquivo.mp3');
+            $message->update(['media_url' => " \nDATA:".$mime.';base64,'.chunk_split(base64_encode('binary-'.$mime), 8, "\n")]);
+            $attachment = $service->captureInboundAttachment($message);
+            $duplicate = $service->captureInboundAttachment($message);
+            $this->assertSame($attachment->id, $duplicate->id);
+            $this->assertSame($mime, $attachment->mime_type);
+            $this->assertSame(strlen('binary-'.$mime), $attachment->file_size);
+            $this->assertStringEndsWith('.'.$extension, $attachment->stored_name);
+            $this->assertSame('arquivo.'.$extension, $attachment->display_name);
+            $this->assertSame('binary-'.$mime, Storage::disk('local')->get($attachment->storage_path));
+            $this->assertNull($attachment->metadata['provider_url']);
+        }
+        $this->assertSame(count($cases), $conversation->attachments()->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_malformed_data_uris_are_rejected_without_http_requests_or_records(): void
+    {
+        Storage::fake('local');
+        Http::fake();
+        $conversation = $this->createConversation();
+        foreach (['data:audio/ogg;base64', 'data:audio/ogg,hello', 'data:audio/ogg;base64,@@@', 'data:audio/ogg;base64,'] as $uri) {
+            $message = $this->inboundMediaFixture($conversation, 'audio', 'audio/ogg');
+            $message->update(['media_url' => $uri]);
+            try {
+                app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+                $this->fail('Malformed Data URI was accepted.');
+            } catch (\RuntimeException) {
+                $this->assertSame(0, $message->attachments()->count());
+            }
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_capture_job_is_tenant_scoped_and_duplicate_jobs_do_not_duplicate_attachment(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation();
+        $message = $this->inboundMediaFixture($conversation, 'audio', 'audio/ogg; codecs=opus');
+        $other = $this->createConversation();
+        $service = app(ConversationAttachmentService::class);
+        $tenants = app(TenantContext::class);
+        (new CaptureInboundConversationAttachment($message->id, $other->organization_id))->handle($service, $tenants);
+        $this->assertSame(0, $message->attachments()->count());
+        $job = new CaptureInboundConversationAttachment($message->id, $conversation->organization_id);
+        $job->handle($service, $tenants);
+        $job->handle($service, $tenants);
+        $this->assertSame(1, $message->attachments()->count());
+        $this->assertFalse($tenants->hasTenant());
+    }
+
+    public function test_capture_is_queued_after_commit_on_the_existing_background_queue(): void
+    {
+        Queue::fake();
+        $conversation = $this->createConversation();
+        $message = $this->inboundMediaFixture($conversation, 'audio', 'audio/ogg');
+        app(ConversationAttachmentService::class)->queueInboundCapture($message);
+        Queue::assertPushed(CaptureInboundConversationAttachment::class, fn ($job) => $job->messageId === $message->id && $job->organizationId === $conversation->organization_id
+            && $job->queue === 'default' && $job->afterCommit === true
+        );
+    }
+
+    public function test_configured_upload_limit_is_used_by_the_controller_service_and_summary(): void
+    {
+        Storage::fake('local');
+        config(['attachments.max_mb' => ['image' => 1, 'document' => 1, 'audio' => 1, 'video' => 1]]);
+        $conversation = $this->createConversation();
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+        $service = app(ConversationAttachmentService::class);
+        $this->assertSame(1024, $service->maximumUploadKilobytes());
+        $this->assertStringContainsString('ate 1 MB', $service->rulesSummary());
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachment' => UploadedFile::fake()->create('grande.pdf', 1025, 'application/pdf'),
+        ])->assertUnprocessable()->assertJsonValidationErrors('attachment');
+        $this->assertSame(0, $conversation->attachments()->count());
+    }
+
+    public function test_inbound_data_uri_cannot_bypass_size_limit_using_provider_file_length(): void
+    {
+        Storage::fake('local');
+        config(['attachments.max_mb.audio' => 1]);
+        $conversation = $this->createConversation();
+        $message = $this->inboundMediaFixture($conversation, 'audio', 'audio/ogg');
+        $message->update(['media_url' => 'data:audio/ogg;base64,'.base64_encode(str_repeat('a', 1024 * 1024 + 1))]);
+        $this->expectException(ValidationException::class);
+        app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+    }
+
+    public function test_attachment_capture_can_retry_a_failed_download_without_partial_records(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation();
+        $message = $this->inboundMediaFixture($conversation, 'audio', 'audio/ogg');
+        $message->update(['media_url' => 'https://media.example.test/retry.ogg']);
+        Http::fake(['https://media.example.test/retry.ogg' => Http::sequence()->push('', 503)->push('OggS-audio', 200)]);
+        $job = new CaptureInboundConversationAttachment($message->id, $conversation->organization_id);
+        $service = app(ConversationAttachmentService::class);
+        $tenants = app(TenantContext::class);
+        try {
+            $job->handle($service, $tenants);
+            $this->fail('First download should fail.');
+        } catch (\RuntimeException) {
+            $this->assertSame(0, $message->attachments()->count());
+        }
+        $job->handle($service, $tenants);
+        $this->assertSame(1, $message->attachments()->count());
+        $this->assertSame('OggS-audio', Storage::disk('local')->get($message->attachments()->first()->storage_path));
+    }
+
+    public function test_private_audio_serves_range_requests_for_playback(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation();
+        $message = $this->inboundMediaFixture($conversation, 'audio', 'audio/ogg');
+        $message->update(['media_url' => 'data:audio/ogg;base64,'.base64_encode('OggSabcdef')]);
+        $attachment = app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($user)->withHeader('Range', 'bytes=0-3')
+            ->get(route('conversations.attachments.show', [$conversation, $attachment]))
+            ->assertStatus(206)->assertHeader('Content-Range', 'bytes 0-3/10')->assertHeader('Accept-Ranges', 'bytes');
+    }
+
+    public function test_conversation_gallery_filters_paginates_and_respects_tenant_and_department(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation();
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ATTENDANT]);
+        $conversation->currentDepartment->users()->attach($user->id, [
+            'organization_id' => $conversation->organization_id, 'role' => 'attendant', 'is_active' => true,
+        ]);
+        $service = app(ConversationAttachmentService::class);
+        foreach (range(1, 13) as $index) {
+            $service->captureInboundAttachment($this->inboundMediaFixture($conversation, 'document', 'application/pdf', 'doc-'.$index.'.pdf'));
+        }
+        $hiddenDepartment = Department::create(['organization_id' => $conversation->organization_id, 'name' => 'Restrito', 'slug' => 'restrito', 'is_active' => true]);
+        $hidden = $this->inboundMediaFixture($conversation, 'document', 'application/pdf', 'arquivo-restrito.pdf');
+        $hidden->update(['department_id' => $hiddenDepartment->id]);
+        $service->captureInboundAttachment($hidden);
+        $service->captureInboundAttachment($this->inboundMediaFixture($conversation, 'audio', 'audio/ogg', 'voz.ogg'));
+        $other = $this->createConversation();
+        $url = route('conversations.attachments.gallery', $conversation);
+        $response = $this->actingAs($user)->getJson($url.'?media_type=document')->assertOk();
+        $html = $response->json('html');
+        $this->assertStringContainsString('Página 1 de 2', $html);
+        $this->assertStringNotContainsString('arquivo-restrito.pdf', $html);
+        $this->assertStringNotContainsString('voz.ogg', $html);
+        $this->assertStringContainsString('doc-1.pdf', $this->getJson($url.'?media_type=document&page=2')->assertOk()->json('html'));
+        $this->getJson(route('conversations.attachments.gallery', $other))->assertForbidden();
+        $this->getJson($url.'?media_type=invalid')->assertUnprocessable();
+        $this->get(route('conversations.show', $conversation).'?message_id='.$hidden->id)->assertNotFound();
+    }
+
+    public function test_gallery_renders_full_transcript_and_escapes_content(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation();
+        $message = $this->inboundMediaFixture($conversation, 'audio', 'audio/ogg');
+        $attachment = app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+        $text = str_repeat('Conteúdo integral. ', 300).'FINAL <script>alert(1)</script>';
+        $attachment->transcription()->create([
+            'organization_id' => $conversation->organization_id, 'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id, 'provider' => 'openai', 'status' => 'completed', 'transcript' => $text,
+        ]);
+        $html = view('conversations.attachments.partials.gallery-page', [
+            'attachments' => $conversation->attachments()->with('transcription')->paginate(12),
+            'showTranscriptions' => true, 'showOcr' => false,
+        ])->render();
+        $this->assertStringContainsString(e($text), $html);
+        $this->assertStringNotContainsString('<script>', $html);
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($user)->get(route('conversations.show', $conversation))->assertOk()->assertSee($text);
+    }
+
+    public function test_attachment_message_link_can_load_an_old_visible_message(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+        $first = $this->inboundMediaFixture($conversation, 'document', 'application/pdf');
+        foreach (range(1, 55) as $index) {
+            $this->inboundMediaFixture($conversation, 'document', 'application/pdf');
+        }
+        $this->actingAs($user)->get(route('conversations.show', $conversation).'?message_id='.$first->id)
+            ->assertOk()->assertViewHas('visibleMessages', fn ($messages) => $messages->contains('id', $first->id));
+    }
+
+    private function inboundMediaFixture(Conversation $conversation, string $type, string $mime, ?string $name = null): ConversationMessage
+    {
+        return ConversationMessage::create([
+            'organization_id' => $conversation->organization_id, 'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id, 'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound', 'sender_type' => 'contact', 'contact_phone' => $conversation->contact->phone,
+            'message_type' => $type, 'status' => 'received', 'media_mime_type' => $mime,
+            'media_url' => 'data:'.$mime.';base64,'.base64_encode('media-content'),
+            'payload' => ['data' => ['mimetype' => $mime, 'fileName' => $name, 'fileLength' => 1]],
+        ]);
     }
 
     private function createConversation(): Conversation

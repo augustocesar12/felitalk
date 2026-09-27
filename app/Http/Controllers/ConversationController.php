@@ -195,6 +195,12 @@ class ConversationController extends Controller
 
         $lastViewedInboundMessageId = $request->attributes->has('platform_view') ? null : $this->markInboundMessagesAsViewed($conversation);
         $visibleMessages = $this->departmentHierarchyService->visibleMessagesForConversation($conversation, $request->user());
+        $request->validate(['message_id' => ['nullable', 'integer', 'min:1']]);
+        if ($focusId = $request->integer('message_id')) {
+            $focused = $this->departmentHierarchyService->visibleMessagesByIds($conversation, $request->user(), [$focusId]);
+            abort_if($focused->isEmpty(), 404);
+            $visibleMessages = $this->departmentHierarchyService->visibleMessagesBeforeId($conversation, $request->user(), $focusId + 1);
+        }
         $visibleMessages->each(function (ConversationMessage $message) use ($request, $conversation) {
             $canManageMessage = $this->permissionService->canManageMessage($request->user(), $conversation, $message);
             $message->setAttribute('can_edit_from_panel', $canManageMessage && $message->canBeEditedFromPanel());

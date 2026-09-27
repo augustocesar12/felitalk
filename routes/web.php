@@ -302,6 +302,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/conversations/{conversation}/messages/history', [ConversationMessageController::class, 'history'])->name('conversations.messages.history');
     Route::get('/conversations/{conversation}/messages/latest', [ConversationMessageController::class, 'latest'])->name('conversations.messages.latest');
     Route::get('/conversations/{conversation}/attachments/{attachment}', [ConversationAttachmentController::class, 'show'])->name('conversations.attachments.show');
+    Route::get('/conversations/{conversation}/attachments', [ConversationAttachmentController::class, 'gallery'])->name('conversations.attachments.gallery');
     Route::post('/conversations/{conversation}/attachments/{attachment}/transcription', [ConversationAttachmentController::class, 'queueTranscription'])->name('conversations.attachments.transcription.store');
     Route::post('/conversations/{conversation}/assign', [ConversationController::class, 'assign'])->name('conversations.assign');
     Route::post('/conversations/{conversation}/transfer-department', [ConversationController::class, 'transferDepartment'])->name('conversations.transfer-department');
