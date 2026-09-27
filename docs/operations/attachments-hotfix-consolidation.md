@@ -60,7 +60,7 @@ runuser -u deploy_felitalk -- sudo -n /usr/local/sbin/felitalk-release-runtime p
 
 O executor valida SHA, paths, symlinks de `.env`/storage e o master PHP-FPM 8.3. A correção de ownership utiliza descritores de arquivos/diretórios, recusa symlinks, hardlinks e mounts inesperados e não concede acesso ao storage privado ao deploy. `www` passa a criar logs/caches/mídias; Composer permanece como deploy. O helper PHP-FPM faz reload gracioso do master configurado; se ele for compartilhado por outros sites PHP 8.3, o reload também recicla esses processos. Validar essa condição no provisionamento.
 
-**Sem executor/sudo pronto, o script aborta no preflight antes de migrations e troca de `current`.** A instalação não foi executada nesta tarefa. `prepare-only` também exige o executor e aplica migrations; não é um dry-run de banco.
+**Sem executor/sudo pronto, o script aborta no preflight antes de migrations e troca de `current`.** Em 27/09/2026 o operador informou que o executor restrito foi provisionado, o preflight passou e o primeiro deploy real via GitHub Actions terminou com sucesso. Esse registro não foi reverificado durante a implementação local do envio múltiplo. `prepare-only` também exige o executor e aplica migrations; não é um dry-run de banco.
 
 ## Publicação e rollback
 
@@ -80,11 +80,11 @@ O script instala dependências, prepara a release, executa migrations compatíve
 ## Riscos e pendências
 
 - Não foi comparado o conteúdo físico da release ativa com o commit; a consolidação cobre o handoff e os diffs locais disponíveis.
-- Instalar/verificar o executor administrativo, observar CI/deploy reais e confirmar restart de workers, permissões e PHP-FPM no host.
+- Manter a verificação do executor, workers, permissões e PHP-FPM como gate de cada release; o provisionamento, preflight e primeiro deploy via GitHub Actions foram informados como concluídos pelo operador em 27/09/2026.
 - Áudios antigos com `.mp3` no nome não foram renomeados; arquivos novos respeitam o MIME e o download local suporta Range.
 - O relato de transcrição cortada precisa de comparação com o registro real em produção; localmente banco/view mantêm texto completo.
 - A instância antiga com webhook 401 exige auditoria das configurações reais e permanece uma tarefa operacional separada. Nenhuma instância foi apagada/desabilitada.
 - Homologação real de vídeo/áudio outbound e Meta requer tenant/número de teste. Testes locais com mocks não comprovam entrega real.
 - Backups externos/retensão permanecem pendentes conforme restore/baseline; este trabalho não redefine RPO/RTO.
 
-Próxima etapa: validar os quatro testes Linux no CI, provisionar o executor restrito, publicar o commit testado via GitHub Actions e homologar mídias com destinatário de teste autorizado.
+Próxima etapa: manter os quatro testes Linux no CI e homologar mídias com destinatário de teste autorizado em cada provider.
