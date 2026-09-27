@@ -22,9 +22,11 @@ use App\Services\WhatsApp\WhatsAppCloudApiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
@@ -202,11 +204,33 @@ class ConversationMessageController extends Controller
     {
         abort_unless($this->permissionService->canReply($request->user(), $conversation), 403);
 
+        if ($request->hasFile('attachment') && $request->hasFile('attachments')) {
+            throw ValidationException::withMessages([
+                'attachments' => ['Envie o campo unitario ou o lote de anexos, nunca os dois na mesma requisicao.'],
+            ]);
+        }
+
         $validated = $request->validate([
             'body' => ['nullable', 'string', 'max:4000'],
-            'attachment' => ['required', 'file', 'max:'.$this->attachmentService->maximumUploadKilobytes()],
+            'attachment' => ['nullable', 'required_without:attachments', 'file', 'max:'.$this->attachmentService->maximumUploadKilobytes()],
+            'attachments' => ['nullable', 'required_without:attachment', 'array', 'min:1', 'max:'.$this->attachmentService->maximumBatchFiles()],
+            'attachments.*' => ['file', 'max:'.$this->attachmentService->maximumUploadKilobytes()],
             'message_template_id' => ['nullable', 'integer'],
         ]);
+
+        $isBatch = isset($validated['attachments']);
+        $files = $isBatch ? array_values($validated['attachments']) : [$validated['attachment']];
+        $totalBytes = 0;
+        foreach ($files as $index => $file) {
+            $validationKey = $isBatch ? 'attachments.'.$index : 'attachment';
+            $this->attachmentService->validateUploadedAttachment($file, $validationKey);
+            $totalBytes += (int) $file->getSize();
+        }
+        if ($isBatch && $totalBytes > $this->attachmentService->maximumBatchBytes()) {
+            throw ValidationException::withMessages([
+                'attachments' => ['O tamanho total dos anexos excede o limite configurado para o lote.'],
+            ]);
+        }
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
         $caption = filled($validated['body'] ?? null)
@@ -216,6 +240,16 @@ class ConversationMessageController extends Controller
                 $this->messageVariableService->render((string) $validated['body'], $conversation, $request->user())
             )
             : null;
+
+        if ($isBatch) {
+            return $this->storeAttachmentBatch(
+                $request,
+                $conversation,
+                $files,
+                $caption,
+                $validated['message_template_id'] ?? null
+            );
+        }
 
         [$message, $storedAttachment] = DB::transaction(function () use ($conversation, $request, $caption, $validated) {
             $this->claimQueuedConversationOnReply($request, $conversation);
@@ -251,6 +285,161 @@ class ConversationMessageController extends Controller
         $this->recordManualTemplateUsage($conversation, $message, $request, $validated['message_template_id'] ?? null);
 
         return $this->attemptSendMessage($request, $conversation, $message, false, $storedAttachment);
+    }
+
+    /**
+     * @param  array<int, UploadedFile>  $files
+     */
+    private function storeAttachmentBatch(
+        Request $request,
+        Conversation $conversation,
+        array $files,
+        ?string $caption,
+        mixed $templateId
+    ): JsonResponse|RedirectResponse {
+        $this->claimQueuedConversationOnReply($request, $conversation);
+        if ($this->shouldSendRealMessage($conversation)) {
+            abort_unless(
+                $conversation->whatsappInstance
+                && $conversation->whatsappInstance->organization_id === $conversation->organization_id
+                && $this->messagingAccess->allows($conversation->whatsappInstance),
+                403,
+                'Atendimento ou canal indisponivel na licenca.'
+            );
+        }
+
+        $batchId = (string) Str::uuid();
+        $results = [];
+        $total = count($files);
+
+        foreach ($files as $index => $file) {
+            try {
+                [$message, $attachment] = $this->persistOutboundAttachment(
+                    $request,
+                    $conversation,
+                    $file,
+                    $index === 0 ? $caption : null,
+                    [
+                        'id' => $batchId,
+                        'index' => $index,
+                        'position' => $index + 1,
+                        'count' => $total,
+                    ],
+                    'attachments.'.$index
+                );
+            } catch (Throwable $exception) {
+                Log::warning('Attachment batch item could not be persisted.', [
+                    'organization_id' => $conversation->organization_id,
+                    'conversation_id' => $conversation->id,
+                    'batch_id' => $batchId,
+                    'batch_index' => $index,
+                    'exception' => $exception::class,
+                ]);
+                $results[] = [
+                    'index' => $index,
+                    'name' => $file->getClientOriginalName(),
+                    'persisted' => false,
+                    'success' => false,
+                    'feedback' => 'Nao foi possivel armazenar este anexo.',
+                    'message' => null,
+                ];
+
+                continue;
+            }
+
+            if ($index === 0) {
+                $this->recordManualTemplateUsage($conversation, $message, $request, $templateId);
+            }
+
+            $sendResponse = $this->attemptSendMessage($request, $conversation, $message, false, $attachment);
+            $message->refresh()->load(['senderUser', 'attachments']);
+            $responseData = $sendResponse instanceof JsonResponse ? $sendResponse->getData(true) : [];
+            $success = $message->status !== 'failed';
+            $results[] = [
+                'index' => $index,
+                'name' => $file->getClientOriginalName(),
+                'persisted' => true,
+                'success' => $success,
+                'feedback' => $responseData['feedback'] ?? ($success ? 'Anexo processado.' : 'Falha no envio do anexo.'),
+                'message' => [
+                    'id' => $message->id,
+                    'status' => $message->status,
+                    'updated_at' => $message->updated_at?->toISOString(),
+                    'html' => $this->renderMessageHtml($request, $conversation, $message),
+                ],
+            ];
+        }
+
+        $succeeded = collect($results)->where('success', true)->count();
+        $failed = $total - $succeeded;
+        $conversation->refresh();
+        $feedback = $failed === 0
+            ? $total.' anexos enviados com sucesso.'
+            : $succeeded.' de '.$total.' anexos processados; '.$failed.' falharam. Use Reenviar apenas nas mensagens com falha.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => $failed === 0,
+                'partial' => $succeeded > 0 && $failed > 0,
+                'batch_id' => $batchId,
+                'feedback' => $feedback,
+                'results' => $results,
+                'conversation' => [
+                    'status' => $conversation->status,
+                    'last_message_at' => $conversation->last_message_at?->format('d/m/Y H:i'),
+                ],
+            ], $failed === 0 ? 200 : ($succeeded > 0 ? 207 : 422));
+        }
+
+        return redirect()
+            ->route('conversations.show', $conversation)
+            ->with($failed === 0 ? 'success' : 'error', $feedback);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $batch
+     * @return array{0:ConversationMessage,1:ConversationAttachment}
+     */
+    private function persistOutboundAttachment(
+        Request $request,
+        Conversation $conversation,
+        UploadedFile $file,
+        ?string $caption,
+        ?array $batch = null,
+        string $validationKey = 'attachment'
+    ): array {
+        return DB::transaction(function () use ($request, $conversation, $file, $caption, $batch, $validationKey) {
+            $this->claimQueuedConversationOnReply($request, $conversation);
+
+            $message = $this->messageService->createOutboundMediaMessage(
+                $conversation,
+                $request->user(),
+                $caption,
+                'document',
+                'application/octet-stream'
+            );
+            if ($batch !== null) {
+                $message->forceFill([
+                    'payload' => array_merge($message->payload ?? [], ['attachment_batch' => $batch]),
+                ])->save();
+            }
+
+            $fileAttributes = $this->attachmentService->storeUploadedAttachment(
+                $conversation,
+                $message,
+                $file,
+                $validationKey
+            );
+            $message->forceFill([
+                'message_type' => $fileAttributes['media_type'],
+                'media_mime_type' => $fileAttributes['mime_type'],
+                'body' => $caption,
+            ])->save();
+            $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
+            $this->recordSendEvent($conversation, $message);
+
+            return [$message, $attachment];
+        });
     }
 
     public function retry(Request $request, Conversation $conversation, ConversationMessage $message): JsonResponse|RedirectResponse
