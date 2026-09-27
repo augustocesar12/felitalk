@@ -9,6 +9,7 @@ use App\Models\ConversationAttachmentTranscription;
 use App\Models\Department;
 use App\Models\User;
 use App\Services\AI\ConversationAudioTranscriptionService;
+use App\Services\Storage\AttachmentStorageService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
@@ -17,7 +18,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -28,6 +28,7 @@ class ConversationAttachmentController extends Controller
         private readonly DepartmentHierarchyService $departmentHierarchyService,
         private readonly ConversationAttachmentService $attachmentService,
         private readonly ConversationAudioTranscriptionService $transcriptionService,
+        private readonly AttachmentStorageService $storageService,
     ) {}
 
     public function index(Request $request): View
@@ -88,6 +89,7 @@ class ConversationAttachmentController extends Controller
             'senders' => $senders,
             'filters' => $filters,
             'totals' => $totals,
+            'storageQuota' => $this->attachmentService->quotaSnapshot((int) $user->organization_id),
         ]);
     }
 
@@ -171,9 +173,20 @@ class ConversationAttachmentController extends Controller
 
         $attachment = $this->attachmentService->ensureDecryptedContent($attachment);
 
-        $disk = Storage::disk($attachment->storage_disk);
-        abort_unless($disk->exists($attachment->storage_path), 404);
+        abort_unless($this->storageService->exists($attachment), 404);
 
+        $disposition = $request->boolean('download') ? 'attachment' : 'inline';
+        if ($this->storageService->usesPresignedDelivery($attachment)) {
+            $expiresAt = now()->addMinutes(min(5, max(2, (int) config('attachments.temporary_url_minutes', 3))));
+            $url = $this->storageService->temporaryUrl($attachment, $expiresAt, [
+                'ResponseContentType' => $attachment->mime_type ?: 'application/octet-stream',
+                'ResponseContentDisposition' => sprintf('%s; filename="%s"', $disposition, addslashes($attachment->display_name)),
+            ]);
+
+            return redirect()->away($url);
+        }
+
+        $disk = $this->storageService->diskFor($attachment);
         if (config('filesystems.disks.'.$attachment->storage_disk.'.driver') === 'local') {
             // BinaryFileResponse supports Range requests for audio/video seek.
             return response()->file($disk->path($attachment->storage_path), [
@@ -185,8 +198,6 @@ class ConversationAttachmentController extends Controller
         $stream = $disk->readStream($attachment->storage_path);
         abort_unless(is_resource($stream), 404);
 
-        $disposition = $request->boolean('download') ? 'attachment' : 'inline';
-
         return response()->stream(function () use ($stream) {
             fpassthru($stream);
 
@@ -195,7 +206,7 @@ class ConversationAttachmentController extends Controller
             }
         }, 200, [
             'Content-Type' => $attachment->mime_type ?: 'application/octet-stream',
-            'Content-Length' => (string) $disk->size($attachment->storage_path),
+            'Content-Length' => (string) $this->storageService->size($attachment),
             'Content-Disposition' => sprintf('%s; filename="%s"', $disposition, addslashes($attachment->display_name)),
             'X-Content-Type-Options' => 'nosniff',
         ]);

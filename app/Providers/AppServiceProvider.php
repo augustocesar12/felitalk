@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Contracts\Meetings\MeetingProvider;
 use App\Contracts\Messaging\MessagingConnectionProvider;
+use App\Contracts\StorageQuotaResolver;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
@@ -16,6 +17,7 @@ use App\Services\Meetings\FeliMeetApiAdapter;
 use App\Services\Messaging\Adapters\EvolutionAdapter;
 use App\Services\Messaging\Adapters\MetaCloudApiAdapter;
 use App\Services\Messaging\MessagingProviderRegistry;
+use App\Services\Storage\ConfigStorageQuotaResolver;
 use App\Services\WhatsApp\EvolutionGoProvisioningService;
 use App\Tenancy\TenantContext;
 use Illuminate\Database\Events\QueryExecuted;
@@ -33,6 +35,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(TenantContext::class, fn () => new TenantContext);
         $this->app->bind(MeetingProvider::class, FeliMeetApiAdapter::class);
         $this->app->bind(MessagingConnectionProvider::class, EvolutionGoProvisioningService::class);
+        $this->app->bind(StorageQuotaResolver::class, ConfigStorageQuotaResolver::class);
         $this->app->singleton(AIProviderRegistry::class, fn ($app) => new AIProviderRegistry([$app->make(OpenAIProvider::class)]));
         $this->app->singleton(MessagingProviderRegistry::class, fn ($app) => new MessagingProviderRegistry([
             $app->make(EvolutionAdapter::class),

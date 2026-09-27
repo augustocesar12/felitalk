@@ -1,0 +1,491 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Contracts\StorageQuotaResolver;
+use App\Exceptions\StorageQuotaExceededException;
+use App\Jobs\CaptureInboundConversationAttachment;
+use App\Jobs\DeleteAttachmentObject;
+use App\Jobs\RetryGeneratedConversationAttachment;
+use App\Models\AttachmentDeletionOutbox;
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationAttachment;
+use App\Models\ConversationMessage;
+use App\Models\ConversationPayment;
+use App\Models\Department;
+use App\Models\Organization;
+use App\Models\OrganizationStorageUsage;
+use App\Models\WhatsappInstance;
+use App\Services\Payments\PaymentFlowService;
+use App\Services\Storage\AttachmentDeletionService;
+use App\Services\Storage\AttachmentStorageService;
+use App\Services\Storage\StorageQuotaService;
+use App\Services\WhatsApp\ConversationAttachmentService;
+use App\Services\WhatsApp\EvolutionGoService;
+use App\Tenancy\TenantContext;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Tests\TestCase;
+
+class AttachmentStorageHardeningTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_attachment_recovery_commands_are_scheduled_without_overlap(): void
+    {
+        $events = collect(app(Schedule::class)->events());
+
+        $deletions = $events->first(fn ($event) => str_contains($event->command ?? '', 'attachments:retry-deletions --limit=100'));
+        $pending = $events->first(fn ($event) => str_contains($event->command ?? '', 'attachments:retry-pending --limit=100'));
+
+        $this->assertNotNull($deletions);
+        $this->assertSame('*/15 * * * *', $deletions->expression);
+        $this->assertTrue($deletions->withoutOverlapping);
+        $this->assertNotNull($pending);
+        $this->assertSame('0 * * * *', $pending->expression);
+        $this->assertTrue($pending->withoutOverlapping);
+    }
+
+    public function test_inbound_quota_block_is_auditable_and_retry_is_idempotent(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $conversation = $this->createConversation('Inbound quota');
+        $message = $this->inboundMedia($conversation, 'quota-bytes');
+        $this->bindQuota(0);
+
+        try {
+            app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+            $this->fail('Quota exhaustion should block the inbound capture.');
+        } catch (StorageQuotaExceededException) {
+            // Expected: the message remains as an auditable capture backlog item.
+        }
+
+        $message->refresh();
+        $this->assertSame('quota_blocked', $message->mediaCaptureStatus());
+        $this->assertSame('received', $message->status);
+        $this->assertSame(0, $message->attachments()->count());
+        $this->assertDatabaseHas('conversation_messages', ['id' => $message->id]);
+
+        $this->bindQuota(100);
+        $attachment = app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+        $duplicate = app(ConversationAttachmentService::class)->captureInboundAttachment($message->fresh());
+
+        $this->assertSame($attachment?->id, $duplicate?->id);
+        $this->assertSame(1, $message->attachments()->count());
+        $this->assertSame('captured', $message->fresh()->mediaCaptureStatus());
+    }
+
+    public function test_provider_failure_is_distinct_from_quota_and_preserves_inbound_message(): void
+    {
+        Storage::fake('local');
+        Http::fake(['*' => Http::response('provider unavailable', 503)]);
+        $conversation = $this->createConversation('Inbound provider');
+        $message = $this->inboundMedia($conversation, null, 'https://provider.example.test/media/1');
+        $this->bindQuota(1000);
+
+        try {
+            app(ConversationAttachmentService::class)->captureInboundAttachment($message);
+            $this->fail('Provider failure should bubble for the bounded job retry.');
+        } catch (RuntimeException) {
+            $this->assertSame('provider_failed', $message->fresh()->mediaCaptureStatus());
+        }
+
+        $this->assertDatabaseHas('conversation_messages', ['id' => $message->id]);
+        $this->assertSame(0, $message->attachments()->count());
+    }
+
+    public function test_inbound_capture_job_stops_automatic_retry_when_quota_is_blocked(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation('Inbound bounded retry');
+        $message = $this->inboundMedia($conversation, 'quota-blocked');
+        $this->bindQuota(0);
+
+        (new CaptureInboundConversationAttachment(
+            (int) $message->id,
+            (int) $conversation->organization_id,
+        ))->handle(app(ConversationAttachmentService::class), app(TenantContext::class));
+
+        $this->assertSame('quota_blocked', $message->fresh()->mediaCaptureStatus());
+        $this->assertSame(0, $message->attachments()->count());
+    }
+
+    public function test_generated_qr_quota_failure_is_explicit_and_retry_does_not_duplicate(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation('Generated QR');
+        Storage::disk('local')->put('payments/qr.png', 'qr-bytes');
+        $payment = $this->payment($conversation, [
+            'qr_code_storage_disk' => 'local',
+            'qr_code_storage_path' => 'payments/qr.png',
+        ]);
+        $message = $this->generatedMessage($conversation, $payment, 'payment_qr', 'image', 'image/png');
+        $this->bindQuota(0);
+
+        app(PaymentFlowService::class)->retryGeneratedAttachment($message);
+
+        $message->refresh();
+        $this->assertSame('failed', $message->status);
+        $this->assertSame('quota_blocked', $message->internalMediaStatus());
+        $this->assertSame(0, $message->attachments()->count());
+        $this->assertNull($message->external_message_id);
+
+        $this->bindQuota(1000);
+        $provider = \Mockery::mock(EvolutionGoService::class);
+        $provider->shouldReceive('sendAttachment')->once()->andReturn([
+            'ok' => true,
+            'external_message_id' => 'generated-qr-1',
+        ]);
+        app()->instance(EvolutionGoService::class, $provider);
+        app()->forgetInstance(PaymentFlowService::class);
+
+        app(PaymentFlowService::class)->retryGeneratedAttachment($message->fresh());
+        app(PaymentFlowService::class)->retryGeneratedAttachment($message->fresh());
+
+        $message->refresh();
+        $this->assertSame('sent', $message->status);
+        $this->assertSame('sent', $message->internalMediaStatus());
+        $this->assertSame('generated-qr-1', $message->external_message_id);
+        $this->assertSame(1, $message->attachments()->count());
+    }
+
+    public function test_generated_receipt_quota_failure_has_terminal_recoverable_state(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation('Generated receipt');
+        $payment = $this->payment($conversation, ['status' => 'paid', 'paid_at' => now()]);
+        $message = $this->generatedMessage($conversation, $payment, 'payment_receipt', 'document', 'application/pdf');
+        $this->bindQuota(0);
+
+        app(PaymentFlowService::class)->retryGeneratedAttachment($message);
+
+        $message->refresh();
+        $this->assertSame('failed', $message->status);
+        $this->assertSame('quota_blocked', $message->internalMediaStatus());
+        $this->assertSame('storage_quota_exceeded', $message->payload['internal_media']['last_error_code']);
+        $this->assertSame(0, $message->attachments()->count());
+    }
+
+    public function test_retry_pending_command_is_tenant_scoped_and_queues_both_recoverable_types(): void
+    {
+        Queue::fake();
+        $first = $this->createConversation('Retry tenant A');
+        $second = $this->createConversation('Retry tenant B');
+        $inbound = $this->inboundMedia($first, 'pending');
+        $inbound->forceFill(['payload' => ['media_capture' => ['status' => 'quota_blocked']]])->save();
+        $payment = $this->payment($first);
+        $generated = $this->generatedMessage($first, $payment, 'payment_receipt', 'document', 'application/pdf');
+        $other = $this->inboundMedia($second, 'other');
+        $other->forceFill(['payload' => ['media_capture' => ['status' => 'quota_blocked']]])->save();
+
+        $this->assertSame(0, Artisan::call('attachments:retry-pending', [
+            '--organization_id' => $first->organization_id,
+        ]));
+
+        Queue::assertPushed(CaptureInboundConversationAttachment::class, 1);
+        Queue::assertPushed(CaptureInboundConversationAttachment::class, fn ($job) => $job->messageId === $inbound->id);
+        Queue::assertPushed(RetryGeneratedConversationAttachment::class, 1);
+        Queue::assertPushed(RetryGeneratedConversationAttachment::class, fn ($job) => $job->messageId === $generated->id);
+        Queue::assertNotPushed(CaptureInboundConversationAttachment::class, fn ($job) => $job->messageId === $other->id);
+    }
+
+    public function test_attachment_delete_releases_quota_only_after_local_object_is_deleted(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $conversation = $this->createConversation('Local deletion');
+        $this->bindQuota(1000);
+        $attachment = $this->storedAttachment($conversation, 'local-bytes');
+        $path = $attachment->storage_path;
+
+        $attachment->delete();
+        $outbox = AttachmentDeletionOutbox::query()->where('object_type', 'attachment')->firstOrFail();
+
+        Storage::disk('local')->assertExists($path);
+        $this->assertSame(strlen('local-bytes'), $this->usage($conversation)->used_bytes);
+        $this->assertSame(strlen('local-bytes'), app(StorageQuotaService::class)->pendingDeletionBytes((int) $conversation->organization_id));
+
+        app(AttachmentDeletionService::class)->process((int) $outbox->id);
+        app(AttachmentDeletionService::class)->process((int) $outbox->id);
+
+        Storage::disk('local')->assertMissing($path);
+        $this->assertSame('deleted', $outbox->fresh()->status);
+        $this->assertSame(0, $this->usage($conversation)->used_bytes);
+    }
+
+    public function test_staged_delete_does_not_remove_object_while_source_record_still_exists(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $conversation = $this->createConversation('Delete rollback guard');
+        $this->bindQuota(1000);
+        $attachment = $this->storedAttachment($conversation, 'still-referenced');
+        $path = $attachment->storage_path;
+        $outbox = app(AttachmentDeletionService::class)->stageAttachment($attachment, 'test_guard');
+
+        app(AttachmentDeletionService::class)->process((int) $outbox->id);
+
+        Storage::disk('local')->assertExists($path);
+        $this->assertSame('pending', $outbox->fresh()->status);
+        $this->assertSame(0, app(StorageQuotaService::class)->pendingDeletionBytes((int) $conversation->organization_id));
+        $this->assertSame(strlen('still-referenced'), $this->usage($conversation)->used_bytes);
+    }
+
+    public function test_failed_object_delete_stays_pending_and_keeps_quota_until_retry(): void
+    {
+        Storage::fake('r2');
+        config()->set('attachments.disk', 'r2');
+        Queue::fake();
+        $conversation = $this->createConversation('R2 deletion retry');
+        $this->bindQuota(1000);
+        $attachment = $this->storedAttachment($conversation, 'r2-bytes');
+        $path = $attachment->storage_path;
+        $attachment->delete();
+        $outbox = AttachmentDeletionOutbox::query()->where('object_type', 'attachment')->firstOrFail();
+
+        $storage = \Mockery::mock(AttachmentStorageService::class);
+        $storage->shouldReceive('deleteObjectIdempotently')->once()->andThrow(new RuntimeException('delete failed'));
+        $service = new AttachmentDeletionService($storage, app(StorageQuotaService::class));
+        try {
+            $service->process((int) $outbox->id);
+            $this->fail('Delete failure should be retried.');
+        } catch (RuntimeException) {
+            $this->assertSame('failed', $outbox->fresh()->status);
+        }
+
+        Storage::disk('r2')->assertExists($path);
+        $this->assertSame(strlen('r2-bytes'), $this->usage($conversation)->used_bytes);
+
+        app(AttachmentDeletionService::class)->process((int) $outbox->id);
+        Storage::disk('r2')->assertMissing($path);
+        $this->assertSame(0, $this->usage($conversation)->used_bytes);
+    }
+
+    public function test_message_and_conversation_cascades_stage_only_their_tenant_objects(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $this->bindQuota(1000);
+        $first = $this->createConversation('Cascade A');
+        $second = $this->createConversation('Cascade B');
+        $firstAttachment = $this->storedAttachment($first, 'first');
+        $secondAttachment = $this->storedAttachment($second, 'second');
+
+        $firstAttachment->message->delete();
+
+        $this->assertDatabaseMissing('conversation_attachments', ['id' => $firstAttachment->id]);
+        $this->assertDatabaseHas('conversation_attachments', ['id' => $secondAttachment->id]);
+        $this->assertSame(1, AttachmentDeletionOutbox::query()->where('object_type', 'attachment')->count());
+        $this->assertSame((int) $first->organization_id, (int) AttachmentDeletionOutbox::query()->firstOrFail()->organization_id);
+
+        $second->forceDelete();
+        $this->assertDatabaseMissing('conversation_attachments', ['id' => $secondAttachment->id]);
+        $this->assertSame(2, AttachmentDeletionOutbox::query()->where('object_type', 'attachment')->count());
+    }
+
+    public function test_organization_delete_preserves_object_and_prefix_tombstones(): void
+    {
+        Storage::fake('r2');
+        config()->set('attachments.disk', 'r2');
+        Queue::fake();
+        $this->bindQuota(1000);
+        $conversation = $this->createConversation('Organization cascade');
+        $attachment = $this->storedAttachment($conversation, 'tenant-object');
+        $organizationId = (int) $conversation->organization_id;
+        $storageUuid = $this->usage($conversation)->storage_uuid;
+
+        $conversation->organization->delete();
+
+        $this->assertDatabaseMissing('conversation_attachments', ['id' => $attachment->id]);
+        $this->assertDatabaseHas('attachment_deletion_outbox', [
+            'organization_id' => $organizationId,
+            'organization_storage_uuid' => $storageUuid,
+            'object_type' => 'attachment',
+        ]);
+        $this->assertDatabaseHas('attachment_deletion_outbox', [
+            'organization_id' => $organizationId,
+            'organization_storage_uuid' => $storageUuid,
+            'object_type' => 'organization_prefix',
+            'storage_path' => 'organizations/'.$storageUuid,
+        ]);
+    }
+
+    public function test_reconcile_counts_pending_deletions_until_physical_delete_succeeds(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $conversation = $this->createConversation('Reconcile deletion');
+        $this->bindQuota(1000);
+        $attachment = $this->storedAttachment($conversation, 'pending-delete');
+        $bytes = $attachment->file_size;
+        $attachment->delete();
+
+        Artisan::call('storage:reconcile', ['--organization' => $conversation->organization_id]);
+        $this->assertSame($bytes, $this->usage($conversation)->used_bytes);
+
+        $outbox = AttachmentDeletionOutbox::query()->where('object_type', 'attachment')->firstOrFail();
+        app(AttachmentDeletionService::class)->process((int) $outbox->id);
+        Artisan::call('storage:reconcile', ['--organization' => $conversation->organization_id]);
+        $this->assertSame(0, $this->usage($conversation)->used_bytes);
+    }
+
+    public function test_retry_deletions_command_only_queues_due_outbox_records(): void
+    {
+        Queue::fake();
+        $conversation = $this->createConversation('Deletion command');
+        $this->bindQuota(1000);
+        $attachment = $this->storedAttachment($conversation, 'delete-command');
+        $attachment->delete();
+        $outbox = AttachmentDeletionOutbox::query()->where('object_type', 'attachment')->firstOrFail();
+
+        Queue::fake();
+        $this->assertSame(0, Artisan::call('attachments:retry-deletions'));
+        Queue::assertPushed(DeleteAttachmentObject::class, fn ($job) => $job->outboxId === $outbox->id);
+    }
+
+    private function createConversation(string $name): Conversation
+    {
+        $organization = Organization::query()->create(['name' => $name, 'is_active' => true]);
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Atendimento',
+            'slug' => 'atendimento',
+            'is_default' => true,
+            'is_active' => true,
+        ]);
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'instance-'.$organization->id,
+            'base_url' => 'https://evolution.example.test',
+            'api_key' => 'test-key',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+        $contact = Contact::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Contato',
+            'phone' => '55119999'.str_pad((string) $organization->id, 5, '0', STR_PAD_LEFT),
+        ]);
+
+        return Conversation::query()->create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'waiting',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+        ]);
+    }
+
+    private function inboundMedia(Conversation $conversation, ?string $binary, ?string $url = null): ConversationMessage
+    {
+        return ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'document',
+            'media_url' => $url ?? 'data:application/pdf;base64,'.base64_encode((string) $binary),
+            'media_mime_type' => 'application/pdf',
+            'status' => 'received',
+            'payload' => ['media_capture' => ['status' => 'pending', 'attempts' => 0]],
+            'received_at' => now(),
+        ]);
+    }
+
+    private function payment(Conversation $conversation, array $attributes = []): ConversationPayment
+    {
+        return ConversationPayment::query()->create(array_merge([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'contact_id' => $conversation->contact_id,
+            'provider' => 'abacatepay',
+            'status' => 'pending',
+            'amount' => 1000,
+            'currency' => 'BRL',
+            'quantity' => 1,
+            'provider_payment_id' => 'payment-'.$conversation->organization_id,
+        ], $attributes));
+    }
+
+    private function generatedMessage(
+        Conversation $conversation,
+        ConversationPayment $payment,
+        string $source,
+        string $type,
+        string $mime,
+    ): ConversationMessage {
+        return ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => $type,
+            'media_mime_type' => $mime,
+            'status' => 'failed',
+            'payload' => [
+                'source' => $source,
+                'payment_id' => $payment->id,
+                'internal_media' => [
+                    'status' => 'quota_blocked',
+                    'source' => $source,
+                    'payment_id' => $payment->id,
+                    'attempts' => 0,
+                ],
+            ],
+        ]);
+    }
+
+    private function storedAttachment(Conversation $conversation, string $binary): ConversationAttachment
+    {
+        $message = $this->inboundMedia($conversation, $binary);
+        $stored = app(ConversationAttachmentService::class)->storeBinaryAttachment(
+            (int) $conversation->organization_id,
+            $binary,
+            'file.pdf',
+        );
+
+        return app(ConversationAttachmentService::class)->createAttachmentRecord($message, array_merge($stored, [
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'display_name' => 'file.pdf',
+            'original_name' => 'file.pdf',
+        ]));
+    }
+
+    private function usage(Conversation $conversation): OrganizationStorageUsage
+    {
+        return OrganizationStorageUsage::query()->where('organization_id', $conversation->organization_id)->firstOrFail();
+    }
+
+    private function bindQuota(int $bytes): void
+    {
+        config()->set('storage_quota.enabled', true);
+        app()->bind(StorageQuotaResolver::class, fn () => new class($bytes) implements StorageQuotaResolver
+        {
+            public function __construct(private readonly int $bytes) {}
+
+            public function quotaBytes(Organization $organization): int
+            {
+                return $this->bytes;
+            }
+        });
+    }
+}
