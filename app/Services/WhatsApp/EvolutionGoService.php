@@ -7,15 +7,17 @@ use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\MessagingAccessPolicy;
+use App\Services\Storage\AttachmentStorageService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Throwable;
 
 class EvolutionGoService
 {
+    public function __construct(private readonly AttachmentStorageService $attachmentStorage) {}
+
     private function assertOutboundAllowed(WhatsappInstance $instance): void
     {
         if (! app(MessagingAccessPolicy::class)->allows($instance, true)) {
@@ -929,13 +931,11 @@ class EvolutionGoService
 
     private function attachmentBinary(ConversationAttachment $attachment): string
     {
-        $disk = Storage::disk($attachment->storage_disk);
-
-        if (! $disk->exists($attachment->storage_path)) {
+        if (! $this->attachmentStorage->exists($attachment)) {
             throw new InvalidArgumentException('Attachment file not found on configured storage.');
         }
 
-        return $disk->get($attachment->storage_path);
+        return $this->attachmentStorage->get($attachment);
     }
 
     private function decodeMediaBodyToBinary(string $body): ?string

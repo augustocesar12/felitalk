@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\ConversationAttachmentController;
 use App\Jobs\CaptureInboundConversationAttachment;
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
@@ -21,6 +22,7 @@ use App\Models\DepartmentBusinessHour;
 use App\Models\MessageTemplate;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
+use App\Models\OrganizationStorageUsage;
 use App\Models\Student;
 use App\Models\Tag;
 use App\Models\User;
@@ -29,15 +31,18 @@ use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\AI\ConversationSaleContextAiService;
 use App\Services\Conversations\ConversationSaleItemExtractor;
+use App\Services\Storage\AttachmentStorageService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
 
 class ConversationInterfaceTest extends TestCase
@@ -2730,6 +2735,9 @@ class ConversationInterfaceTest extends TestCase
         $this->assertNull($messages[2]->body);
         $this->assertSame($messages->pluck('id')->all(), $response->json('results.*.message.id'));
         $this->assertSame(3, $conversation->attachments()->count());
+        $usage = OrganizationStorageUsage::query()->where('organization_id', $conversation->organization_id)->firstOrFail();
+        $this->assertSame(33 * 1024, (int) $usage->used_bytes);
+        $this->assertSame(0, (int) $usage->reserved_bytes);
         Http::assertSentCount(3);
     }
 
@@ -2784,8 +2792,37 @@ class ConversationInterfaceTest extends TestCase
         $this->assertSame('partial-retry', $messages[1]->external_message_id);
         $this->assertSame(1, $messages[1]->payload['retry_count']);
         $this->assertSame(3, ConversationAttachment::query()->where('conversation_id', $conversation->id)->count());
+        $usage = OrganizationStorageUsage::query()->where('organization_id', $conversation->organization_id)->firstOrFail();
+        $this->assertSame(30 * 1024, (int) $usage->used_bytes);
+        $this->assertSame(0, (int) $usage->reserved_bytes);
         Http::assertSentCount(4);
         $this->assertSame($failed->id, $response->json('results.1.message.id'));
+    }
+
+    public function test_multi_attachment_quota_rejection_happens_before_any_message_is_persisted(): void
+    {
+        Storage::fake('local');
+        config(['storage_quota.enabled' => true, 'storage_quota.default_gb' => 0]);
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachments' => [
+                UploadedFile::fake()->create('primeiro.pdf', 10, 'application/pdf'),
+                UploadedFile::fake()->create('segundo.pdf', 10, 'application/pdf'),
+            ],
+        ])->assertUnprocessable();
+
+        $this->assertSame(0, ConversationMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->count());
+        $usage = OrganizationStorageUsage::query()->where('organization_id', $conversation->organization_id)->firstOrFail();
+        $this->assertSame(0, (int) $usage->used_bytes);
+        $this->assertSame(0, (int) $usage->reserved_bytes);
     }
 
     public function test_multiple_attachments_use_the_existing_meta_provider_flow_per_file(): void
@@ -4760,6 +4797,82 @@ class ConversationInterfaceTest extends TestCase
             'media_url' => 'data:'.$mime.';base64,'.base64_encode('media-content'),
             'payload' => ['data' => ['mimetype' => $mime, 'fileName' => $name, 'fileLength' => 1]],
         ]);
+    }
+
+    public function test_r2_temporary_url_is_created_only_after_tenant_and_department_acl(): void
+    {
+        $conversation = $this->createConversation();
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'contact_phone' => $conversation->contact->phone,
+            'message_type' => 'document',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $conversation->current_department_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => 32,
+            'storage_disk' => 'r2',
+            'storage_path' => 'organizations/opaque/attachments/2026/09/item.pdf',
+            'stored_name' => 'item.pdf',
+            'display_name' => 'Documento.pdf',
+        ]);
+
+        $otherOrganization = Organization::query()->create(['name' => 'Other tenant']);
+        $otherTenantUser = User::factory()->create([
+            'organization_id' => $otherOrganization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+        $storage = \Mockery::mock(AttachmentStorageService::class);
+        $storage->shouldNotReceive('exists');
+        $storage->shouldNotReceive('temporaryUrl');
+        app()->instance(AttachmentStorageService::class, $storage);
+        $request = Request::create('/attachment-test');
+        $request->setUserResolver(fn () => $otherTenantUser);
+        try {
+            app(ConversationAttachmentController::class)->show($request, $conversation, $attachment);
+            $this->fail('A different tenant must not reach the R2 object.');
+        } catch (HttpExceptionInterface $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+        $storage = \Mockery::mock(AttachmentStorageService::class);
+        $pdf = "%PDF-1.4\n%%EOF";
+        $storage->shouldReceive('exists')->twice()->with($attachment)->andReturnTrue();
+        $storage->shouldReceive('get')->once()->with($attachment)->andReturn($pdf);
+        $storage->shouldReceive('usesPresignedDelivery')->once()->with($attachment)->andReturnTrue();
+        $storage->shouldReceive('temporaryUrl')->once()->with(
+            $attachment,
+            \Mockery::type(\DateTimeInterface::class),
+            \Mockery::on(fn (array $options): bool => ($options['ResponseContentType'] ?? null) === 'application/pdf')
+        )->andReturn('https://r2.example.test/private-object?signature=fake');
+        app()->instance(AttachmentStorageService::class, $storage);
+
+        $request = Request::create('/attachment-test');
+        $request->setUserResolver(fn () => $user);
+        $response = app(ConversationAttachmentController::class)
+            ->show($request, $conversation, $attachment);
+        $this->assertSame(302, $response->getStatusCode(), json_encode([
+            'class' => $response::class,
+            'headers' => $response->headers->all(),
+        ]));
+        $this->assertSame('https://r2.example.test/private-object?signature=fake', $response->getTargetUrl());
     }
 
     private function createConversation(): Conversation

@@ -5,14 +5,17 @@ namespace App\Services\WhatsApp;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
+use App\Services\Messaging\MessagingAccessPolicy;
+use App\Services\Storage\AttachmentStorageService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Throwable;
 
 class WhatsAppCloudApiService
 {
+    public function __construct(private readonly AttachmentStorageService $attachmentStorage) {}
+
     public function testInstanceConnection(WhatsappInstance $instance): array
     {
         $phoneNumberId = $instance->cloudApiPhoneNumberId();
@@ -282,16 +285,14 @@ class WhatsAppCloudApiService
 
     private function uploadMedia(WhatsappInstance $instance, ConversationAttachment $attachment): string
     {
-        $disk = Storage::disk($attachment->storage_disk);
-
-        if (! $disk->exists($attachment->storage_path)) {
+        if (! $this->attachmentStorage->exists($attachment)) {
             throw new InvalidArgumentException('Attachment file not found on configured storage.');
         }
 
         $response = Http::withToken((string) $instance->cloudApiAccessToken())
             ->connectTimeout(10)
             ->timeout($this->timeoutSeconds($instance))
-            ->attach('file', $disk->get($attachment->storage_path), $attachment->display_name)
+            ->attach('file', $this->attachmentStorage->get($attachment), $attachment->display_name)
             ->post($this->graphEndpoint($instance, '/'.$instance->cloudApiPhoneNumberId().'/media'), [
                 'messaging_product' => 'whatsapp',
                 'type' => $attachment->mime_type,
@@ -457,7 +458,7 @@ class WhatsAppCloudApiService
 
     private function assertOutboundAllowed(WhatsappInstance $instance): void
     {
-        if (! app(\App\Services\Messaging\MessagingAccessPolicy::class)->allows($instance, true)) {
+        if (! app(MessagingAccessPolicy::class)->allows($instance, true)) {
             throw new \RuntimeException('WhatsApp outbound operation is not authorized.');
         }
     }
