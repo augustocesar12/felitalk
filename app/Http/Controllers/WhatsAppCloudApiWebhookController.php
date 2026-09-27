@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Conversation;
-use App\Models\ConversationMessage;
 use App\Models\MetaEmbeddedSignupSetting;
 use App\Models\WhatsappInstance;
 use App\Services\Events\EventSalesFlowService;
@@ -22,11 +21,11 @@ use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Throwable;
 
 class WhatsAppCloudApiWebhookController extends Controller
@@ -77,6 +76,7 @@ class WhatsAppCloudApiWebhookController extends Controller
         // an instance-specific secret still requires the phone number in the body.
         if (! preg_match('/^sha256=[a-fA-F0-9]{64}$/', (string) $request->header('X-Hub-Signature-256', ''))) {
             Log::notice('Meta webhook authentication failed.', ['reason' => 'missing_or_malformed_signature']);
+
             return response()->json(['success' => false, 'message' => 'Unauthorized webhook request.'], 401);
         }
         try {
@@ -85,11 +85,15 @@ class WhatsAppCloudApiWebhookController extends Controller
             foreach (($payload['entry'] ?? []) as $entry) {
                 foreach (($entry['changes'] ?? []) as $change) {
                     $value = $change['value'] ?? [];
-                    if (! is_array($value)) continue;
+                    if (! is_array($value)) {
+                        continue;
+                    }
                     $phoneId = (string) ($value['metadata']['phone_number_id'] ?? '');
                     foreach (['messages', 'statuses'] as $kind) {
                         foreach (($value[$kind] ?? []) as $node) {
-                            if (is_array($node)) $items[] = compact('value', 'phoneId', 'kind', 'node');
+                            if (is_array($node)) {
+                                $items[] = compact('value', 'phoneId', 'kind', 'node');
+                            }
                         }
                     }
                 }
@@ -110,6 +114,7 @@ class WhatsAppCloudApiWebhookController extends Controller
                         $authenticated = true;
                     }
                 }
+
                 return $authenticated
                     ? response()->json(['success' => true, 'ignored' => true, 'reason' => 'unsupported_event'])
                     : response()->json(['success' => false, 'message' => 'Unauthorized webhook request.'], 401);
@@ -120,6 +125,7 @@ class WhatsAppCloudApiWebhookController extends Controller
                 $instance = $this->findInstanceByPhoneNumberId($item['phoneId'], true);
                 if (! $instance) {
                     Log::warning('Meta webhook channel not found.', ['phone_number_id_suffix' => substr($item['phoneId'], -4)]);
+
                     return response()->json(['success' => false, 'message' => 'WhatsApp instance not found.'], 404);
                 }
                 if (! $this->isAuthorizedSignature($request, $instance)) {
@@ -134,6 +140,7 @@ class WhatsAppCloudApiWebhookController extends Controller
                 if (! $this->messagingAccess->allows($instance)) {
                     Log::notice('Meta webhook ignored for unauthorized tenant.', ['organization_id' => $instance->organization_id, 'instance_id' => $instance->id]);
                     $results[] = ['success' => true, 'ignored' => true, 'reason' => 'entitlement_denied'];
+
                     continue;
                 }
                 $single = ['entry' => [['changes' => [['value' => array_merge($item['value'], [
@@ -176,6 +183,7 @@ class WhatsAppCloudApiWebhookController extends Controller
                 $this->conversationService->registerMessageReceived($conversation, $message);
                 app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
                     'message.received', ['message_id' => $message->id, 'message_data' => $data], 'received:'.$message->id);
+
                 return compact('contact', 'conversation', 'message');
             });
         } catch (UniqueConstraintViolationException $exception) {
@@ -184,6 +192,8 @@ class WhatsAppCloudApiWebhookController extends Controller
             }
             throw $exception;
         }
+        $this->attachmentService->queueInboundCapture($result['message']);
+
         return ['success' => true, 'contact_id' => $result['contact']->id,
             'conversation_id' => $result['conversation']->id, 'message_id' => $result['message']->id];
     }
@@ -285,6 +295,7 @@ class WhatsAppCloudApiWebhookController extends Controller
             Log::error('Meta webhook signature verification is not configured.', [
                 'instance_id' => $instance->id, 'organization_id' => $instance->organization_id,
             ]);
+
             return false;
         }
 
@@ -303,6 +314,7 @@ class WhatsAppCloudApiWebhookController extends Controller
                 'instance_id' => $instance->id,
             ]);
         }
+
         return $authorized;
     }
 
@@ -313,28 +325,6 @@ class WhatsAppCloudApiWebhookController extends Controller
             'delivered' => 'DELIVERY_ACK',
             default => strtoupper($status),
         };
-    }
-
-    private function dispatchAttachmentCaptureIfNeeded(int $messageId): void
-    {
-        dispatch(function () use ($messageId) {
-            $message = ConversationMessage::query()->find($messageId);
-
-            if (! $message || blank($message->media_url)) {
-                return;
-            }
-
-            try {
-                $this->attachmentService->captureInboundAttachment($message);
-            } catch (Throwable $exception) {
-                Log::warning('Failed to capture inbound attachment from Cloud API.', [
-                    'message_id' => $messageId,
-                    'conversation_id' => $message->conversation_id,
-                    'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
-                ]);
-            }
-        })->afterResponse();
     }
 
     private function notifyPortalAboutNewArrivalIfNeeded(Conversation $conversation): void

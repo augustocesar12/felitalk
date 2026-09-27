@@ -64,6 +64,11 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Validate release scripts
+        run: |
+          bash -n deployment/deploy-release.sh deployment/felitalk-release-runtime.sh
+          python3 tests/deployment/test_runtime_permissions.py
+
       - name: Run test suite
         env:
           APP_ENV: testing

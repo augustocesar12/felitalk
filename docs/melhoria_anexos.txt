@@ -1,0 +1,860 @@
+Sim. O melhor é passar para o Codex um handoff técnico completo, separando o que foi alterado, o que foi validado em produção, o que foi apenas hotfix no release ativo e o que ainda precisa ser implementado — incluindo a área de anexos equivalente à existente no Atendimento Escolar.
+Abaixo está um log já pronto para você copiar e enviar ao Codex.
+Handoff técnico — FeliTalk: anexos, áudio, transcrição e Evolution Go
+Contexto
+Sistema: FeliTalk
+Aplicação Laravel em produção:
+/www/wwwroot/atendimento.felitalk.com.br
+
+O Nginx não serve diretamente a raiz do projeto. O document root é:
+/www/wwwroot/atendimento.felitalk.com.br/current/public
+
+current é um symlink para releases atômicos:
+current -> releases/2a818d38f11145394d0bfdc799f5706d47e0d82c
+
+Essa diferença foi a causa de parte importante do diagnóstico: alterações inicialmente realizadas na raiz do projeto não eram usadas pelo PHP web, porque produção executava o código dentro de current.
+Regra importante para qualquer correção
+Não considerar a raiz como runtime de produção.
+Para comandos Artisan relacionados ao sistema em execução:
+cd /www/wwwroot/atendimento.felitalk.com.br/current
+php artisan ...
+
+As correções abaixo precisam ser consolidadas na fonte versionada/repositório e publicadas por novo release, não permanecer apenas como alterações manuais dentro de current.
+1. Entitlement de transcrição de áudio
+O ERPRO fornece o entitlement externo:
+audio-transcription
+
+O FeliTalk usa internamente:
+audio_transcription
+
+No release ativo, o module_map possuía somente:
+'module_map' => [
+    'whatsapp_meta' => 'whatsapp-meta',
+],
+
+Foi acrescentado:
+'audio_transcription' => 'audio-transcription',
+
+Arquivo:
+config/event_engine.php
+
+Resultado validado para a organização 5:
+ERPRO entitlement: true
+mapped_slug: audio-transcription
+hasFeature('audio_transcription'): true
+
+Antes da correção, o entitlement existia no ERPRO, mas hasFeature('audio_transcription') retornava falso.
+Manter arquitetura
+Não alterar o Blade para utilizar diretamente audio-transcription.
+A arquitetura correta permanece:
+ERPRO
+audio-transcription
+        ↓
+adapter/module_map
+        ↓
+FeliTalk
+audio_transcription
+
+2. Evolution Go — mídia inbound em Data URI
+O Evolution Go entrega mídia recebida pelo WhatsApp diretamente no webhook em formato:
+data:<mime>;base64,<conteúdo>
+
+Exemplo real de áudio:
+data:audio/ogg; codecs=opus;base64,...
+
+O código antigo tentava tratar media_url como URL HTTP, causando erro:
+The scheme 'data' is not supported.
+
+Foi corrigido:
+app/Services/WhatsApp/ConversationAttachmentService.php
+
+No método:
+fetchInboundAttachmentBinary()
+
+Foi acrescentado tratamento explícito para Data URI:
+if (str_starts_with(strtolower(ltrim($mediaUrl)), 'data:')) {
+    $commaPosition = strpos($mediaUrl, ',');
+
+    if ($commaPosition === false) {
+        throw new RuntimeException(
+            'Data URI do anexo recebido é inválido.'
+        );
+    }
+
+    $header = substr($mediaUrl, 0, $commaPosition);
+    $encodedContent = substr($mediaUrl, $commaPosition + 1);
+
+    if (stripos($header, ';base64') === false) {
+        throw new RuntimeException(
+            'Data URI do anexo recebido não está codificado em Base64.'
+        );
+    }
+
+    $encodedContent =
+        preg_replace('/\s+/', '', $encodedContent)
+        ?? $encodedContent;
+
+    $binary = base64_decode($encodedContent, true);
+
+    if ($binary === false || $binary === '') {
+        throw new RuntimeException(
+            'Não foi possível decodificar o anexo recebido em Base64.'
+        );
+    }
+
+    return $binary;
+}
+
+Isso é importante porque o cabeçalho pode conter parâmetros adicionais:
+audio/ogg; codecs=opus;base64
+
+e não somente:
+audio/ogg;base64
+
+Resultado validado
+Funcionou para:
+audio/ogg; codecs=opus
+image/jpeg
+
+Uma imagem inbound antiga foi processada manualmente como www e gerou corretamente:
+media_type: image
+mime_type: image/jpeg
+ConversationAttachment criado
+arquivo existente no storage
+
+Portanto a correção é genérica e não específica para áudio.
+3. Captura automática de anexos inbound no Evolution Go
+O controller possuía o método:
+dispatchAttachmentCaptureIfNeeded()
+
+mas o fluxo de criação de mensagem inbound não o chamava após criar a mensagem.
+Arquivo:
+app/Http/Controllers/EvolutionGoWebhookController.php
+
+Após:
+$result = DB::transaction(...)
+
+foi acrescentado:
+$this->dispatchAttachmentCaptureIfNeeded(
+    $result['message']->id
+);
+
+A chamada está posicionada depois da transação/commit e antes do response()->json().
+Durante o diagnóstico, o helper foi temporariamente alterado de:
+dispatch(function () {
+    ...
+})->afterResponse();
+
+para execução síncrona:
+private function dispatchAttachmentCaptureIfNeeded(
+    int $messageId
+): void {
+    $message = ConversationMessage::query()
+        ->find($messageId);
+
+    if (! $message || blank($message->media_url)) {
+        return;
+    }
+
+    try {
+        $this->attachmentService
+            ->captureInboundAttachment($message);
+    } catch (Throwable $exception) {
+        Log::warning(
+            'Failed to capture inbound attachment.',
+            [
+                'message_id' => $messageId,
+                'conversation_id' =>
+                    $message->conversation_id,
+                'exception' =>
+                    $exception::class,
+                'error' =>
+                    $exception->getMessage(),
+            ]
+        );
+    }
+}
+
+Resultado validado
+Mensagem nova de áudio após o hotfix:
+message_id: 157
+message_type: audio
+attachment_id: 4
+mime: audio/ogg; codecs=opus
+
+Ou seja:
+Evolution Go
+→ webhook
+→ ConversationMessage
+→ captureInboundAttachment()
+→ ConversationAttachment
+
+passou a funcionar automaticamente.
+Recomenda-se para versão definitiva
+Não manter necessariamente a captura síncrona em produção.
+Criar um Job dedicado, por exemplo:
+CaptureInboundConversationAttachment
+
+com fila própria ou default/events, garantindo:
+- idempotência;
+- retries controlados;
+- logging;
+- não bloquear o webhook;
+- attachment criado uma única vez;
+- tratamento uniforme para Evolution Go e Meta.
+4. Storage compartilhado entre releases
+O storage do release ativo está corretamente compartilhado:
+current/storage
+→ /www/wwwroot/atendimento.felitalk.com.br/shared/storage
+
+Esse modelo deve ser preservado.
+Foi identificado um problema durante testes manuais: attachments criados via:
+php artisan tinker
+
+executados como root criaram diretórios:
+drwx------ root root
+
+Exemplo:
+whatsapp-attachments/
+    org-5/
+        conversation-25/
+            message-155/
+
+O worker executado como www não conseguia atravessar esses diretórios, causando:
+Arquivo de audio nao encontrado no storage.
+
+Foram corrigidas as permissões da árvore utilizada no teste.
+Regra operacional
+Qualquer teste que grave arquivos deve ser executado como usuário da aplicação:
+runuser -u www -- env HOME=/tmp \
+/www/server/php/83/bin/php artisan tinker
+
+Não usar Tinker como root para criar attachments.
+5. Canal de log da transcrição
+O arquivo:
+storage/logs/transcriptions-2026-09-25.log
+
+foi criado durante testes como:
+root:www
+0644
+
+O PHP-FPM/worker www não conseguia escrever nele.
+O resultado era HTTP 500 ao solicitar transcrição:
+Failed to open stream: Permission denied
+
+Foi corrigido ownership/permissão para permitir escrita pelo usuário www.
+A versão definitiva do deploy deve garantir que:
+storage/
+bootstrap/cache/
+
+tenham ownership/permissões consistentes com o usuário de runtime.
+6. Worker de transcrição
+Existe worker dedicado:
+queue:work rabbitmq \
+--queue=transcriptions \
+--sleep=1 \
+--tries=2 \
+--timeout=180
+
+Executado via Supervisor como:
+www
+
+Também existem workers para:
+default
+events
+realtime
+automations
+payments
+transcriptions
+
+Foi necessário executar:
+php artisan queue:restart
+
+porque workers Laravel são processos long-lived e estavam com configuração antiga em memória.
+Deploy deve reiniciar workers
+Após publicação:
+php artisan optimize:clear
+php artisan queue:restart
+
+e também recarregar PHP-FPM.
+7. PHP-FPM e releases
+Outro problema encontrado foi código antigo em memória após hotfix.
+Mesmo com arquivo atualizado no release ativo, o comportamento antigo continuava até reload do PHP-FPM.
+Foi executado reload gracioso:
+MASTER_PID=$(pgrep -o -f \
+'/www/server/php/83/etc/php-fpm.conf')
+
+kill -USR2 "$MASTER_PID"
+
+Após reload, o comportamento atualizado passou a ser utilizado.
+Incorporar ao deploy
+Depois de trocar current:
+php artisan optimize:clear
+php artisan queue:restart
+reload PHP-FPM
+
+Isso deve fazer parte do processo oficial de release.
+8. Transcrição OpenAI validada ponta a ponta
+Configuração utilizada:
+OPENAI_TRANSCRIPTION_ENABLED=true
+OPENAI_TRANSCRIPTION_AUTOMATIC=false
+OPENAI_TRANSCRIPTION_QUEUE=transcriptions
+OPENAI_TRANSCRIPTION_MODEL=gpt-4o-mini-transcribe
+OPENAI_TRANSCRIPTION_LANGUAGE=pt
+
+AUTOMATIC=false significa apenas:
+não transcrever automaticamente
+
+O botão manual continua funcionando.
+Fluxo validado
+ConversationAttachment
+→ botão "Transcrever áudio"
+→ ConversationAttachmentTranscription
+→ RabbitMQ/transcriptions
+→ ProcessConversationAudioTranscription
+→ ConversationAudioTranscriptionService
+→ OpenAI
+→ completed
+
+Log real:
+OpenAI audio transcription request starting
+OpenAI audio transcription completed
+Audio transcription job finished
+status=completed
+
+Modelo:
+gpt-4o-mini-transcribe
+
+O serviço normalizou corretamente:
+MIME original:
+audio/ogg; codecs=opus
+
+MIME enviado:
+audio/ogg
+
+filename enviado:
+Audio ....ogg
+
+9. Problema ainda existente no armazenamento de áudio
+O arquivo físico de áudio OGG ainda pode ser salvo como:
+audio-....mp3
+
+mesmo com:
+mime_type = audio/ogg; codecs=opus
+
+Isso ocorre porque ConversationAttachmentService possui configuração semelhante a:
+'audio' => [
+    'extensions' => [
+        'mp3',
+        'ogg',
+        'm4a',
+    ],
+
+    'mime_prefixes' => [
+        'audio/mpeg',
+        'audio/ogg',
+        'audio/mp4',
+        'audio/x-m4a',
+    ],
+
+    'default_extension' => 'mp3',
+],
+
+O serviço de transcrição contorna isso ao enviar .ogg, mas o player HTML apresentou:
+0:00 / 0:00
+
+em alguns áudios.
+Corrigir
+A extensão física deve ser derivada do MIME real.
+Exemplos:
+audio/ogg → .ogg
+audio/mpeg → .mp3
+audio/mp4 → .m4a
+audio/x-m4a → .m4a
+
+Evitar usar default_extension=mp3 quando MIME conhecido estiver disponível.
+10. Outbound de anexos — Evolution Go
+O código antigo de EvolutionGoService::sendAttachment() enviava para /send/media em JSON/Base64 com contrato semelhante a:
+[
+    'number' => ...,
+    'mediatype' => ...,
+    'mimetype' => ...,
+    'caption' => ...,
+    'media' => $base64,
+    'fileName' => ...,
+]
+
+Isso era compatível com Evolution API/integração legada, mas não estava funcionando corretamente no branch:
+evolution_go_native
+
+O provider retornava:
+HTTP 400
+provider_rejected
+
+Foi alterado somente o branch evolution_go_native.
+Evolution Go nativo agora usa multipart
+Endpoint:
+POST /send/media
+
+Payload multipart:
+number
+type
+caption
+filename
+file
+
+O arquivo é carregado pelo disk configurado:
+$disk = Storage::disk(
+    $attachment->storage_disk
+);
+
+e anexado com:
+->attach(
+    'file',
+    $binary,
+    $filename,
+    [
+        'Content-Type' =>
+            $attachment->mime_type
+            ?: 'application/octet-stream',
+    ]
+)
+
+Compatibilidade legada preservada
+Para driver diferente de:
+evolution_go_native
+
+o comportamento JSON/Base64 anterior foi mantido.
+Isso é importante porque o sistema ainda pode operar com Evolution API em outros ambientes.
+11. Logging de rejeição do Evolution Go
+Foi acrescentado logging quando /send/media retorna não-2xx:
+if (! $response->successful()) {
+    Log::warning(
+        'Evolution Go media provider rejected request.',
+        [
+            'whatsapp_instance_id' =>
+                $instance->id,
+
+            'endpoint' =>
+                $endpoint,
+
+            'status' =>
+                $response->status(),
+
+            'media_type' =>
+                $attachment->media_type,
+
+            'mime_type' =>
+                $attachment->mime_type,
+
+            'attachment_id' =>
+                $attachment->id,
+
+            'elapsed_ms' => ...,
+
+            'response' =>
+                is_array($responseBody)
+                    ? $responseBody
+                    : mb_substr(
+                        (string) $responseBody,
+                        0,
+                        1000
+                    ),
+        ]
+    );
+}
+
+Isso deve permanecer.
+Não registrar:
+apikey
+instanceToken
+base64 do arquivo
+segredos do webhook
+
+12. Resultado do outbound após reload do PHP-FPM
+Após atualizar o sendAttachment(), o código correto estava no arquivo, mas inicialmente o comportamento não mudou porque o PHP-FPM ainda mantinha código anterior carregado.
+Depois de:
+php artisan optimize:clear
+php artisan queue:restart
+reload PHP-FPM
+
+o envio funcionou.
+Resultado relatado em produção:
+"agora foi"
+
+Portanto a alteração multipart deve ser preservada.
+13. Limite de upload no controller
+Foi identificado no controller:
+'attachment' => [
+    'required',
+    'file',
+    'max:30720',
+],
+
+ou seja:
+30 MB
+
+Enquanto PHP estava com limites bem maiores:
+upload_max_filesize = 128M
+post_max_size = 512M
+memory_limit = 1024M
+
+Durante o diagnóstico foi solicitado elevar para:
+max:102400
+
+equivalente a 100 MB.
+Codex deve revisar isso
+Não deixar 102400 hardcoded sem validar limites reais por tipo/provider.
+Hoje ConversationAttachmentService ainda possui limites por tipo, como:
+imagem: 10 MB
+documento: 20 MB
+áudio: 20 MB
+vídeo: 30 MB
+
+Portanto existem duas validações concorrentes:
+ConversationMessageController
+ConversationAttachmentService
+
+Centralizar limites em configuração.
+Sugestão:
+config/attachments.php
+
+ou equivalente:
+ATTACHMENT_IMAGE_MAX_MB=...
+ATTACHMENT_DOCUMENT_MAX_MB=...
+ATTACHMENT_AUDIO_MAX_MB=...
+ATTACHMENT_VIDEO_MAX_MB=...
+
+O frontend também deve consumir/exibir esses mesmos limites.
+14. assertOutboundAllowed() e testes via Tinker
+EvolutionGoService::sendAttachment() começa com:
+$this->assertOutboundAllowed($instance);
+
+que utiliza:
+MessagingAccessPolicy::allows(
+    $instance,
+    true
+)
+
+Testes diretos via Tinker retornaram:
+WhatsApp outbound operation is not authorized.
+
+porque não reproduzem o mesmo contexto da requisição web autenticada.
+Não remover essa proteção apenas para permitir teste manual.
+O envio normal pela UI funciona.
+15. Webhook de uma instância antiga retornando 401
+Existe uma instância antiga/configuração que continua enviando webhook para uma URL que retorna:
+401 Unauthorized
+
+Enquanto a instância ativa da organização 5 envia para outro endpoint e recebe:
+200
+
+Há retries repetidos da instância antiga.
+Isso deve ser revisado separadamente.
+Codex deve verificar
+- registros em whatsapp_instances;
+- instâncias Evolution Go ainda ativas;
+- webhook configurado no Evolution Go;
+- secret atual;
+- instância removida/desativada;
+- duplicidade de instâncias apontando para o mesmo número;
+- limpeza de configuração obsoleta.
+Não misturar essa correção com anexos.
+16. Área de anexos — funcionalidade ausente no FeliTalk
+Este é um novo requisito importante.
+No Atendimento Escolar já existe uma área de anexos associada ao atendimento/conversa.
+O FeliTalk precisa receber uma implementação equivalente.
+Objetivo
+Dentro da conversa, deve existir uma área clara de:
+Anexos
+
+permitindo ao atendente consultar todas as mídias/documentos daquela conversa sem precisar procurá-las manualmente no histórico.
+Codex deve primeiro comparar com Atendimento Escolar
+Não criar do zero sem analisar o sistema existente.
+Localizar no projeto do Atendimento Escolar:
+views/components
+views/conversations
+attachments
+media
+documents
+conversation attachments
+
+e identificar:
+- layout;
+- filtros;
+- cards;
+- preview;
+- download;
+- agrupamento;
+- permissões;
+- paginação;
+- modal;
+- comportamento mobile;
+- tipos de mídia.
+Depois portar/adaptar para o FeliTalk mantendo a identidade visual atual.
+Requisitos mínimos da área de anexos no FeliTalk
+Exibir attachments vinculados à conversa:
+Conversation
+→ ConversationMessage
+→ ConversationAttachment
+
+Tipos:
+imagem
+documento
+áudio
+vídeo
+
+Permitir:
+visualizar
+baixar
+abrir imagem
+abrir PDF
+reproduzir áudio
+reproduzir vídeo
+localizar a mensagem original
+
+Quando houver transcrição:
+exibir indicador de transcrição
+permitir abrir texto transcrito
+
+Quando houver OCR:
+exibir indicador
+permitir abrir conteúdo OCR
+
+Filtros recomendados
+Todos
+Imagens
+Documentos
+Áudios
+Vídeos
+
+Opcionalmente:
+Enviados
+Recebidos
+
+Dados importantes no card
+display_name
+mime_type
+file_size
+direction
+created_at
+sender
+message_id
+
+UX
+Sugestão de botão na conversa:
+📎 Anexos
+
+ou aba lateral:
+Detalhes
+Contato
+Anexos
+
+Evitar ocupar permanentemente grande parte da tela principal.
+No mobile, utilizar:
+drawer/modal fullscreen
+
+Segurança
+O download/preview deve continuar passando pelas regras do FeliTalk.
+Não expor diretamente:
+storage/app/private
+
+Utilizar controller autenticado / signed URL quando necessário.
+17. Área de anexos deve ser genérica para providers
+A UI não deve saber se a mensagem veio de:
+Meta Cloud API
+Evolution API
+Evolution Go
+
+Ela deve operar exclusivamente em:
+ConversationAttachment
+
+Isso mantém o domínio desacoplado do provider.
+Fluxo:
+Provider
+   ↓
+adapter
+   ↓
+ConversationMessage
+   ↓
+ConversationAttachment
+   ↓
+UI de anexos
+
+18. Verificação de regressão necessária
+Criar testes automatizados para todos estes cenários.
+Inbound Evolution Go
+texto
+imagem JPEG
+imagem PNG
+PDF
+áudio OGG/Opus
+vídeo MP4
+
+Validar:
+ConversationMessage criado
+ConversationAttachment criado
+storage existe
+MIME correto
+extensão correta
+ownership correto
+
+Outbound Evolution Go nativo
+Testar:
+imagem
+PDF
+áudio
+vídeo
+
+Verificar payload multipart.
+Evolution API legado
+Garantir que o branch antigo continue funcionando em JSON/Base64.
+Meta Cloud API
+Garantir ausência de regressão.
+Transcrição
+Testar:
+entitlement presente
+entitlement ausente
+OpenAI habilitada/desabilitada
+manual
+automatic=false
+retry
+failed
+completed
+
+19. Problema visual/funcional da transcrição
+A transcrição completou, mas houve relato de texto aparentemente incompleto na UI.
+Esse ponto ainda precisa ser revisado.
+Codex deve verificar:
+ConversationAttachmentTranscription.transcript
+
+e comparar o texto completo salvo com o que o Blade renderiza.
+Pesquisar em:
+resources/views/conversations/partials/message-bubble.blade.php
+
+e componentes relacionados.
+Verificar existência de:
+line-clamp
+truncate
+max-height
+overflow-hidden
+details/summary
+Alpine collapse
+
+Se o banco estiver completo, remover truncamento visual.
+Se o banco já estiver incompleto, investigar retorno da OpenAI.
+20. Arquivos que precisam ser revisados/consolidados
+No mínimo:
+config/event_engine.php
+
+app/Http/Controllers/
+    EvolutionGoWebhookController.php
+    ConversationMessageController.php
+
+app/Services/WhatsApp/
+    ConversationAttachmentService.php
+    EvolutionGoService.php
+
+app/Services/AI/
+    ConversationAudioTranscriptionService.php
+
+app/Jobs/
+    ProcessConversationAudioTranscription.php
+
+resources/views/conversations/
+    partials/message-bubble.blade.php
+
+config/filesystems.php
+
+config/services.php
+
+Também revisar:
+Supervisor configs
+deploy scripts
+release scripts
+Nginx/PHP-FPM reload
+permissions de shared/storage
+
+21. Não copiar cegamente arquivos da raiz para current
+Durante o diagnóstico, a raiz continha alterações diferentes do release ativo.
+Existiam inclusive diferenças não relacionadas diretamente ao problema atual.
+Portanto:
+NÃO fazer:
+cp app/... current/app/...
+
+como estratégia de deploy.
+O Codex deve:
+1. identificar repositório/fonte canônica;
+2. aplicar somente as mudanças desejadas;
+3. criar testes;
+4. gerar novo commit;
+5. executar pipeline/release atômico;
+6. apontar current para o novo release;
+7. limpar caches;
+8. reiniciar workers;
+9. reload PHP-FPM.
+
+22. Estado funcional atual
+Validado:
+ERPRO entitlement audio-transcription
+        OK
+
+Evolution Go inbound audio
+        OK
+
+Evolution Go inbound Data URI
+        OK
+
+ConversationAttachment automático para áudio novo
+        OK
+
+Captura inbound de imagem
+        OK
+
+RabbitMQ transcriptions
+        OK
+
+OpenAI transcription
+        OK
+
+Evolution Go outbound imagem/PDF após patch + reload
+        OK
+
+shared/storage
+        OK
+
+Ainda precisa de finalização:
+extensão física OGG
+área de anexos estilo Atendimento Escolar
+revisão da transcrição aparentemente cortada
+testes de vídeo
+testes de áudio outbound
+limites de upload centralizados
+instância antiga com webhook 401
+consolidação dos hotfixes no Git/deploy
+
+Instrução direta para o Codex
+Analise o estado atual do repositório do FeliTalk e compare com o release atualmente ativo em /www/wwwroot/atendimento.felitalk.com.br/current.
+As correções descritas acima foram realizadas durante diagnóstico em produção e parte delas pode estar somente no release ativo ou em uma cópia de trabalho fora do Git.
+Não sobrescreva arquivos inteiros sem comparar os diffs.
+Consolide as correções de forma limpa e testável na fonte oficial.
+Preserve compatibilidade entre Meta Cloud API, Evolution API legado e Evolution Go nativo.
+Crie ou atualize testes automatizados para anexos inbound/outbound, entitlement e transcrição.
+Implemente também no FeliTalk uma área de anexos equivalente à existente no sistema Atendimento Escolar, reutilizando o padrão visual e funcional daquele sistema quando possível, mas operando sobre ConversationAttachment.
+Antes de implementar essa tela, localize e documente como a área de anexos do Atendimento Escolar funciona atualmente e apresente quais componentes/fluxos serão reutilizados ou adaptados.
+Não remova verificações de entitlement nem MessagingAccessPolicy para fazer os testes passarem.
+Ao final, gere relatório contendo:
+- arquivos alterados;
+- migrations;
+- testes adicionados/alterados;
+- comandos de deploy;
+- alterações de Supervisor/PHP-FPM;
+- mudanças de configuração;
+- comportamento antes/depois;
+- compatibilidade Meta/Evolution;
+- riscos identificados;
+- rollback;
+- pendências remanescentes.
+
+Um detalhe operacional importante: o assertOutboundAllowed() permanece uma proteção deliberada baseada em MessagingAccessPolicy, e não deve ser removido simplesmente porque chamadas isoladas pelo Tinker não possuem o mesmo contexto da aplicação.   Texto colado O sendAttachment() corrigido também está no release ativo e passa pela mesma política antes de preparar o envio.   Texto colado
+Eu recomendo passar este texto inteiro para o Codex, porque ele contém tanto o histórico da correção quanto os requisitos para transformar os hotfixes em implementação definitiva.
