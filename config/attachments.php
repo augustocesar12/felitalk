@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'batch' => [
+        'max_files' => (int) env('ATTACHMENT_BATCH_MAX_FILES', 10),
+        'max_total_mb' => (int) env('ATTACHMENT_BATCH_MAX_TOTAL_MB', 100),
+    ],
+
     // Preserve the existing limits by default. PHP/Nginx and the provider may
     // impose lower limits; raising these values alone does not change them.
     'max_mb' => [

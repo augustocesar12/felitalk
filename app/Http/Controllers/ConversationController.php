@@ -299,6 +299,8 @@ class ConversationController extends Controller
             ->values();
         $attachmentAccept = $this->attachmentService->inputAcceptAttribute();
         $attachmentRulesSummary = $this->attachmentService->rulesSummary();
+        $attachmentBatchMaxFiles = $this->attachmentService->maximumBatchFiles();
+        $attachmentBatchMaxBytes = $this->attachmentService->maximumBatchBytes();
         $legacyContactOptions = $this->schoolCompatibility->options($conversation->organization_id);
         $contactStudents = $legacyContactOptions['students'];
         $contactClassrooms = $legacyContactOptions['classrooms'];
@@ -354,6 +356,8 @@ class ConversationController extends Controller
             'manualMessageTemplates',
             'attachmentAccept',
             'attachmentRulesSummary',
+            'attachmentBatchMaxFiles',
+            'attachmentBatchMaxBytes',
             'visibleMessages',
             'departmentTransferOptions',
             'currentDepartmentUsers',
