@@ -1,0 +1,3 @@
+# Install as /etc/sudoers.d/felitalk-release-runtime, root:root 0440.
+# The executor must be root-owned at the fixed path below. It validates all args.
+deploy_felitalk ALL=(root) NOPASSWD: /usr/local/sbin/felitalk-release-runtime

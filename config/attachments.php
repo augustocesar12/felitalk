@@ -1,0 +1,28 @@
+<?php
+
+return [
+    // Preserve the existing limits by default. PHP/Nginx and the provider may
+    // impose lower limits; raising these values alone does not change them.
+    'max_mb' => [
+        'image' => (int) env('ATTACHMENT_IMAGE_MAX_MB', 10),
+        'document' => (int) env('ATTACHMENT_DOCUMENT_MAX_MB', 20),
+        'audio' => (int) env('ATTACHMENT_AUDIO_MAX_MB', 20),
+        'video' => (int) env('ATTACHMENT_VIDEO_MAX_MB', 30),
+    ],
+    'mime_extensions' => [
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+        'application/pdf' => 'pdf',
+        'application/msword' => 'doc',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+        'application/vnd.ms-excel' => 'xls',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+        'audio/mpeg' => 'mp3',
+        'audio/ogg' => 'ogg',
+        'audio/mp4' => 'm4a',
+        'audio/x-m4a' => 'm4a',
+        'video/mp4' => 'mp4',
+        'video/webm' => 'webm',
+    ],
+];

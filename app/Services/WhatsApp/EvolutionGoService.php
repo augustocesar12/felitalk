@@ -264,7 +264,11 @@ class EvolutionGoService
         $base64 = is_string($message['base64'] ?? null) ? $message['base64'] : null;
         $mediaUrl = $message['mediaUrl']
             ?? $message['media_url']
-            ?? (is_array($mediaNode) ? ($mediaNode['mediaUrl'] ?? $mediaNode['media_url'] ?? $mediaNode['url'] ?? null) : null);
+            ?? (is_array($mediaNode) ? ($mediaNode['mediaUrl']
+                ?? $mediaNode['media_url']
+                ?? $mediaNode['url']
+                ?? $mediaNode['directPath']
+                ?? null) : null);
 
         if ($base64 && is_string($mimeType)) {
             $mediaUrl = 'data:'.$mimeType.';base64,'.$base64;
@@ -311,15 +315,23 @@ class EvolutionGoService
         $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
         $recipient = $this->resolveRecipient($instance, $phone, $nativeGo);
         $normalizedPhone = $this->normalizePhone($recipient['number']);
-        $base64Content = $this->encodeAttachmentAsBase64($attachment);
         $startedAt = microtime(true);
 
-        if ($attachment->media_type === 'audio') {
+        if ($nativeGo) {
+            $path = $settings['send_media_path'] ?? '/send/media';
+            $endpoint = rtrim($instance->base_url, '/').$path;
+            $payload = array_filter([
+                'number' => $recipient['number'],
+                'type' => $attachment->media_type,
+                'caption' => $caption,
+                'filename' => $attachment->display_name,
+            ], fn ($value) => $value !== null && $value !== '');
+        } elseif ($attachment->media_type === 'audio') {
             $path = $settings['send_audio_path'] ?? ($nativeGo ? '/send/audio' : '/message/sendWhatsAppAudio/{instance}');
             $endpoint = rtrim($instance->base_url, '/').($nativeGo ? $path : str_replace('{instance}', $instance->instance_key, $path));
             $payload = [
                 'number' => $recipient['number'],
-                'audio' => $base64Content,
+                'audio' => $this->encodeAttachmentAsBase64($attachment),
             ];
 
             if (! $recipient['format_jid']) {
@@ -333,7 +345,7 @@ class EvolutionGoService
                 'mediatype' => $attachment->media_type,
                 'mimetype' => $attachment->mime_type,
                 'caption' => $caption,
-                'media' => $base64Content,
+                'media' => $this->encodeAttachmentAsBase64($attachment),
                 'fileName' => $attachment->display_name,
             ], fn ($value) => $value !== null && $value !== '');
 
@@ -343,16 +355,23 @@ class EvolutionGoService
         }
 
         try {
-            $response = Http::withHeaders(array_filter([
+            $request = Http::withHeaders(array_filter([
                 'apikey' => (string) $instance->api_key,
                 'instanceId' => $nativeGo ? $instance->remote_instance_id : null,
-                'Content-Type' => 'application/json',
             ]))
                 ->acceptJson()
-                ->asJson()
                 ->connectTimeout(10)
-                ->timeout($timeoutSeconds)
-                ->post($endpoint, $payload);
+                ->timeout($timeoutSeconds);
+
+            if ($nativeGo) {
+                $response = $request
+                    ->attach('file', $this->attachmentBinary($attachment), $attachment->display_name, [
+                        'Content-Type' => $attachment->mime_type ?: 'application/octet-stream',
+                    ])
+                    ->post($endpoint, $payload);
+            } else {
+                $response = $request->asJson()->post($endpoint, $payload);
+            }
         } catch (Throwable $exception) {
             Log::warning('Evolution Go media request failed.', [
                 'whatsapp_instance_id' => $instance->id,
@@ -372,6 +391,19 @@ class EvolutionGoService
 
         $responseBody = $response->json() ?? $response->body();
 
+        if (! $response->successful()) {
+            // Responses can echo credentials or media. Log only fixed safe fields.
+            Log::warning('Evolution Go media provider rejected request.', [
+                'organization_id' => $instance->organization_id,
+                'whatsapp_instance_id' => $instance->id,
+                'status' => $response->status(),
+                'media_type' => $attachment->media_type,
+                'mime_type' => $attachment->mime_type,
+                'attachment_id' => $attachment->id,
+                'elapsed_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            ]);
+        }
+
         return [
             'ok' => $response->successful(),
             'status' => $response->status(),
@@ -386,22 +418,38 @@ class EvolutionGoService
     public function fetchInboundMediaBinary(WhatsappInstance $instance, ConversationMessage $message): ?string
     {
         $settings = $instance->settings ?? [];
-        $path = $settings['fetch_media_base64_path'] ?? '/chat/getBase64FromMediaMessage/{instance}';
-        $endpoint = rtrim($instance->base_url, '/').str_replace('{instance}', $instance->instance_key, $path);
+        $nativeGo = ($settings['driver'] ?? null) === 'evolution_go_native';
+        $path = $settings['fetch_media_base64_path'] ?? ($nativeGo
+            ? '/message/downloadmedia'
+            : '/chat/getBase64FromMediaMessage/{instance}');
+        $endpoint = rtrim($instance->base_url, '/').($nativeGo
+            ? $path
+            : str_replace('{instance}', $instance->instance_key, $path));
         $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
 
-        $payload = [
-            'message' => [
+        if ($nativeGo) {
+            $rawMessage = data_get($message->payload, 'data.Message')
+                ?? data_get($message->payload, 'data.message')
+                ?? data_get($message->payload, 'Message')
+                ?? data_get($message->payload, 'message');
+
+            if (! is_array($rawMessage) || $rawMessage === []) {
+                return null;
+            }
+
+            $payload = ['message' => $rawMessage];
+        } else {
+            $payload = ['message' => [
                 'key' => [
                     'id' => $message->external_message_id,
                 ],
-            ],
-            'convertToMp4' => $message->message_type === 'video',
-        ];
+            ], 'convertToMp4' => $message->message_type === 'video'];
+        }
 
         try {
             $response = Http::withHeaders([
                 'apikey' => $instance->api_key,
+                'instanceId' => $nativeGo ? $instance->remote_instance_id : null,
                 'Content-Type' => 'application/json',
             ])
                 ->acceptJson()
@@ -410,7 +458,7 @@ class EvolutionGoService
                 ->timeout($timeoutSeconds)
                 ->post($endpoint, $payload);
         } catch (Throwable $exception) {
-            Log::warning('Evolution Go getBase64FromMediaMessage request failed.', [
+            Log::warning('Evolution Go media download request failed.', [
                 'whatsapp_instance_id' => $instance->id,
                 'instance_key' => $instance->instance_key,
                 'endpoint' => $endpoint,
@@ -802,6 +850,9 @@ class EvolutionGoService
             $responseBody['data']['messageId'] ?? null,
             $responseBody['messageId'] ?? null,
             $responseBody['id'] ?? null,
+            data_get($responseBody, 'data.Info.ID'),
+            data_get($responseBody, 'Info.ID'),
+            data_get($responseBody, 'data.info.id'),
         ];
 
         foreach ($candidates as $candidate) {
@@ -873,15 +924,18 @@ class EvolutionGoService
 
     private function encodeAttachmentAsBase64(ConversationAttachment $attachment): string
     {
+        return base64_encode($this->attachmentBinary($attachment));
+    }
+
+    private function attachmentBinary(ConversationAttachment $attachment): string
+    {
         $disk = Storage::disk($attachment->storage_disk);
 
         if (! $disk->exists($attachment->storage_path)) {
             throw new InvalidArgumentException('Attachment file not found on configured storage.');
         }
 
-        $contents = $disk->get($attachment->storage_path);
-
-        return base64_encode($contents);
+        return $disk->get($attachment->storage_path);
     }
 
     private function decodeMediaBodyToBinary(string $body): ?string
@@ -897,6 +951,7 @@ class EvolutionGoService
         if (is_array($decodedJson)) {
             $candidates = [
                 $decodedJson['base64'] ?? null,
+                data_get($decodedJson, 'data.base64'),
                 $decodedJson['data'] ?? null,
                 $decodedJson['message'] ?? null,
             ];

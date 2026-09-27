@@ -2225,6 +2225,156 @@ class EvolutionGoWebhookTest extends TestCase
             && $request['text'] === 'Resposta');
     }
 
+    public function test_native_send_uses_the_installed_multipart_media_contract_for_every_attachment_type(): void
+    {
+        Storage::fake('local');
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => ['driver' => 'evolution_go_native'],
+        ])->save();
+        $department = Department::query()->where('organization_id', $instance->organization_id)->firstOrFail();
+        $contact = Contact::query()->create([
+            'organization_id' => $instance->organization_id,
+            'phone' => '5511999999999',
+            'contact_type' => 'unknown',
+        ]);
+        $conversation = Conversation::query()->create([
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id,
+            'current_department_id' => $department->id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+        ]);
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $instance->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'whatsapp_instance_id' => $instance->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'contact_phone' => $contact->phone,
+            'message_type' => 'document',
+            'status' => 'pending',
+        ]);
+
+        Http::fake([
+            'https://evolution.example.test/send/media' => Http::response([
+                'message' => 'success',
+                'data' => ['Info' => ['ID' => 'OUT-MEDIA-001']],
+            ]),
+        ]);
+
+        $types = [
+            'image' => ['image/jpeg', 'foto.jpg'],
+            'document' => ['application/pdf', 'contrato.pdf'],
+            'audio' => ['audio/mpeg', 'audio.mp3'],
+            'video' => ['video/mp4', 'video.mp4'],
+        ];
+
+        foreach ($types as $mediaType => [$mimeType, $fileName]) {
+            $path = 'whatsapp-attachments/test/'.$fileName;
+            Storage::disk('local')->put($path, $mediaType.'-content');
+            $attachment = ConversationAttachment::query()->create([
+                'organization_id' => $instance->organization_id,
+                'conversation_id' => $conversation->id,
+                'conversation_message_id' => $message->id,
+                'department_id' => $department->id,
+                'whatsapp_instance_id' => $instance->id,
+                'direction' => 'outbound',
+                'media_type' => $mediaType,
+                'mime_type' => $mimeType,
+                'file_size' => strlen($mediaType.'-content'),
+                'storage_disk' => 'local',
+                'storage_path' => $path,
+                'stored_name' => $fileName,
+                'display_name' => $fileName,
+            ]);
+
+            $result = app(TenantContext::class)->run($instance->organization_id,
+                fn () => app(EvolutionGoService::class)->sendAttachment(
+                    $instance,
+                    $contact->phone,
+                    $attachment,
+                    'Legenda'
+                ));
+            $this->assertSame('OUT-MEDIA-001', $result['external_message_id']);
+        }
+
+        $requests = collect(Http::recorded())
+            ->map(fn (array $record) => $record[0])
+            ->filter(fn ($request) => $request->url() === 'https://evolution.example.test/send/media')
+            ->values();
+
+        $this->assertCount(4, $requests);
+        foreach (array_keys($types) as $index => $mediaType) {
+            $request = $requests[$index];
+            $this->assertStringStartsWith('multipart/form-data;', $request->header('Content-Type')[0]);
+            $this->assertStringContainsString('name="file"', $request->body());
+            $this->assertStringContainsString('name="type"', $request->body());
+            $this->assertStringContainsString($mediaType, $request->body());
+            $this->assertSame('native-instance-123', $request->header('instanceId')[0]);
+        }
+    }
+
+    public function test_native_inbound_document_is_downloaded_with_the_full_provider_message(): void
+    {
+        Storage::fake('local');
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => ['driver' => 'evolution_go_native', 'auto_reply_enabled' => false],
+        ])->save();
+        $document = [
+            'documentMessage' => [
+                'directPath' => '/v/t62.7119/document.enc',
+                'mimetype' => 'application/pdf',
+                'fileName' => 'documento.pdf',
+                'fileLength' => 11,
+            ],
+        ];
+
+        Http::fake(function ($request) use ($document) {
+            if ($request->url() === 'https://evolution.example.test/message/downloadmedia') {
+                $this->assertSame($document, $request['message']);
+                $this->assertSame('native-instance-123', $request->header('instanceId')[0]);
+
+                return Http::response([
+                    'message' => 'success',
+                    'data' => ['base64' => 'data:application/pdf;base64,'.base64_encode('%PDF-native')],
+                ]);
+            }
+
+            return Http::response([], 404);
+        });
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instanceId' => 'native-instance-123',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-DOC-001',
+                    'Sender' => '5511987654321@s.whatsapp.net',
+                    'PushName' => 'Cliente Native',
+                    'IsFromMe' => false,
+                    'IsGroup' => false,
+                    'MediaType' => 'document',
+                ],
+                'Message' => $document,
+            ],
+        ], $this->headers())->assertOk()->assertJson(['success' => true]);
+
+        $message = ConversationMessage::query()->where('external_message_id', 'NATIVE-DOC-001')->firstOrFail();
+        $attachment = $message->attachments()->firstOrFail();
+
+        $this->assertSame('document', $message->message_type);
+        $this->assertSame('application/pdf', $attachment->mime_type);
+        $this->assertSame('documento.pdf', $attachment->display_name);
+        $this->assertSame('%PDF-native', Storage::disk('local')->get($attachment->storage_path));
+    }
+
     public function test_it_reconciles_outbound_message_status_from_messages_update_webhook(): void
     {
         $instance = $this->createWhatsappInstance();
