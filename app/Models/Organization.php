@@ -145,6 +145,11 @@ class Organization extends Model
         return $this->hasMany(ConversationAttachment::class);
     }
 
+    public function storageUsage(): HasOne
+    {
+        return $this->hasOne(OrganizationStorageUsage::class);
+    }
+
     public function quickReplies(): HasMany
     {
         return $this->hasMany(QuickReply::class);

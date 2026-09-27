@@ -19,6 +19,7 @@ use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\BrazilianMoney;
+use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -281,9 +282,10 @@ class PaymentFlowService
 
     public function markPaymentAsPaid(ConversationPayment $payment, array $payload): void
     {
-        $tenants = app(\App\Tenancy\TenantContext::class);
+        $tenants = app(TenantContext::class);
         if (! $tenants->hasTenant()) {
             $tenants->run((int) $payment->organization_id, fn () => $this->markPaymentAsPaid($payment, $payload));
+
             return;
         }
         $tenants->assertOrganization((int) $payment->organization_id);
@@ -306,9 +308,10 @@ class PaymentFlowService
 
     public function markPaymentAsInactive(ConversationPayment $payment, string $status, array $payload = []): void
     {
-        $tenants = app(\App\Tenancy\TenantContext::class);
+        $tenants = app(TenantContext::class);
         if (! $tenants->hasTenant()) {
             $tenants->run((int) $payment->organization_id, fn () => $this->markPaymentAsInactive($payment, $status, $payload));
+
             return;
         }
         $tenants->assertOrganization((int) $payment->organization_id);
@@ -1206,21 +1209,25 @@ class PaymentFlowService
     {
         $disk = Storage::disk((string) $payment->qr_code_storage_disk);
         $binary = $disk->get((string) $payment->qr_code_storage_path);
+        $stored = $this->attachmentService->storeBinaryAttachment((int) $payment->organization_id, $binary, 'qr-code-pix.png');
 
-        return $this->attachmentService->createAttachmentRecord($message, [
-            'media_type' => 'image',
-            'mime_type' => 'image/png',
-            'file_size' => strlen($binary),
-            'display_name' => 'qr-code-pix.png',
-            'original_name' => 'qr-code-pix.png',
-            'stored_name' => basename((string) $payment->qr_code_storage_path),
-            'storage_path' => (string) $payment->qr_code_storage_path,
-            'storage_disk' => (string) $payment->qr_code_storage_disk,
-            'metadata' => [
-                'source' => 'payment_qr',
-                'payment_id' => $payment->id,
-            ],
-        ]);
+        try {
+            return $this->attachmentService->createAttachmentRecord($message, array_merge($stored, [
+                'media_type' => 'image',
+                'mime_type' => 'image/png',
+                'display_name' => 'qr-code-pix.png',
+                'original_name' => 'qr-code-pix.png',
+                'metadata' => [
+                    'source' => 'payment_qr',
+                    'payment_id' => $payment->id,
+                ],
+            ]));
+        } catch (Throwable $exception) {
+            if ($this->attachmentService->compensateStoredAttachment($stored, (int) $payment->organization_id, (int) $message->id)) {
+                $this->attachmentService->releaseQuota((int) $payment->organization_id, (int) $stored['file_size']);
+            }
+            throw $exception;
+        }
     }
 
     private function syncContactFromFlow(Contact $contact, array $data): void
@@ -1611,7 +1618,7 @@ class PaymentFlowService
 
     private function sendTextThroughProvider(Conversation $conversation, string $body): array
     {
-        $tenants = app(\App\Tenancy\TenantContext::class);
+        $tenants = app(TenantContext::class);
         if (! $tenants->hasTenant()) {
             return $tenants->run((int) $conversation->organization_id,
                 fn () => $this->sendTextThroughProvider($conversation, $body));
@@ -1630,7 +1637,7 @@ class PaymentFlowService
 
     private function sendAttachmentThroughProvider(Conversation $conversation, ConversationAttachment $attachment, ?string $caption = null): array
     {
-        $tenants = app(\App\Tenancy\TenantContext::class);
+        $tenants = app(TenantContext::class);
         if (! $tenants->hasTenant()) {
             return $tenants->run((int) $conversation->organization_id,
                 fn () => $this->sendAttachmentThroughProvider($conversation, $attachment, $caption));
@@ -1729,29 +1736,26 @@ class PaymentFlowService
     private function createReceiptAttachment(ConversationMessage $message, ConversationPayment $payment): ConversationAttachment
     {
         $binary = $this->buildReceiptPdfBinary($payment);
-        $relativePath = sprintf(
-            'payment-receipts/org-%d/conversation-%d/payment-%d/comprovante-pagamento.pdf',
-            $payment->organization_id,
-            $payment->conversation_id,
-            $payment->id
-        );
+        $filename = 'Comprovante de Pagamento.pdf';
+        $stored = $this->attachmentService->storeBinaryAttachment((int) $payment->organization_id, $binary, $filename);
 
-        Storage::disk('local')->put($relativePath, $binary);
-
-        return $this->attachmentService->createAttachmentRecord($message, [
-            'media_type' => 'document',
-            'mime_type' => 'application/pdf',
-            'file_size' => strlen($binary),
-            'display_name' => 'Comprovante de Pagamento.pdf',
-            'original_name' => 'Comprovante de Pagamento.pdf',
-            'stored_name' => basename($relativePath),
-            'storage_path' => $relativePath,
-            'storage_disk' => 'local',
-            'metadata' => [
-                'source' => 'payment_receipt',
-                'payment_id' => $payment->id,
-            ],
-        ]);
+        try {
+            return $this->attachmentService->createAttachmentRecord($message, array_merge($stored, [
+                'media_type' => 'document',
+                'mime_type' => 'application/pdf',
+                'display_name' => $filename,
+                'original_name' => $filename,
+                'metadata' => [
+                    'source' => 'payment_receipt',
+                    'payment_id' => $payment->id,
+                ],
+            ]));
+        } catch (Throwable $exception) {
+            if ($this->attachmentService->compensateStoredAttachment($stored, (int) $payment->organization_id, (int) $message->id)) {
+                $this->attachmentService->releaseQuota((int) $payment->organization_id, (int) $stored['file_size']);
+            }
+            throw $exception;
+        }
     }
 
     private function buildReceiptPdfBinary(ConversationPayment $payment): string

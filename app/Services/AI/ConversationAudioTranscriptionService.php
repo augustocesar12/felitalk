@@ -5,14 +5,16 @@ namespace App\Services\AI;
 use App\Models\ApiUsageLog;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentTranscription;
+use App\Services\Storage\AttachmentStorageService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
 class ConversationAudioTranscriptionService
 {
+    public function __construct(private readonly AttachmentStorageService $storageService) {}
+
     /**
      * @var array<string, array{input: float, output: float}>
      */
@@ -106,9 +108,7 @@ class ConversationAudioTranscriptionService
             return $this->markSkipped($result, 'Tipo ou tamanho de audio nao elegivel para transcricao.');
         }
 
-        $disk = Storage::disk($attachment->storage_disk);
-
-        if (! $disk->exists($attachment->storage_path)) {
+        if (! $this->storageService->exists($attachment)) {
             return $this->markFailed($result, 'Arquivo de audio nao encontrado no storage.');
         }
 
@@ -120,7 +120,7 @@ class ConversationAudioTranscriptionService
         ])->save();
 
         try {
-            $binary = $disk->get($attachment->storage_path);
+            $binary = $this->storageService->get($attachment);
             $uploadMimeType = $this->normalizeUploadMimeType((string) $attachment->mime_type);
             $uploadFilename = $this->resolveUploadFilename($attachment, $uploadMimeType);
             $language = $this->transcriptionLanguage();

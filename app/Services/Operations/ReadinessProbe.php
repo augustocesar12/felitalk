@@ -3,11 +3,11 @@
 namespace App\Services\Operations;
 
 use App\Models\PlatformSetting;
+use App\Services\Storage\AttachmentStorageService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -46,14 +46,16 @@ class ReadinessProbe
                 // nested directory is owned by the deploy user and PHP-FPM
                 // cannot create a conversation directory below it.
                 $path = 'whatsapp-attachments/.readiness-'.Str::uuid().'.tmp';
-                $disk = Storage::disk();
+                $disk = app(AttachmentStorageService::class)->diskFor((string) config('attachments.disk', 'local'));
 
                 try {
                     if (! $disk->put($path, 'ready') || ! $disk->exists($path)) {
                         throw new \RuntimeException('Storage round-trip failed.');
                     }
                 } finally {
-                    $disk->delete($path);
+                    if ($disk->exists($path) && ! $disk->delete($path)) {
+                        throw new \RuntimeException('Storage readiness object could not be cleaned up.');
+                    }
                 }
             });
         }

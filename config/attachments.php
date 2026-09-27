@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'disk' => env('ATTACHMENT_STORAGE_DISK', 'local'),
+    'temporary_url_minutes' => 3,
     'batch' => [
         'max_files' => (int) env('ATTACHMENT_BATCH_MAX_FILES', 10),
         'max_total_mb' => (int) env('ATTACHMENT_BATCH_MAX_TOTAL_MB', 100),
