@@ -25,9 +25,13 @@ class AttachmentStorageService
         return Storage::disk($disk);
     }
 
-    public function exists(ConversationAttachment $attachment): bool
+    public function exists(ConversationAttachment|string $attachmentOrDisk, ?string $path = null): bool
     {
-        return $this->diskFor($attachment)->exists($attachment->storage_path);
+        $storagePath = $attachmentOrDisk instanceof ConversationAttachment
+            ? (string) $attachmentOrDisk->storage_path
+            : (string) $path;
+
+        return $this->diskFor($attachmentOrDisk)->exists($storagePath);
     }
 
     public function get(ConversationAttachment $attachment): string
@@ -83,6 +87,29 @@ class AttachmentStorageService
     public function delete(string $disk, string $path): bool
     {
         return $this->diskFor($disk)->delete($path);
+    }
+
+    public function deleteObjectIdempotently(string $disk, string $path): void
+    {
+        if (! $this->exists($disk, $path)) {
+            return;
+        }
+
+        if (! $this->delete($disk, $path) || $this->exists($disk, $path)) {
+            throw new RuntimeException('Attachment storage deletion was not confirmed.');
+        }
+    }
+
+    public function deleteDirectory(string $disk, string $path): void
+    {
+        $filesystem = $this->diskFor($disk);
+        if (! $filesystem->directoryExists($path)) {
+            return;
+        }
+
+        if (! $filesystem->deleteDirectory($path) || $filesystem->directoryExists($path)) {
+            throw new RuntimeException('Attachment storage prefix deletion was not confirmed.');
+        }
     }
 
     public function key(string $organizationStorageUuid, string $storedName): string

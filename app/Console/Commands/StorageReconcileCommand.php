@@ -37,6 +37,8 @@ class StorageReconcileCommand extends Command
                 $calculated = (int) ConversationAttachment::query()
                     ->where('organization_id', $organization->id)
                     ->sum('file_size');
+                $pendingDeletion = $quotaService->pendingDeletionBytes((int) $organization->id);
+                $calculated += $pendingDeletion;
                 $result = $quotaService->reconcile((int) $organization->id, $calculated);
                 $difference = $result['calculated_bytes'] - $result['previous_bytes'];
 
@@ -44,10 +46,17 @@ class StorageReconcileCommand extends Command
                     'organization_id' => $organization->id,
                     'previous_bytes' => $result['previous_bytes'],
                     'calculated_bytes' => $result['calculated_bytes'],
+                    'pending_deletion_bytes' => $pendingDeletion,
                     'difference_bytes' => $difference,
                     'reconciled_at' => now()->toISOString(),
                 ]);
-                $this->line(sprintf('Organization %d: %d bytes (difference %+d).', $organization->id, $result['calculated_bytes'], $difference));
+                $this->line(sprintf(
+                    'Organization %d: %d bytes (%d pending deletion, difference %+d).',
+                    $organization->id,
+                    $result['calculated_bytes'],
+                    $pendingDeletion,
+                    $difference,
+                ));
             }
         });
 

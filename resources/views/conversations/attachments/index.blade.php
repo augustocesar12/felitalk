@@ -44,6 +44,9 @@
                 {{ $formatBytes($storageQuota['occupied_bytes']) }} de {{ $formatBytes($storageQuota['quota_bytes']) }} utilizados
                 · {{ $formatBytes($storageQuota['available_bytes']) }} disponíveis
             </div>
+            @if(($storageQuota['pending_deletion_bytes'] ?? 0) > 0)
+                <small>{{ $formatBytes($storageQuota['pending_deletion_bytes']) }} aguardando exclusão física; esse espaço continua contabilizado.</small>
+            @endif
         </div>
         <strong style="color:{{ $quotaTone }}">{{ $storageQuota['percent'] }}%</strong>
     </div>

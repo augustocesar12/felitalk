@@ -6,12 +6,14 @@
     <div class="message-bubble">
         @php
             $attachment = $message->attachments->first();
+            $mediaCaptureStatus = $message->mediaCaptureStatus();
+            $internalMediaStatus = $message->internalMediaStatus();
             $mimeType = strtolower((string) ($attachment?->mime_type ?? $message->media_mime_type ?? ''));
             $messageType = strtolower((string) ($message->message_type ?? ''));
             $displayBody = $message->displayBody();
             $mediaUrl = $attachment
                 ? route('conversations.attachments.show', [$message->conversation_id, $attachment])
-                : $message->media_url;
+                : ($mediaCaptureStatus === null ? $message->media_url : null);
             $downloadUrl = $attachment
                 ? route('conversations.attachments.show', [$message->conversation_id, $attachment]) . '?download=1'
                 : $message->media_url;
@@ -81,6 +83,28 @@
         @endif
         @if($message->displayEditLabel())
             <div style="margin-top:6px;font-size:11px;color:#64748b;">{{ $message->displayEditLabel() }}</div>
+        @endif
+        @if(! $attachment && $mediaCaptureStatus === \App\Services\WhatsApp\ConversationAttachmentService::CAPTURE_QUOTA_BLOCKED)
+            <div role="status" style="margin-top:8px;padding:8px 10px;border:1px solid rgba(180,83,9,.25);border-radius:8px;background:#fffbeb;color:#92400e;font-size:12px;">
+                <i class="bi bi-hourglass-split"></i> A mídia foi recebida e aguarda espaço de armazenamento para ficar disponível.
+            </div>
+        @elseif(! $attachment && in_array($mediaCaptureStatus, [
+            \App\Services\WhatsApp\ConversationAttachmentService::CAPTURE_PENDING,
+            \App\Services\WhatsApp\ConversationAttachmentService::CAPTURE_PROVIDER_FAILED,
+            \App\Services\WhatsApp\ConversationAttachmentService::CAPTURE_STORAGE_FAILED,
+        ], true))
+            <div role="status" style="margin-top:8px;padding:8px 10px;border:1px solid rgba(71,85,105,.2);border-radius:8px;background:#f8fafc;color:#475569;font-size:12px;">
+                <i class="bi bi-clock-history"></i> A mídia foi recebida e ainda está sendo preparada para consulta.
+            </div>
+        @endif
+        @if(! $attachment && $internalMediaStatus === 'quota_blocked')
+            <div role="status" style="margin-top:8px;padding:8px 10px;border:1px solid rgba(180,83,9,.25);border-radius:8px;background:#fffbeb;color:#92400e;font-size:12px;">
+                <i class="bi bi-hourglass-split"></i> Arquivo aguardando espaço de armazenamento. O envio ainda não foi concluído.
+            </div>
+        @elseif(! $attachment && in_array($internalMediaStatus, ['pending', 'storage_failed'], true))
+            <div role="status" style="margin-top:8px;padding:8px 10px;border:1px solid rgba(71,85,105,.2);border-radius:8px;background:#f8fafc;color:#475569;font-size:12px;">
+                <i class="bi bi-clock-history"></i> Arquivo em preparação. O envio ainda não foi concluído.
+            </div>
         @endif
         @if($canEditMessage)
             <details class="message-edit-details">
@@ -211,7 +235,7 @@
                 @endif
             </div>
         @endif
-        @if($message->direction === 'outbound' && $message->status === 'failed' && ! $message->isDeletedFromPanel())
+        @if($message->direction === 'outbound' && $message->status === 'failed' && ! $message->isDeletedFromPanel() && ($messageType === 'text' || $attachment))
             <form method="POST" action="{{ route('conversations.messages.retry', [$message->conversation_id, $message]) }}" class="message-retry-form" style="margin-top:8px;">
                 @csrf
                 <button type="submit" class="btn-outline-erpro" style="padding:5px 9px;font-size:12px;">

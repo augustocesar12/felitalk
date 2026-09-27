@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Storage\AttachmentDeletionService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,6 +11,14 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class ConversationAttachment extends Model
 {
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        static::deleting(fn (self $attachment) => app(AttachmentDeletionService::class)
+            ->stageAttachment($attachment));
+        static::deleted(fn (self $attachment) => app(AttachmentDeletionService::class)
+            ->dispatchPendingForOrganization((int) $attachment->organization_id));
+    }
 
     protected $fillable = [
         'organization_id',

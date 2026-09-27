@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Storage\AttachmentDeletionService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,6 +12,14 @@ use Illuminate\Support\Str;
 class ConversationMessage extends Model
 {
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        static::deleting(fn (self $message) => app(AttachmentDeletionService::class)
+            ->stageMessage($message));
+        static::deleted(fn (self $message) => app(AttachmentDeletionService::class)
+            ->dispatchPendingForOrganization((int) $message->organization_id));
+    }
 
     protected $fillable = [
         'organization_id',
@@ -86,6 +95,20 @@ class ConversationMessage extends Model
         }
 
         return self::statusLabel($this->status);
+    }
+
+    public function mediaCaptureStatus(): ?string
+    {
+        $status = $this->payload['media_capture']['status'] ?? null;
+
+        return is_string($status) ? $status : null;
+    }
+
+    public function internalMediaStatus(): ?string
+    {
+        $status = $this->payload['internal_media']['status'] ?? null;
+
+        return is_string($status) ? $status : null;
     }
 
     /**

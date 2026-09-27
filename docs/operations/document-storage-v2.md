@@ -46,13 +46,56 @@ executado. O inventário prévio está em
 - A galeria administrativa mostra usado, disponível e percentual: normal abaixo
   de 80%, aviso de 80% a 89%, aviso forte de 90% a 99%, bloqueio em 100%. Nenhum
   arquivo é removido automaticamente.
-- Não há endpoint de exclusão de anexo. Mensagens podem ser marcadas como
-  removidas, sem exclusão física do anexo. Exclusões em cascata de conversa ou
-  organização podem deixar objetos órfãos. A reconciliação normal é exigida para
-  somar o ledger de registros, mas não lista o bucket e não consegue descobrir
-  esses órfãos; não execute-a depois de uma exclusão em cascata que possa ter
-  removido registros enquanto objetos permanecem. Uma futura operação de
-  exclusão precisa apagar o objeto antes de liberar quota ou manter tombstone.
+- Não há endpoint de exclusão de anexo. Mensagens removidas pelo painel continuam
+  sendo exclusões lógicas e preservam o anexo. Exclusões físicas feitas pelos
+  models de attachment, mensagem, conversa ou organização registram primeiro uma
+  linha em `attachment_deletion_outbox`; cascades do banco não são usados como
+  fonte de eventos.
+
+## Classes de arquivo e estados recuperáveis
+
+- Upload explícito do usuário, mídia inbound e arquivos internos que criam
+  `ConversationAttachment` consomem a mesma quota. A entrega não cria bypass
+  comercial para QR Pix ou comprovante.
+- Artefatos técnicos que não criam `ConversationAttachment`, como o marcador do
+  smoke R2 e fontes temporárias já mantidas pelo domínio de pagamentos, não
+  entram no ledger comercial.
+- Mensagens inbound guardam em `payload.media_capture` os estados `pending`,
+  `captured`, `quota_blocked`, `provider_failed` ou `storage_failed`, com número
+  e horário das tentativas. Quota bloqueada encerra o retry automático curto;
+  falha do provider mantém o retry limitado do job existente.
+- `php artisan attachments:retry-pending --type=inbound --organization_id=ID`
+  enfileira uma tentativa controlada das mídias `quota_blocked`. O lock por
+  tenant e mensagem e a busca por attachment existente tornam a operação
+  idempotente.
+- QR Pix e comprovantes guardam `payload.internal_media`. Falha de quota deixa a
+  mensagem em `failed`, com `quota_blocked`, referência ao pagamento e nenhuma
+  simulação de attachment. O mesmo comando, com `--type=generated`, regenera ou
+  reutiliza o attachment e não duplica mensagens ou objetos.
+
+## Exclusão assíncrona e quota
+
+- `attachment_deletion_outbox` não possui FK para organização. Assim, disk,
+  path, UUID opaco, bytes, motivo, estado e tentativas sobrevivem à exclusão do
+  tenant e aos cascades.
+- Eventos `deleting` dos models registram a intenção antes do `DELETE`; eventos
+  `deleted` enfileiram o job somente depois da operação, usando callback de
+  commit quando houver transação. Exclusões em lote feitas diretamente por
+  `query()->delete()` não disparam eventos Eloquent e devem passar por um
+  serviço de domínio antes de serem introduzidas na aplicação.
+- Ao excluir uma organização, além dos objetos conhecidos é persistida uma
+  tombstone de prefixo para `organizations/{storage_uuid}` em cada disk
+  relevante. O prefixo deriva somente do UUID opaco do ledger.
+- A quota permanece em `used_bytes` enquanto a outbox estiver `pending`,
+  `processing` ou `failed`. Só é reduzida após a remoção física confirmada; uma
+  segunda execução encontra objeto ausente ou tombstone concluída e termina sem
+  descontar novamente.
+- `storage:reconcile` soma os attachments existentes e os bytes de tombstones
+  ainda não concluídas. Portanto, uma exclusão pendente não cria espaço falso.
+  `reserved_bytes` continua reservado exclusivamente para gravações em curso.
+- `php artisan attachments:retry-deletions --limit=100` reenvia tombstones
+  vencidas. Falhas preservam a referência, incrementam tentativas, registram
+  apenas a classe sanitizada do erro e aplicam novo atraso.
 
 ## Variáveis de ambiente
 

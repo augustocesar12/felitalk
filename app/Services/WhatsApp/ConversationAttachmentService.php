@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Exceptions\StorageQuotaExceededException;
 use App\Jobs\CaptureInboundConversationAttachment;
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
@@ -24,6 +25,16 @@ use Throwable;
 
 class ConversationAttachmentService
 {
+    public const CAPTURE_PENDING = 'pending';
+
+    public const CAPTURE_CAPTURED = 'captured';
+
+    public const CAPTURE_QUOTA_BLOCKED = 'quota_blocked';
+
+    public const CAPTURE_PROVIDER_FAILED = 'provider_failed';
+
+    public const CAPTURE_STORAGE_FAILED = 'storage_failed';
+
     public const STORAGE_DISK = 'local';
 
     /**
@@ -179,6 +190,11 @@ class ConversationAttachmentService
             return;
         }
 
+        $capture = $message->payload['media_capture'] ?? null;
+        if (! is_array($capture)) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_PENDING);
+        }
+
         try {
             CaptureInboundConversationAttachment::dispatch($message->id, (int) $message->organization_id)->afterCommit();
         } catch (Throwable $exception) {
@@ -292,6 +308,9 @@ class ConversationAttachmentService
         $existing = $message->attachments()->first();
 
         if ($existing) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_CAPTURED, [
+                'attachment_id' => $existing->id,
+            ]);
             $this->queueOcrIfEligible($existing);
             $this->queueTranscriptionIfEligible($existing);
 
@@ -305,7 +324,21 @@ class ConversationAttachmentService
             return null;
         }
 
-        $binary = $this->fetchInboundAttachmentBinary($message, $mediaUrl);
+        $capture = $message->payload['media_capture'] ?? [];
+        $this->updateMediaCaptureState($message, self::CAPTURE_PENDING, [
+            'attempts' => (int) ($capture['attempts'] ?? 0) + 1,
+            'last_attempt_at' => now()->toISOString(),
+        ]);
+
+        try {
+            $binary = $this->fetchInboundAttachmentBinary($message, $mediaUrl);
+        } catch (Throwable $exception) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_PROVIDER_FAILED, [
+                'last_error_code' => $exception::class,
+                'last_error_at' => now()->toISOString(),
+            ]);
+            throw $exception;
+        }
         // Provider-reported lengths may be stale or incorrect.
         $fileSize = strlen($binary);
         $mimeType = strtolower((string) ($metadata['mime_type'] ?? $message->media_mime_type ?? $this->dataUriMimeType($mediaUrl) ?? 'application/octet-stream'));
@@ -321,7 +354,15 @@ class ConversationAttachmentService
             ? $metadata['original_name']
             : ucfirst(self::DEFINITIONS[$mediaType]['label']).' '.($message->created_at?->format('Ymd-His') ?? $message->id);
         $displayName = $this->friendlyDisplayName($originalName, $mediaType, $mimeType);
-        $storageUuid = $this->quotaService->reserve((int) $message->organization_id, $fileSize);
+        try {
+            $storageUuid = $this->quotaService->reserve((int) $message->organization_id, $fileSize);
+        } catch (StorageQuotaExceededException $exception) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_QUOTA_BLOCKED, [
+                'last_error_code' => 'storage_quota_exceeded',
+                'last_error_at' => now()->toISOString(),
+            ]);
+            throw $exception;
+        }
         $stored = null;
         try {
             $stored = $this->storageService->storeBinary($binary, $displayName, $storageUuid);
@@ -349,13 +390,37 @@ class ConversationAttachmentService
             if ($compensated) {
                 $this->quotaService->release((int) $message->organization_id, $fileSize);
             }
+            $this->updateMediaCaptureState($message, self::CAPTURE_STORAGE_FAILED, [
+                'last_error_code' => $exception::class,
+                'last_error_at' => now()->toISOString(),
+            ]);
             throw $exception;
         }
+
+        $this->updateMediaCaptureState($message, self::CAPTURE_CAPTURED, [
+            'attachment_id' => $attachment->id,
+            'captured_at' => now()->toISOString(),
+        ]);
 
         $this->queueOcrIfEligible($attachment);
         $this->queueTranscriptionIfEligible($attachment);
 
         return $attachment;
+    }
+
+    private function updateMediaCaptureState(ConversationMessage $message, string $status, array $attributes = []): void
+    {
+        $message->refresh();
+        $payload = $message->payload ?? [];
+        $capture = is_array($payload['media_capture'] ?? null) ? $payload['media_capture'] : [];
+        $capture = array_merge($capture, $attributes, ['status' => $status]);
+
+        if ($status === self::CAPTURE_CAPTURED) {
+            unset($capture['last_error_code'], $capture['last_error_at']);
+        }
+
+        $payload['media_capture'] = $capture;
+        $message->forceFill(['payload' => $payload])->saveQuietly();
     }
 
     public function ensureDecryptedContent(ConversationAttachment $attachment): ConversationAttachment
