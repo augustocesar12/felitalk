@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\Billing\PlanFeatureService;
 use App\Services\Features\FeatureManager;
+use App\Services\Storage\AttachmentDeletionService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -12,6 +13,14 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class Organization extends Model
 {
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        static::deleting(fn (self $organization) => app(AttachmentDeletionService::class)
+            ->stageOrganization($organization));
+        static::deleted(fn (self $organization) => app(AttachmentDeletionService::class)
+            ->dispatchPendingForOrganization((int) $organization->id));
+    }
 
     public const PLAN_ESSENTIAL = 'essential';
 
@@ -143,6 +152,11 @@ class Organization extends Model
     public function conversationAttachments(): HasMany
     {
         return $this->hasMany(ConversationAttachment::class);
+    }
+
+    public function storageUsage(): HasOne
+    {
+        return $this->hasOne(OrganizationStorageUsage::class);
     }
 
     public function quickReplies(): HasMany

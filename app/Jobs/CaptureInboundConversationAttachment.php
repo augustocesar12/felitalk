@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\StorageQuotaExceededException;
 use App\Models\ConversationMessage;
 use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\WhatsApp\ConversationAttachmentService;
@@ -58,6 +59,11 @@ class CaptureInboundConversationAttachment implements ShouldQueue
                     'conversation_id' => $message->conversation_id,
                     'message_id' => $this->messageId,
                     'attachment_id' => $attachment?->id,
+                ]);
+            } catch (StorageQuotaExceededException) {
+                Log::notice('Inbound attachment capture blocked by storage quota.', [
+                    'organization_id' => $this->organizationId,
+                    'message_id' => $this->messageId,
                 ]);
             } catch (Throwable $exception) {
                 Log::warning('Inbound attachment capture failed; job will retry.', [

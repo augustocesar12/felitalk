@@ -251,35 +251,53 @@ class ConversationMessageController extends Controller
             );
         }
 
-        [$message, $storedAttachment] = DB::transaction(function () use ($conversation, $request, $caption, $validated) {
-            $this->claimQueuedConversationOnReply($request, $conversation);
+        $file = $validated['attachment'];
+        $storageUuid = $this->attachmentService->reserveQuota((int) $conversation->organization_id, (int) $file->getSize());
+        $storedAttachment = null;
+        $message = null;
+        try {
+            [$message, $storedAttachment] = DB::transaction(function () use ($conversation, $request, $caption, $validated, $storageUuid, &$storedAttachment) {
+                $this->claimQueuedConversationOnReply($request, $conversation);
 
-            $message = $this->messageService->createOutboundMediaMessage(
-                $conversation,
-                $request->user(),
-                $caption,
-                'document',
-                'application/octet-stream'
-            );
+                $message = $this->messageService->createOutboundMediaMessage(
+                    $conversation,
+                    $request->user(),
+                    $caption,
+                    'document',
+                    'application/octet-stream'
+                );
 
-            $fileAttributes = $this->attachmentService->storeUploadedAttachment(
-                $conversation,
-                $message,
-                $validated['attachment']
-            );
+                $fileAttributes = $this->attachmentService->storeUploadedAttachment(
+                    $conversation,
+                    $message,
+                    $validated['attachment'],
+                    'attachment',
+                    $storageUuid
+                );
+                $storedAttachment = $fileAttributes;
 
-            $message->forceFill([
-                'message_type' => $fileAttributes['media_type'],
-                'media_mime_type' => $fileAttributes['mime_type'],
-                'body' => $caption,
-            ])->save();
+                $message->forceFill([
+                    'message_type' => $fileAttributes['media_type'],
+                    'media_mime_type' => $fileAttributes['mime_type'],
+                    'body' => $caption,
+                ])->save();
 
-            $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
+                $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
 
-            $this->recordSendEvent($conversation, $message);
+                $this->recordSendEvent($conversation, $message);
 
-            return [$message, $attachment];
-        });
+                return [$message, $attachment];
+            });
+        } catch (Throwable $exception) {
+            $compensated = true;
+            if (is_array($storedAttachment)) {
+                $compensated = $this->attachmentService->compensateStoredAttachment($storedAttachment, (int) $conversation->organization_id, (int) ($message->id ?? 0));
+            }
+            if ($compensated) {
+                $this->attachmentService->releaseQuota((int) $conversation->organization_id, (int) $file->getSize());
+            }
+            throw $exception;
+        }
 
         $message->load('attachments');
         $this->recordManualTemplateUsage($conversation, $message, $request, $validated['message_template_id'] ?? null);
@@ -309,65 +327,78 @@ class ConversationMessageController extends Controller
         }
 
         $batchId = (string) Str::uuid();
+        $batchBytes = array_sum(array_map(fn (UploadedFile $file): int => (int) $file->getSize(), $files));
+        $storageUuid = $this->attachmentService->reserveQuota((int) $conversation->organization_id, $batchBytes);
+        $remainingReservation = $batchBytes;
         $results = [];
         $total = count($files);
 
-        foreach ($files as $index => $file) {
-            try {
-                [$message, $attachment] = $this->persistOutboundAttachment(
-                    $request,
-                    $conversation,
-                    $file,
-                    $index === 0 ? $caption : null,
-                    [
-                        'id' => $batchId,
+        try {
+            foreach ($files as $index => $file) {
+                try {
+                    [$message, $attachment] = $this->persistOutboundAttachment(
+                        $request,
+                        $conversation,
+                        $file,
+                        $index === 0 ? $caption : null,
+                        [
+                            'id' => $batchId,
+                            'index' => $index,
+                            'position' => $index + 1,
+                            'count' => $total,
+                        ],
+                        'attachments.'.$index,
+                        $storageUuid
+                    );
+                } catch (Throwable $exception) {
+                    $remainingReservation -= (int) $file->getSize();
+                    Log::warning('Attachment batch item could not be persisted.', [
+                        'organization_id' => $conversation->organization_id,
+                        'conversation_id' => $conversation->id,
+                        'batch_id' => $batchId,
+                        'batch_index' => $index,
+                        'exception' => $exception::class,
+                    ]);
+                    $results[] = [
                         'index' => $index,
-                        'position' => $index + 1,
-                        'count' => $total,
-                    ],
-                    'attachments.'.$index
-                );
-            } catch (Throwable $exception) {
-                Log::warning('Attachment batch item could not be persisted.', [
-                    'organization_id' => $conversation->organization_id,
-                    'conversation_id' => $conversation->id,
-                    'batch_id' => $batchId,
-                    'batch_index' => $index,
-                    'exception' => $exception::class,
-                ]);
+                        'name' => $file->getClientOriginalName(),
+                        'persisted' => false,
+                        'success' => false,
+                        'feedback' => 'Nao foi possivel armazenar este anexo.',
+                        'message' => null,
+                    ];
+
+                    continue;
+                }
+
+                $remainingReservation -= (int) $file->getSize();
+
+                if ($index === 0) {
+                    $this->recordManualTemplateUsage($conversation, $message, $request, $templateId);
+                }
+
+                $sendResponse = $this->attemptSendMessage($request, $conversation, $message, false, $attachment);
+                $message->refresh()->load(['senderUser', 'attachments']);
+                $responseData = $sendResponse instanceof JsonResponse ? $sendResponse->getData(true) : [];
+                $success = $message->status !== 'failed';
                 $results[] = [
                     'index' => $index,
                     'name' => $file->getClientOriginalName(),
-                    'persisted' => false,
-                    'success' => false,
-                    'feedback' => 'Nao foi possivel armazenar este anexo.',
-                    'message' => null,
+                    'persisted' => true,
+                    'success' => $success,
+                    'feedback' => $responseData['feedback'] ?? ($success ? 'Anexo processado.' : 'Falha no envio do anexo.'),
+                    'message' => [
+                        'id' => $message->id,
+                        'status' => $message->status,
+                        'updated_at' => $message->updated_at?->toISOString(),
+                        'html' => $this->renderMessageHtml($request, $conversation, $message),
+                    ],
                 ];
-
-                continue;
             }
-
-            if ($index === 0) {
-                $this->recordManualTemplateUsage($conversation, $message, $request, $templateId);
+        } finally {
+            if ($remainingReservation > 0) {
+                $this->attachmentService->releaseQuota((int) $conversation->organization_id, $remainingReservation);
             }
-
-            $sendResponse = $this->attemptSendMessage($request, $conversation, $message, false, $attachment);
-            $message->refresh()->load(['senderUser', 'attachments']);
-            $responseData = $sendResponse instanceof JsonResponse ? $sendResponse->getData(true) : [];
-            $success = $message->status !== 'failed';
-            $results[] = [
-                'index' => $index,
-                'name' => $file->getClientOriginalName(),
-                'persisted' => true,
-                'success' => $success,
-                'feedback' => $responseData['feedback'] ?? ($success ? 'Anexo processado.' : 'Falha no envio do anexo.'),
-                'message' => [
-                    'id' => $message->id,
-                    'status' => $message->status,
-                    'updated_at' => $message->updated_at?->toISOString(),
-                    'html' => $this->renderMessageHtml($request, $conversation, $message),
-                ],
-            ];
         }
 
         $succeeded = collect($results)->where('success', true)->count();
@@ -406,40 +437,55 @@ class ConversationMessageController extends Controller
         UploadedFile $file,
         ?string $caption,
         ?array $batch = null,
-        string $validationKey = 'attachment'
+        string $validationKey = 'attachment',
+        ?string $storageUuid = null
     ): array {
-        return DB::transaction(function () use ($request, $conversation, $file, $caption, $batch, $validationKey) {
-            $this->claimQueuedConversationOnReply($request, $conversation);
+        $storedAttributes = null;
+        try {
+            return DB::transaction(function () use ($request, $conversation, $file, $caption, $batch, $validationKey, $storageUuid, &$storedAttributes) {
+                $this->claimQueuedConversationOnReply($request, $conversation);
 
-            $message = $this->messageService->createOutboundMediaMessage(
-                $conversation,
-                $request->user(),
-                $caption,
-                'document',
-                'application/octet-stream'
-            );
-            if ($batch !== null) {
+                $message = $this->messageService->createOutboundMediaMessage(
+                    $conversation,
+                    $request->user(),
+                    $caption,
+                    'document',
+                    'application/octet-stream'
+                );
+                if ($batch !== null) {
+                    $message->forceFill([
+                        'payload' => array_merge($message->payload ?? [], ['attachment_batch' => $batch]),
+                    ])->save();
+                }
+
+                $fileAttributes = $this->attachmentService->storeUploadedAttachment(
+                    $conversation,
+                    $message,
+                    $file,
+                    $validationKey,
+                    $storageUuid
+                );
+                $storedAttributes = $fileAttributes;
                 $message->forceFill([
-                    'payload' => array_merge($message->payload ?? [], ['attachment_batch' => $batch]),
+                    'message_type' => $fileAttributes['media_type'],
+                    'media_mime_type' => $fileAttributes['mime_type'],
+                    'body' => $caption,
                 ])->save();
+                $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
+                $this->recordSendEvent($conversation, $message);
+
+                return [$message, $attachment];
+            });
+        } catch (Throwable $exception) {
+            $compensated = true;
+            if (is_array($storedAttributes)) {
+                $compensated = $this->attachmentService->compensateStoredAttachment($storedAttributes, (int) $conversation->organization_id, (int) ($message->id ?? 0));
             }
-
-            $fileAttributes = $this->attachmentService->storeUploadedAttachment(
-                $conversation,
-                $message,
-                $file,
-                $validationKey
-            );
-            $message->forceFill([
-                'message_type' => $fileAttributes['media_type'],
-                'media_mime_type' => $fileAttributes['mime_type'],
-                'body' => $caption,
-            ])->save();
-            $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
-            $this->recordSendEvent($conversation, $message);
-
-            return [$message, $attachment];
-        });
+            if ($compensated) {
+                $this->attachmentService->releaseQuota((int) $conversation->organization_id, (int) $file->getSize());
+            }
+            throw $exception;
+        }
     }
 
     public function retry(Request $request, Conversation $conversation, ConversationMessage $message): JsonResponse|RedirectResponse
@@ -452,6 +498,22 @@ class ConversationMessageController extends Controller
             && $message->status === 'failed',
             404
         );
+
+        if (is_array($message->payload['internal_media'] ?? null)) {
+            $this->paymentFlowService->retryGeneratedAttachment($message);
+            $message->refresh()->load(['senderUser', 'attachments']);
+            $this->registerEvent($conversation, $request, 'message.retry', 'Nova tentativa do arquivo gerado pela plataforma.', $message);
+
+            return $this->messageResponse(
+                $request,
+                $conversation,
+                $message,
+                $message->status === 'sent',
+                $message->status === 'sent'
+                    ? 'Arquivo gerado e enviado com sucesso.'
+                    : 'O arquivo permanece pendente e poderá ser tentado novamente.',
+            );
+        }
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
         DB::transaction(function () use ($conversation, $message) {

@@ -5,15 +5,17 @@ namespace App\Services\AI;
 use App\Models\ApiUsageLog;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentOcrResult;
+use App\Services\Storage\AttachmentStorageService;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
 class ConversationAttachmentOcrService
 {
+    public function __construct(private readonly AttachmentStorageService $storageService) {}
+
     /**
      * @var array<string, array{input: float, output: float}>
      */
@@ -87,13 +89,11 @@ class ConversationAttachmentOcrService
             return $this->markSkipped($result, 'Tipo ou tamanho de anexo nao elegivel para OCR.');
         }
 
-        $disk = Storage::disk($attachment->storage_disk);
-
-        if (! $disk->exists($attachment->storage_path)) {
+        if (! $this->storageService->exists($attachment)) {
             return $this->markFailed($result, 'Arquivo do anexo nao encontrado no storage.');
         }
 
-        $binary = $disk->get($attachment->storage_path);
+        $binary = $this->storageService->get($attachment);
 
         $result->forceFill([
             'status' => ConversationAttachmentOcrResult::STATUS_PROCESSING,

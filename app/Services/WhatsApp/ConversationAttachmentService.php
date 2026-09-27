@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Exceptions\StorageQuotaExceededException;
 use App\Jobs\CaptureInboundConversationAttachment;
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
@@ -11,18 +12,29 @@ use App\Models\ConversationMessage;
 use App\Models\User;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
+use App\Services\Storage\AttachmentStorageService;
+use App\Services\Storage\StorageQuotaService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
 class ConversationAttachmentService
 {
+    public const CAPTURE_PENDING = 'pending';
+
+    public const CAPTURE_CAPTURED = 'captured';
+
+    public const CAPTURE_QUOTA_BLOCKED = 'quota_blocked';
+
+    public const CAPTURE_PROVIDER_FAILED = 'provider_failed';
+
+    public const CAPTURE_STORAGE_FAILED = 'storage_failed';
+
     public const STORAGE_DISK = 'local';
 
     /**
@@ -62,6 +74,8 @@ class ConversationAttachmentService
         private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly ConversationAttachmentOcrService $ocrService,
         private readonly ConversationAudioTranscriptionService $transcriptionService,
+        private readonly AttachmentStorageService $storageService,
+        private readonly StorageQuotaService $quotaService,
     ) {}
 
     public function inputAcceptAttribute(): string
@@ -113,6 +127,58 @@ class ConversationAttachmentService
         $this->assertSupportedSize($mediaType, (int) $file->getSize(), $validationKey);
     }
 
+    public function reserveQuota(int $organizationId, int $bytes): string
+    {
+        return $this->quotaService->reserve($organizationId, $bytes);
+    }
+
+    public function releaseQuota(int $organizationId, int $bytes): void
+    {
+        $this->quotaService->release($organizationId, $bytes);
+    }
+
+    public function quotaSnapshot(int $organizationId): array
+    {
+        return $this->quotaService->snapshot($organizationId);
+    }
+
+    public function compensateStoredAttachment(array $attributes, int $organizationId, int $messageId): bool
+    {
+        try {
+            if (! $this->storageService->delete((string) $attributes['storage_disk'], (string) $attributes['storage_path'])) {
+                throw new RuntimeException('Storage did not confirm attachment compensation.');
+            }
+
+            return true;
+        } catch (Throwable $exception) {
+            $this->quotaService->commit($organizationId, (int) ($attributes['file_size'] ?? 0));
+            Log::error('Attachment storage compensation failed.', [
+                'organization_id' => $organizationId,
+                'message_id' => $messageId,
+                'exception' => $exception::class,
+            ]);
+
+            return false;
+        }
+    }
+
+    public function storeBinaryAttachment(int $organizationId, string $binary, string $filename): array
+    {
+        $bytes = strlen($binary);
+        $storageUuid = $this->quotaService->reserve($organizationId, $bytes);
+        try {
+            $stored = $this->storageService->storeBinary($binary, $filename, $storageUuid);
+
+            return array_merge($stored, [
+                'file_size' => $bytes,
+                'quota_reserved' => true,
+            ]);
+        } catch (Throwable $exception) {
+            $this->quotaService->release($organizationId, $bytes);
+            throw $exception;
+        }
+    }
+
     private function maxBytes(string $mediaType): int
     {
         return min(100, max(1, (int) config('attachments.max_mb.'.$mediaType, 20))) * 1024 * 1024;
@@ -122,6 +188,11 @@ class ConversationAttachmentService
     {
         if ($message->direction !== 'inbound' || ! isset(self::DEFINITIONS[$message->message_type]) || blank($message->media_url)) {
             return;
+        }
+
+        $capture = $message->payload['media_capture'] ?? null;
+        if (! is_array($capture)) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_PENDING);
         }
 
         try {
@@ -144,7 +215,8 @@ class ConversationAttachmentService
         Conversation $conversation,
         ConversationMessage $message,
         UploadedFile $file,
-        string $validationKey = 'attachment'
+        string $validationKey = 'attachment',
+        ?string $storageUuid = null
     ): array {
         $mediaType = $this->detectMediaType(
             strtolower((string) $file->getClientOriginalExtension()),
@@ -163,23 +235,15 @@ class ConversationAttachmentService
         $this->assertSupportedSize($mediaType, $fileSize, $validationKey);
 
         $displayName = $this->friendlyDisplayName($originalName, $mediaType, $mimeType);
-        $stored = $this->buildStoredPath(
-            $conversation->organization_id,
-            $conversation->id,
-            $message->id,
-            $displayName,
-            $mimeType,
-            $this->hashFromFile($file),
-            now()->format('Y/m')
-        );
-
-        $written = Storage::disk(self::STORAGE_DISK)->putFileAs(
-            dirname($stored['storage_path']),
-            $file,
-            $stored['stored_name']
-        );
-        if ($written === false) {
-            throw new RuntimeException('Nao foi possivel armazenar o anexo enviado.');
+        $reservedHere = $storageUuid === null;
+        $storageUuid ??= $this->quotaService->reserve((int) $conversation->organization_id, $fileSize);
+        try {
+            $stored = $this->storageService->storeUploaded($file, $storageUuid);
+        } catch (Throwable $exception) {
+            if ($reservedHere) {
+                $this->quotaService->release((int) $conversation->organization_id, $fileSize);
+            }
+            throw $exception;
         }
 
         return [
@@ -190,7 +254,8 @@ class ConversationAttachmentService
             'original_name' => $originalName,
             'stored_name' => $stored['stored_name'],
             'storage_path' => $stored['storage_path'],
-            'storage_disk' => self::STORAGE_DISK,
+            'storage_disk' => $stored['storage_disk'],
+            'quota_reserved' => true,
             'metadata' => [
                 'source' => 'panel_upload',
                 'client_extension' => strtolower((string) $file->getClientOriginalExtension()),
@@ -200,23 +265,30 @@ class ConversationAttachmentService
 
     public function createAttachmentRecord(ConversationMessage $message, array $attributes): ConversationAttachment
     {
-        return ConversationAttachment::query()->create([
-            'organization_id' => $message->organization_id,
-            'conversation_id' => $message->conversation_id,
-            'conversation_message_id' => $message->id,
-            'department_id' => $message->department_id,
-            'whatsapp_instance_id' => $message->whatsapp_instance_id,
-            'direction' => $message->direction,
-            'media_type' => $attributes['media_type'],
-            'mime_type' => $attributes['mime_type'],
-            'file_size' => $attributes['file_size'],
-            'storage_disk' => $attributes['storage_disk'] ?? self::STORAGE_DISK,
-            'storage_path' => $attributes['storage_path'],
-            'stored_name' => $attributes['stored_name'],
-            'display_name' => $attributes['display_name'],
-            'original_name' => $attributes['original_name'] ?? null,
-            'metadata' => $attributes['metadata'] ?? null,
-        ]);
+        return DB::transaction(function () use ($message, $attributes): ConversationAttachment {
+            $attachment = ConversationAttachment::query()->create([
+                'organization_id' => $message->organization_id,
+                'conversation_id' => $message->conversation_id,
+                'conversation_message_id' => $message->id,
+                'department_id' => $message->department_id,
+                'whatsapp_instance_id' => $message->whatsapp_instance_id,
+                'direction' => $message->direction,
+                'media_type' => $attributes['media_type'],
+                'mime_type' => $attributes['mime_type'],
+                'file_size' => $attributes['file_size'],
+                'storage_disk' => $attributes['storage_disk'] ?? self::STORAGE_DISK,
+                'storage_path' => $attributes['storage_path'],
+                'stored_name' => $attributes['stored_name'],
+                'display_name' => $attributes['display_name'],
+                'original_name' => $attributes['original_name'] ?? null,
+                'metadata' => $attributes['metadata'] ?? null,
+            ]);
+            if (($attributes['quota_reserved'] ?? false) === true) {
+                $this->quotaService->commit((int) $message->organization_id, (int) $attributes['file_size']);
+            }
+
+            return $attachment;
+        });
     }
 
     public function captureInboundAttachment(ConversationMessage $message): ?ConversationAttachment
@@ -236,6 +308,9 @@ class ConversationAttachmentService
         $existing = $message->attachments()->first();
 
         if ($existing) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_CAPTURED, [
+                'attachment_id' => $existing->id,
+            ]);
             $this->queueOcrIfEligible($existing);
             $this->queueTranscriptionIfEligible($existing);
 
@@ -249,7 +324,21 @@ class ConversationAttachmentService
             return null;
         }
 
-        $binary = $this->fetchInboundAttachmentBinary($message, $mediaUrl);
+        $capture = $message->payload['media_capture'] ?? [];
+        $this->updateMediaCaptureState($message, self::CAPTURE_PENDING, [
+            'attempts' => (int) ($capture['attempts'] ?? 0) + 1,
+            'last_attempt_at' => now()->toISOString(),
+        ]);
+
+        try {
+            $binary = $this->fetchInboundAttachmentBinary($message, $mediaUrl);
+        } catch (Throwable $exception) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_PROVIDER_FAILED, [
+                'last_error_code' => $exception::class,
+                'last_error_at' => now()->toISOString(),
+            ]);
+            throw $exception;
+        }
         // Provider-reported lengths may be stale or incorrect.
         $fileSize = strlen($binary);
         $mimeType = strtolower((string) ($metadata['mime_type'] ?? $message->media_mime_type ?? $this->dataUriMimeType($mediaUrl) ?? 'application/octet-stream'));
@@ -265,34 +354,52 @@ class ConversationAttachmentService
             ? $metadata['original_name']
             : ucfirst(self::DEFINITIONS[$mediaType]['label']).' '.($message->created_at?->format('Ymd-His') ?? $message->id);
         $displayName = $this->friendlyDisplayName($originalName, $mediaType, $mimeType);
-        $stored = $this->buildStoredPath(
-            $message->organization_id,
-            $message->conversation_id,
-            $message->id,
-            $displayName,
-            $mimeType,
-            sha1($binary),
-            $message->created_at?->format('Y/m') ?? now()->format('Y/m')
-        );
-
-        if (! Storage::disk(self::STORAGE_DISK)->put($stored['storage_path'], $binary)) {
-            throw new RuntimeException('Nao foi possivel armazenar o anexo recebido.');
+        try {
+            $storageUuid = $this->quotaService->reserve((int) $message->organization_id, $fileSize);
+        } catch (StorageQuotaExceededException $exception) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_QUOTA_BLOCKED, [
+                'last_error_code' => 'storage_quota_exceeded',
+                'last_error_at' => now()->toISOString(),
+            ]);
+            throw $exception;
+        }
+        $stored = null;
+        try {
+            $stored = $this->storageService->storeBinary($binary, $displayName, $storageUuid);
+            $attachment = $this->createAttachmentRecord($message, [
+                'media_type' => $mediaType,
+                'mime_type' => $mimeType,
+                'file_size' => $fileSize,
+                'display_name' => $displayName,
+                'original_name' => $metadata['original_name'] ?? null,
+                'stored_name' => $stored['stored_name'],
+                'storage_path' => $stored['storage_path'],
+                'storage_disk' => $stored['storage_disk'],
+                'quota_reserved' => true,
+                'metadata' => [
+                    'source' => 'webhook_download',
+                    'provider_url' => str_starts_with(strtolower(ltrim($mediaUrl)), 'data:') ? null : $mediaUrl,
+                    'caption' => $metadata['caption'] ?? null,
+                ],
+            ]);
+        } catch (Throwable $exception) {
+            $compensated = true;
+            if (is_array($stored)) {
+                $compensated = $this->compensateStoredAttachment($stored, (int) $message->organization_id, (int) $message->id);
+            }
+            if ($compensated) {
+                $this->quotaService->release((int) $message->organization_id, $fileSize);
+            }
+            $this->updateMediaCaptureState($message, self::CAPTURE_STORAGE_FAILED, [
+                'last_error_code' => $exception::class,
+                'last_error_at' => now()->toISOString(),
+            ]);
+            throw $exception;
         }
 
-        $attachment = $this->createAttachmentRecord($message, [
-            'media_type' => $mediaType,
-            'mime_type' => $mimeType,
-            'file_size' => $fileSize,
-            'display_name' => $displayName,
-            'original_name' => $metadata['original_name'] ?? null,
-            'stored_name' => $stored['stored_name'],
-            'storage_path' => $stored['storage_path'],
-            'storage_disk' => self::STORAGE_DISK,
-            'metadata' => [
-                'source' => 'webhook_download',
-                'provider_url' => str_starts_with(strtolower(ltrim($mediaUrl)), 'data:') ? null : $mediaUrl,
-                'caption' => $metadata['caption'] ?? null,
-            ],
+        $this->updateMediaCaptureState($message, self::CAPTURE_CAPTURED, [
+            'attachment_id' => $attachment->id,
+            'captured_at' => now()->toISOString(),
         ]);
 
         $this->queueOcrIfEligible($attachment);
@@ -301,16 +408,29 @@ class ConversationAttachmentService
         return $attachment;
     }
 
+    private function updateMediaCaptureState(ConversationMessage $message, string $status, array $attributes = []): void
+    {
+        $message->refresh();
+        $payload = $message->payload ?? [];
+        $capture = is_array($payload['media_capture'] ?? null) ? $payload['media_capture'] : [];
+        $capture = array_merge($capture, $attributes, ['status' => $status]);
+
+        if ($status === self::CAPTURE_CAPTURED) {
+            unset($capture['last_error_code'], $capture['last_error_at']);
+        }
+
+        $payload['media_capture'] = $capture;
+        $message->forceFill(['payload' => $payload])->saveQuietly();
+    }
+
     public function ensureDecryptedContent(ConversationAttachment $attachment): ConversationAttachment
     {
         $attachment->loadMissing('message.whatsappInstance');
-        $disk = Storage::disk($attachment->storage_disk);
-
-        if (! $disk->exists($attachment->storage_path)) {
+        if (! $this->storageService->exists($attachment)) {
             return $attachment;
         }
 
-        $content = $disk->get($attachment->storage_path);
+        $content = $this->storageService->get($attachment);
 
         if ($this->contentMatchesMime($content, $attachment->mime_type)) {
             return $attachment;
@@ -335,15 +455,21 @@ class ConversationAttachmentService
             return $attachment;
         }
 
-        $disk->put($attachment->storage_path, $binary);
+        if (! $this->storageService->put($attachment, $binary)) {
+            throw new RuntimeException('Recovered attachment could not be written to storage.');
+        }
 
-        $attachment->forceFill([
-            'file_size' => strlen($binary),
-            'metadata' => array_merge($attachment->metadata ?? [], [
-                'recovered_at' => now()->toISOString(),
-                'recovered_via' => 'evolution_base64',
-            ]),
-        ])->save();
+        $newSize = strlen($binary);
+        DB::transaction(function () use ($attachment, $newSize): void {
+            $this->quotaService->adjustUsed((int) $attachment->organization_id, $newSize - (int) $attachment->file_size);
+            $attachment->forceFill([
+                'file_size' => $newSize,
+                'metadata' => array_merge($attachment->metadata ?? [], [
+                    'recovered_at' => now()->toISOString(),
+                    'recovered_via' => 'evolution_base64',
+                ]),
+            ])->save();
+        });
 
         return $attachment->refresh();
     }
@@ -459,53 +585,6 @@ class ConversationAttachmentService
                 ],
             ]);
         }
-    }
-
-    /**
-     * @return array{stored_name:string,storage_path:string}
-     */
-    private function buildStoredPath(
-        int $organizationId,
-        int $conversationId,
-        int $messageId,
-        string $displayName,
-        string $mimeType,
-        string $hash,
-        string $datePath
-    ): array {
-        $extension = $this->extensionFromNameOrMime($displayName, $mimeType);
-        $baseName = pathinfo($displayName, PATHINFO_FILENAME);
-        $slug = Str::slug($baseName);
-
-        if ($slug === '') {
-            $slug = 'arquivo';
-        }
-
-        $storedName = sprintf('%s-%s.%s', $slug, substr($hash, 0, 16), $extension);
-        $storagePath = sprintf(
-            'whatsapp-attachments/org-%d/conversation-%d/message-%d/%s/%s',
-            $organizationId,
-            $conversationId,
-            $messageId,
-            $datePath,
-            $storedName
-        );
-
-        return [
-            'stored_name' => $storedName,
-            'storage_path' => $storagePath,
-        ];
-    }
-
-    private function hashFromFile(UploadedFile $file): string
-    {
-        $realPath = $file->getRealPath();
-
-        if (is_string($realPath) && $realPath !== '' && is_file($realPath)) {
-            return sha1_file($realPath) ?: sha1(Str::uuid()->toString());
-        }
-
-        return sha1(Str::uuid()->toString());
     }
 
     private function friendlyDisplayName(?string $originalName, string $mediaType, string $mimeType): string

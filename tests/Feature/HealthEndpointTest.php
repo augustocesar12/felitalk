@@ -6,6 +6,7 @@ use App\Services\Operations\ReadinessProbe;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Mockery\MockInterface;
 use Tests\TestCase;
 
@@ -64,6 +65,19 @@ class HealthEndpointTest extends TestCase
             ->assertJsonPath('checks.cache.status', 'ok')
             ->assertJsonPath('checks.storage.status', 'ok')
             ->assertJsonMissingPath('checks.queue');
+    }
+
+    public function test_readiness_probes_the_configured_attachment_disk_and_cleans_up(): void
+    {
+        Storage::fake('r2');
+        config()->set('attachments.disk', 'r2');
+        config()->set('health.readiness.database', false);
+        config()->set('health.readiness.cache', false);
+        config()->set('health.readiness.queue', false);
+
+        $this->getJson('/health/ready')->assertOk()
+            ->assertJsonPath('checks.storage.status', 'ok');
+        $this->assertSame([], Storage::disk('r2')->allFiles('whatsapp-attachments'));
     }
 
     public function test_readiness_returns_503_without_leaking_failure_details(): void

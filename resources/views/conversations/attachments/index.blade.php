@@ -28,6 +28,40 @@
     </div>
 </div>
 
+@php
+    $quotaTone = match ($storageQuota['status']) {
+        'blocked' => '#b42318',
+        'strong_warning' => '#dc6803',
+        'warning' => '#ca8a04',
+        default => '#16803c',
+    };
+@endphp
+<div class="erpro-card" style="margin-bottom:18px;padding:18px;">
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;">
+        <div>
+            <strong>Armazenamento</strong>
+            <div style="margin-top:5px;">
+                {{ $formatBytes($storageQuota['occupied_bytes']) }} de {{ $formatBytes($storageQuota['quota_bytes']) }} utilizados
+                · {{ $formatBytes($storageQuota['available_bytes']) }} disponíveis
+            </div>
+            @if(($storageQuota['pending_deletion_bytes'] ?? 0) > 0)
+                <small>{{ $formatBytes($storageQuota['pending_deletion_bytes']) }} aguardando exclusão física; esse espaço continua contabilizado.</small>
+            @endif
+        </div>
+        <strong style="color:{{ $quotaTone }}">{{ $storageQuota['percent'] }}%</strong>
+    </div>
+    <div role="progressbar" aria-label="Uso de armazenamento" aria-valuenow="{{ $storageQuota['percent'] }}" aria-valuemin="0" aria-valuemax="100" style="height:8px;background:#e5e7eb;border-radius:999px;overflow:hidden;margin-top:12px;">
+        <div style="height:100%;width:{{ $storageQuota['percent'] }}%;background:{{ $quotaTone }};"></div>
+    </div>
+    @if(! $storageQuota['enabled'])
+        <small>O bloqueio por quota está desativado.</small>
+    @elseif($storageQuota['status'] === 'blocked')
+        <small style="color:{{ $quotaTone }}">Novos uploads estão bloqueados até que haja espaço disponível.</small>
+    @elseif($storageQuota['status'] === 'strong_warning' || $storageQuota['status'] === 'warning')
+        <small style="color:{{ $quotaTone }}">O armazenamento está próximo do limite.</small>
+    @endif
+</div>
+
 <div class="stats-grid" style="margin-bottom:18px;">
     <div class="stat-card compact">
         <span class="stat-label">Total de anexos</span>
