@@ -108,6 +108,12 @@ Artisan::command('events:expire-carts', function (EventCartService $service) {
 })->purpose('Expira carrinhos de eventos e libera os locks das mesas.');
 
 Schedule::command('events:expire-carts')->everyMinute()->withoutOverlapping();
+Schedule::command('attachments:retry-deletions --limit=100')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();
+Schedule::command('attachments:retry-pending --limit=100')
+    ->hourly()
+    ->withoutOverlapping();
 Schedule::call(fn () => Cache::forever('health:scheduler:last_seen', now()->toISOString()))
     ->name('health-scheduler-heartbeat')->everyMinute();
 foreach (['event_worker', 'realtime_worker', 'automation_worker', 'background_worker', 'payment_worker', 'transcription_worker'] as $worker) {

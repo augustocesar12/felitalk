@@ -68,6 +68,9 @@ executado. O inventário prévio está em
   enfileira uma tentativa controlada das mídias `quota_blocked`. O lock por
   tenant e mensagem e a busca por attachment existente tornam a operação
   idempotente.
+- O scheduler Laravel executa `attachments:retry-pending --limit=100` a cada
+  hora, com `withoutOverlapping`. O comando continua disponível para retomada
+  operacional direcionada e não cria polling agressivo nem cron adicional.
 - QR Pix e comprovantes guardam `payload.internal_media`. Falha de quota deixa a
   mensagem em `failed`, com `quota_blocked`, referência ao pagamento e nenhuma
   simulação de attachment. O mesmo comando, com `--type=generated`, regenera ou
@@ -96,6 +99,9 @@ executado. O inventário prévio está em
 - `php artisan attachments:retry-deletions --limit=100` reenvia tombstones
   vencidas. Falhas preservam a referência, incrementam tentativas, registram
   apenas a classe sanitizada do erro e aplicam novo atraso.
+- O scheduler Laravel executa esse retry a cada quinze minutos, com
+  `withoutOverlapping`. Ele usa o único `schedule:run` de produção; não exige
+  worker ou cron de sistema adicional.
 
 ## Variáveis de ambiente
 
