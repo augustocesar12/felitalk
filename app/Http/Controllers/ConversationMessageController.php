@@ -204,7 +204,7 @@ class ConversationMessageController extends Controller
 
         $validated = $request->validate([
             'body' => ['nullable', 'string', 'max:4000'],
-            'attachment' => ['required', 'file', 'max:30720'],
+            'attachment' => ['required', 'file', 'max:'.$this->attachmentService->maximumUploadKilobytes()],
             'message_template_id' => ['nullable', 'integer'],
         ]);
 

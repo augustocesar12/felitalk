@@ -36,6 +36,9 @@
                 <span id="conversationAssignmentLabel">{{ $conversation->assignedUser?->name ? 'Responsavel: ' . $conversation->assignedUser->name : 'Aguardando responsavel' }} · {{ $conversation->currentDepartment?->name }}</span>
             </div>
             <span id="conversationStatusBadge" class="atende-sla" data-status-code="{{ $conversation->status }}">{{ $conversation->status === 'waiting' ? 'Aguardando' : \App\Models\Conversation::statusLabel($conversation->status) }}</span>
+            @unless($embeddedGrant)
+            <button type="button" class="atende-icon-button" data-bs-toggle="modal" data-bs-target="#conversationAttachmentsModal" aria-label="Anexos da conversa" title="Anexos da conversa"><i class="bi bi-paperclip"></i></button>
+            @endunless
             @if(! $embeddedGrant)
             <button type="button" id="mobileContextToggle" class="atende-icon-button atende-mobile-only" aria-label="Abrir contexto" aria-expanded="false"><i class="bi bi-person-lines-fill"></i></button>
             @else
@@ -139,6 +142,7 @@
                 <i class="bi bi-paperclip"></i> <span id="replyAttachmentName"></span>
                 <button type="button" id="clearReplyAttachment">remover</button>
             </div>
+            <small class="d-block text-muted px-2 py-1">{{ $attachmentRulesSummary }}</small>
             @if(auth()->user()->hasFeature('payments') && $conversation->currentDepartment?->paymentMethodEnabled('pix'))
                 <button id="quickChargeButton" type="button" class="d-none" @disabled(! $canReply)>Gerar PIX</button>
             @endif
@@ -157,6 +161,9 @@
 @if($canTransfer)
 @include('conversations.partials.transfer-modal')
 @endif
+@unless($embeddedGrant)
+@include('conversations.partials.attachments-modal')
+@endunless
 @endsection
 
 @push('scripts')
@@ -165,7 +172,11 @@
 @endunless
 <script>
     const thread = document.getElementById('messageThread');
-    if (thread) thread.scrollTop = thread.scrollHeight;
+    if (thread) {
+        thread.scrollTop = thread.scrollHeight;
+        const focusedMessageId = @json(request()->integer('message_id'));
+        if (focusedMessageId) thread.querySelector(`[data-message-id="${focusedMessageId}"]`)?.scrollIntoView({ block: 'center' });
+    }
 
     const renderedMessages = thread ? Array.from(thread.querySelectorAll('[data-message-id]')) : [];
     let lastMessageId = Number(renderedMessages.at(-1)?.dataset.messageId || 0);

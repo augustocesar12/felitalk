@@ -6,6 +6,7 @@ php=/www/server/php/83/bin/php
 sha="${1:-}"
 artifact="${2:-}"
 mode="${3:-deploy}"
+runtime=/usr/local/sbin/felitalk-release-runtime
 
 if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]] || [[ ! -f "$artifact" ]] || [[ "$mode" != deploy && "$mode" != prepare-only ]]; then
   echo 'Usage: deploy-release.sh COMMIT_SHA ARTIFACT_TAR_GZ [deploy|prepare-only]' >&2
@@ -18,6 +19,11 @@ fi
 if [[ "$mode" == deploy && ! -L "$root/current" ]]; then
   echo 'Initial cutover requires the documented bootstrap procedure.' >&2
   exit 2
+fi
+
+if ! sudo -n "$runtime" preflight; then
+  echo 'Runtime executor not ready. Follow docs/operations/attachments-hotfix-consolidation.md; current was not changed.' >&2
+  exit 77
 fi
 
 exec 9>"$root/shared/deploy.lock"
@@ -75,13 +81,14 @@ printf '{"commit_sha":"%s","built_at":"%s"}\n' "$sha" "$(date -u +%FT%TZ)" > "$s
 
 cd "$stage"
 "$php" /usr/bin/composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
-"$php" artisan migrate --force
 mv -- "$stage" "$release"
 stage=''
 cd "$release"
-"$php" artisan optimize
-chmod 2775 "$release/bootstrap/cache"
 fi
+
+# Runs migrations/cache writes as www and repairs only this application's
+# runtime directories. Privileged operations use the root-owned fixed executor.
+sudo -n "$runtime" prepare "$sha"
 
 if [[ "$mode" == prepare-only ]]; then
   echo "Release prepared at $release; current and Nginx were not changed."
@@ -100,13 +107,13 @@ rollback() {
     ln -s "$previous" "$root/.current-rollback-$sha"
     mv -Tf "$root/.current-rollback-$sha" "$root/current"
     cd "$root/current"
-    "$php" artisan queue:restart || true
+    sudo -n "$runtime" activate "${previous##*/}" || true
   fi
   echo 'Database migrations were not rolled back.' >&2
 }
 
 cd "$root/current"
-if ! "$php" artisan queue:restart; then rollback; exit 1; fi
+if ! sudo -n "$runtime" activate "$sha"; then rollback; exit 1; fi
 ready=0
 for attempt in 1 2 3 4 5 6; do
   if curl -fsS --max-time 20 https://atendimento.felitalk.com.br/health/ready > "$root/shared/last-ready.json"; then

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Conversation;
-use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Messaging\DomainEventBus;
@@ -179,6 +178,8 @@ class EvolutionGoWebhookController extends Controller
                 }
                 throw $exception;
             }
+
+            $this->attachmentService->queueInboundCapture($result['message']);
 
             return response()->json([
                 'success' => true,
@@ -457,28 +458,6 @@ class EvolutionGoWebhookController extends Controller
                 ?? $data['instance_name']
                 ?? null,
         ]);
-    }
-
-    private function dispatchAttachmentCaptureIfNeeded(int $messageId): void
-    {
-        dispatch(function () use ($messageId) {
-            $message = ConversationMessage::query()->find($messageId);
-
-            if (! $message || blank($message->media_url)) {
-                return;
-            }
-
-            try {
-                $this->attachmentService->captureInboundAttachment($message);
-            } catch (Throwable $exception) {
-                Log::warning('Failed to capture inbound attachment.', [
-                    'message_id' => $messageId,
-                    'conversation_id' => $message->conversation_id,
-                    'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
-                ]);
-            }
-        })->afterResponse();
     }
 
     private function notifyPortalAboutNewArrivalIfNeeded(Conversation $conversation): void

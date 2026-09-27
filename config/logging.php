@@ -83,6 +83,7 @@ return [
 
         'transcriptions' => [
             'driver' => 'daily',
+            'permission' => 0660,
             'path' => storage_path('logs/transcriptions.log'),
             'level' => env('TRANSCRIPTION_LOG_LEVEL', 'debug'),
             'days' => env('LOG_DAILY_DAYS', 14),

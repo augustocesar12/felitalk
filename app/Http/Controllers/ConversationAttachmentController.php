@@ -174,6 +174,14 @@ class ConversationAttachmentController extends Controller
         $disk = Storage::disk($attachment->storage_disk);
         abort_unless($disk->exists($attachment->storage_path), 404);
 
+        if (config('filesystems.disks.'.$attachment->storage_disk.'.driver') === 'local') {
+            // BinaryFileResponse supports Range requests for audio/video seek.
+            return response()->file($disk->path($attachment->storage_path), [
+                'Content-Type' => $attachment->mime_type ?: 'application/octet-stream',
+                'X-Content-Type-Options' => 'nosniff',
+            ])->setContentDisposition($request->boolean('download') ? 'attachment' : 'inline', $attachment->display_name);
+        }
+
         $stream = $disk->readStream($attachment->storage_path);
         abort_unless(is_resource($stream), 404);
 
@@ -190,6 +198,33 @@ class ConversationAttachmentController extends Controller
             'Content-Length' => (string) $disk->size($attachment->storage_path),
             'Content-Disposition' => sprintf('%s; filename="%s"', $disposition, addslashes($attachment->display_name)),
             'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function gallery(Request $request, Conversation $conversation): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $user->organization_id === $conversation->organization_id, 403);
+        abort_unless($this->permissionService->canView($user, $conversation), 403);
+        $filters = $request->validate([
+            'media_type' => ['nullable', 'in:image,document,audio,video'],
+            'direction' => ['nullable', 'in:inbound,outbound'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $departments = $this->departmentHierarchyService->visibleDepartmentIdsForUser($user, $user->organization_id);
+        $attachments = $this->visibleAttachmentsQuery($user->organization_id, $departments)
+            ->where('conversation_id', $conversation->id)
+            ->when($filters['media_type'] ?? null, fn ($query, $type) => $query->where('media_type', $type))
+            ->when($filters['direction'] ?? null, fn ($query, $direction) => $query->where('direction', $direction))
+            ->with(['message.senderUser', 'transcription', 'ocrResult'])
+            ->latest('id')->paginate(12);
+
+        return response()->json([
+            'html' => view('conversations.attachments.partials.gallery-page', [
+                'attachments' => $attachments,
+                'showTranscriptions' => $user->hasFeature('audio_transcription'),
+                'showOcr' => $user->hasFeature('document_ocr'),
+            ])->render(),
         ]);
     }
 
