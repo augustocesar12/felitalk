@@ -123,7 +123,7 @@
                 <button id="replyTemplateButton" type="button" class="d-none" disabled>Respostas rapidas</button>
             @endif
             <input type="hidden" id="replyTemplateId" name="message_template_id" value="">
-            <input type="file" id="replyAttachment" name="attachment" accept="{{ $attachmentAccept }}" style="display:none;" @disabled(! $canReply)>
+            <input type="file" id="replyAttachment" name="attachments[]" accept="{{ $attachmentAccept }}" multiple style="display:none;" @disabled(! $canReply)>
             <div class="atende-composer-wrap">
                 <button type="button" class="atende-icon-button" aria-label="Emoji" title="Emoji"><i class="bi bi-emoji-smile"></i></button>
                 <button id="replyAttachButton" type="button" class="atende-icon-button" aria-label="Anexar" title="Anexar" @disabled(! $canReply)><i class="bi bi-paperclip"></i></button>
@@ -139,8 +139,11 @@
                 <button type="button" id="clearReplyTemplate">remover</button>
             </div>
             <div id="replyAttachmentInfo" class="atende-composer-info" style="display:none;">
-                <i class="bi bi-paperclip"></i> <span id="replyAttachmentName"></span>
-                <button type="button" id="clearReplyAttachment">remover</button>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <span><i class="bi bi-paperclip"></i> Arquivos selecionados</span>
+                    <button type="button" id="clearReplyAttachment">remover todos</button>
+                </div>
+                <ol id="replyAttachmentName" style="margin:6px 0 0;padding-left:22px;"></ol>
             </div>
             <small class="d-block text-muted px-2 py-1">{{ $attachmentRulesSummary }}</small>
             @if(auth()->user()->hasFeature('payments') && $conversation->currentDepartment?->paymentMethodEnabled('pix'))
@@ -215,6 +218,9 @@
     const quickChargeButton = document.getElementById('quickChargeButton');
     const eventSaleButton = document.getElementById('eventSaleButton');
     const attachmentStoreUrl = @json(\App\Support\ConversationRoutes::url('conversations.attachments.store', $conversation));
+    const attachmentBatchMaxFiles = @json($attachmentBatchMaxFiles);
+    const attachmentBatchMaxBytes = @json($attachmentBatchMaxBytes);
+    let selectedAttachmentFiles = [];
     let activeVariableIndex = 0;
     let filteredVariables = [];
     let currentVariableMatch = null;
@@ -282,8 +288,8 @@
         if (!chatFeedback) return;
 
         chatFeedback.style.display = 'flex';
-        chatFeedback.className = `alert-erpro ${type === 'error' ? 'alert-error-erpro' : type === 'info' ? 'ft-alert-info' : 'alert-success-erpro'}`;
-        chatFeedback.innerHTML = `<i class="bi ${type === 'error' ? 'bi-exclamation-circle-fill' : type === 'info' ? 'bi-arrow-repeat' : 'bi-check-circle-fill'}"></i> ${escapeHtml(text)}`;
+        chatFeedback.className = `alert-erpro ${type === 'error' ? 'alert-error-erpro' : type === 'warning' ? 'alert-warning-erpro' : type === 'info' ? 'ft-alert-info' : 'alert-success-erpro'}`;
+        chatFeedback.innerHTML = `<i class="bi ${type === 'error' ? 'bi-exclamation-circle-fill' : type === 'warning' ? 'bi-exclamation-triangle-fill' : type === 'info' ? 'bi-arrow-repeat' : 'bi-check-circle-fill'}"></i> ${escapeHtml(text)}`;
 
         window.clearTimeout(chatFeedback.hideTimer);
         if (type !== 'info') {
@@ -680,15 +686,14 @@
             event.preventDefault();
 
             const body = replyBody.value.trim();
-            const hasAttachment = Boolean(replyAttachment?.files?.length);
+            const hasAttachment = selectedAttachmentFiles.length > 0;
 
             if (!body && !hasAttachment) return;
 
             const originalBody = replyBody.value;
             const originalTemplateId = replyTemplateId?.value || '';
             const originalTemplateName = replyTemplateName?.textContent || '';
-            const originalAttachmentFiles = replyAttachment?.files;
-            const originalAttachmentFile = originalAttachmentFiles?.[0] || null;
+            const originalAttachmentFiles = selectedAttachmentFiles.slice();
 
             closeVariableMenu();
             closeTemplateMenu();
@@ -702,7 +707,11 @@
                 if (hasAttachment) {
                     const formData = new FormData();
                     formData.append('body', originalBody);
-                    formData.append('attachment', originalAttachmentFile);
+                    if (originalAttachmentFiles.length === 1) {
+                        formData.append('attachment', originalAttachmentFiles[0]);
+                    } else {
+                        originalAttachmentFiles.forEach((file) => formData.append('attachments[]', file));
+                    }
                     if (originalTemplateId) {
                         formData.append('message_template_id', originalTemplateId);
                     }
@@ -735,7 +744,11 @@
                 window.checkEmbeddedAccess?.(response);
                 const data = await response.json();
 
-                if (data.message) {
+                if (Array.isArray(data.results)) {
+                    data.results.forEach((result) => {
+                        if (result.message) replaceMessage(result.message);
+                    });
+                } else if (data.message) {
                     replaceMessage(data.message);
                 }
 
@@ -743,12 +756,27 @@
                     statusBadge.textContent = window.erproLabels?.conversationStatuses?.[data.conversation.status] || data.conversation.status;
                 }
 
-                if (response.ok && data.success) {
+                if (Array.isArray(data.results)) {
+                    const firstPersisted = data.results.some((result) => result.index === 0 && result.persisted);
+                    selectedAttachmentFiles = data.results
+                        .filter((result) => !result.persisted)
+                        .map((result) => originalAttachmentFiles[result.index])
+                        .filter(Boolean);
+                    if (firstPersisted && replyBody.value === originalBody) {
+                        replyBody.value = '';
+                        try { sessionStorage.removeItem(draftKey); } catch (_) {}
+                    }
+                    if (data.results.some((result) => result.persisted)) clearManualTemplateLink();
+                    if (replyAttachment) replyAttachment.value = '';
+                    toggleReplyAttachmentInfo();
+                    showChatFeedback(data.success ? 'success' : (data.partial ? 'warning' : 'error'), data.feedback || 'Lote processado.');
+                } else if (response.ok && data.success) {
                     if (replyBody.value === originalBody) {
                         replyBody.value = '';
                         try { sessionStorage.removeItem(draftKey); } catch (_) {}
                     }
                     clearManualTemplateLink();
+                    selectedAttachmentFiles = [];
                     if (replyAttachment) replyAttachment.value = '';
                     toggleReplyAttachmentInfo();
                     showChatFeedback('success', data.feedback || 'Mensagem enviada.');
@@ -778,27 +806,57 @@
     function toggleReplyAttachmentInfo() {
         if (!replyAttachmentInfo || !replyAttachmentName || !replyAttachment) return;
 
-        const file = replyAttachment.files?.[0];
-
-        if (!file) {
+        if (selectedAttachmentFiles.length === 0) {
             replyAttachmentInfo.style.display = 'none';
-            replyAttachmentName.textContent = '';
+            replyAttachmentName.replaceChildren();
             return;
         }
 
         replyAttachmentInfo.style.display = 'block';
-        replyAttachmentName.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`;
+        replyAttachmentName.replaceChildren(...selectedAttachmentFiles.map((file, index) => {
+            const item = document.createElement('li');
+            item.style.marginTop = '4px';
+            item.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB) `;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.dataset.attachmentIndex = String(index);
+            remove.textContent = 'remover';
+            remove.setAttribute('aria-label', `Remover ${file.name}`);
+            item.appendChild(remove);
+            return item;
+        }));
     }
 
     replyAttachButton?.addEventListener('click', function () {
         replyAttachment?.click();
     });
 
-    replyAttachment?.addEventListener('change', toggleReplyAttachmentInfo);
+    replyAttachment?.addEventListener('change', function () {
+        const additions = Array.from(replyAttachment.files || []);
+        const combined = selectedAttachmentFiles.concat(additions);
+        const totalBytes = combined.reduce((sum, file) => sum + file.size, 0);
+        if (combined.length > attachmentBatchMaxFiles) {
+            showChatFeedback('error', `Selecione no máximo ${attachmentBatchMaxFiles} arquivos por envio.`);
+        } else if (totalBytes > attachmentBatchMaxBytes) {
+            showChatFeedback('error', 'O tamanho total dos arquivos excede o limite do lote.');
+        } else {
+            selectedAttachmentFiles = combined;
+        }
+        replyAttachment.value = '';
+        toggleReplyAttachmentInfo();
+    });
+
+    replyAttachmentName?.addEventListener('click', function (event) {
+        const button = event.target.closest('[data-attachment-index]');
+        if (!button) return;
+        selectedAttachmentFiles.splice(Number(button.dataset.attachmentIndex), 1);
+        toggleReplyAttachmentInfo();
+    });
 
     clearReplyAttachment?.addEventListener('click', function () {
         if (!replyAttachment) return;
 
+        selectedAttachmentFiles = [];
         replyAttachment.value = '';
         toggleReplyAttachmentInfo();
     });

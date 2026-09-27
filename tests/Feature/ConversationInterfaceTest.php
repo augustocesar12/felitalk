@@ -2689,6 +2689,249 @@ class ConversationInterfaceTest extends TestCase
         Http::assertSent(fn ($request) => $request->url() === 'https://evolution.example.test/message/sendMedia/school-main');
     }
 
+    public function test_attendant_can_send_multiple_attachments_in_selected_order(): void
+    {
+        Storage::fake('local');
+        config(['event_engine.enabled' => false]);
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'name' => 'Augusto',
+        ]);
+        Http::fake([
+            'https://evolution.example.test/message/sendMedia/school-main' => Http::sequence()
+                ->push(['key' => ['id' => 'batch-1']], 200)
+                ->push(['key' => ['id' => 'batch-2']], 200)
+                ->push(['key' => ['id' => 'batch-3']], 200),
+        ]);
+
+        $response = $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'body' => 'Documentos do lote.',
+            'attachments' => [
+                UploadedFile::fake()->create('primeiro.pdf', 10, 'application/pdf'),
+                UploadedFile::fake()->create('segundo.pdf', 11, 'application/pdf'),
+                UploadedFile::fake()->create('terceiro.pdf', 12, 'application/pdf'),
+            ],
+        ])->assertOk()->assertJsonPath('success', true)->assertJsonCount(3, 'results');
+
+        $messages = ConversationMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->orderBy('id')
+            ->with('attachments')
+            ->get();
+        $this->assertSame(['primeiro.pdf', 'segundo.pdf', 'terceiro.pdf'], $messages->map(fn ($message) => $message->attachments->sole()->original_name)->all());
+        $this->assertSame(['batch-1', 'batch-2', 'batch-3'], $messages->pluck('external_message_id')->all());
+        $this->assertSame([0, 1, 2], $messages->map(fn ($message) => $message->payload['attachment_batch']['index'])->all());
+        $this->assertSame([1, 2, 3], $messages->map(fn ($message) => $message->payload['attachment_batch']['position'])->all());
+        $this->assertSame('*Augusto - Secretaria* - Documentos do lote.', $messages[0]->body);
+        $this->assertNull($messages[1]->body);
+        $this->assertNull($messages[2]->body);
+        $this->assertSame($messages->pluck('id')->all(), $response->json('results.*.message.id'));
+        $this->assertSame(3, $conversation->attachments()->count());
+        Http::assertSentCount(3);
+    }
+
+    public function test_multiple_attachment_send_allows_partial_failure_and_retries_only_failed_item(): void
+    {
+        Storage::fake('local');
+        config(['event_engine.enabled' => false]);
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+        Http::fake([
+            'https://evolution.example.test/message/sendMedia/school-main' => Http::sequence()
+                ->push(['key' => ['id' => 'partial-1']], 200)
+                ->push(['message' => 'arquivo rejeitado'], 422)
+                ->push(['key' => ['id' => 'partial-3']], 200)
+                ->push(['key' => ['id' => 'partial-retry']], 200),
+        ]);
+
+        $response = $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachments' => [
+                UploadedFile::fake()->create('ok-1.pdf', 10, 'application/pdf'),
+                UploadedFile::fake()->create('falha.pdf', 10, 'application/pdf'),
+                UploadedFile::fake()->create('ok-2.pdf', 10, 'application/pdf'),
+            ],
+        ])->assertStatus(207)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('partial', true)
+            ->assertJsonPath('results.0.success', true)
+            ->assertJsonPath('results.1.success', false)
+            ->assertJsonPath('results.1.persisted', true)
+            ->assertJsonPath('results.2.success', true);
+
+        $messages = ConversationMessage::query()->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')->orderBy('id')->get();
+        $this->assertSame(['sent', 'failed', 'sent'], $messages->pluck('status')->all());
+        $sentIds = [$messages[0]->external_message_id, $messages[2]->external_message_id];
+        $failed = $messages[1];
+
+        $this->actingAs($user)
+            ->postJson(route('conversations.messages.retry', [$conversation, $messages[0]]))
+            ->assertNotFound();
+
+        $this->actingAs($user)
+            ->postJson(route('conversations.messages.retry', [$conversation, $failed]))
+            ->assertOk()
+            ->assertJsonPath('message.status', 'sent');
+
+        $messages->each->refresh();
+        $this->assertSame($sentIds, [$messages[0]->external_message_id, $messages[2]->external_message_id]);
+        $this->assertSame('partial-retry', $messages[1]->external_message_id);
+        $this->assertSame(1, $messages[1]->payload['retry_count']);
+        $this->assertSame(3, ConversationAttachment::query()->where('conversation_id', $conversation->id)->count());
+        Http::assertSentCount(4);
+        $this->assertSame($failed->id, $response->json('results.1.message.id'));
+    }
+
+    public function test_multiple_attachments_use_the_existing_meta_provider_flow_per_file(): void
+    {
+        Storage::fake('local');
+        config(['event_engine.enabled' => false]);
+        $conversation = $this->createConversation();
+        $this->enableLegacyFeature($conversation, 'whatsapp_meta');
+        $conversation->whatsappInstance->forceFill([
+            'provider' => 'whatsapp_cloud_api',
+            'base_url' => 'https://graph.facebook.com',
+            'settings' => [
+                'cloud_api_access_token' => 'cloud-access-token',
+                'cloud_api_phone_number_id' => '1234567890',
+                'cloud_api_version' => 'v23.0',
+            ],
+        ])->save();
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+        $upload = 0;
+        $send = 0;
+        Http::fake(function ($request) use (&$upload, &$send) {
+            if (str_ends_with($request->url(), '/media')) {
+                $upload++;
+
+                return Http::response(['id' => 'meta-media-'.$upload], 200);
+            }
+            $send++;
+
+            return Http::response(['messages' => [['id' => 'meta-message-'.$send]]], 200);
+        });
+
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachments' => [
+                UploadedFile::fake()->create('meta-1.pdf', 10, 'application/pdf'),
+                UploadedFile::fake()->create('meta-2.pdf', 10, 'application/pdf'),
+            ],
+        ])->assertOk()->assertJsonPath('results.1.message.status', 'sent');
+
+        $this->assertSame(2, $upload);
+        $this->assertSame(2, $send);
+        $this->assertSame(
+            ['meta-message-1', 'meta-message-2'],
+            $conversation->messages()->where('direction', 'outbound')->orderBy('id')->pluck('external_message_id')->all()
+        );
+    }
+
+    public function test_multiple_attachments_use_the_existing_native_evolution_go_flow_per_file(): void
+    {
+        Storage::fake('local');
+        config(['event_engine.enabled' => false]);
+        $conversation = $this->createConversation();
+        $conversation->whatsappInstance->forceFill([
+            'remote_instance_id' => 'native-instance',
+            'settings' => ['driver' => 'evolution_go_native'],
+        ])->save();
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+        Http::fake([
+            'https://evolution.example.test/send/media' => Http::sequence()
+                ->push(['data' => ['Info' => ['ID' => 'native-batch-1']]], 200)
+                ->push(['data' => ['Info' => ['ID' => 'native-batch-2']]], 200),
+        ]);
+
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachments' => [
+                UploadedFile::fake()->create('native-1.pdf', 10, 'application/pdf'),
+                UploadedFile::fake()->create('native-2.pdf', 10, 'application/pdf'),
+            ],
+        ])->assertOk()->assertJsonPath('results.1.message.status', 'sent');
+
+        $this->assertSame(
+            ['native-batch-1', 'native-batch-2'],
+            $conversation->messages()->where('direction', 'outbound')->orderBy('id')->pluck('external_message_id')->all()
+        );
+        Http::assertSentCount(2);
+    }
+
+    public function test_multiple_attachment_limits_are_validated_before_any_message_is_created(): void
+    {
+        Storage::fake('local');
+        config([
+            'attachments.batch.max_files' => 2,
+            'attachments.batch.max_total_mb' => 1,
+            'attachments.max_mb.document' => 2,
+        ]);
+        $conversation = $this->createConversation();
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachments' => [
+                UploadedFile::fake()->create('um.pdf', 10, 'application/pdf'),
+                UploadedFile::fake()->create('dois.pdf', 10, 'application/pdf'),
+                UploadedFile::fake()->create('tres.pdf', 10, 'application/pdf'),
+            ],
+        ])->assertUnprocessable()->assertJsonValidationErrors('attachments');
+
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachments' => [
+                UploadedFile::fake()->create('grande-1.pdf', 600, 'application/pdf'),
+                UploadedFile::fake()->create('grande-2.pdf', 600, 'application/pdf'),
+            ],
+        ])->assertUnprocessable()->assertJsonValidationErrors('attachments');
+
+        config([
+            'attachments.batch.max_total_mb' => 10,
+            'attachments.max_mb.document' => 1,
+        ]);
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachments' => [UploadedFile::fake()->create('individual-grande.pdf', 1025, 'application/pdf')],
+        ])->assertUnprocessable()->assertJsonValidationErrors('attachments.0');
+
+        $this->assertSame(0, $conversation->messages()->count());
+        $this->assertSame(0, $conversation->attachments()->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_conversation_composer_exposes_multiple_selection_and_individual_removal(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($user)->get(route('conversations.show', $conversation))
+            ->assertOk()
+            ->assertSee('name="attachments[]"', false)
+            ->assertSee('multiple', false)
+            ->assertSee('selectedAttachmentFiles.splice', false)
+            ->assertSee('remover todos');
+    }
+
+    public function test_multiple_attachment_upload_cannot_cross_tenant_boundary(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation();
+        $otherConversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $otherConversation), [
+            'attachments' => [UploadedFile::fake()->create('indevido.pdf', 10, 'application/pdf')],
+        ])->assertForbidden();
+
+        $this->assertSame(0, $otherConversation->messages()->count());
+        $this->assertSame(0, $otherConversation->attachments()->count());
+    }
+
     public function test_attachment_download_respects_department_history_visibility(): void
     {
         Storage::fake('local');

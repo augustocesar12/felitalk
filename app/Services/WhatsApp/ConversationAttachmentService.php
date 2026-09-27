@@ -76,13 +76,41 @@ class ConversationAttachmentService
 
     public function rulesSummary(): string
     {
-        return collect(self::DEFINITIONS)->map(fn ($definition, $type) => ucfirst($definition['label']).': '.implode(', ', $definition['extensions']).' ate '.$this->formatBytes($this->maxBytes($type)).'.'
+        $fileRules = collect(self::DEFINITIONS)->map(fn ($definition, $type) => ucfirst($definition['label']).': '.implode(', ', $definition['extensions']).' ate '.$this->formatBytes($this->maxBytes($type)).'.'
         )->implode(' ');
+
+        return $fileRules.' Lote: ate '.$this->maximumBatchFiles().' arquivos e '.$this->formatBytes($this->maximumBatchBytes()).' no total.';
     }
 
     public function maximumUploadKilobytes(): int
     {
         return (int) (max(array_map(fn ($type) => $this->maxBytes($type), array_keys(self::DEFINITIONS))) / 1024);
+    }
+
+    public function maximumBatchFiles(): int
+    {
+        return min(50, max(1, (int) config('attachments.batch.max_files', 10)));
+    }
+
+    public function maximumBatchBytes(): int
+    {
+        return min(1000, max(1, (int) config('attachments.batch.max_total_mb', 100))) * 1024 * 1024;
+    }
+
+    public function validateUploadedAttachment(UploadedFile $file, string $validationKey = 'attachment'): void
+    {
+        $mediaType = $this->detectMediaType(
+            strtolower((string) $file->getClientOriginalExtension()),
+            strtolower((string) $file->getMimeType())
+        );
+
+        if (! $mediaType) {
+            throw ValidationException::withMessages([
+                $validationKey => ['Tipo de anexo nao suportado.'],
+            ]);
+        }
+
+        $this->assertSupportedSize($mediaType, (int) $file->getSize(), $validationKey);
     }
 
     private function maxBytes(string $mediaType): int
@@ -112,8 +140,12 @@ class ConversationAttachmentService
     /**
      * @return array{media_type:string,mime_type:string,file_size:int,display_name:string,original_name:?string,stored_name:string,storage_path:string,storage_disk:string,metadata:array<string,mixed>}
      */
-    public function storeUploadedAttachment(Conversation $conversation, ConversationMessage $message, UploadedFile $file): array
-    {
+    public function storeUploadedAttachment(
+        Conversation $conversation,
+        ConversationMessage $message,
+        UploadedFile $file,
+        string $validationKey = 'attachment'
+    ): array {
         $mediaType = $this->detectMediaType(
             strtolower((string) $file->getClientOriginalExtension()),
             strtolower((string) $file->getMimeType())
@@ -121,14 +153,14 @@ class ConversationAttachmentService
 
         if (! $mediaType) {
             throw ValidationException::withMessages([
-                'attachment' => ['Tipo de anexo nao suportado.'],
+                $validationKey => ['Tipo de anexo nao suportado.'],
             ]);
         }
 
         $originalName = $file->getClientOriginalName() ?: null;
         $mimeType = strtolower((string) ($file->getMimeType() ?: 'application/octet-stream'));
         $fileSize = (int) $file->getSize();
-        $this->assertSupportedSize($mediaType, $fileSize);
+        $this->assertSupportedSize($mediaType, $fileSize, $validationKey);
 
         $displayName = $this->friendlyDisplayName($originalName, $mediaType, $mimeType);
         $stored = $this->buildStoredPath(
@@ -406,19 +438,19 @@ class ConversationAttachmentService
         return $this->detectMediaType('', $mimeType);
     }
 
-    private function assertSupportedSize(string $mediaType, int $fileSize): void
+    private function assertSupportedSize(string $mediaType, int $fileSize, string $validationKey = 'attachment'): void
     {
         $definition = self::DEFINITIONS[$mediaType] ?? null;
 
         if (! $definition) {
             throw ValidationException::withMessages([
-                'attachment' => ['Tipo de anexo nao suportado.'],
+                $validationKey => ['Tipo de anexo nao suportado.'],
             ]);
         }
 
         if ($fileSize > $this->maxBytes($mediaType)) {
             throw ValidationException::withMessages([
-                'attachment' => [
+                $validationKey => [
                     sprintf(
                         'O arquivo excede o limite para %s (%s).',
                         $definition['label'],
