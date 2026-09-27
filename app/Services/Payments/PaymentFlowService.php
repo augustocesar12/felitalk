@@ -2,6 +2,7 @@
 
 namespace App\Services\Payments;
 
+use App\Exceptions\StorageQuotaExceededException;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
@@ -20,6 +21,7 @@ use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\BrazilianMoney;
 use App\Tenancy\TenantContext;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -38,6 +40,8 @@ class PaymentFlowService
     private const EXISTING_PAYMENT_FLAG = 'existing_payment_action_active';
 
     private const CANCELED_PURCHASE_FLAG = 'canceled_purchase_action_active';
+
+    private const INTERNAL_MEDIA_RECOVERABLE_STATUSES = ['quota_blocked', 'storage_failed', 'provider_failed'];
 
     public function __construct(
         private readonly MessageService $messageService,
@@ -1190,23 +1194,24 @@ class PaymentFlowService
             [
                 'source' => 'payment_qr',
                 'payment_id' => $payment->id,
+                'internal_media' => [
+                    'status' => 'pending',
+                    'source' => 'payment_qr',
+                    'payment_id' => $payment->id,
+                    'attempts' => 0,
+                ],
             ]
         );
-
-        $attachment = $this->createQrAttachment($message, $payment);
-        $response = $this->sendAttachmentThroughProvider($conversation, $attachment, 'QR Code PIX');
-
-        if (! ($response['ok'] ?? false)) {
-            $this->messageService->markAsFailed($message, $response);
-
-            return;
-        }
-
-        $this->messageService->markAsSent($message, $response);
+        $this->deliverGeneratedAttachment($message, $payment);
     }
 
     private function createQrAttachment(ConversationMessage $message, ConversationPayment $payment): ConversationAttachment
     {
+        $existing = $message->attachments()->first();
+        if ($existing) {
+            return $existing;
+        }
+
         $disk = Storage::disk((string) $payment->qr_code_storage_disk);
         $binary = $disk->get((string) $payment->qr_code_storage_path);
         $stored = $this->attachmentService->storeBinaryAttachment((int) $payment->organization_id, $binary, 'qr-code-pix.png');
@@ -1718,23 +1723,24 @@ class PaymentFlowService
             [
                 'source' => 'payment_receipt',
                 'payment_id' => $payment->id,
+                'internal_media' => [
+                    'status' => 'pending',
+                    'source' => 'payment_receipt',
+                    'payment_id' => $payment->id,
+                    'attempts' => 0,
+                ],
             ]
         );
-
-        $attachment = $this->createReceiptAttachment($message, $payment);
-        $response = $this->sendAttachmentThroughProvider($conversation, $attachment, 'Comprovante de pagamento');
-
-        if (! ($response['ok'] ?? false)) {
-            $this->messageService->markAsFailed($message, $response);
-
-            return;
-        }
-
-        $this->messageService->markAsSent($message, $response);
+        $this->deliverGeneratedAttachment($message, $payment);
     }
 
     private function createReceiptAttachment(ConversationMessage $message, ConversationPayment $payment): ConversationAttachment
     {
+        $existing = $message->attachments()->first();
+        if ($existing) {
+            return $existing;
+        }
+
         $binary = $this->buildReceiptPdfBinary($payment);
         $filename = 'Comprovante de Pagamento.pdf';
         $stored = $this->attachmentService->storeBinaryAttachment((int) $payment->organization_id, $binary, $filename);
@@ -1756,6 +1762,137 @@ class PaymentFlowService
             }
             throw $exception;
         }
+    }
+
+    public function retryGeneratedAttachment(ConversationMessage $message): void
+    {
+        if ($message->direction !== 'outbound' || $message->sender_type !== 'system') {
+            return;
+        }
+
+        $internal = $message->payload['internal_media'] ?? null;
+        if (! is_array($internal) || ! in_array($internal['status'] ?? null, self::INTERNAL_MEDIA_RECOVERABLE_STATUSES, true)) {
+            return;
+        }
+
+        $tenants = app(TenantContext::class);
+        if (! $tenants->hasTenant()) {
+            $tenants->run((int) $message->organization_id, fn () => $this->retryGeneratedAttachment($message));
+
+            return;
+        }
+        $tenants->assertOrganization((int) $message->organization_id);
+
+        Cache::lock('generated-attachment:'.$message->organization_id.':'.$message->id, 240)
+            ->block(5, function () use ($message): void {
+                $lockedMessage = ConversationMessage::query()
+                    ->where('organization_id', $message->organization_id)
+                    ->find($message->id);
+                if (! $lockedMessage || in_array($lockedMessage->status, ['sent', 'read'], true)) {
+                    return;
+                }
+
+                $paymentId = (int) ($lockedMessage->payload['internal_media']['payment_id'] ?? 0);
+                $payment = ConversationPayment::query()
+                    ->where('organization_id', $lockedMessage->organization_id)
+                    ->where('conversation_id', $lockedMessage->conversation_id)
+                    ->find($paymentId);
+                if (! $payment) {
+                    $this->markInternalMediaFailure($lockedMessage, 'source_missing', 'internal_media_source_missing');
+
+                    return;
+                }
+
+                $this->deliverGeneratedAttachment($lockedMessage, $payment);
+            });
+    }
+
+    private function deliverGeneratedAttachment(ConversationMessage $message, ConversationPayment $payment): void
+    {
+        $source = (string) ($message->payload['internal_media']['source'] ?? $message->payload['source'] ?? '');
+        $payload = $message->payload ?? [];
+        $internal = is_array($payload['internal_media'] ?? null) ? $payload['internal_media'] : [];
+        $payload['internal_media'] = array_merge($internal, [
+            'status' => 'pending',
+            'source' => $source,
+            'payment_id' => $payment->id,
+            'attempts' => (int) ($internal['attempts'] ?? 0) + 1,
+            'last_attempt_at' => now()->toISOString(),
+        ]);
+        $message->forceFill(['status' => 'pending', 'payload' => $payload])->save();
+
+        try {
+            $attachment = match ($source) {
+                'payment_qr' => $this->createQrAttachment($message, $payment),
+                'payment_receipt' => $this->createReceiptAttachment($message, $payment),
+                default => throw new RuntimeException('Unsupported generated attachment source.'),
+            };
+        } catch (StorageQuotaExceededException) {
+            $this->markInternalMediaFailure($message, 'quota_blocked', 'storage_quota_exceeded');
+
+            return;
+        } catch (Throwable $exception) {
+            $this->markInternalMediaFailure($message, 'storage_failed', $exception::class);
+            Log::warning('Generated attachment storage failed.', [
+                'organization_id' => $message->organization_id,
+                'message_id' => $message->id,
+                'source' => $source,
+                'exception' => $exception::class,
+            ]);
+
+            return;
+        }
+
+        $this->updateInternalMediaState($message, 'stored', ['attachment_id' => $attachment->id]);
+        try {
+            $response = $this->sendAttachmentThroughProvider(
+                $payment->conversation()->firstOrFail(),
+                $attachment,
+                $source === 'payment_qr' ? 'QR Code PIX' : 'Comprovante de pagamento',
+            );
+        } catch (Throwable $exception) {
+            $this->markInternalMediaFailure($message, 'provider_failed', $exception::class);
+
+            return;
+        }
+
+        if (! ($response['ok'] ?? false)) {
+            $this->messageService->markAsFailed($message, $response);
+            $this->updateInternalMediaState($message, 'provider_failed', [
+                'last_error_code' => 'provider_rejected',
+                'last_error_at' => now()->toISOString(),
+            ]);
+
+            return;
+        }
+
+        $this->messageService->markAsSent($message, $response);
+        $this->updateInternalMediaState($message, 'sent', ['sent_at' => now()->toISOString()]);
+    }
+
+    private function markInternalMediaFailure(ConversationMessage $message, string $status, string $errorCode): void
+    {
+        $this->messageService->markAsFailed($message, [
+            'reason' => $errorCode,
+            'recoverable' => true,
+        ]);
+        $this->updateInternalMediaState($message, $status, [
+            'last_error_code' => $errorCode,
+            'last_error_at' => now()->toISOString(),
+        ]);
+    }
+
+    private function updateInternalMediaState(ConversationMessage $message, string $status, array $attributes = []): void
+    {
+        $message->refresh();
+        $payload = $message->payload ?? [];
+        $internal = is_array($payload['internal_media'] ?? null) ? $payload['internal_media'] : [];
+        $internal = array_merge($internal, $attributes, ['status' => $status]);
+        if ($status === 'sent') {
+            unset($internal['last_error_code'], $internal['last_error_at']);
+        }
+        $payload['internal_media'] = $internal;
+        $message->forceFill(['payload' => $payload])->save();
     }
 
     private function buildReceiptPdfBinary(ConversationPayment $payment): string

@@ -499,6 +499,22 @@ class ConversationMessageController extends Controller
             404
         );
 
+        if (is_array($message->payload['internal_media'] ?? null)) {
+            $this->paymentFlowService->retryGeneratedAttachment($message);
+            $message->refresh()->load(['senderUser', 'attachments']);
+            $this->registerEvent($conversation, $request, 'message.retry', 'Nova tentativa do arquivo gerado pela plataforma.', $message);
+
+            return $this->messageResponse(
+                $request,
+                $conversation,
+                $message,
+                $message->status === 'sent',
+                $message->status === 'sent'
+                    ? 'Arquivo gerado e enviado com sucesso.'
+                    : 'O arquivo permanece pendente e poderá ser tentado novamente.',
+            );
+        }
+
         $conversation->loadMissing(['contact', 'whatsappInstance']);
         DB::transaction(function () use ($conversation, $message) {
             $this->messageService->markAsPendingRetry($message);

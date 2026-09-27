@@ -3,11 +3,12 @@
 namespace App\Services\Storage;
 
 use App\Contracts\StorageQuotaResolver;
+use App\Exceptions\StorageQuotaExceededException;
+use App\Models\AttachmentDeletionOutbox;
 use App\Models\Organization;
 use App\Models\OrganizationStorageUsage;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 class StorageQuotaService
@@ -35,9 +36,7 @@ class StorageQuotaService
                 $reserved = (int) $usage->reserved_bytes;
                 $occupied = $used > PHP_INT_MAX - $reserved ? PHP_INT_MAX : $used + $reserved;
                 if ($bytes > $quota - min($quota, $occupied)) {
-                    throw ValidationException::withMessages([
-                        'attachment' => ['A organização atingiu a quota de armazenamento disponível.'],
-                    ]);
+                    throw new StorageQuotaExceededException;
                 }
             }
 
@@ -96,6 +95,40 @@ class StorageQuotaService
         });
     }
 
+    public function pendingDeletionBytes(int $organizationId): int
+    {
+        return (int) AttachmentDeletionOutbox::query()
+            ->leftJoin('conversation_attachments', 'conversation_attachments.id', '=', 'attachment_deletion_outbox.conversation_attachment_id')
+            ->where('attachment_deletion_outbox.organization_id', $organizationId)
+            ->where('attachment_deletion_outbox.object_type', AttachmentDeletionOutbox::TYPE_ATTACHMENT)
+            ->where('attachment_deletion_outbox.status', '!=', AttachmentDeletionOutbox::STATUS_DELETED)
+            ->whereNull('conversation_attachments.id')
+            ->sum('attachment_deletion_outbox.file_size');
+    }
+
+    public function releaseDeletedBytes(int $organizationId, int $bytes): bool
+    {
+        if ($bytes <= 0) {
+            return true;
+        }
+
+        return DB::transaction(function () use ($organizationId, $bytes): bool {
+            $usage = OrganizationStorageUsage::query()
+                ->where('organization_id', $organizationId)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $usage) {
+                return false;
+            }
+
+            $usage->used_bytes = max(0, (int) $usage->used_bytes - $bytes);
+            $usage->save();
+
+            return true;
+        });
+    }
+
     public function snapshot(int $organizationId): array
     {
         $this->ensureUsageRow($organizationId);
@@ -112,6 +145,7 @@ class StorageQuotaService
         return [
             'used_bytes' => $used,
             'reserved_bytes' => $reserved,
+            'pending_deletion_bytes' => $this->pendingDeletionBytes($organizationId),
             'occupied_bytes' => $occupied,
             'quota_bytes' => $quota,
             'available_bytes' => max(0, $quota - min($quota, $occupied)),

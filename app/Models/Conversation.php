@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Domain\Conversations\ConversationStatus;
 use App\Domain\Conversations\LegacyConversationStatusMapper;
+use App\Services\Storage\AttachmentDeletionService;
 use App\Support\PhoneNumber;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,6 +15,21 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Conversation extends Model
 {
     use HasFactory, SoftDeletes;
+
+    protected static function booted(): void
+    {
+        static::deleting(function (self $conversation): void {
+            if ($conversation->isForceDeleting()) {
+                app(AttachmentDeletionService::class)->stageConversation($conversation);
+            }
+        });
+        static::deleted(function (self $conversation): void {
+            if ($conversation->isForceDeleting()) {
+                app(AttachmentDeletionService::class)
+                    ->dispatchPendingForOrganization((int) $conversation->organization_id);
+            }
+        });
+    }
 
     protected $fillable = [
         'organization_id',
