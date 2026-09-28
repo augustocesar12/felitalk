@@ -27,23 +27,47 @@ class CustomerCompanyTest extends TestCase
         [$organization, $department, $admin] = $this->tenant('Tenant A');
 
         $this->actingAs($admin)->post(route('customer-companies.store'), [
+            'legal_name' => 'CNPJ ausente', 'tax_id_type' => 'cnpj',
+            'status' => 'active', 'department_id' => $department->id,
+        ])->assertSessionHasErrors('tax_id');
+        $this->actingAs($admin)->post(route('customer-companies.store'), [
             'legal_name' => 'XPTO Contabilidade Ltda.', 'trade_name' => 'XPTO',
-            'tax_id_type' => 'CNPJ', 'tax_id' => '12.345.678/0001-90', 'status' => 'active',
+            'tax_id_type' => 'cnpj', 'tax_id' => '11.444.777/0001-61', 'status' => 'active',
             'department_id' => $department->id, 'responsible_user_id' => $admin->id,
         ])->assertRedirect();
 
         $company = CustomerCompany::query()->firstOrFail();
-        $this->assertSame('12345678000190', $company->tax_id_normalized);
+        $this->assertSame('11444777000161', $company->tax_id_normalized);
         $this->assertSame('cnpj', $company->tax_id_type);
         $this->actingAs($admin)->get(route('customer-companies.index', ['search' => 'XPTO']))
-            ->assertOk()->assertSee('XPTO Contabilidade Ltda.');
+            ->assertOk()->assertSee('XPTO Contabilidade Ltda.')->assertSee('Abrir visão 360');
         $this->actingAs($admin)->put(route('customer-companies.update', $company), [
             'legal_name' => 'XPTO Contabilidade S.A.', 'trade_name' => 'XPTO',
-            'tax_id_type' => 'cnpj', 'tax_id' => '12.345.678/0001-90', 'status' => 'inactive',
+            'tax_id_type' => 'cnpj', 'tax_id' => '11.444.777/0001-61', 'status' => 'inactive',
             'department_id' => $department->id, 'responsible_user_id' => $admin->id,
         ])->assertRedirect(route('customer-companies.show', $company));
         $this->assertSame('inactive', $company->fresh()->status);
         $this->assertDatabaseHas('audit_trails', ['action' => 'customer_company.updated', 'entity_id' => $company->id]);
+    }
+
+    public function test_brazilian_company_requires_a_valid_cnpj_but_foreign_document_remains_flexible(): void
+    {
+        [$organization, $department, $admin] = $this->tenant('Tenant A');
+
+        $this->actingAs($admin)->post(route('customer-companies.store'), [
+            'legal_name' => 'Documento inválido', 'tax_id_type' => 'cnpj',
+            'tax_id' => '12.345.678/0001-90', 'status' => 'active', 'department_id' => $department->id,
+        ])->assertSessionHasErrors('tax_id');
+        $this->assertDatabaseMissing('customer_companies', ['legal_name' => 'Documento inválido']);
+
+        $this->actingAs($admin)->post(route('customer-companies.store'), [
+            'legal_name' => 'Foreign LLC', 'tax_id_type' => 'foreign',
+            'tax_id' => 'US-98-7654321', 'status' => 'active', 'department_id' => $department->id,
+        ])->assertRedirect();
+        $this->assertDatabaseHas('customer_companies', [
+            'organization_id' => $organization->id, 'legal_name' => 'Foreign LLC',
+            'tax_id_normalized' => 'US987654321',
+        ]);
     }
 
     public function test_tax_id_is_unique_only_inside_tenant(): void
@@ -206,6 +230,69 @@ class CustomerCompanyTest extends TestCase
         $this->assertDatabaseCount('conversations', 0);
     }
 
+    public function test_conversation_links_existing_company_to_contact_and_uses_it_as_context(): void
+    {
+        [$organization, $department, $admin] = $this->tenant('Tenant A');
+        [$foreignOrganization] = $this->tenant('Tenant B');
+        $contact = $this->contact($organization, 'João', '5511990000010');
+        $conversation = $this->conversation($organization, $department, $contact);
+        $company = CustomerCompany::query()->create([
+            'organization_id' => $organization->id, 'legal_name' => 'XPTO',
+            'department_id' => $department->id,
+        ]);
+        $foreignCompany = CustomerCompany::query()->create([
+            'organization_id' => $foreignOrganization->id, 'legal_name' => 'Empresa de outro tenant',
+        ]);
+
+        $this->actingAs($admin)->post(route('conversations.customer-company.link', $conversation), [
+            'customer_company_id' => $foreignCompany->id,
+        ])->assertSessionHasErrors('customer_company_id');
+        $this->assertDatabaseMissing('customer_company_contact', ['customer_company_id' => $foreignCompany->id, 'contact_id' => $contact->id]);
+
+        $this->actingAs($admin)->post(route('conversations.customer-company.link', $conversation), [
+            'customer_company_id' => $company->id,
+            'role' => 'Sócio',
+            'position' => 'Diretor',
+            'is_primary' => true,
+        ])->assertRedirect();
+
+        $relation = $company->fresh()->contacts->first()->pivot;
+        $this->assertSame($contact->id, $company->fresh()->contacts->first()->id);
+        $this->assertSame('Sócio', $relation->role);
+        $this->assertTrue((bool) $relation->is_primary);
+        $this->assertSame($company->id, $conversation->fresh()->customer_company_id);
+        $this->assertDatabaseHas('audit_trails', ['action' => 'customer_company.contact_linked', 'entity_id' => $company->id]);
+    }
+
+    public function test_company_created_from_conversation_links_contact_and_returns_to_attendance(): void
+    {
+        [$organization, $department, $admin] = $this->tenant('Tenant A');
+        $contact = $this->contact($organization, 'João', '5511990000011');
+        $conversation = $this->conversation($organization, $department, $contact);
+
+        $this->actingAs($admin)->get(route('customer-companies.create', ['link_conversation_id' => $conversation->id]))
+            ->assertOk()->assertSee('João')->assertSee('Cadastro iniciado pelo atendimento');
+        $this->actingAs($admin)->post(route('customer-companies.store'), [
+            'link_conversation_id' => $conversation->id,
+            'legal_name' => 'Nova Empresa Ltda.',
+            'tax_id_type' => 'cnpj',
+            'tax_id' => '11.444.777/0001-61',
+            'status' => 'active',
+            'department_id' => $department->id,
+            'contact_role' => 'Responsável administrativo',
+            'contact_is_primary' => true,
+        ])->assertRedirect(route('conversations.show', $conversation));
+
+        $company = CustomerCompany::query()->where('legal_name', 'Nova Empresa Ltda.')->firstOrFail();
+        $this->assertSame($company->id, $conversation->fresh()->customer_company_id);
+        $this->assertDatabaseHas('customer_company_contact', [
+            'customer_company_id' => $company->id,
+            'contact_id' => $contact->id,
+            'role' => 'Responsável administrativo',
+            'is_primary' => true,
+        ]);
+    }
+
     public function test_identified_company_and_contact_role_are_rendered_in_conversation_sidebar(): void
     {
         [$organization, $department, $admin] = $this->tenant('Tenant A');
@@ -263,7 +350,8 @@ class CustomerCompanyTest extends TestCase
         $contact = $this->contact($organization, 'Sem empresa', '5511990000007');
         $conversation = $this->conversation($organization, $department, $contact);
 
-        $this->actingAs($admin)->get(route('conversations.show', $conversation))->assertOk()->assertSee('Sem empresa');
+        $this->actingAs($admin)->get(route('conversations.show', $conversation))
+            ->assertOk()->assertSee('Sem empresa')->assertSee('Contato sem empresa vinculada')->assertSee('Cadastrar nova empresa');
         $this->assertNull($conversation->customer_company_id);
     }
 

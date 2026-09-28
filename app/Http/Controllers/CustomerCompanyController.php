@@ -9,9 +9,12 @@ use App\Models\ConversationAttachment;
 use App\Models\CustomerCompany;
 use App\Models\Department;
 use App\Models\User;
+use App\Services\Customers\ConversationCompanyResolver;
 use App\Services\Customers\CustomerCompanyAccess;
 use App\Services\Customers\CustomerCompanyAudit;
+use App\Services\Customers\CustomerCompanyContactService;
 use App\Services\WhatsApp\ConversationPermissionService;
+use App\Support\Cnpj;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,6 +28,8 @@ class CustomerCompanyController extends Controller
     public function __construct(
         private readonly CustomerCompanyAccess $access,
         private readonly CustomerCompanyAudit $audit,
+        private readonly CustomerCompanyContactService $contactLinks,
+        private readonly ConversationCompanyResolver $companyResolver,
         private readonly ConversationPermissionService $conversationAccess,
     ) {}
 
@@ -66,7 +71,12 @@ class CustomerCompanyController extends Controller
         $user = $this->user($request);
         abort_unless($user->canManageCustomerCompanies(), 403);
 
-        return $this->form(new CustomerCompany(['status' => CustomerCompany::STATUS_ACTIVE]), $user, false);
+        return $this->form(
+            new CustomerCompany(['status' => CustomerCompany::STATUS_ACTIVE]),
+            $user,
+            false,
+            $this->linkConversation($request, $user),
+        );
     }
 
     public function store(Request $request): RedirectResponse
@@ -74,8 +84,30 @@ class CustomerCompanyController extends Controller
         $user = $this->user($request);
         abort_unless($user->canManageCustomerCompanies(), 403);
         $data = $this->validatedCompany($request, $user);
-        $company = CustomerCompany::query()->create(['organization_id' => $user->organization_id] + $data);
-        $this->audit->record($company, 'customer_company.created', $user, after: $company->only($company->getFillable()));
+        $linkConversation = $this->linkConversation($request, $user);
+        $relation = $linkConversation ? $request->validate([
+            'contact_role' => ['nullable', 'string', 'max:100'],
+            'contact_position' => ['nullable', 'string', 'max:150'],
+            'contact_is_primary' => ['nullable', 'boolean'],
+        ]) : [];
+        $company = DB::transaction(function () use ($data, $linkConversation, $relation, $user): CustomerCompany {
+            $company = CustomerCompany::query()->create(['organization_id' => $user->organization_id] + $data);
+            $this->audit->record($company, 'customer_company.created', $user, after: $company->only($company->getFillable()));
+            if ($linkConversation?->contact) {
+                $this->contactLinks->link($company, $linkConversation->contact, [
+                    'role' => $relation['contact_role'] ?? null,
+                    'position' => $relation['contact_position'] ?? null,
+                    'is_primary' => (bool) ($relation['contact_is_primary'] ?? false),
+                ], $user);
+                $this->companyResolver->changeContext($linkConversation, $company, $user);
+            }
+
+            return $company;
+        });
+
+        if ($linkConversation) {
+            return redirect()->route('conversations.show', $linkConversation)->with('success', 'Empresa criada, contato vinculado e contexto do atendimento definido.');
+        }
 
         return redirect()->route('customer-companies.show', $company)->with('success', 'Empresa cliente criada com sucesso.');
     }
@@ -244,11 +276,12 @@ class CustomerCompanyController extends Controller
         return back()->with('success', 'Contato principal atualizado.');
     }
 
-    private function form(CustomerCompany $company, User $user, bool $isEdit): View
+    private function form(CustomerCompany $company, User $user, bool $isEdit, ?Conversation $linkConversation = null): View
     {
         return view('customer-companies.form', [
             'company' => $company, 'departments' => $this->departments($user), 'users' => $this->users($user),
-            'statusOptions' => CustomerCompany::statusOptions(), 'isEdit' => $isEdit,
+            'statusOptions' => CustomerCompany::statusOptions(), 'taxIdTypeOptions' => CustomerCompany::taxIdTypeOptions(),
+            'isEdit' => $isEdit, 'linkConversation' => $linkConversation,
         ]);
     }
 
@@ -256,7 +289,12 @@ class CustomerCompanyController extends Controller
     {
         $data = $request->validate([
             'legal_name' => ['required', 'string', 'max:255'], 'trade_name' => ['nullable', 'string', 'max:255'],
-            'tax_id_type' => ['nullable', 'string', 'max:32'], 'tax_id' => ['nullable', 'string', 'max:80'],
+            'tax_id_type' => ['nullable', Rule::in(array_keys(CustomerCompany::taxIdTypeOptions()))],
+            'tax_id' => [Rule::requiredIf(fn () => mb_strtolower((string) $request->input('tax_id_type')) === 'cnpj'), 'nullable', 'string', 'max:80', function (string $attribute, mixed $value, \Closure $fail) use ($request): void {
+                if (mb_strtolower((string) $request->input('tax_id_type')) === 'cnpj' && ! Cnpj::isValid((string) $value)) {
+                    $fail('Informe um CNPJ válido, incluindo os dígitos verificadores.');
+                }
+            }],
             'email' => ['nullable', 'email', 'max:255'], 'phone' => ['nullable', 'string', 'max:50'],
             'website' => ['nullable', 'url', 'max:255'], 'status' => ['required', Rule::in(array_keys(CustomerCompany::statusOptions()))],
             'department_id' => ['nullable', Rule::exists('departments', 'id')->where('organization_id', $user->organization_id)],
@@ -283,6 +321,21 @@ class CustomerCompanyController extends Controller
         }
 
         return $data;
+    }
+
+    private function linkConversation(Request $request, User $user): ?Conversation
+    {
+        if (! $request->filled('link_conversation_id')) {
+            return null;
+        }
+
+        $conversation = Conversation::query()
+            ->where('organization_id', $user->organization_id)
+            ->with('contact')
+            ->findOrFail($request->integer('link_conversation_id'));
+        abort_unless($conversation->contact && $this->conversationAccess->canEditContact($user, $conversation), 403);
+
+        return $conversation;
     }
 
     private function user(Request $request): User

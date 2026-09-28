@@ -21,7 +21,7 @@
             <section class="atende-context-section" aria-label="Empresa cliente">
                 <div class="atende-section-title">
                     <strong>Empresa</strong>
-                    <a href="{{ route('customer-companies.show', $conversation->customerCompany) }}">Ver empresa</a>
+                    <a href="{{ route('customer-companies.show', $conversation->customerCompany) }}">Visão 360</a>
                 </div>
                 <div class="atende-summary-box">
                     <strong>{{ $conversation->customerCompany->displayName() }}</strong>
@@ -44,6 +44,7 @@
                         </form>
                     </details>
                 @endif
+                @include('conversations.partials.company-link-form')
             </section>
         @elseif($conversation->contact && $conversationCompanyOptions->isNotEmpty())
             <section class="atende-context-section" aria-label="Identificar empresa cliente">
@@ -62,6 +63,16 @@
                         <button type="submit" class="btn-primary-erpro" style="margin-top:8px;">Confirmar empresa</button>
                     </form>
                 @endif
+                @include('conversations.partials.company-link-form')
+            </section>
+        @elseif($conversation->contact)
+            <section class="atende-context-section" aria-label="Vincular empresa cliente">
+                <div class="atende-section-title"><strong>Empresa</strong></div>
+                <div class="atende-summary-box is-empty">
+                    <strong>Contato sem empresa vinculada</strong>
+                    <span>Vincule uma empresa existente ou cadastre uma nova sem sair do contexto deste atendimento.</span>
+                </div>
+                @include('conversations.partials.company-link-form')
             </section>
         @endif
 

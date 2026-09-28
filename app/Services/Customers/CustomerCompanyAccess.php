@@ -62,6 +62,21 @@ class CustomerCompanyAccess
         return in_array((int) $company->department_id, $user->managedDepartmentIdsAsManager((int) $user->organization_id), true);
     }
 
+    public function applyManageable(Builder $query, User $user): Builder
+    {
+        $query->where('organization_id', $user->organization_id);
+        if (! $user->canManageCustomerCompanies()) {
+            return $query->whereRaw('1 = 0');
+        }
+        if ($user->hasGlobalManagementAccess()) {
+            return $query;
+        }
+
+        $departmentIds = $user->managedDepartmentIdsAsManager((int) $user->organization_id);
+
+        return $query->whereIn('department_id', $departmentIds !== [] ? $departmentIds : [-1]);
+    }
+
     /** @return array<int, int> */
     public function visibleDepartmentIds(User $user): array
     {
