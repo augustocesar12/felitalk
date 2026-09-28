@@ -33,9 +33,7 @@ class ConversationAttachmentController extends Controller
 
     public function index(Request $request): View
     {
-        $user = $request->user();
-        abort_unless($user, 403);
-        abort_unless($user->canAccessAttachmentPortal(), 403);
+        $user = $this->authorizePortal($request);
 
         $visibleDepartmentIds = $this->departmentHierarchyService->visibleDepartmentIdsForUser($user, $user->organization_id);
 
@@ -95,9 +93,7 @@ class ConversationAttachmentController extends Controller
 
     public function data(Request $request): JsonResponse
     {
-        $user = $request->user();
-        abort_unless($user, 403);
-        abort_unless($user->canAccessAttachmentPortal(), 403);
+        $user = $this->authorizePortal($request);
 
         $visibleDepartmentIds = $this->departmentHierarchyService->visibleDepartmentIdsForUser($user, $user->organization_id);
         $query = $this->visibleAttachmentsQuery($user->organization_id, $visibleDepartmentIds);
@@ -373,6 +369,17 @@ class ConversationAttachmentController extends Controller
                 fn (Builder $query) => $query->whereIn('department_id', $visibleDepartmentIds),
                 fn (Builder $query) => $query->whereRaw('1 = 0')
             );
+    }
+
+    private function authorizePortal(Request $request): User
+    {
+        /** @var User|null $user */
+        $user = $request->user();
+        abort_unless($user, 403);
+        abort_unless($user->hasFeature('attachments'), 403);
+        abort_unless($user->canAccessAttachmentPortal(), 403);
+
+        return $user;
     }
 
     private function applySearch(Builder $query, string $term): void

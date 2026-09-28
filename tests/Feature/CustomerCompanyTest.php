@@ -15,12 +15,81 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Customers\ConversationCompanyResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class CustomerCompanyTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_company_form_looks_up_cnpj_and_returns_safe_prefill_data(): void
+    {
+        [, , $admin] = $this->tenant('Tenant A');
+        Http::fake([
+            'https://brasilapi.com.br/api/cnpj/v1/11444777000161' => Http::response([
+                'razao_social' => 'XPTO CONTABILIDADE LTDA',
+                'nome_fantasia' => 'XPTO',
+                'email' => 'CONTATO@XPTO.TEST',
+                'ddd_telefone_1' => '1133334444',
+                'descricao_situacao_cadastral' => 'ATIVA',
+                'qsa' => [['cnpj_cpf_do_socio' => '00000000000']],
+            ]),
+        ]);
+
+        $this->actingAs($admin)
+            ->getJson(route('customer-companies.lookup-cnpj', ['cnpj' => '11.444.777/0001-61']))
+            ->assertOk()
+            ->assertExactJson(['data' => [
+                'legal_name' => 'XPTO CONTABILIDADE LTDA',
+                'trade_name' => 'XPTO',
+                'email' => 'CONTATO@XPTO.TEST',
+                'phone' => '(11) 3333-4444',
+                'registration_status' => 'ATIVA',
+            ]]);
+
+        Http::assertSentCount(1);
+        $this->actingAs($admin)->get(route('customer-companies.create'))
+            ->assertOk()
+            ->assertSee(route('customer-companies.lookup-cnpj'), false)
+            ->assertSee('dados serão consultados ao sair deste campo');
+    }
+
+    public function test_cnpj_lookup_validates_access_input_and_provider_failures(): void
+    {
+        [$organization, $department, $admin] = $this->tenant('Tenant A');
+        $attendant = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
+        ]);
+        $department->users()->attach($attendant->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($attendant)
+            ->getJson(route('customer-companies.lookup-cnpj', ['cnpj' => '11.444.777/0001-61']))
+            ->assertForbidden();
+        $this->actingAs($admin)
+            ->getJson(route('customer-companies.lookup-cnpj', ['cnpj' => '12.345.678/0001-90']))
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Informe um CNPJ válido, incluindo os dígitos verificadores.');
+
+        Cache::forget('customer-company:cnpj:11444777000161');
+        Http::fake(['*' => Http::sequence()->push([], 404)->push([], 503)]);
+        $this->actingAs($admin)
+            ->getJson(route('customer-companies.lookup-cnpj', ['cnpj' => '11.444.777/0001-61']))
+            ->assertNotFound()
+            ->assertJsonPath('message', 'CNPJ não encontrado na base consultada. Confira o número informado.');
+
+        $this->actingAs($admin)
+            ->getJson(route('customer-companies.lookup-cnpj', ['cnpj' => '19.131.243/0001-97']))
+            ->assertServiceUnavailable()
+            ->assertJsonPath('message', 'A consulta de CNPJ está indisponível no momento. Você pode preencher os dados manualmente.');
+    }
 
     public function test_admin_creates_edits_searches_and_normalizes_company(): void
     {
