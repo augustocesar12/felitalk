@@ -49,6 +49,11 @@
                 <i class="bi bi-person-lines-fill"></i><span>Contatos</span>
             </a>
         @endif
+        @if($canManageContacts)
+            <a href="{{ route('customer-companies.index') }}" title="Empresas clientes" class="sidebar-link {{ request()->routeIs('customer-companies.*') ? 'active' : '' }}">
+                <i class="bi bi-buildings"></i><span>Empresas</span>
+            </a>
+        @endif
 
         @if($canAccessReports || $canAccessContextSearch)
             <div class="nav-section-label">Gestao</div>

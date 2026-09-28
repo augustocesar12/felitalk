@@ -126,6 +126,13 @@
                                 <input type="text" name="contact_phone" id="startConversationContactPhone" class="form-control-erpro" value="{{ old('contact_phone') }}" placeholder="Ex.: 11999999999, 5511999999999 ou +5511999999999">
                                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Se informar sem DDI, o sistema completa com 55 ao iniciar a conversa.</div>
                             </div>
+                            @if($canSelectCompanyContext)<div class="col-12" id="startConversationCompanyField" hidden>
+                                <label class="form-label-erpro">Empresa representada neste atendimento</label>
+                                <select name="customer_company_id" id="startConversationCompanyId" class="form-control-erpro">
+                                    <option value="">Sem contexto empresarial definido</option>
+                                </select>
+                                <div style="font-size:12px;color:#6b7280;margin-top:4px;">Quando houver mais de uma empresa, escolha somente se o contexto estiver claro.</div>
+                            </div>@endif
                             <div class="col-12">
                                 <label class="form-label-erpro">Primeira mensagem</label>
                                 <textarea name="body" class="form-control-erpro" rows="4" placeholder="Digite a primeira mensagem para o cliente..." required>{{ old('body') }}</textarea>
@@ -152,6 +159,9 @@
     const startConversationContactId = document.getElementById('startConversationContactId');
     const startConversationContactName = document.getElementById('startConversationContactName');
     const startConversationContactPhone = document.getElementById('startConversationContactPhone');
+    const startConversationCompanyField = document.getElementById('startConversationCompanyField');
+    const startConversationCompanyId = document.getElementById('startConversationCompanyId');
+    const contactCompanies = @json($canSelectCompanyContext ? $startConversationContacts->mapWithKeys(fn ($contact) => [$contact->id => $contact->customerCompanies->map(fn ($company) => ['id' => $company->id, 'name' => $company->displayName(), 'tax_id' => $company->tax_id])->values()]) : []);
 
     function toggleStartConversationManualFields() {
         const hasExistingContact = !! startConversationContactId?.value;
@@ -163,6 +173,20 @@
         if (startConversationContactPhone) {
             startConversationContactPhone.disabled = hasExistingContact;
         }
+
+        const companies = hasExistingContact ? (contactCompanies[startConversationContactId.value] || []) : [];
+        if (startConversationCompanyId) {
+            const selected = startConversationCompanyId.value || @json((string) old('customer_company_id'));
+            startConversationCompanyId.innerHTML = '<option value="">Sem contexto empresarial definido</option>';
+            companies.forEach(company => {
+                const option = document.createElement('option');
+                option.value = String(company.id);
+                option.textContent = company.name + (company.tax_id ? ` · ${company.tax_id}` : '');
+                option.selected = option.value === selected;
+                startConversationCompanyId.appendChild(option);
+            });
+        }
+        if (startConversationCompanyField) startConversationCompanyField.hidden = companies.length === 0;
     }
 
     startConversationContactId?.addEventListener('change', toggleStartConversationManualFields);
