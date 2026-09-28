@@ -24,7 +24,7 @@
 <div class="page-header">
     <div>
         <h1>Anexos</h1>
-        <p>Gerencie os arquivos enviados e recebidos no WhatsApp com a mesma regra de visibilidade dos atendimentos.</p>
+        <p>Consulte, visualize e baixe os arquivos dos departamentos dos quais você participa, respeitando a mesma hierarquia dos atendimentos.</p>
     </div>
 </div>
 
