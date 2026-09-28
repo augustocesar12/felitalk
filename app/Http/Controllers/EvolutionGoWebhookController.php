@@ -22,6 +22,7 @@ use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -192,7 +193,9 @@ class EvolutionGoWebhookController extends Controller
             ]);
         } catch (Throwable $exception) {
             Log::error('Failed to process Evolution Go webhook.', [
-                'message' => $exception->getMessage(),
+                'message' => $exception instanceof QueryException
+                    ? 'Database query failed while processing webhook.'
+                    : Str::limit($exception->getMessage(), 500),
                 'exception' => $exception::class,
             ]);
 

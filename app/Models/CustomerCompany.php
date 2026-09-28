@@ -13,6 +13,8 @@ class CustomerCompany extends Model
 {
     use HasFactory;
 
+    public const STATUS_DRAFT = 'draft';
+
     public const STATUS_ACTIVE = 'active';
 
     public const STATUS_INACTIVE = 'inactive';
@@ -30,7 +32,11 @@ class CustomerCompany extends Model
 
     public static function statusOptions(): array
     {
-        return [self::STATUS_ACTIVE => 'Ativa', self::STATUS_INACTIVE => 'Inativa'];
+        return [
+            self::STATUS_DRAFT => 'Rascunho — aguardando validação',
+            self::STATUS_ACTIVE => 'Ativa',
+            self::STATUS_INACTIVE => 'Inativa',
+        ];
     }
 
     public static function taxIdTypeOptions(): array

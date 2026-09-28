@@ -8,6 +8,9 @@
         <input type="hidden" name="link_conversation_id" value="{{ $linkConversation->id }}">
         <div class="atende-summary-box" style="margin-bottom:18px;"><strong>Cadastro iniciado pelo atendimento</strong><span>Ao salvar, {{ $linkConversation->contact->name }} será vinculado e esta empresa será definida como contexto da conversa.</span></div>
     @endif
+    @if($draftOnly)
+        <div class="atende-summary-box" style="margin-bottom:18px;"><strong>Cadastro em rascunho</strong><span>A empresa será enviada para validação do responsável, gestor ou administrador antes de ser ativada.</span></div>
+    @endif
     <div class="row g-3">
         <div class="col-md-6"><label class="form-label-erpro">Razão social</label><input id="company-legal-name" name="legal_name" class="form-control-erpro" required maxlength="255" value="{{ old('legal_name', $company->legal_name) }}"></div>
         <div class="col-md-6"><label class="form-label-erpro">Nome fantasia</label><input id="company-trade-name" name="trade_name" class="form-control-erpro" maxlength="255" value="{{ old('trade_name', $company->trade_name) }}"></div>
@@ -17,7 +20,7 @@
             <input id="company-tax-id" name="tax_id" class="form-control-erpro" maxlength="80" value="{{ old('tax_id', $company->tax_id) }}" placeholder="CNPJ ou documento estrangeiro" data-lookup-url="{{ route('customer-companies.lookup-cnpj') }}">
             <small id="company-cnpj-lookup-status" role="status" aria-live="polite">Para CNPJ, os dados serão consultados ao sair deste campo.</small>
         </div>
-        <div class="col-md-3"><label class="form-label-erpro">Status</label><select name="status" class="form-control-erpro">@foreach($statusOptions as $value => $label)<option value="{{ $value }}" @selected(old('status', $company->status) === $value)>{{ $label }}</option>@endforeach</select></div>
+        <div class="col-md-3"><label class="form-label-erpro">Status</label>@if($draftOnly)<input type="hidden" name="status" value="draft"><input class="form-control-erpro" value="Rascunho — aguardando validação" disabled>@else<select name="status" class="form-control-erpro">@foreach($statusOptions as $value => $label)<option value="{{ $value }}" @selected(old('status', $company->status) === $value)>{{ $label }}</option>@endforeach</select>@endif</div>
         <div class="col-md-3"><label class="form-label-erpro">Telefone</label><input id="company-phone" name="phone" class="form-control-erpro" maxlength="50" value="{{ old('phone', $company->phone) }}"></div>
         <div class="col-md-4"><label class="form-label-erpro">E-mail</label><input id="company-email" type="email" name="email" class="form-control-erpro" value="{{ old('email', $company->email) }}"></div>
         <div class="col-md-4"><label class="form-label-erpro">Website</label><input type="url" name="website" class="form-control-erpro" value="{{ old('website', $company->website) }}" placeholder="https://"></div>
