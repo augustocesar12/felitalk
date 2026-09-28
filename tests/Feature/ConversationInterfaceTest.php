@@ -1997,7 +1997,7 @@ class ConversationInterfaceTest extends TestCase
             ->assertDontSee('Mensagem exclusiva do primeiro ticket');
     }
 
-    public function test_sidebar_hides_restricted_menu_items_for_attendant_profile(): void
+    public function test_sidebar_shows_department_attachments_but_hides_management_items_for_attendant(): void
     {
         $conversation = $this->createConversation();
         $attendant = User::factory()->create([
@@ -2013,7 +2013,7 @@ class ConversationInterfaceTest extends TestCase
         $this->actingAs($attendant)
             ->get('/conversations')
             ->assertOk()
-            ->assertDontSee('Anexos')
+            ->assertSee('Anexos')
             ->assertDontSee('Departamentos')
             ->assertDontSee('Alunos')
             ->assertDontSee('Contatos')
@@ -2022,7 +2022,7 @@ class ConversationInterfaceTest extends TestCase
             ->assertDontSee('Instancias WhatsApp');
     }
 
-    public function test_sidebar_shows_attachment_menu_for_department_responsible_only(): void
+    public function test_sidebar_shows_attachment_menu_for_department_responsible(): void
     {
         $conversation = $this->createConversation();
         $responsible = User::factory()->create([
@@ -3042,7 +3042,7 @@ class ConversationInterfaceTest extends TestCase
             ->assertHeader('Content-Type', 'application/pdf');
     }
 
-    public function test_attendant_can_open_attachment_from_visible_conversation_without_attachment_portal_access(): void
+    public function test_attendant_can_access_attachment_page_for_an_active_department_membership(): void
     {
         Storage::fake('local');
 
@@ -3091,10 +3091,41 @@ class ConversationInterfaceTest extends TestCase
             'display_name' => 'Comprovante.pdf',
             'original_name' => 'Comprovante.pdf',
         ]);
+        $otherDepartment = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro-anexos-atendente',
+            'is_active' => true,
+        ]);
+        ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $otherDepartment->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => 10,
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/financeiro-restrito.pdf',
+            'stored_name' => 'financeiro-restrito.pdf',
+            'display_name' => 'Financeiro restrito.pdf',
+            'original_name' => 'Financeiro restrito.pdf',
+        ]);
 
         $this->actingAs($attendant)
             ->get('/conversations/attachments')
-            ->assertForbidden();
+            ->assertOk()
+            ->assertSee('arquivos dos departamentos dos quais você participa');
+
+        $response = $this->actingAs($attendant)
+            ->getJson(route('conversations.attachments.data'))
+            ->assertOk()
+            ->assertJsonPath('recordsTotal', 1)
+            ->assertJsonCount(1, 'data');
+        $this->assertStringContainsString('Comprovante.pdf', (string) $response->getContent());
+        $this->assertStringNotContainsString('Financeiro restrito.pdf', (string) $response->getContent());
 
         $this->actingAs($attendant)
             ->get(route('conversations.attachments.show', [$conversation, $attachment]))
@@ -3239,7 +3270,7 @@ class ConversationInterfaceTest extends TestCase
         $this->assertStringNotContainsString('Secretaria.pdf', $filteredResponse->json('data.0.file'));
     }
 
-    public function test_attachment_portal_is_forbidden_for_non_responsible_attendant(): void
+    public function test_attachment_page_is_forbidden_without_active_department_membership(): void
     {
         $conversation = $this->createConversation();
         $attendant = User::factory()->create([
@@ -3249,7 +3280,7 @@ class ConversationInterfaceTest extends TestCase
         $conversation->currentDepartment->users()->attach($attendant->id, [
             'organization_id' => $conversation->organization_id,
             'role' => 'attendant',
-            'is_active' => true,
+            'is_active' => false,
         ]);
 
         $this->actingAs($attendant)
