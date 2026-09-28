@@ -1,8 +1,29 @@
 # Document Storage V2 — R2 e quotas
 
-Status: implementação preparada; nenhum deploy ou cópia de arquivos antigos foi
-executado. O inventário prévio está em
+Status: **Implementation: COMPLETE**. **Production R2 validation: PENDING**.
+Nenhum deploy ou cópia de arquivos antigos foi executado. O inventário prévio está em
 [`document-storage-v2-inventory.md`](document-storage-v2-inventory.md).
+
+## R2 PRODUCTION VALIDATION: PENDING
+
+- [ ] credenciais em `shared/.env`
+- [ ] migrations `000001` e `000002` aplicadas pelo release
+- [ ] `storage:r2-smoke`
+- [ ] `storage:reconcile` inicial
+- [ ] `health:ready`
+- [ ] quota habilitada
+- [ ] `ATTACHMENT_STORAGE_DISK=r2`
+- [ ] restart dos workers pelo procedimento operacional
+- [ ] upload controlado
+- [ ] preview/download
+- [ ] OCR
+- [ ] transcrição
+- [ ] multi-anexo
+- [ ] inbound real
+- [ ] deletion outbox/retry observado
+
+Esta pendência é operacional e não bloqueia o desenvolvimento B2B. O checklist
+não deve ser exibido na interface do cliente final.
 
 ## Arquitetura
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\MetaEmbeddedSignupSetting;
 use App\Models\WhatsappInstance;
+use App\Services\Customers\ConversationCompanyResolver;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Messaging\DomainEventBus;
 use App\Services\Messaging\MessagingAccessPolicy;
@@ -181,6 +182,8 @@ class WhatsAppCloudApiWebhookController extends Controller
                 $conversation = $this->conversationService->findOrCreateForIncomingMessage($contact, $instance, $data);
                 $message = $this->messageService->createInboundMessage($conversation, $data);
                 $this->conversationService->registerMessageReceived($conversation, $message);
+                app(ConversationCompanyResolver::class)
+                    ->resolve($conversation, $message->body);
                 app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
                     'message.received', ['message_id' => $message->id, 'message_data' => $data], 'received:'.$message->id);
 
