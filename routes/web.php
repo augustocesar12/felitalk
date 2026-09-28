@@ -323,6 +323,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/conversations/{conversation}/transfer-department', [ConversationController::class, 'transferDepartment'])->name('conversations.transfer-department');
     Route::post('/conversations/{conversation}/transfer-user', [ConversationController::class, 'transferUser'])->name('conversations.transfer-user');
     Route::patch('/conversations/{conversation}/customer-company', [ConversationCompanyController::class, 'update'])->name('conversations.customer-company.update');
+    Route::post('/conversations/{conversation}/customer-company/link', [ConversationCompanyController::class, 'link'])->name('conversations.customer-company.link');
     Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close'])->name('conversations.close');
     Route::post('/conversations/{conversation}/reopen', [ConversationController::class, 'reopen'])->name('conversations.reopen');
     Route::delete('/conversations/{conversation}', [ConversationController::class, 'destroy'])->name('conversations.destroy');

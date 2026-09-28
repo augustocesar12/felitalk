@@ -51,7 +51,7 @@
         @endif
         @if($canManageContacts)
             <a href="{{ route('customer-companies.index') }}" title="Empresas clientes" class="sidebar-link {{ request()->routeIs('customer-companies.*') ? 'active' : '' }}">
-                <i class="bi bi-buildings"></i><span>Empresas</span>
+                <i class="bi bi-buildings"></i><span>Empresas clientes</span>
             </a>
         @endif
 

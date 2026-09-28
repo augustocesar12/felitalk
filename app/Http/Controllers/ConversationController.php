@@ -20,6 +20,7 @@ use App\Models\WhatsappInstance;
 use App\Services\AI\ConversationAiSummaryService;
 use App\Services\Conversations\TimelineService;
 use App\Services\Customers\ConversationCompanyResolver;
+use App\Services\Customers\CustomerCompanyAccess;
 use App\Services\Meetings\MeetingAccess;
 use App\Services\Notifications\DepartmentMailNotificationService;
 use App\Services\Notifications\PortalNotificationService;
@@ -41,6 +42,7 @@ use App\Services\WhatsApp\OutboundMessageRetryService;
 use App\Services\WhatsApp\TransferNotificationService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\PhoneNumber;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -79,6 +81,7 @@ class ConversationController extends Controller
         private readonly TimelineService $timelineService,
         private readonly OnboardingManager $onboardingManager,
         private readonly ConversationCompanyResolver $companyResolver,
+        private readonly CustomerCompanyAccess $customerCompanyAccess,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -359,14 +362,25 @@ class ConversationController extends Controller
         $conversationOpportunities = $request->user()->hasFeature('opportunities')
             ? $conversation->opportunities()->with(['stage', 'owner'])->latest('id')->get()
             : collect();
-        $conversationCompanyOptions = $conversation->contact?->customerCompanies()
-            ->where('customer_companies.organization_id', $conversation->organization_id)
-            ->where('customer_companies.status', CustomerCompany::STATUS_ACTIVE)
-            ->orderBy('legal_name')
-            ->get() ?? collect();
+        $conversationCompanyOptions = collect();
+        $conversationCompanyCandidates = collect();
+        if ($conversation->contact) {
+            $optionsQuery = CustomerCompany::query()
+                ->where('status', CustomerCompany::STATUS_ACTIVE)
+                ->whereHas('contacts', fn (Builder $query) => $query->whereKey($conversation->contact_id));
+            $this->customerCompanyAccess->applyVisibility($optionsQuery, $request->user());
+            $conversationCompanyOptions = $optionsQuery->orderBy('legal_name')->get();
+
+            $candidatesQuery = CustomerCompany::query()
+                ->where('status', CustomerCompany::STATUS_ACTIVE)
+                ->whereDoesntHave('contacts', fn (Builder $query) => $query->whereKey($conversation->contact_id));
+            $this->customerCompanyAccess->applyManageable($candidatesQuery, $request->user());
+            $conversationCompanyCandidates = $candidatesQuery->orderBy('legal_name')->limit(200)->get();
+        }
         $conversationCompanyContact = $conversation->customerCompany?->contacts
             ->firstWhere('id', $conversation->contact_id);
         $canChangeCompanyContext = $canEditContact;
+        $canCreateCompanyFromConversation = $canEditContact && $request->user()->canManageCustomerCompanies();
 
         return view('conversations.show', compact(
             'embeddedGrant',
@@ -410,7 +424,9 @@ class ConversationController extends Controller
             'conversationOpportunities',
             'conversationCompanyOptions',
             'conversationCompanyContact',
-            'canChangeCompanyContext'
+            'canChangeCompanyContext',
+            'conversationCompanyCandidates',
+            'canCreateCompanyFromConversation'
         ));
     }
 

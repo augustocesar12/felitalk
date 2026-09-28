@@ -3,7 +3,7 @@
 
 @section('content')
 <div class="page-header">
-    <div><h1>Empresas clientes</h1><p>Contexto empresarial dos contatos e atendimentos do seu tenant.</p></div>
+    <div><h1>Empresas clientes</h1><p>Selecione uma empresa para abrir sua visão 360 de contatos, conversas e documentos.</p></div>
     @if($canCreate)<a href="{{ route('customer-companies.create') }}" class="btn-primary-erpro"><i class="bi bi-building-add"></i> Nova empresa</a>@endif
 </div>
 
@@ -20,11 +20,11 @@
 <div class="erpro-card table-responsive-erpro">
     <table class="table-erpro"><thead><tr><th>Empresa</th><th>Documento</th><th>Responsável</th><th>Departamento</th><th>Relacionamentos</th><th>Status</th><th></th></tr></thead>
         <tbody>@forelse($companies as $company)<tr>
-            <td><strong>{{ $company->displayName() }}</strong>@if($company->trade_name)<div style="font-size:12px;color:#6b7280;">{{ $company->legal_name }}</div>@endif</td>
+            <td><a href="{{ route('customer-companies.show', $company) }}"><strong>{{ $company->displayName() }}</strong></a>@if($company->trade_name)<div style="font-size:12px;color:#6b7280;">{{ $company->legal_name }}</div>@endif</td>
             <td>{{ $company->tax_id ?: '—' }}</td><td>{{ $company->responsibleUser?->name ?? '—' }}</td><td>{{ $company->department?->name ?? '—' }}</td>
             <td>{{ $company->contacts_count }} contatos · {{ $company->conversations_count }} conversas</td>
             <td><span class="badge-erpro {{ $company->status === 'active' ? 'badge-green' : 'badge-gray' }}">{{ $statusOptions[$company->status] ?? $company->status }}</span></td>
-            <td><a class="btn-outline-erpro" href="{{ route('customer-companies.show', $company) }}">Visão 360</a></td>
+            <td><a class="btn-outline-erpro" href="{{ route('customer-companies.show', $company) }}">Abrir visão 360</a></td>
         </tr>@empty<tr><td colspan="7"><div class="ft-empty-state"><strong>Nenhuma empresa encontrada</strong><p>Cadastre a primeira empresa cliente ou ajuste os filtros.</p></div></td></tr>@endforelse</tbody>
     </table>
 </div>
