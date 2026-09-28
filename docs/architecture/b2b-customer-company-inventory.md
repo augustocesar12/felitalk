@@ -16,8 +16,8 @@
 - `DepartmentHierarchyService` e `ConversationPermissionService` definem a
   visibilidade por departamento, descendência, responsável e atendente.
 - `User` usa os papéis admin, manager, responsible, attendant e viewer, além da
-  participação N:N em departamentos. Gestão de empresas reutiliza a permissão de
-  gestão de contatos e o escopo departamental.
+  participação N:N em departamentos. A autorização de empresas reutiliza o
+  escopo departamental e distingue cadastro, vínculo operacional e validação.
 - Tags existem para contatos por `contact_tag`; não há tags genéricas para
   empresas. Não foi criado um segundo mecanismo nesta fase.
 - Campos customizados genéricos não existem. `metadata`/JSON é usado em vários
@@ -66,6 +66,20 @@
   cadastro de uma nova. O salvamento vincula o contato e define o contexto da
   conversa na mesma transação, sempre dentro do tenant e das permissões de
   departamento.
+
+## Matriz operacional de empresas
+
+- Atendente ativo: visualiza empresas dos seus departamentos, vincula e
+  desvincula contatos permitidos e cria empresa somente como `draft`. Não edita
+  os dados mestres nem ativa o cadastro.
+- Responsável ou gestor de departamento: edita e valida empresas do próprio
+  escopo, inclusive promovendo `draft` para `active`.
+- Administrador e gestor global: administram e validam empresas em todo o
+  tenant.
+- Viewer: somente leitura conforme a visibilidade já permitida; não cria, não
+  vincula e não valida.
+- Na abertura de atendimento, o seletor contém somente empresas ativas já
+  vinculadas ao contato e visíveis pelo escopo departamental do usuário.
 
 ## Evolução documental recomendada
 

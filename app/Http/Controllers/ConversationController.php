@@ -157,12 +157,15 @@ class ConversationController extends Controller
             ->where('is_active', true)
             ->findOrFail((int) $validated['department_id']);
         $contact = $this->resolveOutboundContact($organization->id, $validated, $phone);
-        if (filled($validated['customer_company_id'] ?? null) && ! $request->user()->canManageCustomerCompanies()) {
+        if (filled($validated['customer_company_id'] ?? null) && ! $request->user()->canCreateCustomerCompanies()) {
             abort(403);
         }
         $explicitCompany = filled($validated['customer_company_id'] ?? null)
             ? CustomerCompany::query()->where('organization_id', $organization->id)->findOrFail($validated['customer_company_id'])
             : null;
+        if ($explicitCompany && ! $this->customerCompanyAccess->canView($request->user(), $explicitCompany)) {
+            abort(403);
+        }
         if ($explicitCompany && ! $explicitCompany->contacts()->where('contacts.id', $contact->id)->exists()) {
             throw ValidationException::withMessages([
                 'customer_company_id' => 'A empresa escolhida não está vinculada ao contato selecionado.',
@@ -374,13 +377,13 @@ class ConversationController extends Controller
             $candidatesQuery = CustomerCompany::query()
                 ->where('status', CustomerCompany::STATUS_ACTIVE)
                 ->whereDoesntHave('contacts', fn (Builder $query) => $query->whereKey($conversation->contact_id));
-            $this->customerCompanyAccess->applyManageable($candidatesQuery, $request->user());
+            $this->customerCompanyAccess->applyVisibility($candidatesQuery, $request->user());
             $conversationCompanyCandidates = $candidatesQuery->orderBy('legal_name')->limit(200)->get();
         }
         $conversationCompanyContact = $conversation->customerCompany?->contacts
             ->firstWhere('id', $conversation->contact_id);
         $canChangeCompanyContext = $canEditContact;
-        $canCreateCompanyFromConversation = $canEditContact && $request->user()->canManageCustomerCompanies();
+        $canCreateCompanyFromConversation = $canEditContact && $request->user()->canCreateCustomerCompanies();
 
         return view('conversations.show', compact(
             'embeddedGrant',
@@ -907,14 +910,18 @@ class ConversationController extends Controller
         $whatsappConnected = $activeWhatsappInstances->isNotEmpty();
         $canManageWhatsappOnboarding = (bool) $request->user()?->canManageWhatsappInstances();
         $startConversationContacts = Contact::query()
-            ->with(['customerCompanies' => fn ($query) => $query->where('customer_companies.status', CustomerCompany::STATUS_ACTIVE)->orderBy('legal_name')])
+            ->with(['customerCompanies' => function ($query) use ($request): void {
+                $query->where('customer_companies.status', CustomerCompany::STATUS_ACTIVE);
+                $this->customerCompanyAccess->applyVisibility($query, $request->user());
+                $query->orderBy('legal_name');
+            }])
             ->where('organization_id', $organization->id)
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
         $this->schoolCompatibility->hydrateMany($startConversationContacts);
         $canStartConversation = $request->user() && ! $request->user()->isViewer() && $activeWhatsappInstances->isNotEmpty() && $startConversationDepartments->isNotEmpty();
-        $canSelectCompanyContext = (bool) $request->user()?->canManageCustomerCompanies();
+        $canSelectCompanyContext = (bool) $request->user()?->canCreateCustomerCompanies();
         if ($request->attributes->has('platform_view')) {
             $canStartConversation = false;
             $canManageWhatsappOnboarding = false;

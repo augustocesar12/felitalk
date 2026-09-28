@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\CaptureInboundConversationAttachment;
 use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Models\Contact;
 use App\Models\Conversation;
@@ -10,16 +11,21 @@ use App\Models\ConversationEvent;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\DepartmentPaymentProduct;
+use App\Models\DomainEvent;
 use App\Models\Organization;
+use App\Models\OrganizationStorageUsage;
 use App\Models\StaffMember;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Notifications\PortalAlertNotification;
+use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -2075,6 +2081,199 @@ class EvolutionGoWebhookTest extends TestCase
             'body' => 'Mensagem no formato nativo.',
             'status' => 'received',
         ]);
+    }
+
+    public function test_native_parser_uses_safe_media_references_and_sanitizes_the_persisted_payload_copy(): void
+    {
+        $service = app(EvolutionGoService::class);
+        $binary = base64_encode(str_repeat('native-image-binary', 100));
+        $cases = [
+            'image uppercase URL with base64' => [
+                'image',
+                ['base64' => $binary, 'imageMessage' => ['URL' => 'https://media.example.test/image.jpg', 'mimetype' => 'image/jpeg']],
+                'https://media.example.test/image.jpg',
+            ],
+            'image lowercase url without base64' => [
+                'image',
+                ['imageMessage' => ['url' => 'https://media.example.test/image-no-base64.jpg', 'mimetype' => 'image/jpeg']],
+                'https://media.example.test/image-no-base64.jpg',
+            ],
+            'audio media_url' => [
+                'audio',
+                ['audioMessage' => ['media_url' => 'https://media.example.test/audio.ogg', 'mimetype' => 'audio/ogg']],
+                'https://media.example.test/audio.ogg',
+            ],
+            'video mediaUrl' => [
+                'video',
+                ['mediaUrl' => 'https://media.example.test/video.mp4', 'videoMessage' => ['mimetype' => 'video/mp4']],
+                'https://media.example.test/video.mp4',
+            ],
+            'document directPath fallback' => [
+                'document',
+                ['documentMessage' => ['directPath' => '/v/t62.7119/document.enc', 'mimetype' => 'application/pdf', 'fileName' => 'documento.pdf']],
+                '/v/t62.7119/document.enc',
+            ],
+        ];
+
+        foreach ($cases as $label => [$type, $message, $expectedReference]) {
+            $payload = [
+                'event' => 'Message',
+                'instanceId' => 'native-instance-123',
+                'apikey' => 'must-not-be-persisted',
+                'data' => [
+                    'Info' => [
+                        'ID' => 'NATIVE-'.strtoupper($type),
+                        'Sender' => '5511987654321@s.whatsapp.net',
+                        'MediaType' => $type,
+                        'IsFromMe' => false,
+                        'IsGroup' => false,
+                    ],
+                    'Message' => $message,
+                ],
+            ];
+            $original = $payload;
+
+            $parsed = $service->parseIncomingMessage($payload);
+
+            $this->assertSame($expectedReference, $parsed['media_url'], $label);
+            $this->assertSame($type, $parsed['message_type'], $label);
+            $this->assertFalse(str_starts_with((string) $parsed['media_url'], 'data:'), $label);
+            $this->assertArrayNotHasKey('apikey', $parsed['payload'], $label);
+            $this->assertArrayNotHasKey('base64', $parsed['payload']['data']['Message'], $label);
+            $this->assertSame($original, $payload, $label.' must not mutate the request payload');
+            $this->assertSame(
+                $message[$type.'Message'] ?? null,
+                $parsed['payload']['data']['Message'][$type.'Message'] ?? null,
+                $label.' must preserve provider media metadata',
+            );
+        }
+    }
+
+    public function test_native_base64_webhook_persists_only_metadata_and_later_capture_is_quota_accounted_and_idempotent(): void
+    {
+        Storage::fake('local');
+        Queue::fake([CaptureInboundConversationAttachment::class]);
+        config()->set('storage_quota.enabled', false);
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => ['driver' => 'evolution_go_native', 'auto_reply_enabled' => false],
+        ])->save();
+        $binary = 'native-image-binary';
+        $providerMessage = [
+            'base64' => base64_encode(str_repeat($binary, 100)),
+            'imageMessage' => [
+                'URL' => 'https://media.example.test/native-image.jpg',
+                'directPath' => '/v/t62.7118/image.enc',
+                'mimetype' => 'image/jpeg',
+            ],
+        ];
+
+        Http::fake(function ($request) use ($binary) {
+            if ($request->url() === 'https://evolution.example.test/message/downloadmedia') {
+                $this->assertArrayNotHasKey('base64', $request['message']);
+                $this->assertSame('/v/t62.7118/image.enc', $request['message']['imageMessage']['directPath']);
+
+                return Http::response([
+                    'data' => ['base64' => 'data:image/jpeg;base64,'.base64_encode($binary)],
+                ]);
+            }
+
+            return Http::response([], 404);
+        });
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instanceId' => 'native-instance-123',
+            'api_key' => 'must-not-be-persisted',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-BASE64-IMAGE-001',
+                    'Sender' => '5511987654321@s.whatsapp.net',
+                    'PushName' => 'Cliente Native',
+                    'IsFromMe' => false,
+                    'IsGroup' => false,
+                    'MediaType' => 'image',
+                ],
+                'Message' => $providerMessage,
+            ],
+        ], $this->headers())->assertOk()->assertJson(['success' => true]);
+
+        $message = ConversationMessage::query()->where('external_message_id', 'NATIVE-BASE64-IMAGE-001')->firstOrFail();
+        $this->assertSame('https://media.example.test/native-image.jpg', $message->media_url);
+        $this->assertFalse(str_starts_with((string) $message->media_url, 'data:'));
+        $this->assertNull(data_get($message->payload, 'data.Message.base64'));
+        $this->assertNull(data_get($message->payload, 'api_key'));
+        $this->assertSame($providerMessage['imageMessage'], data_get($message->payload, 'data.Message.imageMessage'));
+        $this->assertDatabaseCount('conversation_attachments', 0);
+        Queue::assertPushed(CaptureInboundConversationAttachment::class);
+
+        $event = DomainEvent::query()->where('type', 'message.received')->firstOrFail();
+        $this->assertNull(data_get($event->payload, 'message_data.payload.data.Message.base64'));
+
+        $job = new CaptureInboundConversationAttachment($message->id, (int) $message->organization_id);
+        $job->handle(app(ConversationAttachmentService::class), app(TenantContext::class));
+        $job->handle(app(ConversationAttachmentService::class), app(TenantContext::class));
+
+        $attachment = ConversationAttachment::query()->where('conversation_message_id', $message->id)->sole();
+        $usage = OrganizationStorageUsage::query()->where('organization_id', $message->organization_id)->firstOrFail();
+        $this->assertSame(strlen($binary), $attachment->file_size);
+        $this->assertSame(strlen($binary), (int) $usage->used_bytes);
+        $this->assertSame(0, (int) $usage->reserved_bytes);
+        $this->assertSame($binary, Storage::disk('local')->get($attachment->storage_path));
+        $this->assertSame('captured', $message->fresh()->mediaCaptureStatus());
+        $this->assertDatabaseCount('conversation_attachments', 1);
+        Http::assertSentCount(1);
+    }
+
+    public function test_database_failure_log_does_not_include_inbound_media_payload(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $instance->forceFill([
+            'remote_instance_id' => 'native-instance-123',
+            'settings' => ['driver' => 'evolution_go_native', 'auto_reply_enabled' => false],
+        ])->save();
+        DB::unprepared(<<<'SQL'
+            CREATE TRIGGER reject_inbound_message
+            BEFORE INSERT ON conversation_messages
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated database failure');
+            END
+        SQL);
+        Log::spy();
+        $encodedMedia = base64_encode(str_repeat('sensitive-binary', 100));
+
+        $this->postJson('/webhooks/evolution-go', [
+            'event' => 'Message',
+            'instanceId' => 'native-instance-123',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-DATABASE-ERROR-001',
+                    'Sender' => '5511987654321@s.whatsapp.net',
+                    'IsFromMe' => false,
+                    'IsGroup' => false,
+                    'MediaType' => 'image',
+                ],
+                'Message' => [
+                    'base64' => $encodedMedia,
+                    'imageMessage' => [
+                        'URL' => 'https://media.example.test/failure.jpg',
+                        'mimetype' => 'image/jpeg',
+                    ],
+                ],
+            ],
+        ], $this->headers())->assertStatus(500);
+
+        Log::shouldHaveReceived('error')->once()->with(
+            'Failed to process Evolution Go webhook.',
+            \Mockery::on(function (array $context) use ($encodedMedia): bool {
+                $serialized = json_encode($context);
+
+                return $context['message'] === 'Database query failed while processing webhook.'
+                    && ! str_contains((string) $serialized, $encodedMedia)
+                    && ! str_contains((string) $serialized, 'sensitive-binary');
+            }),
+        );
     }
 
     public function test_it_processes_native_voice_note_as_audio_and_registers_the_attachment(): void

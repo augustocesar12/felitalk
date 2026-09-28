@@ -499,13 +499,7 @@ class ConversationAttachmentService
         };
 
         return [
-            'provider_url' => $data['mediaUrl']
-                ?? $data['media_url']
-                ?? $innerMessage['mediaUrl']
-                ?? $innerMessage['media_url']
-                ?? $messageNode['url']
-                ?? $messageNode['directPath']
-                ?? null,
+            'provider_url' => $this->inboundProviderReference($data, $innerMessage, $messageNode),
             'mime_type' => $data['mimetype']
                 ?? $data['mimeType']
                 ?? $messageNode['mimetype']
@@ -553,6 +547,24 @@ class ConversationAttachmentService
         }
 
         return null;
+    }
+
+    private function inboundProviderReference(array ...$nodes): ?string
+    {
+        $references = [];
+
+        foreach ($nodes as $node) {
+            foreach (['mediaUrl', 'media_url', 'URL', 'url', 'directPath'] as $field) {
+                if (is_string($node[$field] ?? null) && trim($node[$field]) !== '') {
+                    $references[] = trim($node[$field]);
+                }
+            }
+        }
+
+        return collect($references)->first(
+            fn (string $reference): bool => str_starts_with(strtolower($reference), 'http://')
+                || str_starts_with(strtolower($reference), 'https://')
+        ) ?? ($references[0] ?? null);
     }
 
     private function detectMediaTypeFromMessage(string $messageType, string $mimeType): ?string
