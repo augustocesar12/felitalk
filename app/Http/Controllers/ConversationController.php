@@ -9,6 +9,7 @@ use App\Models\ConversationChange;
 use App\Models\ConversationEvent;
 use App\Models\ConversationMessage;
 use App\Models\CrmOpportunity;
+use App\Models\CustomerCompany;
 use App\Models\Department;
 use App\Models\MessageTemplate;
 use App\Models\Organization;
@@ -18,6 +19,7 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\AI\ConversationAiSummaryService;
 use App\Services\Conversations\TimelineService;
+use App\Services\Customers\ConversationCompanyResolver;
 use App\Services\Meetings\MeetingAccess;
 use App\Services\Notifications\DepartmentMailNotificationService;
 use App\Services\Notifications\PortalNotificationService;
@@ -76,6 +78,7 @@ class ConversationController extends Controller
         private readonly SchoolContactCompatibility $schoolCompatibility,
         private readonly TimelineService $timelineService,
         private readonly OnboardingManager $onboardingManager,
+        private readonly ConversationCompanyResolver $companyResolver,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -120,6 +123,7 @@ class ConversationController extends Controller
             'whatsapp_instance_id' => ['required', Rule::exists('whatsapp_instances', 'id')->where('organization_id', $organization->id)],
             'department_id' => ['required', Rule::exists('departments', 'id')->where('organization_id', $organization->id)],
             'contact_id' => ['nullable', Rule::exists('contacts', 'id')->where('organization_id', $organization->id)],
+            'customer_company_id' => ['nullable', Rule::exists('customer_companies', 'id')->where('organization_id', $organization->id)],
             'contact_name' => ['nullable', 'string', 'max:255'],
             'contact_phone' => ['nullable', 'string', 'max:50'],
             'body' => ['required', 'string', 'max:4000'],
@@ -150,6 +154,17 @@ class ConversationController extends Controller
             ->where('is_active', true)
             ->findOrFail((int) $validated['department_id']);
         $contact = $this->resolveOutboundContact($organization->id, $validated, $phone);
+        if (filled($validated['customer_company_id'] ?? null) && ! $request->user()->canManageCustomerCompanies()) {
+            abort(403);
+        }
+        $explicitCompany = filled($validated['customer_company_id'] ?? null)
+            ? CustomerCompany::query()->where('organization_id', $organization->id)->findOrFail($validated['customer_company_id'])
+            : null;
+        if ($explicitCompany && ! $explicitCompany->contacts()->where('contacts.id', $contact->id)->exists()) {
+            throw ValidationException::withMessages([
+                'customer_company_id' => 'A empresa escolhida não está vinculada ao contato selecionado.',
+            ]);
+        }
 
         $conversation = $this->conversationService->findOrCreateForOutgoingMessage(
             $contact,
@@ -157,6 +172,13 @@ class ConversationController extends Controller
             $department,
             $request->user(),
             $visibleDepartmentIds
+        );
+        $this->companyResolver->resolve(
+            $conversation,
+            (string) $validated['body'],
+            $explicitCompany,
+            $request->user(),
+            $explicitCompany ? 'manual' : 'system',
         );
 
         $renderedBody = $this->messageVariableService->render((string) $validated['body'], $conversation, $request->user());
@@ -183,6 +205,9 @@ class ConversationController extends Controller
             'currentDepartment.businessHours',
             'currentDepartment.quickReplies',
             'assignedUser',
+            'customerCompany.department',
+            'customerCompany.responsibleUser',
+            'customerCompany.contacts',
             'events.user',
             'events.fromDepartment',
             'events.toDepartment',
@@ -334,6 +359,14 @@ class ConversationController extends Controller
         $conversationOpportunities = $request->user()->hasFeature('opportunities')
             ? $conversation->opportunities()->with(['stage', 'owner'])->latest('id')->get()
             : collect();
+        $conversationCompanyOptions = $conversation->contact?->customerCompanies()
+            ->where('customer_companies.organization_id', $conversation->organization_id)
+            ->where('customer_companies.status', CustomerCompany::STATUS_ACTIVE)
+            ->orderBy('legal_name')
+            ->get() ?? collect();
+        $conversationCompanyContact = $conversation->customerCompany?->contacts
+            ->firstWhere('id', $conversation->contact_id);
+        $canChangeCompanyContext = $canEditContact;
 
         return view('conversations.show', compact(
             'embeddedGrant',
@@ -374,7 +407,10 @@ class ConversationController extends Controller
             'internalReferenceCode',
             'crmOpportunities',
             'opportunityPipelines',
-            'conversationOpportunities'
+            'conversationOpportunities',
+            'conversationCompanyOptions',
+            'conversationCompanyContact',
+            'canChangeCompanyContext'
         ));
     }
 
@@ -855,12 +891,14 @@ class ConversationController extends Controller
         $whatsappConnected = $activeWhatsappInstances->isNotEmpty();
         $canManageWhatsappOnboarding = (bool) $request->user()?->canManageWhatsappInstances();
         $startConversationContacts = Contact::query()
+            ->with(['customerCompanies' => fn ($query) => $query->where('customer_companies.status', CustomerCompany::STATUS_ACTIVE)->orderBy('legal_name')])
             ->where('organization_id', $organization->id)
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
         $this->schoolCompatibility->hydrateMany($startConversationContacts);
         $canStartConversation = $request->user() && ! $request->user()->isViewer() && $activeWhatsappInstances->isNotEmpty() && $startConversationDepartments->isNotEmpty();
+        $canSelectCompanyContext = (bool) $request->user()?->canManageCustomerCompanies();
         if ($request->attributes->has('platform_view')) {
             $canStartConversation = false;
             $canManageWhatsappOnboarding = false;
@@ -910,6 +948,7 @@ class ConversationController extends Controller
             'startConversationDepartments',
             'startConversationContacts',
             'canStartConversation',
+            'canSelectCompanyContext',
             'filter',
             'search',
             'departmentId',

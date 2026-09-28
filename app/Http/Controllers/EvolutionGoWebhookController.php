@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Conversation;
 use App\Models\WhatsappInstance;
+use App\Services\Customers\ConversationCompanyResolver;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Messaging\DomainEventBus;
 use App\Services\Messaging\MessagingAccessPolicy;
@@ -166,6 +167,8 @@ class EvolutionGoWebhookController extends Controller
                     $message = $this->messageService->createInboundMessage($conversation, $messageData);
 
                     $this->conversationService->registerMessageReceived($conversation, $message);
+                    app(ConversationCompanyResolver::class)
+                        ->resolve($conversation, $message->body);
 
                     app(DomainEventBus::class)->record($instance->organization_id, $conversation->id,
                         'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);

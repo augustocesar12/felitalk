@@ -74,6 +74,11 @@ class Organization extends Model
         return $this->hasMany(Contact::class);
     }
 
+    public function customerCompanies(): HasMany
+    {
+        return $this->hasMany(CustomerCompany::class);
+    }
+
     public function contactIdentities(): HasMany
     {
         return $this->hasMany(ContactIdentity::class);

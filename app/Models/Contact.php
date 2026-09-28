@@ -63,6 +63,13 @@ class Contact extends Model
         return $this->hasMany(Conversation::class);
     }
 
+    public function customerCompanies(): BelongsToMany
+    {
+        return $this->belongsToMany(CustomerCompany::class, 'customer_company_contact')
+            ->withPivot(['organization_id', 'role', 'position', 'is_primary', 'notes'])
+            ->withTimestamps();
+    }
+
     public function identities(): HasMany
     {
         return $this->hasMany(ContactIdentity::class);

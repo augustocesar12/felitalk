@@ -8,12 +8,14 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\ConversationAIController;
 use App\Http\Controllers\ConversationAttachmentController;
+use App\Http\Controllers\ConversationCompanyController;
 use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationContextSearchController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSyncController;
 use App\Http\Controllers\CrmOpportunityController;
+use App\Http\Controllers\CustomerCompanyController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\EmailVerificationController;
@@ -145,6 +147,19 @@ Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.
 });
 
 Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
+    Route::prefix('customer-companies')->name('customer-companies.')->group(function () {
+        Route::get('/', [CustomerCompanyController::class, 'index'])->name('index');
+        Route::get('/create', [CustomerCompanyController::class, 'create'])->name('create');
+        Route::post('/', [CustomerCompanyController::class, 'store'])->name('store');
+        Route::get('/{customerCompany}', [CustomerCompanyController::class, 'show'])->name('show');
+        Route::get('/{customerCompany}/edit', [CustomerCompanyController::class, 'edit'])->name('edit');
+        Route::put('/{customerCompany}', [CustomerCompanyController::class, 'update'])->name('update');
+        Route::patch('/{customerCompany}/status', [CustomerCompanyController::class, 'toggleStatus'])->name('toggle-status');
+        Route::post('/{customerCompany}/contacts', [CustomerCompanyController::class, 'linkContact'])->name('contacts.store');
+        Route::patch('/{customerCompany}/contacts/{contact}', [CustomerCompanyController::class, 'updateContact'])->name('contacts.update');
+        Route::delete('/{customerCompany}/contacts/{contact}', [CustomerCompanyController::class, 'unlinkContact'])->name('contacts.destroy');
+        Route::patch('/{customerCompany}/contacts/{contact}/primary', [CustomerCompanyController::class, 'setPrimaryContact'])->name('contacts.primary');
+    });
     Route::post('/onboarding/whatsapp/connect', [WhatsAppOnboardingController::class, 'connect'])
         ->middleware('throttle:10,1')
         ->name('onboarding.whatsapp.connect');
@@ -307,6 +322,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/conversations/{conversation}/assign', [ConversationController::class, 'assign'])->name('conversations.assign');
     Route::post('/conversations/{conversation}/transfer-department', [ConversationController::class, 'transferDepartment'])->name('conversations.transfer-department');
     Route::post('/conversations/{conversation}/transfer-user', [ConversationController::class, 'transferUser'])->name('conversations.transfer-user');
+    Route::patch('/conversations/{conversation}/customer-company', [ConversationCompanyController::class, 'update'])->name('conversations.customer-company.update');
     Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close'])->name('conversations.close');
     Route::post('/conversations/{conversation}/reopen', [ConversationController::class, 'reopen'])->name('conversations.reopen');
     Route::delete('/conversations/{conversation}', [ConversationController::class, 'destroy'])->name('conversations.destroy');
