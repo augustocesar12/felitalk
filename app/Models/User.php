@@ -322,7 +322,6 @@ class User extends Authenticatable implements MustVerifyEmailContract
 
         return $this->departments()
             ->wherePivot('is_active', true)
-            ->wherePivotIn('role', ['responsible', 'manager'])
             ->exists();
     }
 

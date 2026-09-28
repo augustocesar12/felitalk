@@ -39,6 +39,11 @@
         <a href="{{ route('conversations.index') }}" title="Atendimentos" class="sidebar-link {{ request()->routeIs('conversations.*') && ! request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
             <i class="bi bi-chat-dots"></i><span>Atendimento</span>
         </a>
+        @if($canAccessAttachments)
+            <a href="{{ route('conversations.attachments.index') }}" title="Anexos dos meus departamentos" class="sidebar-link {{ request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
+                <i class="bi bi-paperclip"></i><span>Anexos</span>
+            </a>
+        @endif
         @if($canAccessOpportunities)
             <a href="{{ route('opportunities.index') }}" title="Oportunidades" class="sidebar-link {{ request()->routeIs('opportunities.*') ? 'active' : '' }}">
                 <i class="bi bi-kanban"></i><span>Oportunidades</span>
@@ -69,13 +74,8 @@
             @endif
         @endif
 
-        @if($canAccessAttachments || $canAccessTickets || $canAccessInventory || $canAccessEventSales)
+        @if($canAccessTickets || $canAccessInventory || $canAccessEventSales)
             <div class="nav-section-label">Aplicativos</div>
-            @if($canAccessAttachments)
-                <a href="{{ route('conversations.attachments.index') }}" title="Anexos" class="sidebar-link {{ request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
-                    <i class="bi bi-paperclip"></i><span>Anexos</span>
-                </a>
-            @endif
             @if($canAccessTickets)
                 <a href="{{ route('tickets.index') }}" title="Chamados" class="sidebar-link {{ request()->routeIs('tickets.*') ? 'active' : '' }}">
                     <i class="bi bi-ticket-perforated"></i><span>Chamados</span>
