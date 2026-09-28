@@ -41,7 +41,7 @@
             <i class="bi bi-chat-dots"></i><span>Atendimento</span>
         </a>
         @if($canAccessAttachments)
-            <a href="{{ route('conversations.attachments.index') }}" title="Anexos dos meus departamentos" class="sidebar-link {{ request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
+            <a href="{{ route('conversations.attachments.index') }}" title="Anexos dos meus departamentos" class="sidebar-link sidebar-attachments-link {{ request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
                 <i class="bi bi-paperclip"></i><span>Anexos</span>
             </a>
         @endif

@@ -959,6 +959,7 @@ body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-group-su
     color: #60717a;
 }
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link[href*="/conversations"]:not([href*="/attachments"]),
+body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-attachments-link,
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link[href$="/crm"],
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link[href*="/reports"],
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link[href*="/settings/contacts"],
