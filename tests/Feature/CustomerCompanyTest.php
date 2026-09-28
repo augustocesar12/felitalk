@@ -59,18 +59,18 @@ class CustomerCompanyTest extends TestCase
     public function test_cnpj_lookup_validates_access_input_and_provider_failures(): void
     {
         [$organization, $department, $admin] = $this->tenant('Tenant A');
-        $attendant = User::factory()->create([
+        $viewer = User::factory()->create([
             'organization_id' => $organization->id,
-            'role' => User::ROLE_ATTENDANT,
+            'role' => User::ROLE_VIEWER,
             'is_active' => true,
         ]);
-        $department->users()->attach($attendant->id, [
+        $department->users()->attach($viewer->id, [
             'organization_id' => $organization->id,
-            'role' => 'attendant',
+            'role' => 'viewer',
             'is_active' => true,
         ]);
 
-        $this->actingAs($attendant)
+        $this->actingAs($viewer)
             ->getJson(route('customer-companies.lookup-cnpj', ['cnpj' => '11.444.777/0001-61']))
             ->assertForbidden();
         $this->actingAs($admin)
@@ -89,6 +89,120 @@ class CustomerCompanyTest extends TestCase
             ->getJson(route('customer-companies.lookup-cnpj', ['cnpj' => '19.131.243/0001-97']))
             ->assertServiceUnavailable()
             ->assertJsonPath('message', 'A consulta de CNPJ está indisponível no momento. Você pode preencher os dados manualmente.');
+    }
+
+    public function test_attendant_creates_draft_and_manages_contact_links_without_editing_master_data(): void
+    {
+        [$organization, $department] = $this->tenant('Tenant A');
+        $attendant = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
+        ]);
+        $department->users()->attach($attendant->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+        $contact = $this->contact($organization, 'João', '5511990000099');
+
+        $this->actingAs($attendant)->get(route('customer-companies.create'))
+            ->assertOk()
+            ->assertSee('Cadastro em rascunho')
+            ->assertSee('aguardando validação');
+        $this->actingAs($attendant)->post(route('customer-companies.store'), [
+            'legal_name' => 'Empresa informada pelo atendimento',
+            'status' => CustomerCompany::STATUS_ACTIVE,
+            'department_id' => $department->id,
+            'responsible_user_id' => $attendant->id,
+        ])->assertRedirect();
+
+        $company = CustomerCompany::query()->where('legal_name', 'Empresa informada pelo atendimento')->firstOrFail();
+        $this->assertSame(CustomerCompany::STATUS_DRAFT, $company->status);
+        $this->assertNull($company->responsible_user_id);
+        $this->actingAs($attendant)->put(route('customer-companies.update', $company), [
+            'legal_name' => 'Alteração indevida',
+            'status' => CustomerCompany::STATUS_ACTIVE,
+            'department_id' => $department->id,
+        ])->assertForbidden();
+
+        $this->actingAs($attendant)->post(route('customer-companies.contacts.store', $company), [
+            'contact_id' => $contact->id,
+            'role' => 'Representante',
+            'is_primary' => true,
+        ])->assertRedirect();
+        $this->assertDatabaseHas('customer_company_contact', [
+            'customer_company_id' => $company->id,
+            'contact_id' => $contact->id,
+            'role' => 'Representante',
+            'is_primary' => true,
+        ]);
+    }
+
+    public function test_department_responsible_validates_and_manages_company_in_own_department(): void
+    {
+        [$organization, $department] = $this->tenant('Tenant A');
+        $responsible = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_RESPONSIBLE,
+            'is_active' => true,
+        ]);
+        $department->users()->attach($responsible->id, [
+            'organization_id' => $organization->id,
+            'role' => 'responsible',
+            'is_active' => true,
+        ]);
+        $company = CustomerCompany::query()->create([
+            'organization_id' => $organization->id,
+            'legal_name' => 'Empresa para validação',
+            'status' => CustomerCompany::STATUS_DRAFT,
+            'department_id' => $department->id,
+        ]);
+
+        $this->actingAs($responsible)->get(route('customer-companies.edit', $company))->assertOk();
+        $this->actingAs($responsible)->patch(route('customer-companies.toggle-status', $company))->assertRedirect();
+        $this->assertSame(CustomerCompany::STATUS_ACTIVE, $company->fresh()->status);
+        $this->assertDatabaseHas('audit_trails', [
+            'action' => 'customer_company.status_changed',
+            'entity_id' => $company->id,
+            'actor_id' => $responsible->id,
+        ]);
+    }
+
+    public function test_attendant_cannot_link_contact_to_company_outside_visible_departments(): void
+    {
+        [$organization, $department] = $this->tenant('Tenant A');
+        $otherDepartment = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro-'.$organization->id,
+            'is_active' => true,
+        ]);
+        $attendant = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
+        ]);
+        $department->users()->attach($attendant->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+        $company = CustomerCompany::query()->create([
+            'organization_id' => $organization->id,
+            'legal_name' => 'Empresa Financeira',
+            'status' => CustomerCompany::STATUS_ACTIVE,
+            'department_id' => $otherDepartment->id,
+        ]);
+        $contact = $this->contact($organization, 'Contato', '5511990000098');
+
+        $this->actingAs($attendant)->post(route('customer-companies.contacts.store', $company), [
+            'contact_id' => $contact->id,
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('customer_company_contact', [
+            'customer_company_id' => $company->id,
+            'contact_id' => $contact->id,
+        ]);
     }
 
     public function test_admin_creates_edits_searches_and_normalizes_company(): void
@@ -296,6 +410,66 @@ class CustomerCompanyTest extends TestCase
             'whatsapp_instance_id' => $instance->id, 'department_id' => $department->id,
             'contact_id' => $contact->id, 'customer_company_id' => $company->id, 'body' => 'Olá',
         ])->assertSessionHasErrors('customer_company_id');
+        $this->assertDatabaseCount('conversations', 0);
+    }
+
+    public function test_attendant_only_sees_and_selects_company_context_from_visible_departments(): void
+    {
+        [$organization, $department] = $this->tenant('Tenant A');
+        $otherDepartment = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Restrito',
+            'slug' => 'restrito-'.$organization->id,
+            'is_active' => true,
+        ]);
+        $attendant = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
+        ]);
+        $department->users()->attach($attendant->id, [
+            'organization_id' => $organization->id,
+            'role' => 'attendant',
+            'is_active' => true,
+        ]);
+        $contact = $this->contact($organization, 'João', '5511990000018');
+        $visibleCompany = CustomerCompany::query()->create([
+            'organization_id' => $organization->id,
+            'legal_name' => 'Empresa visível',
+            'department_id' => $department->id,
+        ]);
+        $hiddenCompany = CustomerCompany::query()->create([
+            'organization_id' => $organization->id,
+            'legal_name' => 'Empresa restrita',
+            'department_id' => $otherDepartment->id,
+        ]);
+        $visibleCompany->contacts()->attach($contact->id, ['organization_id' => $organization->id]);
+        $hiddenCompany->contacts()->attach($contact->id, ['organization_id' => $organization->id]);
+        $instance = WhatsappInstance::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Principal',
+            'provider' => 'evolution_go',
+            'instance_key' => 'instance-'.$organization->id,
+            'base_url' => 'https://evolution.test',
+            'api_key' => 'test-key',
+            'status' => 'connected',
+            'is_active' => true,
+        ]);
+
+        $response = $this->actingAs($attendant)
+            ->get(route('conversations.index'))
+            ->assertOk()
+            ->assertSee('Empresa representada neste atendimento');
+        $this->assertStringContainsString(json_encode('Empresa visível'), $response->getContent());
+        $this->assertStringNotContainsString(json_encode('Empresa restrita'), $response->getContent());
+
+        $this->actingAs($attendant)->post(route('conversations.start'), [
+            'whatsapp_instance_id' => $instance->id,
+            'department_id' => $department->id,
+            'contact_id' => $contact->id,
+            'customer_company_id' => $hiddenCompany->id,
+            'body' => 'Olá',
+        ])->assertForbidden();
         $this->assertDatabaseCount('conversations', 0);
     }
 

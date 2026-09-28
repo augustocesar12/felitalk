@@ -6,14 +6,15 @@ use App\Models\CustomerCompany;
 use App\Models\User;
 use App\Services\WhatsApp\DepartmentHierarchyService;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 
 class CustomerCompanyAccess
 {
     public function __construct(private readonly DepartmentHierarchyService $departments) {}
 
-    public function applyVisibility(Builder $query, User $user): Builder
+    public function applyVisibility(Builder|Relation $query, User $user): Builder|Relation
     {
-        $query->where('organization_id', $user->organization_id);
+        $query->where('customer_companies.organization_id', $user->organization_id);
 
         if ($user->hasGlobalManagementAccess()) {
             return $query;
@@ -22,9 +23,9 @@ class CustomerCompanyAccess
         $departmentIds = $this->departments->visibleDepartmentIdsForUser($user, (int) $user->organization_id);
 
         return $query->where(function (Builder $visible) use ($user, $departmentIds): void {
-            $visible->whereNull('department_id')
-                ->orWhere('responsible_user_id', $user->id)
-                ->orWhereIn('department_id', $departmentIds !== [] ? $departmentIds : [-1]);
+            $visible->whereNull('customer_companies.department_id')
+                ->orWhere('customer_companies.responsible_user_id', $user->id)
+                ->orWhereIn('customer_companies.department_id', $departmentIds !== [] ? $departmentIds : [-1]);
         });
     }
 
@@ -59,12 +60,23 @@ class CustomerCompanyAccess
             return false;
         }
 
-        return in_array((int) $company->department_id, $user->managedDepartmentIdsAsManager((int) $user->organization_id), true);
+        return in_array((int) $company->department_id, $user->managedDepartmentIds((int) $user->organization_id), true);
+    }
+
+    public function canLinkContacts(User $user, CustomerCompany $company): bool
+    {
+        if ($this->canManage($user, $company)) {
+            return true;
+        }
+
+        return $user->canCreateCustomerCompanies()
+            && $company->department_id !== null
+            && $this->canView($user, $company);
     }
 
     public function applyManageable(Builder $query, User $user): Builder
     {
-        $query->where('organization_id', $user->organization_id);
+        $query->where('customer_companies.organization_id', $user->organization_id);
         if (! $user->canManageCustomerCompanies()) {
             return $query->whereRaw('1 = 0');
         }
@@ -72,9 +84,9 @@ class CustomerCompanyAccess
             return $query;
         }
 
-        $departmentIds = $user->managedDepartmentIdsAsManager((int) $user->organization_id);
+        $departmentIds = $user->managedDepartmentIds((int) $user->organization_id);
 
-        return $query->whereIn('department_id', $departmentIds !== [] ? $departmentIds : [-1]);
+        return $query->whereIn('customer_companies.department_id', $departmentIds !== [] ? $departmentIds : [-1]);
     }
 
     /** @return array<int, int> */

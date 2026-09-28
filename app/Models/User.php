@@ -105,7 +105,14 @@ class User extends Authenticatable implements MustVerifyEmailContract
 
     public function canManageCustomerCompanies(): bool
     {
-        return $this->canManageContacts();
+        return $this->hasGlobalManagementAccess() || $this->managesAnyDepartment();
+    }
+
+    public function canCreateCustomerCompanies(): bool
+    {
+        return $this->is_active
+            && ! $this->isViewer()
+            && ($this->canManageCustomerCompanies() || $this->activeDepartments()->exists());
     }
 
     public function closedConversations(): HasMany
