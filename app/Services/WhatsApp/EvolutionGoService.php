@@ -203,13 +203,11 @@ class EvolutionGoService
             'body' => $text,
             'message_type' => $messageType,
             'shared_contacts' => $sharedContacts,
-            'media_url' => $data['mediaUrl']
-                ?? $data['media_url']
-                ?? $message['imageMessage']['url']
-                ?? $message['audioMessage']['url']
-                ?? $message['videoMessage']['url']
-                ?? $message['documentMessage']['url']
-                ?? null,
+            'media_url' => $this->resolveInboundMediaReference(
+                $data,
+                $message,
+                $this->mediaNodeForType($message, $messageType),
+            ),
             'media_mime_type' => $data['mimetype']
                 ?? $data['mimeType']
                 ?? $data['media_mime_type']
@@ -223,7 +221,7 @@ class EvolutionGoService
             'is_channel' => $isChannel,
             'is_broadcast' => $isBroadcast,
             'received_at' => now(),
-            'payload' => $payload,
+            'payload' => $this->sanitizeInboundPayload($payload),
         ];
     }
 
@@ -263,18 +261,11 @@ class EvolutionGoService
         };
         $mediaNode = $messageType !== 'text' ? ($message[$messageType.'Message'] ?? []) : [];
         $mimeType = is_array($mediaNode) ? ($mediaNode['mimetype'] ?? null) : null;
-        $base64 = is_string($message['base64'] ?? null) ? $message['base64'] : null;
-        $mediaUrl = $message['mediaUrl']
-            ?? $message['media_url']
-            ?? (is_array($mediaNode) ? ($mediaNode['mediaUrl']
-                ?? $mediaNode['media_url']
-                ?? $mediaNode['url']
-                ?? $mediaNode['directPath']
-                ?? null) : null);
-
-        if ($base64 && is_string($mimeType)) {
-            $mediaUrl = 'data:'.$mimeType.';base64,'.$base64;
-        }
+        $mediaUrl = $this->resolveInboundMediaReference(
+            $data,
+            $message,
+            is_array($mediaNode) ? $mediaNode : [],
+        );
 
         return [
             'event_name' => $payload['event'] ?? null,
@@ -299,8 +290,105 @@ class EvolutionGoService
             'received_at' => isset($info['Timestamp']) || isset($info['timestamp'])
                 ? Carbon::parse($info['Timestamp'] ?? $info['timestamp'])
                 : now(),
-            'payload' => $payload,
+            'payload' => $this->sanitizeInboundPayload($payload),
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private function mediaNodeForType(array $message, string $messageType): array
+    {
+        $node = match ($messageType) {
+            'image' => $message['imageMessage'] ?? [],
+            'audio' => $message['audioMessage'] ?? [],
+            'video' => $message['videoMessage'] ?? [],
+            'document' => $message['documentMessage'] ?? [],
+            default => [],
+        };
+
+        return is_array($node) ? $node : [];
+    }
+
+    private function resolveInboundMediaReference(array ...$nodes): ?string
+    {
+        $references = [];
+
+        foreach ($nodes as $node) {
+            foreach (['mediaUrl', 'media_url', 'URL', 'url', 'directPath'] as $field) {
+                $reference = $node[$field] ?? null;
+
+                if (! is_string($reference)) {
+                    continue;
+                }
+
+                $reference = trim($reference);
+                if ($reference === '' || strlen($reference) > 4096 || str_starts_with(strtolower($reference), 'data:')) {
+                    continue;
+                }
+                if (! str_starts_with(strtolower($reference), 'http://')
+                    && ! str_starts_with(strtolower($reference), 'https://')
+                    && ! str_starts_with($reference, '/')
+                    && $this->looksLikeBase64Media($reference)) {
+                    continue;
+                }
+
+                $references[] = $reference;
+            }
+        }
+
+        return collect($references)->first(
+            fn (string $reference): bool => str_starts_with(strtolower($reference), 'http://')
+                || str_starts_with(strtolower($reference), 'https://')
+        ) ?? ($references[0] ?? null);
+    }
+
+    private function looksLikeBase64Media(string $value): bool
+    {
+        if (strlen($value) < 64 || strlen($value) % 4 !== 0 || preg_match('/^[A-Za-z0-9+\/=]+$/', $value) !== 1) {
+            return false;
+        }
+
+        return base64_decode($value, true) !== false;
+    }
+
+    /**
+     * Return a persistence-safe copy while retaining provider message metadata
+     * required by the native /message/downloadmedia endpoint.
+     *
+     * @return array<string, mixed>
+     */
+    private function sanitizeInboundPayload(array $payload): array
+    {
+        $sanitized = [];
+
+        foreach ($payload as $key => $value) {
+            $normalizedKey = str_replace(['_', '-'], '', strtolower((string) $key));
+
+            if (in_array($normalizedKey, [
+                'base64',
+                'mediabase64',
+                'filebase64',
+                'apikey',
+                'authorization',
+                'token',
+                'accesstoken',
+            ], true)) {
+                continue;
+            }
+
+            if (is_array($value)) {
+                $sanitized[$key] = $this->sanitizeInboundPayload($value);
+
+                continue;
+            }
+
+            if (is_string($value) && str_starts_with(strtolower(ltrim($value)), 'data:') && str_contains(strtolower($value), ';base64,')) {
+                continue;
+            }
+
+            $sanitized[$key] = $value;
+        }
+
+        return $sanitized;
     }
 
     public function sendAttachment(
