@@ -62,28 +62,31 @@ class CustomerCompanyController extends Controller
             'departments' => $this->departments($user),
             'users' => $this->users($user),
             'statusOptions' => CustomerCompany::statusOptions(),
-            'canCreate' => $user->canManageCustomerCompanies(),
+            'canCreate' => $user->canCreateCustomerCompanies(),
         ]);
     }
 
     public function create(Request $request): View
     {
         $user = $this->user($request);
-        abort_unless($user->canManageCustomerCompanies(), 403);
+        abort_unless($user->canCreateCustomerCompanies(), 403);
+        $draftOnly = ! $user->canManageCustomerCompanies();
 
         return $this->form(
-            new CustomerCompany(['status' => CustomerCompany::STATUS_ACTIVE]),
+            new CustomerCompany(['status' => $draftOnly ? CustomerCompany::STATUS_DRAFT : CustomerCompany::STATUS_ACTIVE]),
             $user,
             false,
             $this->linkConversation($request, $user),
+            $draftOnly,
         );
     }
 
     public function store(Request $request): RedirectResponse
     {
         $user = $this->user($request);
-        abort_unless($user->canManageCustomerCompanies(), 403);
-        $data = $this->validatedCompany($request, $user);
+        abort_unless($user->canCreateCustomerCompanies(), 403);
+        $draftOnly = ! $user->canManageCustomerCompanies();
+        $data = $this->validatedCompany($request, $user, draftOnly: $draftOnly);
         $linkConversation = $this->linkConversation($request, $user);
         $relation = $linkConversation ? $request->validate([
             'contact_role' => ['nullable', 'string', 'max:100'],
@@ -154,6 +157,7 @@ class CustomerCompanyController extends Controller
                 ->with('actor')->latest('occurred_at')->limit(25)->get(),
             'lastInteraction' => $visibleConversations->max('last_message_at'),
             'canManage' => $this->access->canManage($user, $customerCompany),
+            'canLinkContacts' => $this->access->canLinkContacts($user, $customerCompany),
         ]);
     }
 
@@ -190,7 +194,7 @@ class CustomerCompanyController extends Controller
     public function linkContact(Request $request, CustomerCompany $customerCompany): RedirectResponse
     {
         $user = $this->user($request);
-        abort_unless($this->access->canManage($user, $customerCompany), 403);
+        abort_unless($this->access->canLinkContacts($user, $customerCompany), 403);
         $data = $request->validate([
             'contact_id' => ['required', Rule::exists('contacts', 'id')->where('organization_id', $user->organization_id)],
             'role' => ['nullable', 'string', 'max:100'], 'position' => ['nullable', 'string', 'max:150'],
@@ -215,7 +219,7 @@ class CustomerCompanyController extends Controller
     public function unlinkContact(Request $request, CustomerCompany $customerCompany, Contact $contact): RedirectResponse
     {
         $user = $this->user($request);
-        abort_unless($this->access->canManage($user, $customerCompany), 403);
+        abort_unless($this->access->canLinkContacts($user, $customerCompany), 403);
         abort_unless((int) $contact->organization_id === (int) $customerCompany->organization_id, 403);
         abort_unless($customerCompany->contacts()->where('contacts.id', $contact->id)->exists(), 404);
         $customerCompany->contacts()->detach($contact->id);
@@ -227,7 +231,7 @@ class CustomerCompanyController extends Controller
     public function updateContact(Request $request, CustomerCompany $customerCompany, Contact $contact): RedirectResponse
     {
         $user = $this->user($request);
-        abort_unless($this->access->canManage($user, $customerCompany), 403);
+        abort_unless($this->access->canLinkContacts($user, $customerCompany), 403);
         abort_unless((int) $contact->organization_id === (int) $customerCompany->organization_id, 403);
         $relation = $customerCompany->contacts()->where('contacts.id', $contact->id)->firstOrFail()->pivot;
         $data = $request->validate([
@@ -264,7 +268,7 @@ class CustomerCompanyController extends Controller
     public function setPrimaryContact(Request $request, CustomerCompany $customerCompany, Contact $contact): RedirectResponse
     {
         $user = $this->user($request);
-        abort_unless($this->access->canManage($user, $customerCompany), 403);
+        abort_unless($this->access->canLinkContacts($user, $customerCompany), 403);
         abort_unless((int) $contact->organization_id === (int) $customerCompany->organization_id, 403);
         abort_unless($customerCompany->contacts()->where('contacts.id', $contact->id)->exists(), 404);
         DB::transaction(function () use ($customerCompany, $contact): void {
@@ -276,16 +280,16 @@ class CustomerCompanyController extends Controller
         return back()->with('success', 'Contato principal atualizado.');
     }
 
-    private function form(CustomerCompany $company, User $user, bool $isEdit, ?Conversation $linkConversation = null): View
+    private function form(CustomerCompany $company, User $user, bool $isEdit, ?Conversation $linkConversation = null, bool $draftOnly = false): View
     {
         return view('customer-companies.form', [
             'company' => $company, 'departments' => $this->departments($user), 'users' => $this->users($user),
             'statusOptions' => CustomerCompany::statusOptions(), 'taxIdTypeOptions' => CustomerCompany::taxIdTypeOptions(),
-            'isEdit' => $isEdit, 'linkConversation' => $linkConversation,
+            'isEdit' => $isEdit, 'linkConversation' => $linkConversation, 'draftOnly' => $draftOnly,
         ]);
     }
 
-    private function validatedCompany(Request $request, User $user, ?CustomerCompany $company = null): array
+    private function validatedCompany(Request $request, User $user, ?CustomerCompany $company = null, bool $draftOnly = false): array
     {
         $data = $request->validate([
             'legal_name' => ['required', 'string', 'max:255'], 'trade_name' => ['nullable', 'string', 'max:255'],
@@ -313,10 +317,17 @@ class CustomerCompanyController extends Controller
             ->when($company, fn (Builder $query) => $query->whereKeyNot($company->id))->exists()) {
             throw ValidationException::withMessages(['tax_id' => 'Já existe uma empresa com este documento fiscal neste tenant.']);
         }
-        if (! $user->hasGlobalManagementAccess()) {
-            $managedDepartmentIds = $user->managedDepartmentIdsAsManager((int) $user->organization_id);
+        if ($draftOnly) {
+            $data['status'] = CustomerCompany::STATUS_DRAFT;
+            $data['responsible_user_id'] = null;
+            $visibleDepartmentIds = $this->access->visibleDepartmentIds($user);
+            if (! isset($data['department_id']) || ! in_array((int) $data['department_id'], $visibleDepartmentIds, true)) {
+                throw ValidationException::withMessages(['department_id' => 'Selecione um departamento do qual você participa.']);
+            }
+        } elseif (! $user->hasGlobalManagementAccess()) {
+            $managedDepartmentIds = $user->managedDepartmentIds((int) $user->organization_id);
             if (! isset($data['department_id']) || ! in_array((int) $data['department_id'], $managedDepartmentIds, true)) {
-                throw ValidationException::withMessages(['department_id' => 'Selecione um departamento que você gerencia.']);
+                throw ValidationException::withMessages(['department_id' => 'Selecione um departamento pelo qual você é responsável.']);
             }
         }
 

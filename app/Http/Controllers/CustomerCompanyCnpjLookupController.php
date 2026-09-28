@@ -15,7 +15,7 @@ class CustomerCompanyCnpjLookupController extends Controller
     {
         /** @var User|null $user */
         $user = $request->user();
-        abort_unless($user?->canManageCustomerCompanies(), 403);
+        abort_unless($user?->canCreateCustomerCompanies(), 403);
 
         $cnpj = (string) $request->query('cnpj');
         if (! Cnpj::isValid($cnpj)) {

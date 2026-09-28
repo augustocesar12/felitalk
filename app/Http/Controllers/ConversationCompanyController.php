@@ -53,7 +53,7 @@ class ConversationCompanyController extends Controller
             'is_primary' => ['nullable', 'boolean'],
         ]);
         $company = CustomerCompany::query()->where('organization_id', $user->organization_id)->findOrFail($validated['customer_company_id']);
-        abort_unless($companyAccess->canManage($user, $company), 403);
+        abort_unless($companyAccess->canLinkContacts($user, $company), 403);
 
         DB::transaction(function () use ($company, $contactLinks, $conversation, $resolver, $user, $validated): void {
             $contactLinks->link($company, $conversation->contact, $validated, $user);

@@ -5,6 +5,7 @@
     $canManageStudents = ($user?->canManageStudents() ?? false) && $organization
         && app(\App\Services\Features\FeatureManager::class)->enabled($organization, 'school');
     $canManageContacts = $user?->canManageContacts() ?? false;
+    $canAccessCustomerCompanies = $user?->canCreateCustomerCompanies() ?? false;
     $canManageStaffMembers = $user?->canManageStaffMembers() ?? false;
     $canManageAttendants = $user?->canManageAttendants() ?? false;
     $canManageCompany = $user?->canManageCompanySettings() ?? false;
@@ -54,7 +55,7 @@
                 <i class="bi bi-person-lines-fill"></i><span>Contatos</span>
             </a>
         @endif
-        @if($canManageContacts)
+        @if($canAccessCustomerCompanies)
             <a href="{{ route('customer-companies.index') }}" title="Empresas clientes" class="sidebar-link {{ request()->routeIs('customer-companies.*') ? 'active' : '' }}">
                 <i class="bi bi-buildings"></i><span>Empresas clientes</span>
             </a>

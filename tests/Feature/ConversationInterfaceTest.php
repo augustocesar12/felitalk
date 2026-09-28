@@ -2003,6 +2003,7 @@ class ConversationInterfaceTest extends TestCase
         $attendant = User::factory()->create([
             'organization_id' => $conversation->organization_id,
             'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
         ]);
         $conversation->currentDepartment->users()->attach($attendant->id, [
             'organization_id' => $conversation->organization_id,
@@ -2018,7 +2019,7 @@ class ConversationInterfaceTest extends TestCase
             ->assertDontSee('Alunos')
             ->assertDontSee('Contatos')
             ->assertDontSee('Atendentes')
-            ->assertDontSee('Empresa')
+            ->assertSee('Empresas clientes')
             ->assertDontSee('Instancias WhatsApp');
     }
 
@@ -2028,6 +2029,7 @@ class ConversationInterfaceTest extends TestCase
         $responsible = User::factory()->create([
             'organization_id' => $conversation->organization_id,
             'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
         ]);
         $conversation->currentDepartment->users()->attach($responsible->id, [
             'organization_id' => $conversation->organization_id,
@@ -2041,7 +2043,7 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Anexos')
             ->assertDontSee('Alunos')
             ->assertDontSee('Contatos')
-            ->assertDontSee('Empresa')
+            ->assertSee('Empresas clientes')
             ->assertDontSee('Instancias WhatsApp');
     }
 
@@ -2051,6 +2053,7 @@ class ConversationInterfaceTest extends TestCase
         $departmentManager = User::factory()->create([
             'organization_id' => $conversation->organization_id,
             'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
         ]);
 
         $conversation->currentDepartment->users()->attach($departmentManager->id, [
@@ -2080,6 +2083,7 @@ class ConversationInterfaceTest extends TestCase
         $departmentManager = User::factory()->create([
             'organization_id' => $conversation->organization_id,
             'role' => User::ROLE_MANAGER,
+            'is_active' => true,
         ]);
 
         $conversation->currentDepartment->users()->attach($departmentManager->id, [
