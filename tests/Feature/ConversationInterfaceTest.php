@@ -2015,6 +2015,7 @@ class ConversationInterfaceTest extends TestCase
             ->get('/conversations')
             ->assertOk()
             ->assertSee('Anexos')
+            ->assertSee('sidebar-attachments-link', false)
             ->assertDontSee('Departamentos')
             ->assertDontSee('Alunos')
             ->assertDontSee('Contatos')
