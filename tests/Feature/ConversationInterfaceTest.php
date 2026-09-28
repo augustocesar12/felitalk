@@ -3292,6 +3292,30 @@ class ConversationInterfaceTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_attachment_page_and_menu_are_forbidden_without_attachment_entitlement(): void
+    {
+        $conversation = $this->createConversation();
+        $organization = $conversation->organization;
+        $settings = $organization->settings ?? [];
+        $settings['feature_overrides']['attachments'] = false;
+        $organization->update(['settings' => $settings]);
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->get('/conversations')
+            ->assertOk()
+            ->assertDontSee('Anexos dos meus departamentos');
+        $this->actingAs($admin)
+            ->get(route('conversations.attachments.index'))
+            ->assertForbidden();
+        $this->actingAs($admin)
+            ->getJson(route('conversations.attachments.data'))
+            ->assertForbidden();
+    }
+
     public function test_attachment_can_be_opened_from_portal_even_when_conversation_current_department_changed(): void
     {
         Storage::fake('local');
