@@ -33,6 +33,16 @@ class CustomerCompany extends Model
         return [self::STATUS_ACTIVE => 'Ativa', self::STATUS_INACTIVE => 'Inativa'];
     }
 
+    public static function taxIdTypeOptions(): array
+    {
+        return [
+            '' => 'Sem documento fiscal',
+            'cnpj' => 'CNPJ — pessoa jurídica brasileira',
+            'foreign' => 'Documento fiscal estrangeiro',
+            'other' => 'Outro documento fiscal',
+        ];
+    }
+
     public static function normalizeTaxId(?string $value): ?string
     {
         $normalized = preg_replace('/[^\pL\pN]+/u', '', mb_strtoupper(trim((string) $value))) ?? '';

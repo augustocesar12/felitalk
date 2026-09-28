@@ -3,7 +3,7 @@
 
 @section('content')
 <div class="page-header">
-    <div><h1>{{ $company->displayName() }}</h1><p>{{ $company->legal_name }}@if($company->tax_id) · {{ mb_strtoupper($company->tax_id_type ?: 'Documento') }} {{ $company->tax_id }}@endif</p></div>
+    <div><h1>{{ $company->displayName() }}</h1><p>Visão 360 da empresa · {{ $company->legal_name }}@if($company->tax_id) · {{ mb_strtoupper($company->tax_id_type ?: 'Documento') }} {{ $company->tax_id }}@endif</p></div>
     <div style="display:flex;gap:8px;">@if($canManage)<a href="{{ route('customer-companies.edit', $company) }}" class="btn-outline-erpro">Editar</a><form method="POST" action="{{ route('customer-companies.toggle-status', $company) }}">@csrf @method('PATCH')<button class="btn-outline-erpro">{{ $company->status === 'active' ? 'Inativar' : 'Reativar' }}</button></form>@endif<a href="{{ route('customer-companies.index') }}" class="btn-outline-erpro">Voltar</a></div>
 </div>
 

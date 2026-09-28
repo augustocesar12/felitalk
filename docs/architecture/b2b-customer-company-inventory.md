@@ -60,6 +60,12 @@
   tax ID explícito. Múltiplas empresas sem evidência permanecem unresolved.
 - A empresa 360 agrega anexos das conversas visíveis. Não copia binários, não
   cria objeto R2 e não altera quota.
+- O cadastro usa tipos fiscais explícitos. Quando o tipo é CNPJ, os 14 dígitos e
+  seus verificadores são validados; documentos estrangeiros permanecem flexíveis.
+- A sidebar da conversa permite vincular uma empresa existente ou iniciar o
+  cadastro de uma nova. O salvamento vincula o contato e define o contexto da
+  conversa na mesma transação, sempre dentro do tenant e das permissões de
+  departamento.
 
 ## Evolução documental recomendada
 
