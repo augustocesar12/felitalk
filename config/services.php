@@ -91,6 +91,13 @@ return [
         'default_provider' => env('PAYMENT_DEFAULT_PROVIDER', 'asaas'),
     ],
 
+    'brasil_api' => [
+        'base_url' => env('BRASIL_API_BASE_URL', 'https://brasilapi.com.br/api'),
+        'connect_timeout' => (int) env('BRASIL_API_CONNECT_TIMEOUT', 3),
+        'timeout' => (int) env('BRASIL_API_TIMEOUT', 8),
+        'cnpj_cache_hours' => (int) env('BRASIL_API_CNPJ_CACHE_HOURS', 24),
+    ],
+
     'asaas' => [
         'base_url' => env('ASAAS_BASE_URL', 'https://api.asaas.com/v3'),
         'sandbox_base_url' => env('ASAAS_SANDBOX_BASE_URL', 'https://api-sandbox.asaas.com/v3'),

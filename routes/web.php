@@ -15,6 +15,7 @@ use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSyncController;
 use App\Http\Controllers\CrmOpportunityController;
+use App\Http\Controllers\CustomerCompanyCnpjLookupController;
 use App\Http\Controllers\CustomerCompanyController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentSettingsController;
@@ -151,6 +152,9 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
         Route::get('/', [CustomerCompanyController::class, 'index'])->name('index');
         Route::get('/create', [CustomerCompanyController::class, 'create'])->name('create');
         Route::post('/', [CustomerCompanyController::class, 'store'])->name('store');
+        Route::get('/lookup-cnpj', CustomerCompanyCnpjLookupController::class)
+            ->middleware('throttle:20,1')
+            ->name('lookup-cnpj');
         Route::get('/{customerCompany}', [CustomerCompanyController::class, 'show'])->name('show');
         Route::get('/{customerCompany}/edit', [CustomerCompanyController::class, 'edit'])->name('edit');
         Route::put('/{customerCompany}', [CustomerCompanyController::class, 'update'])->name('update');
