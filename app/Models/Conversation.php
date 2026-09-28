@@ -35,6 +35,7 @@ class Conversation extends Model
         'organization_id',
         'whatsapp_instance_id',
         'contact_id',
+        'customer_company_id',
         'requester_user_id',
         'current_department_id',
         'assigned_user_id',
@@ -250,6 +251,11 @@ class Conversation extends Model
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class);
+    }
+
+    public function customerCompany(): BelongsTo
+    {
+        return $this->belongsTo(CustomerCompany::class);
     }
 
     public function requesterUser(): BelongsTo

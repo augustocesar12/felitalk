@@ -98,6 +98,16 @@ class User extends Authenticatable implements MustVerifyEmailContract
         return $this->hasMany(Conversation::class, 'assigned_user_id');
     }
 
+    public function responsibleCustomerCompanies(): HasMany
+    {
+        return $this->hasMany(CustomerCompany::class, 'responsible_user_id');
+    }
+
+    public function canManageCustomerCompanies(): bool
+    {
+        return $this->canManageContacts();
+    }
+
     public function closedConversations(): HasMany
     {
         return $this->hasMany(Conversation::class, 'closed_by');

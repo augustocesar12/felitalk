@@ -17,6 +17,54 @@
             <span>{{ $conversation->contact?->phone ?? '-' }}</span>
         </section>
 
+        @if($conversation->customerCompany)
+            <section class="atende-context-section" aria-label="Empresa cliente">
+                <div class="atende-section-title">
+                    <strong>Empresa</strong>
+                    <a href="{{ route('customer-companies.show', $conversation->customerCompany) }}">Ver empresa</a>
+                </div>
+                <div class="atende-summary-box">
+                    <strong>{{ $conversation->customerCompany->displayName() }}</strong>
+                    <span>{{ $conversation->customerCompany->legal_name }}</span>
+                    @if($conversation->customerCompany->tax_id)<span>{{ mb_strtoupper($conversation->customerCompany->tax_id_type ?: 'Documento') }}: {{ $conversation->customerCompany->tax_id }}</span>@endif
+                    @if($conversationCompanyContact)<span>{{ $conversation->contact?->name }} — {{ $conversationCompanyContact->pivot->role ?: ($conversationCompanyContact->pivot->position ?: 'Contato') }}</span>@endif
+                    <span>Departamento: {{ $conversation->customerCompany->department?->name ?? 'Não definido' }}</span>
+                    <span>Responsável: {{ $conversation->customerCompany->responsibleUser?->name ?? 'Não definido' }}</span>
+                </div>
+                @if($canChangeCompanyContext)
+                    <details class="ft-more-actions" style="margin-top:8px;">
+                        <summary>Alterar contexto</summary>
+                        <form method="POST" action="{{ route('conversations.customer-company.update', $conversation) }}">
+                            @csrf @method('PATCH')
+                            <select name="customer_company_id" class="form-control-erpro">
+                                <option value="">Remover contexto</option>
+                                @foreach($conversationCompanyOptions as $company)<option value="{{ $company->id }}" @selected($company->id === $conversation->customer_company_id)>{{ $company->displayName() }}{{ $company->tax_id ? ' · '.$company->tax_id : '' }}</option>@endforeach
+                            </select>
+                            <button type="submit" class="btn-outline-erpro" style="margin-top:8px;">Salvar contexto</button>
+                        </form>
+                    </details>
+                @endif
+            </section>
+        @elseif($conversation->contact && $conversationCompanyOptions->isNotEmpty())
+            <section class="atende-context-section" aria-label="Identificar empresa cliente">
+                <div class="atende-section-title"><strong>Empresa</strong></div>
+                <div class="atende-summary-box is-empty">
+                    <strong>Contexto não identificado</strong>
+                    <span>{{ $conversation->contact->name }} está vinculado a {{ $conversationCompanyOptions->count() }} {{ $conversationCompanyOptions->count() === 1 ? 'empresa' : 'empresas' }}.</span>
+                </div>
+                @if($canChangeCompanyContext)
+                    <form method="POST" action="{{ route('conversations.customer-company.update', $conversation) }}" style="margin-top:8px;">
+                        @csrf @method('PATCH')
+                        <select name="customer_company_id" class="form-control-erpro" required>
+                            <option value="">Identificar empresa</option>
+                            @foreach($conversationCompanyOptions as $company)<option value="{{ $company->id }}">{{ $company->displayName() }}{{ $company->tax_id ? ' · '.$company->tax_id : '' }}</option>@endforeach
+                        </select>
+                        <button type="submit" class="btn-primary-erpro" style="margin-top:8px;">Confirmar empresa</button>
+                    </form>
+                @endif
+            </section>
+        @endif
+
         <section class="atende-context-section">
             <div class="atende-section-title">
                 <strong>Dados do contato</strong>
