@@ -173,6 +173,9 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/settings/whatsapp/meta/configuration', [MetaWhatsAppOnboardingController::class, 'configuration'])
         ->middleware('throttle:10,1')
         ->name('settings.whatsapp.meta.configuration');
+    Route::post('/settings/whatsapp/meta/diagnostics', [MetaWhatsAppOnboardingController::class, 'diagnostic'])
+        ->middleware('throttle:30,1')
+        ->name('settings.whatsapp.meta.diagnostics');
     Route::post('/settings/whatsapp/meta/connect', [MetaWhatsAppOnboardingController::class, 'connect'])
         ->middleware('throttle:5,1')
         ->name('settings.whatsapp.meta.connect');

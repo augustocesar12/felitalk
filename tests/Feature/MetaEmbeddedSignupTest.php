@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\MetaEmbeddedSignupSetting;
 use App\Models\Organization;
+use App\Models\PlatformAuditLog;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -55,6 +56,57 @@ class MetaEmbeddedSignupTest extends TestCase
 
         $response->assertJsonMissing(['app_secret' => 'meta-app-secret-with-safe-length']);
         $this->assertSame(64, strlen($response->json('onboarding_token')));
+    }
+
+    public function test_client_records_sanitized_meta_signup_diagnostics_for_its_tenant(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+
+        $this->actingAs($user)->postJson(route('settings.whatsapp.meta.diagnostics'), [
+            'attempt_id' => 'attempt-123',
+            'stage' => 'oauth_callback',
+            'oauth_status' => 'unknown',
+            'has_auth_response' => false,
+            'has_code' => false,
+            'code' => 'authorization-code-must-not-be-stored',
+            'payload' => ['access_token' => 'token-must-not-be-stored'],
+        ])->assertNoContent();
+
+        $audit = PlatformAuditLog::query()->where('action', 'whatsapp.meta.signup_diagnostic')->sole();
+        $this->assertSame($user->id, $audit->actor_id);
+        $this->assertSame($user->organization_id, $audit->organization_id);
+        $this->assertSame('oauth_callback', $audit->metadata['stage']);
+        $this->assertSame('unknown', $audit->metadata['oauth_status']);
+        $this->assertFalse($audit->metadata['has_auth_response']);
+        $this->assertFalse($audit->metadata['has_code']);
+        $this->assertSame('544332', $audit->metadata['configuration_id_suffix']);
+        $this->assertStringNotContainsString('authorization-code-must-not-be-stored', json_encode($audit->metadata));
+        $this->assertStringNotContainsString('token-must-not-be-stored', json_encode($audit->metadata));
+    }
+
+    public function test_meta_signup_diagnostics_reject_unknown_values_and_non_managers(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+
+        $this->actingAs($user)->postJson(route('settings.whatsapp.meta.diagnostics'), [
+            'attempt_id' => 'attempt-123',
+            'stage' => 'payload_dump',
+            'oauth_status' => 'secret-status',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['stage', 'oauth_status']);
+
+        $member = User::factory()->create([
+            'organization_id' => $user->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
+        ]);
+        $this->actingAs($member)->postJson(route('settings.whatsapp.meta.diagnostics'), [
+            'attempt_id' => 'attempt-456',
+            'stage' => 'signup_started',
+        ])->assertForbidden();
+
+        $this->assertDatabaseCount('platform_audit_logs', 0);
     }
 
     public function test_super_admin_manually_registers_platform_phone_for_meta_review(): void
@@ -261,8 +313,7 @@ class MetaEmbeddedSignupTest extends TestCase
         $this->assertStringContainsString('único telefone', $response->json('message'));
         $this->assertDatabaseCount('whatsapp_instances', 0);
         Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/register'));
-        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) =>
-            $message === 'Meta Embedded Signup connection failed.'
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) => $message === 'Meta Embedded Signup connection failed.'
             && ! str_contains(json_encode($context), 'private-code')
             && ! str_contains(json_encode($context), 'private-token')
         )->once();
