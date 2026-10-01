@@ -15,7 +15,12 @@ class SecurityHeaders
         $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-        $response->headers->set('Cross-Origin-Opener-Policy', 'same-origin');
+        // Meta's OAuth popup must retain its opener to deliver the code and signup events.
+        $allowsMetaPopup = $request->isMethod('GET') && $request->routeIs(
+            'onboarding.show',
+            'settings.whatsapp-instances.index',
+        );
+        $response->headers->set('Cross-Origin-Opener-Policy', $allowsMetaPopup ? 'same-origin-allow-popups' : 'same-origin');
         $response->headers->set('Cross-Origin-Resource-Policy', $request->is('embed/*') ? 'cross-origin' : 'same-origin');
 
         if ($request->isSecure() && app()->environment('production')) {
