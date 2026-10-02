@@ -41,12 +41,18 @@ final readonly class MetaCloudApiAdapter implements MessagingProvider
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
         $result = $message->media === null
-            ? $this->legacy->sendText($message->instance, $message->recipientIdentity, (string) $message->content)
+            ? $this->legacy->sendText(
+                $message->instance,
+                $message->recipientIdentity,
+                (string) $message->content,
+                $message->replyTo,
+            )
             : $this->legacy->sendAttachment(
                 $message->instance,
                 $message->recipientIdentity,
                 $message->media->attachment ?? throw new InvalidArgumentException('Meta outbound media requires a persisted attachment.'),
                 $message->content,
+                $message->replyTo,
             );
 
         return ProviderMessageResult::fromLegacy($result);

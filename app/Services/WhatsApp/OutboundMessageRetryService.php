@@ -38,6 +38,7 @@ class OutboundMessageRetryService
                     'delivery_uncertain' => true, 'requires_reconciliation' => true,
                 ])])->save();
             }
+
             return false;
         }
 
@@ -191,10 +192,17 @@ class OutboundMessageRetryService
 
     public function failureClass(array $failurePayload): string
     {
-        if (($failurePayload['failure_class'] ?? null) === 'retryable_safe') return 'retryable_safe';
-        if (($failurePayload['failure_class'] ?? null) === 'outcome_unknown') return 'outcome_unknown';
+        if (($failurePayload['failure_class'] ?? null) === 'retryable_safe') {
+            return 'retryable_safe';
+        }
+        if (($failurePayload['failure_class'] ?? null) === 'outcome_unknown') {
+            return 'outcome_unknown';
+        }
         $status = (int) ($failurePayload['status'] ?? data_get($failurePayload, 'body.status') ?? 0);
-        if ($status >= 400 && $status < 500 && ! in_array($status, [408, 429], true)) return 'permanent_failure';
+        if ($status >= 400 && $status < 500 && ! in_array($status, [408, 429], true)) {
+            return 'permanent_failure';
+        }
+
         // HTTP 408/429/5xx and transport timeouts do not prove non-delivery.
         return 'outcome_unknown';
     }
@@ -237,12 +245,16 @@ class OutboundMessageRetryService
                 ? $this->whatsAppCloudApiService->sendText(
                     $instance,
                     (string) ($conversation->contact?->phone ?? $message->contact_phone),
-                    (string) $message->body
+                    (string) $message->body,
+                    $message->reply_to_external_message_id,
                 )
                 : $this->evolutionGoService->sendText(
                     $instance,
                     (string) ($conversation->contact?->phone ?? $message->contact_phone),
-                    (string) $message->body
+                    (string) $message->body,
+                    $message->reply_to_external_message_id,
+                    data_get($message->payload, 'reply_context.participant'),
+                    data_get($message->payload, 'reply_context.body'),
                 );
         }
 
@@ -251,13 +263,17 @@ class OutboundMessageRetryService
                 $instance,
                 (string) ($conversation->contact?->phone ?? $message->contact_phone),
                 $this->attachmentService->resolveAttachmentOrFail($message),
-                $message->body
+                $message->body,
+                $message->reply_to_external_message_id,
             )
             : $this->evolutionGoService->sendAttachment(
                 $instance,
                 (string) ($conversation->contact?->phone ?? $message->contact_phone),
                 $this->attachmentService->resolveAttachmentOrFail($message),
-                $message->body
+                $message->body,
+                $message->reply_to_external_message_id,
+                data_get($message->payload, 'reply_context.participant'),
+                data_get($message->payload, 'reply_context.body'),
             );
     }
 }

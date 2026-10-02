@@ -5,6 +5,7 @@ namespace App\Services\Customers;
 use App\Models\Contact;
 use App\Models\CustomerCompany;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -43,5 +44,42 @@ class CustomerCompanyContactService
             $existing ? ['contact_id' => $contact->id, 'role' => $existing->role, 'position' => $existing->position, 'is_primary' => (bool) $existing->is_primary] : null,
             ['contact_id' => $contact->id, 'role' => $after['role'], 'position' => $after['position'], 'is_primary' => $after['is_primary']],
         );
+    }
+
+    /**
+     * Sincroniza somente as empresas que o usuario pode administrar, preservando
+     * vinculos fora do seu escopo de visibilidade.
+     *
+     * @param  Collection<int, CustomerCompany>  $availableCompanies
+     * @param  array<int, int|string>  $selectedIds
+     */
+    public function syncForContact(Contact $contact, Collection $availableCompanies, array $selectedIds, User $actor): void
+    {
+        $availableCompanies = $availableCompanies
+            ->filter(fn (CustomerCompany $company) => (int) $company->organization_id === (int) $contact->organization_id)
+            ->keyBy('id');
+        $selectedIds = collect($selectedIds)->map(fn ($id) => (int) $id)->filter()->unique();
+        $existingIds = $contact->customerCompanies()
+            ->whereIn('customer_companies.id', $availableCompanies->keys())
+            ->pluck('customer_companies.id')
+            ->map(fn ($id) => (int) $id);
+
+        DB::transaction(function () use ($actor, $availableCompanies, $contact, $existingIds, $selectedIds): void {
+            foreach ($selectedIds->diff($existingIds) as $companyId) {
+                $this->link($availableCompanies->get($companyId), $contact, [], $actor);
+            }
+
+            foreach ($existingIds->diff($selectedIds) as $companyId) {
+                $company = $availableCompanies->get($companyId);
+                $before = $company->contacts()->whereKey($contact->id)->first()?->pivot;
+                $company->contacts()->detach($contact->id);
+                $this->audit->record($company, 'customer_company.contact_unlinked', $actor, [
+                    'contact_id' => $contact->id,
+                    'role' => $before?->role,
+                    'position' => $before?->position,
+                    'is_primary' => (bool) ($before?->is_primary ?? false),
+                ]);
+            }
+        });
     }
 }

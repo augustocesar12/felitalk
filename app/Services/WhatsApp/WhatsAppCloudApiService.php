@@ -75,6 +75,7 @@ class WhatsAppCloudApiService
         $messageType = $this->normalizeMessageType($type);
         $sharedContacts = $this->extractSharedContacts($message);
         $body = $this->extractText($message);
+        $replyContext = is_array($message['context'] ?? null) ? $message['context'] : [];
 
         if ($messageType === 'contact' && blank($body)) {
             $body = $this->formatSharedContactsSummary($sharedContacts);
@@ -86,6 +87,9 @@ class WhatsAppCloudApiService
             'instance_name' => null,
             'phone_number_id' => (string) ($changeValue['metadata']['phone_number_id'] ?? ''),
             'external_message_id' => $message['id'] ?? null,
+            'reply_to_external_message_id' => $replyContext['id'] ?? null,
+            'reply_to_participant' => $replyContext['from'] ?? null,
+            'reply_to_body' => null,
             'phone' => $phone,
             'name' => $changeValue['contacts'][0]['profile']['name'] ?? null,
             'photo_url' => null,
@@ -117,8 +121,12 @@ class WhatsAppCloudApiService
         return preg_replace('/\D+/', '', $phone) ?? '';
     }
 
-    public function sendText(WhatsappInstance $instance, string $phone, string $body): array
-    {
+    public function sendText(
+        WhatsappInstance $instance,
+        string $phone,
+        string $body,
+        ?string $replyToExternalId = null,
+    ): array {
         $this->assertOutboundAllowed($instance);
         $endpoint = $this->messagesEndpoint($instance);
         $payload = [
@@ -131,6 +139,9 @@ class WhatsAppCloudApiService
                 'body' => $body,
             ],
         ];
+        if (filled($replyToExternalId)) {
+            $payload['context'] = ['message_id' => $replyToExternalId];
+        }
 
         $startedAt = microtime(true);
 
@@ -166,7 +177,8 @@ class WhatsAppCloudApiService
         WhatsappInstance $instance,
         string $phone,
         ConversationAttachment $attachment,
-        ?string $caption = null
+        ?string $caption = null,
+        ?string $replyToExternalId = null,
     ): array {
         $this->assertOutboundAllowed($instance);
         $mediaId = $this->uploadMedia($instance, $attachment);
@@ -184,6 +196,9 @@ class WhatsAppCloudApiService
                 'filename' => $type === 'document' ? $attachment->display_name : null,
             ], fn ($value) => $value !== null && $value !== ''),
         ];
+        if (filled($replyToExternalId)) {
+            $payload['context'] = ['message_id' => $replyToExternalId];
+        }
 
         $startedAt = microtime(true);
 
