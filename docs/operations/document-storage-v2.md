@@ -1,25 +1,49 @@
 # Document Storage V2 — R2 e quotas
 
-Status: **Implementation: COMPLETE**. **Production R2 validation: PENDING**.
-Nenhum deploy ou cópia de arquivos antigos foi executado. O inventário prévio está em
+Status: **Implementation: COMPLETE**. **Production R2 activation/validation: PARTIALLY COMPLETED**.
+Nenhuma cópia de arquivos antigos foi executada por esta entrega. O inventário prévio está em
 [`document-storage-v2-inventory.md`](document-storage-v2-inventory.md).
 
-## R2 PRODUCTION VALIDATION: PENDING
+## R2 PRODUCTION ACTIVATION/VALIDATION: PARTIALLY COMPLETED
 
-- [ ] credenciais em `shared/.env`
-- [ ] migrations `000001` e `000002` aplicadas pelo release
-- [ ] `storage:r2-smoke`
+Evidência operacional registrada em 28/09/2026:
+
+- `storage:r2-smoke` foi executado com sucesso;
+- `ATTACHMENT_STORAGE_DISK=r2` foi aplicado ao ambiente;
+- mídias inbound do Evolution Go, incluindo um novo envio originado por outro
+  número, percorreram o pipeline de `ConversationAttachment` e os objetos
+  correspondentes foram confirmados no bucket Cloudflare R2;
+- o uso efetivo do R2 nesse processamento comprova que o worker responsável
+  possuía configuração e credenciais funcionais no momento da captura;
+- a interface preservou a URL autenticada do FeliTalk no formato
+  `/conversations/{conversation}/attachments/{attachment}?download=1`. Isso é o
+  comportamento esperado: a rota valida usuário, tenant e departamento antes de
+  gerar a URL temporária do objeto R2;
+- esta evidência comprova smoke, captura inbound e gravação R2. Ela não comprova, por si
+  só, upload outbound, OCR, transcrição, exclusão física, quota bloqueante,
+  reconciliação, readiness ou que todos os processos foram reiniciados
+  após a alteração de ambiente.
+
+Legenda: `[x]` comprovado; `[~]` indicado pela evidência, mas ainda sem registro
+operacional completo; `[ ]` pendente.
+
+- [x] credenciais R2 funcionais para o smoke e para o worker que realizou a captura inbound
+- [~] migration `000001` operacionalmente indicada: a captura atual chama o ledger antes de gravar; falta registro do release
+- [ ] migration `000002` confirmada pelo registro do release
+- [x] `storage:r2-smoke`
 - [ ] `storage:reconcile` inicial
 - [ ] `health:ready`
-- [ ] quota habilitada
-- [ ] `ATTACHMENT_STORAGE_DISK=r2`
-- [ ] restart dos workers pelo procedimento operacional
-- [ ] upload controlado
-- [ ] preview/download
+- [~] ledger `used_bytes`/`reserved_bytes` percorrido pela captura; falta conferência do registro em produção
+- [ ] quota bloqueante habilitada (`STORAGE_QUOTA_ENABLED=true`)
+- [x] `ATTACHMENT_STORAGE_DISK=r2` efetivo no worker da captura observada
+- [~] worker de captura carregou a configuração R2; falta registro do restart pelo procedimento operacional
+- [ ] upload outbound
+- [~] preview pela rota autenticada e entrega presigned confirmados no código; falta evidência registrada do fluxo completo no navegador
+- [~] download pela rota autenticada e entrega presigned confirmados no código; falta evidência registrada do fluxo completo no navegador
 - [ ] OCR
 - [ ] transcrição
-- [ ] multi-anexo
-- [ ] inbound real
+- [ ] multi-anexo gravado no R2
+- [x] inbound real via Evolution Go gravado no R2
 - [ ] deletion outbox/retry observado
 
 Esta pendência é operacional e não bloqueia o desenvolvimento B2B. O checklist
@@ -47,6 +71,37 @@ não deve ser exibido na interface do cliente final.
   mesmo disk e ledger. Outros artefatos de pagamento continuam nos disks atuais.
 - OCR e transcrição leem bytes pelo disk indicado no registro. Não dependem de
   caminho físico local e não baixam arquivos R2 permanentemente.
+
+## Origem do download e do reenvio
+
+- O link exibido na interface continua apontando para a rota autenticada do
+  FeliTalk. Essa URL é o gate de autorização e não identifica o storage físico.
+- `conversation_attachments.storage_disk` decide de onde cada arquivo é lido.
+  Um anexo com `storage_disk=r2` é verificado pela aplicação e entregue por
+  redirecionamento para uma URL temporária assinada do R2. Nesse caso, os bytes
+  do download são servidos pelo R2, não pelo disco local do FeliTalk.
+- Um anexo antigo com `storage_disk=local` continua sendo entregue pelo arquivo
+  local. Alterar `ATTACHMENT_STORAGE_DISK` muda apenas o destino dos novos
+  anexos e não move registros anteriores.
+- Quando um anexo persistido é enviado ou reenviado ao provider, os serviços de
+  WhatsApp também leem o binário por `AttachmentStorageService`; portanto um
+  registro `r2` é lido do R2 e um registro `local` é lido do disco local.
+
+## Envio assíncrono ao provider
+
+- O upload HTTP permanece aberto somente enquanto o navegador transfere o
+  arquivo e o FeliTalk o grava no storage configurado. O registro e a reserva de
+  quota precisam ser confirmados antes de responder com uma mensagem válida.
+- Com `EVENT_ENGINE_ENABLED=true`, depois dessa gravação o controller persiste o
+  evento `message.send_requested` e responde ao painel. O worker da fila
+  `events` lê o anexo pelo `storage_disk` e realiza a chamada ao provider sem
+  manter a requisição do atendente aberta.
+- O painel usa apenas a mensagem simples "Anexo em envio", sem expor storage ou
+  detalhes da fila ao usuário. Estados
+  `pending`, `sending`, `sent` e `failed` continuam auditáveis internamente e não
+  são enviados ao contato como mensagens técnicas.
+- Produção deve manter o event engine habilitado e um consumidor saudável da
+  fila `events`; sem isso o envio assíncrono não progride.
 
 ## Quotas
 
@@ -78,6 +133,16 @@ não deve ser exibido na interface do cliente final.
 - Upload explícito do usuário, mídia inbound e arquivos internos que criam
   `ConversationAttachment` consomem a mesma quota. A entrega não cria bypass
   comercial para QR Pix ou comprovante.
+- Webhooks novos do Evolution Go persistem em `media_url` somente referências
+  pequenas do provider (`mediaUrl`, `media_url`, `URL`, `url` ou `directPath`),
+  preferindo HTTP(S). Chaves Base64, Data URI e credenciais são removidas da
+  cópia do payload antes da persistência, sem alterar o payload recebido durante
+  o processamento. A estrutura `Message` necessária a `/message/downloadmedia`
+  é preservada. O suporte a Data URI permanece apenas para registros legados.
+- Na captura assíncrona, uma mensagem com instância e ID externo tenta primeiro
+  `EvolutionGoService::fetchInboundMediaBinary()`. O tamanho contabilizado é
+  `strlen()` do binário efetivamente recuperado; só então a quota é reservada e
+  o conteúdo é gravado via `AttachmentStorageService`.
 - Artefatos técnicos que não criam `ConversationAttachment`, como o marcador do
   smoke R2 e fontes temporárias já mantidas pelo domínio de pagamentos, não
   entram no ledger comercial.
@@ -206,5 +271,6 @@ readiness ou teste cotidiano.
   copiar, verificar tamanho/checksum, alterar disk/path apenas depois do sucesso
   e manter procedimento de retorno.
 - Rollback de código usa somente o symlink do release conforme baseline. Não
-  reverta automaticamente esta migration nem remova a tabela de quota. Nenhum
-  deploy foi feito como parte desta tarefa.
+  reverta automaticamente esta migration nem remova a tabela de quota. A entrega
+  original não executou deploy; a evidência de produção posterior está registrada
+  no início deste documento.

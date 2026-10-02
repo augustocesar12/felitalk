@@ -37,8 +37,12 @@ final readonly class OutboundMessageDTO
             content: $message->body,
             media: $media,
             conversationReference: (string) $message->conversation_id,
-            replyTo: $message->payload['reply_to'] ?? null,
-            metadata: ['message_id' => $message->id],
+            replyTo: $message->reply_to_external_message_id,
+            metadata: [
+                'message_id' => $message->id,
+                'reply_participant' => data_get($message->payload, 'reply_context.participant'),
+                'reply_body' => data_get($message->payload, 'reply_context.body'),
+            ],
         );
     }
 }

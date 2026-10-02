@@ -1146,6 +1146,16 @@ body:is(.conversation-workspace,.conversation-index-workspace) #main-content > .
 .atende-composer-menu { position: absolute; right: 0; bottom: calc(100% + 8px); left: 0; z-index: 21; max-height: 260px; overflow: auto; padding: 7px; border: 1px solid #dbe3e6; border-radius: 10px; background: #fff; box-shadow: 0 12px 30px rgba(20,38,45,.16); }
 .atende-composer-info { margin: 0 12px 7px; padding: 7px 9px; border-radius: 7px; color: #47605a; background: #e3f3ef; font-size: 9px; }
 .atende-composer-info button { border: 0; color: #08786b; background: transparent; font-weight: 700; }
+.atende-reply-context { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 7px 12px 0; padding: 8px 10px; border-left: 3px solid #0b8f7d; border-radius: 7px; color: #334155; background: #edf7f5; }
+.atende-reply-context > div { min-width: 0; display: grid; gap: 2px; }
+.atende-reply-context strong { color: #08786b; font-size: 11px; }
+.atende-reply-context span { overflow: hidden; color: #52636c; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.atende-reply-context button { flex: 0 0 auto; border: 0; color: #52636c; background: transparent; }
+.message-reply-reference { display: grid; width: 100%; gap: 2px; margin-bottom: 7px; padding: 7px 9px; overflow: hidden; border: 0; border-left: 3px solid rgba(11,143,125,.72); border-radius: 6px; color: inherit; background: rgba(255,255,255,.58); text-align: left; }
+.message-reply-reference strong { color: #08786b; font-size: 11px; }
+.message-reply-reference span { overflow: hidden; opacity: .78; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.message-quote-reply { margin-top: 5px; padding: 2px 0; border: 0; color: #52636c; background: transparent; font-size: 10px; }
+.message-row.is-reply-target .message-bubble { box-shadow: 0 0 0 3px rgba(11,143,125,.22); }
 
 .atende-context { display: flex; flex-direction: column; background: #fbfcfd; }
 .atende-context-header { justify-content: space-between; padding: 0 10px 0 17px; }

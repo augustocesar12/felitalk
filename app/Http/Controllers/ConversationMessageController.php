@@ -159,6 +159,7 @@ class ConversationMessageController extends Controller
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:4000'],
             'message_template_id' => ['nullable', 'integer'],
+            'reply_to_message_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $commandResponse = $this->handleConversationCommand($request, $conversation, (string) $validated['body']);
@@ -167,10 +168,11 @@ class ConversationMessageController extends Controller
         }
 
         $this->claimQueuedConversationOnReply($request, $conversation);
+        $replyTo = $this->resolveReplyToMessage($request, $conversation, $validated['reply_to_message_id'] ?? null);
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
         if ($conversation->origin === 'internal_portal' && $request->user()) {
-            $message = $this->createInternalPortalMessage($conversation, $request, $validated['body']);
+            $message = $this->createInternalPortalMessage($conversation, $request, $validated['body'], $replyTo);
             $this->recordManualTemplateUsage($conversation, $message, $request, $validated['message_template_id'] ?? null);
 
             return $this->messageResponse(
@@ -189,8 +191,8 @@ class ConversationMessageController extends Controller
             $conversation,
             $this->messageVariableService->render($validated['body'], $conversation, $request->user())
         );
-        $message = DB::transaction(function () use ($conversation, $request, $outboundBody) {
-            $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody);
+        $message = DB::transaction(function () use ($conversation, $request, $outboundBody, $replyTo) {
+            $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody, $replyTo);
             $this->recordSendEvent($conversation, $message);
 
             return $message;
@@ -216,6 +218,7 @@ class ConversationMessageController extends Controller
             'attachments' => ['nullable', 'required_without:attachment', 'array', 'min:1', 'max:'.$this->attachmentService->maximumBatchFiles()],
             'attachments.*' => ['file', 'max:'.$this->attachmentService->maximumUploadKilobytes()],
             'message_template_id' => ['nullable', 'integer'],
+            'reply_to_message_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $isBatch = isset($validated['attachments']);
@@ -233,6 +236,7 @@ class ConversationMessageController extends Controller
         }
 
         $conversation->loadMissing(['contact', 'whatsappInstance']);
+        $replyTo = $this->resolveReplyToMessage($request, $conversation, $validated['reply_to_message_id'] ?? null);
         $caption = filled($validated['body'] ?? null)
             ? $this->formatOutboundBodyWithAttendantName(
                 $request,
@@ -247,7 +251,8 @@ class ConversationMessageController extends Controller
                 $conversation,
                 $files,
                 $caption,
-                $validated['message_template_id'] ?? null
+                $validated['message_template_id'] ?? null,
+                $replyTo,
             );
         }
 
@@ -256,7 +261,7 @@ class ConversationMessageController extends Controller
         $storedAttachment = null;
         $message = null;
         try {
-            [$message, $storedAttachment] = DB::transaction(function () use ($conversation, $request, $caption, $validated, $storageUuid, &$storedAttachment) {
+            [$message, $storedAttachment] = DB::transaction(function () use ($conversation, $request, $caption, $validated, $storageUuid, $replyTo, &$storedAttachment) {
                 $this->claimQueuedConversationOnReply($request, $conversation);
 
                 $message = $this->messageService->createOutboundMediaMessage(
@@ -264,7 +269,8 @@ class ConversationMessageController extends Controller
                     $request->user(),
                     $caption,
                     'document',
-                    'application/octet-stream'
+                    'application/octet-stream',
+                    $replyTo,
                 );
 
                 $fileAttributes = $this->attachmentService->storeUploadedAttachment(
@@ -313,7 +319,8 @@ class ConversationMessageController extends Controller
         Conversation $conversation,
         array $files,
         ?string $caption,
-        mixed $templateId
+        mixed $templateId,
+        ?ConversationMessage $replyTo,
     ): JsonResponse|RedirectResponse {
         $this->claimQueuedConversationOnReply($request, $conversation);
         if ($this->shouldSendRealMessage($conversation)) {
@@ -348,7 +355,8 @@ class ConversationMessageController extends Controller
                             'count' => $total,
                         ],
                         'attachments.'.$index,
-                        $storageUuid
+                        $storageUuid,
+                        $index === 0 ? $replyTo : null,
                     );
                 } catch (Throwable $exception) {
                     $remainingReservation -= (int) $file->getSize();
@@ -378,7 +386,7 @@ class ConversationMessageController extends Controller
                 }
 
                 $sendResponse = $this->attemptSendMessage($request, $conversation, $message, false, $attachment);
-                $message->refresh()->load(['senderUser', 'attachments']);
+                $message->refresh()->load(['senderUser', 'attachments', 'replyToMessage.senderUser', 'replyToMessage.conversation.contact']);
                 $responseData = $sendResponse instanceof JsonResponse ? $sendResponse->getData(true) : [];
                 $success = $message->status !== 'failed';
                 $results[] = [
@@ -404,8 +412,11 @@ class ConversationMessageController extends Controller
         $succeeded = collect($results)->where('success', true)->count();
         $failed = $total - $succeeded;
         $conversation->refresh();
+        $queued = config('event_engine.enabled') && $this->shouldSendRealMessage($conversation);
         $feedback = $failed === 0
-            ? $total.' anexos enviados com sucesso.'
+            ? ($queued
+                ? $total.' anexos em envio.'
+                : $total.' anexos enviados com sucesso.')
             : $succeeded.' de '.$total.' anexos processados; '.$failed.' falharam. Use Reenviar apenas nas mensagens com falha.';
 
         if ($request->expectsJson()) {
@@ -438,11 +449,12 @@ class ConversationMessageController extends Controller
         ?string $caption,
         ?array $batch = null,
         string $validationKey = 'attachment',
-        ?string $storageUuid = null
+        ?string $storageUuid = null,
+        ?ConversationMessage $replyTo = null,
     ): array {
         $storedAttributes = null;
         try {
-            return DB::transaction(function () use ($request, $conversation, $file, $caption, $batch, $validationKey, $storageUuid, &$storedAttributes) {
+            return DB::transaction(function () use ($request, $conversation, $file, $caption, $batch, $validationKey, $storageUuid, $replyTo, &$storedAttributes) {
                 $this->claimQueuedConversationOnReply($request, $conversation);
 
                 $message = $this->messageService->createOutboundMediaMessage(
@@ -450,7 +462,8 @@ class ConversationMessageController extends Controller
                     $request->user(),
                     $caption,
                     'document',
-                    'application/octet-stream'
+                    'application/octet-stream',
+                    $replyTo,
                 );
                 if ($batch !== null) {
                     $message->forceFill([
@@ -501,7 +514,7 @@ class ConversationMessageController extends Controller
 
         if (is_array($message->payload['internal_media'] ?? null)) {
             $this->paymentFlowService->retryGeneratedAttachment($message);
-            $message->refresh()->load(['senderUser', 'attachments']);
+            $message->refresh()->load(['senderUser', 'attachments', 'replyToMessage.senderUser', 'replyToMessage.conversation.contact']);
             $this->registerEvent($conversation, $request, 'message.retry', 'Nova tentativa do arquivo gerado pela plataforma.', $message);
 
             return $this->messageResponse(
@@ -612,13 +625,17 @@ class ConversationMessageController extends Controller
                 && $conversation->whatsappInstance->organization_id === $conversation->organization_id
                 && $this->messagingAccess->allows($conversation->whatsappInstance), 403, 'Atendimento ou canal indisponivel na licenca.');
             if (config('event_engine.enabled')) {
-                DB::transaction(function () use ($conversation, $message) {
-                    app(DomainEventBus::class)->record($conversation->organization_id, $conversation->id,
-                        'message.send_requested', ['message_id' => $message->id], 'send:'.$message->id.':'.($message->payload['retry_count'] ?? 0));
-                });
                 $this->updateConversationAfterOutboundMessage($conversation, $message);
 
-                return $this->messageResponse($request, $conversation, $message, true, 'Mensagem na fila de envio.');
+                return $this->messageResponse(
+                    $request,
+                    $conversation,
+                    $message,
+                    true,
+                    $message->message_type === 'text'
+                        ? 'Mensagem em envio.'
+                        : 'Anexo em envio.'
+                );
             }
             $providerLabel = $conversation->whatsappInstance?->isCloudApiProvider()
                 ? 'WhatsApp Cloud API'
@@ -814,8 +831,12 @@ class ConversationMessageController extends Controller
         ])->save();
     }
 
-    private function createInternalPortalMessage(Conversation $conversation, Request $request, string $body): ConversationMessage
-    {
+    private function createInternalPortalMessage(
+        Conversation $conversation,
+        Request $request,
+        string $body,
+        ?ConversationMessage $replyTo = null,
+    ): ConversationMessage {
         $isRequester = $conversation->requester_user_id === $request->user()?->id;
         $messageBody = $isRequester
             ? trim($body)
@@ -830,6 +851,7 @@ class ConversationMessageController extends Controller
             'conversation_id' => $conversation->id,
             'department_id' => $conversation->current_department_id,
             'whatsapp_instance_id' => null,
+            'reply_to_message_id' => $replyTo?->id,
             'direction' => $isRequester ? 'inbound' : 'outbound',
             'sender_type' => $isRequester ? 'requester' : 'attendant',
             'sender_user_id' => $request->user()?->id,
@@ -838,6 +860,14 @@ class ConversationMessageController extends Controller
             'status' => $isRequester ? 'received' : 'sent_simulated',
             'payload' => [
                 'source' => 'internal_portal',
+                'reply_context' => $replyTo ? [
+                    'message_id' => $replyTo->id,
+                    'label' => $replyTo->direction === 'inbound'
+                        ? ($replyTo->senderUser?->name ?: 'Solicitante')
+                        : ($replyTo->senderUser?->name ?: 'Atendente'),
+                    'body' => Str::limit($replyTo->displayBody(), 500),
+                    'message_type' => $replyTo->message_type,
+                ] : null,
             ],
             'received_at' => $isRequester ? now() : null,
             'sent_at' => $isRequester ? null : now(),
@@ -865,7 +895,7 @@ class ConversationMessageController extends Controller
             ],
         ]);
 
-        return $message->refresh()->load(['senderUser', 'attachments']);
+        return $message->refresh()->load(['senderUser', 'attachments', 'replyToMessage.senderUser', 'replyToMessage.conversation.contact']);
     }
 
     private function formatOutboundBodyWithAttendantName(Request $request, Conversation $conversation, string $body): string
@@ -898,7 +928,7 @@ class ConversationMessageController extends Controller
         bool $success,
         string $feedback
     ): JsonResponse|RedirectResponse {
-        $message->refresh()->load(['senderUser', 'attachments']);
+        $message->refresh()->load(['senderUser', 'attachments', 'replyToMessage.senderUser', 'replyToMessage.conversation.contact']);
         $conversation->refresh();
 
         if ($request->expectsJson()) {
@@ -925,13 +955,53 @@ class ConversationMessageController extends Controller
 
     private function renderMessageHtml(Request $request, Conversation $conversation, ConversationMessage $message): string
     {
+        $message->loadMissing([
+            'senderUser',
+            'attachments.transcription',
+            'replyToMessage.senderUser',
+            'replyToMessage.conversation.contact',
+            'replyToMessage.attachments',
+        ]);
         $canManageMessage = $this->permissionService->canManageMessage($request->user(), $conversation, $message);
+        $canReply = $this->permissionService->canReply($request->user(), $conversation);
+        if ($request->attributes->has('embed_grant')) {
+            $permissions = $request->attributes->get('embed_grant')->identity->application->permissions ?? [];
+            $canReply = $canReply && in_array('reply', $permissions, true);
+        }
 
         return view($request->attributes->has('embed_grant') ? 'embed.message' : 'conversations.partials.message-bubble', [
             'message' => $message,
+            'canReply' => $canReply,
             'canEditMessage' => $canManageMessage && $message->canBeEditedFromPanel(),
             'canDeleteMessage' => $canManageMessage && $message->canBeDeletedFromPanel(),
         ])->render();
+    }
+
+    private function resolveReplyToMessage(
+        Request $request,
+        Conversation $conversation,
+        mixed $messageId,
+    ): ?ConversationMessage {
+        if (! $messageId) {
+            return null;
+        }
+
+        $message = $this->departmentHierarchyService
+            ->visibleMessagesByIds($conversation, $request->user(), [(int) $messageId])
+            ->first();
+
+        if (! $message) {
+            throw ValidationException::withMessages([
+                'reply_to_message_id' => ['A mensagem citada não pertence a este atendimento ou não está visível para você.'],
+            ]);
+        }
+        if (! $conversation->isInternalPortal() && blank($message->external_message_id)) {
+            throw ValidationException::withMessages([
+                'reply_to_message_id' => ['Aguarde a confirmação do WhatsApp antes de citar esta mensagem.'],
+            ]);
+        }
+
+        return $message;
     }
 
     private function handleConversationCommand(
@@ -1098,16 +1168,23 @@ class ConversationMessageController extends Controller
         }
 
         if ($message->message_type === 'text') {
+            $replyParticipant = data_get($message->payload, 'reply_context.participant');
+            $replyBody = data_get($message->payload, 'reply_context.body');
+
             return $instance->isCloudApiProvider()
                 ? $this->whatsAppCloudApiService->sendText(
                     $instance,
                     (string) ($conversation->contact?->phone ?? $message->contact_phone),
-                    (string) $message->body
+                    (string) $message->body,
+                    $message->reply_to_external_message_id,
                 )
                 : $this->evolutionGoService->sendText(
                     $instance,
                     (string) ($conversation->contact?->phone ?? $message->contact_phone),
-                    (string) $message->body
+                    (string) $message->body,
+                    $message->reply_to_external_message_id,
+                    $replyParticipant,
+                    $replyBody,
                 );
         }
 
@@ -1118,13 +1195,17 @@ class ConversationMessageController extends Controller
                 $instance,
                 (string) ($conversation->contact?->phone ?? $message->contact_phone),
                 $attachment,
-                $message->body
+                $message->body,
+                $message->reply_to_external_message_id,
             )
             : $this->evolutionGoService->sendAttachment(
                 $instance,
                 (string) ($conversation->contact?->phone ?? $message->contact_phone),
                 $attachment,
-                $message->body
+                $message->body,
+                $message->reply_to_external_message_id,
+                data_get($message->payload, 'reply_context.participant'),
+                data_get($message->payload, 'reply_context.body'),
             );
     }
 

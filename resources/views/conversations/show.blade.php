@@ -109,6 +109,14 @@
             @csrf
             <label class="visually-hidden" for="replyBody">Mensagem para {{ $displayName }}. Digite / para inserir variáveis.</label>
             <div class="atende-composer-recipient" aria-live="polite">{{ $conversation->whatsappInstance?->name ?? 'Canal de atendimento' }} · {{ $displayName }}</div>
+            <input type="hidden" id="replyToMessageId" name="reply_to_message_id" value="">
+            <div id="replyContextInfo" class="atende-reply-context" style="display:none;" aria-live="polite">
+                <div>
+                    <strong id="replyContextLabel"></strong>
+                    <span id="replyContextPreview"></span>
+                </div>
+                <button type="button" id="clearReplyContext" aria-label="Cancelar resposta à mensagem"><i class="bi bi-x-lg"></i></button>
+            </div>
             @php($workspaceQuickReplies = ($conversation->currentDepartment?->quickReplies ?? collect())->take(3))
             @if($workspaceQuickReplies->isNotEmpty() || $manualMessageTemplates->isNotEmpty())
                 <div class="atende-quick-replies">
@@ -145,7 +153,6 @@
                 </div>
                 <ol id="replyAttachmentName" style="margin:6px 0 0;padding-left:22px;"></ol>
             </div>
-            <small class="d-block text-muted px-2 py-1">{{ $attachmentRulesSummary }}</small>
             @if(auth()->user()->hasFeature('payments') && $conversation->currentDepartment?->paymentMethodEnabled('pix'))
                 <button id="quickChargeButton" type="button" class="d-none" @disabled(! $canReply)>Gerar PIX</button>
             @endif
@@ -215,6 +222,11 @@
     const replyTemplateInfo = document.getElementById('replyTemplateInfo');
     const replyTemplateName = document.getElementById('replyTemplateName');
     const clearReplyTemplate = document.getElementById('clearReplyTemplate');
+    const replyToMessageId = document.getElementById('replyToMessageId');
+    const replyContextInfo = document.getElementById('replyContextInfo');
+    const replyContextLabel = document.getElementById('replyContextLabel');
+    const replyContextPreview = document.getElementById('replyContextPreview');
+    const clearReplyContext = document.getElementById('clearReplyContext');
     const quickChargeButton = document.getElementById('quickChargeButton');
     const eventSaleButton = document.getElementById('eventSaleButton');
     const attachmentStoreUrl = @json(\App\Support\ConversationRoutes::url('conversations.attachments.store', $conversation));
@@ -238,6 +250,24 @@
     const mobileContextToggle = document.getElementById('mobileContextToggle');
     const mobileContextClose = document.getElementById('mobileContextClose');
     const contextPanel = document.getElementById('contactDetailsCard');
+
+    function setReplyContext(messageId, label, preview) {
+        if (!replyToMessageId || !replyContextInfo || !replyContextLabel || !replyContextPreview) return;
+        replyToMessageId.value = String(messageId || '');
+        replyContextLabel.textContent = label || 'Mensagem citada';
+        replyContextPreview.textContent = preview || '[Mensagem]';
+        replyContextInfo.style.display = 'flex';
+        replyBody?.focus();
+    }
+
+    function clearMessageReplyContext() {
+        if (replyToMessageId) replyToMessageId.value = '';
+        if (replyContextLabel) replyContextLabel.textContent = '';
+        if (replyContextPreview) replyContextPreview.textContent = '';
+        if (replyContextInfo) replyContextInfo.style.display = 'none';
+    }
+
+    clearReplyContext?.addEventListener('click', clearMessageReplyContext);
 
     document.querySelectorAll('[data-quick-reply]').forEach((button) => {
         button.addEventListener('click', function () {
@@ -694,10 +724,11 @@
             const originalTemplateId = replyTemplateId?.value || '';
             const originalTemplateName = replyTemplateName?.textContent || '';
             const originalAttachmentFiles = selectedAttachmentFiles.slice();
+            const originalReplyToMessageId = replyToMessageId?.value || '';
 
             closeVariableMenu();
             closeTemplateMenu();
-            showChatFeedback('info', hasAttachment ? 'Enviando anexo…' : 'Enviando mensagem…');
+            showChatFeedback('info', hasAttachment ? 'Preparando envio…' : 'Enviando mensagem…');
             replySubmitButton?.setAttribute('disabled', 'disabled');
             replyAttachButton?.setAttribute('disabled', 'disabled');
 
@@ -714,6 +745,9 @@
                     }
                     if (originalTemplateId) {
                         formData.append('message_template_id', originalTemplateId);
+                    }
+                    if (originalReplyToMessageId) {
+                        formData.append('reply_to_message_id', originalReplyToMessageId);
                     }
 
                     response = await fetch(attachmentStoreUrl, {
@@ -737,6 +771,7 @@
                         body: JSON.stringify({
                             body,
                             message_template_id: originalTemplateId || null,
+                            reply_to_message_id: originalReplyToMessageId || null,
                         }),
                     });
                 }
@@ -750,6 +785,7 @@
                     });
                 } else if (data.message) {
                     replaceMessage(data.message);
+                    clearMessageReplyContext();
                 }
 
                 if (statusBadge && data.conversation?.status) {
@@ -766,6 +802,7 @@
                         replyBody.value = '';
                         try { sessionStorage.removeItem(draftKey); } catch (_) {}
                     }
+                    if (firstPersisted) clearMessageReplyContext();
                     if (data.results.some((result) => result.persisted)) clearManualTemplateLink();
                     if (replyAttachment) replyAttachment.value = '';
                     toggleReplyAttachmentInfo();
@@ -776,6 +813,7 @@
                         try { sessionStorage.removeItem(draftKey); } catch (_) {}
                     }
                     clearManualTemplateLink();
+                    clearMessageReplyContext();
                     selectedAttachmentFiles = [];
                     if (replyAttachment) replyAttachment.value = '';
                     toggleReplyAttachmentInfo();
@@ -984,6 +1022,25 @@
 
     if (thread) {
         thread.addEventListener('click', async function (event) {
+            const replyButton = event.target.closest('[data-reply-message-id]');
+            if (replyButton) {
+                event.preventDefault();
+                setReplyContext(replyButton.dataset.replyMessageId, replyButton.dataset.replyLabel, replyButton.dataset.replyPreview);
+                return;
+            }
+
+            const reference = event.target.closest('[data-scroll-to-message]');
+            if (reference) {
+                event.preventDefault();
+                const target = thread.querySelector(`[data-message-id="${reference.dataset.scrollToMessage}"]`);
+                if (target) {
+                    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    target.classList.add('is-reply-target');
+                    window.setTimeout(() => target.classList.remove('is-reply-target'), 1400);
+                }
+                return;
+            }
+
             const button = event.target.closest('[data-copy-pix]');
             if (!button) return;
 

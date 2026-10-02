@@ -5,7 +5,7 @@
 <div class="page-header">
     <div>
         <h1>{{ $isEdit ? 'Editar contato' : 'Novo contato' }}</h1>
-        <p>Cadastre contatos independentes, candidatos e responsaveis vinculados a alunos ou turmas.</p>
+        <p>Cadastre pessoas e vincule-as às empresas atendidas pela operação.</p>
     </div>
     <a href="{{ route('settings.contacts.index') }}" class="btn-outline-erpro">
         <i class="bi bi-arrow-left"></i> Voltar
@@ -31,6 +31,9 @@
             <div class="col-md-4">
                 <label class="form-label-erpro">Tipo</label>
                 <select name="contact_type" class="form-control-erpro" required>
+                    @if(! array_key_exists($contact->contact_type, $contactTypeOptions) && filled($contact->contact_type))
+                        <option value="{{ $contact->contact_type }}" selected>Contato legado</option>
+                    @endif
                     @foreach($contactTypeOptions as $value => $label)
                         <option value="{{ $value }}" @selected(old('contact_type', $contact->contact_type ?? 'candidate') === $value)>{{ $label }}</option>
                     @endforeach
@@ -53,7 +56,7 @@
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Relacionamento</label>
-                <input type="text" name="relationship" class="form-control-erpro" value="{{ old('relationship', $contact->relationship) }}" placeholder="Ex.: Mae, Pai, Proprio aluno, Candidato">
+                <input type="text" name="relationship" class="form-control-erpro" value="{{ old('relationship', $contact->relationship) }}" placeholder="Ex.: Cliente, sócio, financeiro, fornecedor">
             </div>
             <div class="col-md-6">
                 <label class="form-label-erpro">Status</label>
@@ -70,7 +73,27 @@
                     @endforeach
                 </select>
             </div>
+            <div class="col-12">
+                <label class="form-label-erpro">Empresas vinculadas</label>
+                @php
+                    $selectedCompanyIds = collect(old(
+                        'customer_company_ids',
+                        $isEdit ? $contact->customerCompanies->pluck('id')->all() : $preselectedCompanyIds
+                    ));
+                @endphp
+                <select name="customer_company_ids[]" class="form-control-erpro" multiple size="6">
+                    @foreach($companies as $company)
+                        <option value="{{ $company->id }}" @selected($selectedCompanyIds->contains($company->id))>
+                            {{ $company->displayName() }}{{ $company->tax_id ? ' · '.$company->tax_id : '' }}
+                        </option>
+                    @endforeach
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Um contato pode pertencer a várias empresas. Função, cargo e contato principal podem ser detalhados na Empresa 360.
+                </div>
+            </div>
 
+            @if($schoolEnabled)
             <div class="col-12">
                 <hr style="margin:4px 0;">
             </div>
@@ -102,15 +125,17 @@
                 </select>
             </div>
 
-            <div class="col-md-4">
+            <div class="col-md-6">
                 <label class="form-label-erpro">Criar novos alunos</label>
                 <textarea name="new_students" rows="4" class="form-control-erpro" placeholder="Um por linha ou separados por virgula">{{ old('new_students') }}</textarea>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-6">
                 <label class="form-label-erpro">Criar novas turmas</label>
                 <textarea name="new_classrooms" rows="4" class="form-control-erpro" placeholder="Um por linha ou separados por virgula">{{ old('new_classrooms') }}</textarea>
             </div>
-            <div class="col-md-4">
+            @endif
+
+            <div class="col-12">
                 <label class="form-label-erpro">Criar novas tags</label>
                 <textarea name="new_tags" rows="4" class="form-control-erpro" placeholder="Ex.: financeiro, rematricula, prioritario">{{ old('new_tags') }}</textarea>
             </div>

@@ -32,12 +32,22 @@ final readonly class EvolutionAdapter implements MessagingProvider
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
         $result = $message->media === null
-            ? $this->legacy->sendText($message->instance, $message->recipientIdentity, (string) $message->content)
+            ? $this->legacy->sendText(
+                $message->instance,
+                $message->recipientIdentity,
+                (string) $message->content,
+                $message->replyTo,
+                $message->metadata['reply_participant'] ?? null,
+                $message->metadata['reply_body'] ?? null,
+            )
             : $this->legacy->sendAttachment(
                 $message->instance,
                 $message->recipientIdentity,
                 $message->media->attachment ?? throw new InvalidArgumentException('Evolution outbound media requires a persisted attachment.'),
                 $message->content,
+                $message->replyTo,
+                $message->metadata['reply_participant'] ?? null,
+                $message->metadata['reply_body'] ?? null,
             );
 
         return ProviderMessageResult::fromLegacy($result);

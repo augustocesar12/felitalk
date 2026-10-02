@@ -9,13 +9,14 @@ const source = fs.readFileSync(path.join(__dirname, '../../public/js/meta-embedd
 function setup(returnTo = '') {
     const handlers = {};
     const requests = [];
+    const diagnostics = [];
     const button = {disabled: false, addEventListener: (_, handler) => { handlers.click = handler; }};
     const status = {textContent: '', style: {}};
     let loginCallback;
     let loginOptions;
     const context = {
         document: {
-            currentScript: {dataset: {configurationUrl: '/configuration', connectUrl: '/connect', returnTo}},
+            currentScript: {dataset: {configurationUrl: '/configuration', diagnosticsUrl: '/diagnostics', connectUrl: '/connect', returnTo}},
             getElementById: id => id === 'metaSignupButton' ? button : status,
             querySelector: () => ({content: 'csrf-token'})
         },
@@ -31,6 +32,10 @@ function setup(returnTo = '') {
             if (url === '/configuration') return {ok: true, json: async () => ({
                 app_id: '1', configuration_id: '2', graph_version: 'v23.0', onboarding_token: 'nonce'
             })};
+            if (url === '/diagnostics') {
+                diagnostics.push(JSON.parse(options.body));
+                return {ok: true, json: async () => ({})};
+            }
             requests.push(JSON.parse(options.body));
             return {ok: true, json: async () => ({message: 'Conectado', redirect_url: '/done'})};
         },
@@ -39,7 +44,7 @@ function setup(returnTo = '') {
     };
     vm.runInNewContext(source, context);
     return {
-        button, status, handlers, requests,
+        button, status, handlers, requests, diagnostics,
         click: () => handlers.click(),
         login: response => loginCallback(response),
         options: () => loginOptions,
@@ -98,4 +103,23 @@ test('CANCEL and ERROR end the active attempt separately', async () => {
 
 test('script contains no diagnostic logging of authorization material', () => {
     assert.doesNotMatch(source, /console\.|Log::|localStorage/);
+});
+
+test('diagnostics record only callback state and embedded event presence', async () => {
+    const ui = setup();
+    await ui.click();
+    ui.login({status: 'unknown', authResponse: null});
+    ui.message('FINISH', {waba_id: '100', phone_number_id: '200', access_token: 'must-not-leak'});
+    await flush();
+
+    assert.deepEqual(
+        ui.diagnostics.map(item => item.stage),
+        ['signup_started', 'oauth_callback', 'embedded_signup_event']
+    );
+    assert.equal(ui.diagnostics[1].oauth_status, 'unknown');
+    assert.equal(ui.diagnostics[1].has_auth_response, false);
+    assert.equal(ui.diagnostics[1].has_code, false);
+    assert.equal(ui.diagnostics[2].has_waba_id, true);
+    assert.equal(ui.diagnostics[2].has_phone_number_id, true);
+    assert.doesNotMatch(JSON.stringify(ui.diagnostics), /must-not-leak|private-code|access_token/);
 });

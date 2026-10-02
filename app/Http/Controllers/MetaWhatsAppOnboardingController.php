@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\PlatformAuditLog;
 use App\Models\WhatsappInstance;
-use App\Services\WhatsApp\MetaEmbeddedSignupService;
 use App\Services\Onboarding\OnboardingManager;
+use App\Services\WhatsApp\MetaEmbeddedSignupService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -38,6 +38,53 @@ class MetaWhatsAppOnboardingController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
+    public function diagnostic(Request $request, MetaEmbeddedSignupService $meta): JsonResponse
+    {
+        abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+
+        $data = $request->validate([
+            'attempt_id' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9-]+$/'],
+            'stage' => ['required', Rule::in([
+                'signup_started',
+                'oauth_callback',
+                'embedded_signup_event',
+                'counterpart_timeout',
+                'client_error',
+            ])],
+            'oauth_status' => ['nullable', Rule::in(['connected', 'not_authorized', 'unknown', 'other'])],
+            'has_auth_response' => ['nullable', 'boolean'],
+            'has_code' => ['nullable', 'boolean'],
+            'embedded_event' => ['nullable', Rule::in([
+                'FINISH',
+                'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING',
+                'CANCEL',
+                'ERROR',
+            ])],
+            'has_waba_id' => ['nullable', 'boolean'],
+            'has_phone_number_id' => ['nullable', 'boolean'],
+            'connection_mode' => ['nullable', Rule::in(['cloud_api', 'coexistence'])],
+            'missing' => ['nullable', Rule::in(['authorization_code', 'waba_data', 'phone_number'])],
+        ]);
+
+        $configuration = $meta->publicConfiguration();
+        $metadata = collect($data)->except(['attempt_id', 'stage'])->all();
+        $metadata['attempt_id'] = $data['attempt_id'];
+        $metadata['stage'] = $data['stage'];
+        $metadata['configuration_id_suffix'] = substr((string) $configuration['configuration_id'], -6);
+        $metadata['graph_version'] = $configuration['graph_version'];
+
+        PlatformAuditLog::query()->create([
+            'actor_id' => $request->user()->id,
+            'organization_id' => $request->user()->organization_id,
+            'action' => 'whatsapp.meta.signup_diagnostic',
+            'route' => $request->route()?->getName(),
+            'ip_address' => $request->ip(),
+            'metadata' => $metadata,
+        ]);
+
+        return response()->json(status: 204);
+    }
+
     public function connect(Request $request, MetaEmbeddedSignupService $meta, OnboardingManager $onboarding): JsonResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
@@ -66,6 +113,7 @@ class MetaWhatsAppOnboardingController extends Controller
             : null;
         if ($existing?->status === 'connected') {
             $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_connected', 'whatsapp_meta', ['instance_id' => $existing->id, 'status' => 'connected']);
+
             return response()->json(['message' => 'Este WhatsApp já está conectado.', 'instance_id' => $existing->id, 'redirect_url' => $this->redirectUrl($data)]);
         }
         if (! $onboarding->consumeMetaAuthorization($request->user()->organization, $data['onboarding_token'])) {
