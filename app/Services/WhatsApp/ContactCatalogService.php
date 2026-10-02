@@ -32,12 +32,12 @@ class ContactCatalogService
             $contact->forceFill([
                 'name' => trim((string) $validated['name']),
                 'phone' => preg_replace('/\D+/', '', (string) $validated['phone']) ?: trim((string) $validated['phone']),
-                'email' => $validated['email'] ?: null,
-                'document' => $validated['document'] ?: null,
+                'email' => $validated['email'] ?? null,
+                'document' => $validated['document'] ?? null,
                 'contact_type' => (string) $validated['contact_type'],
                 'is_active' => (bool) ($validated['is_active'] ?? true),
-                'relationship' => $validated['relationship'] ?: null,
-                'notes' => $validated['notes'] ?: null,
+                'relationship' => $validated['relationship'] ?? null,
+                'notes' => $validated['notes'] ?? null,
                 'metadata' => $metadata,
             ])->save();
 
@@ -53,9 +53,11 @@ class ContactCatalogService
             }
             $contact->tags()->sync($this->syncPayload($organizationId, $tagIds));
 
-            $contact = $contact->fresh(['tags']);
+            $contact = $contact->fresh(['tags', 'customerCompanies']);
 
-            return $this->schoolCompatibility->hydrate($contact);
+            return ($validated['preserve_school_links'] ?? false)
+                ? $contact
+                : $this->schoolCompatibility->hydrate($contact);
         });
     }
 

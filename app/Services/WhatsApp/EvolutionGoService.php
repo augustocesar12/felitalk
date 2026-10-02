@@ -159,6 +159,7 @@ class EvolutionGoService
         $text = $this->extractText($message, $data);
         $messageType = $this->detectMessageType($message, $data);
         $sharedContacts = $this->extractSharedContacts($message, $data);
+        $replyContext = $this->extractReplyContext($message, $data);
 
         if ($messageType === 'contact' && blank($text)) {
             $text = $this->formatSharedContactsSummary($sharedContacts);
@@ -184,6 +185,9 @@ class EvolutionGoService
                 ?? $data['message_id']
                 ?? $payload['messageId']
                 ?? null,
+            'reply_to_external_message_id' => $replyContext['external_message_id'],
+            'reply_to_participant' => $replyContext['participant'],
+            'reply_to_body' => $replyContext['body'],
             'phone' => $phone,
             'provider_jid' => $remoteJid,
             'name' => $data['pushName']
@@ -266,12 +270,16 @@ class EvolutionGoService
             $message,
             is_array($mediaNode) ? $mediaNode : [],
         );
+        $replyContext = $this->extractReplyContext($message, $data);
 
         return [
             'event_name' => $payload['event'] ?? null,
             'instance_key' => $payload['instanceId'] ?? $payload['instance'] ?? null,
             'instance_name' => $payload['instanceName'] ?? $payload['instance_name'] ?? null,
             'external_message_id' => $info['ID'] ?? $info['id'] ?? $data['messageId'] ?? null,
+            'reply_to_external_message_id' => $replyContext['external_message_id'],
+            'reply_to_participant' => $replyContext['participant'],
+            'reply_to_body' => $replyContext['body'],
             'phone' => $phone,
             'provider_jid' => $sender,
             'name' => $info['PushName'] ?? $info['pushName'] ?? $data['pushName'] ?? null,
@@ -395,7 +403,10 @@ class EvolutionGoService
         WhatsappInstance $instance,
         string $phone,
         ConversationAttachment $attachment,
-        ?string $caption = null
+        ?string $caption = null,
+        ?string $replyToExternalId = null,
+        ?string $replyParticipant = null,
+        ?string $replyBody = null,
     ): array {
         $this->assertOutboundAllowed($instance);
         $attachment->loadMissing('message');
@@ -416,6 +427,12 @@ class EvolutionGoService
                 'caption' => $caption,
                 'filename' => $attachment->display_name,
             ], fn ($value) => $value !== null && $value !== '');
+            if (filled($replyToExternalId)) {
+                $payload['quoted.messageId'] = $replyToExternalId;
+                if (filled($replyParticipant)) {
+                    $payload['quoted.participant'] = $replyParticipant;
+                }
+            }
         } elseif ($attachment->media_type === 'audio') {
             $path = $settings['send_audio_path'] ?? ($nativeGo ? '/send/audio' : '/message/sendWhatsAppAudio/{instance}');
             $endpoint = rtrim($instance->base_url, '/').($nativeGo ? $path : str_replace('{instance}', $instance->instance_key, $path));
@@ -426,6 +443,9 @@ class EvolutionGoService
 
             if (! $recipient['format_jid']) {
                 $payload['formatJid'] = false;
+            }
+            if (filled($replyToExternalId)) {
+                $payload['quoted'] = $this->legacyQuotedPayload($replyToExternalId, $replyBody);
             }
         } else {
             $path = $settings['send_media_path'] ?? ($nativeGo ? '/send/media' : '/message/sendMedia/{instance}');
@@ -441,6 +461,9 @@ class EvolutionGoService
 
             if (! $recipient['format_jid']) {
                 $payload['formatJid'] = false;
+            }
+            if (filled($replyToExternalId)) {
+                $payload['quoted'] = $this->legacyQuotedPayload($replyToExternalId, $replyBody);
             }
         }
 
@@ -655,8 +678,14 @@ class EvolutionGoService
         return ['number' => $normalizedPhone, 'format_jid' => true];
     }
 
-    public function sendText(WhatsappInstance $instance, string $phone, string $body): array
-    {
+    public function sendText(
+        WhatsappInstance $instance,
+        string $phone,
+        string $body,
+        ?string $replyToExternalId = null,
+        ?string $replyParticipant = null,
+        ?string $replyBody = null,
+    ): array {
         $this->assertOutboundAllowed($instance);
         $settings = $instance->settings ?? [];
         $nativeGo = ($settings['driver'] ?? null) === 'evolution_go_native';
@@ -672,6 +701,14 @@ class EvolutionGoService
 
         if (! $recipient['format_jid']) {
             $payload['formatJid'] = false;
+        }
+        if (filled($replyToExternalId)) {
+            $payload['quoted'] = $nativeGo
+                ? array_filter([
+                    'messageId' => $replyToExternalId,
+                    'participant' => $replyParticipant,
+                ], static fn (mixed $value): bool => filled($value))
+                : $this->legacyQuotedPayload($replyToExternalId, $replyBody);
         }
 
         $startedAt = microtime(true);
@@ -766,6 +803,38 @@ class EvolutionGoService
             'status' => $status,
             'body' => $body,
         ], fn ($value) => $value !== null && $value !== '');
+    }
+
+    /** @return array{external_message_id:?string,participant:?string,body:?string} */
+    private function extractReplyContext(array $message, array $data): array
+    {
+        $mediaContext = null;
+        foreach (['extendedTextMessage', 'imageMessage', 'audioMessage', 'videoMessage', 'documentMessage', 'stickerMessage'] as $node) {
+            if (is_array($message[$node]['contextInfo'] ?? null)) {
+                $mediaContext = $message[$node]['contextInfo'];
+                break;
+            }
+        }
+
+        $quoted = is_array($data['quoted'] ?? null) ? $data['quoted'] : [];
+        $context = $mediaContext
+            ?? (is_array($message['contextInfo'] ?? null) ? $message['contextInfo'] : null)
+            ?? (is_array($data['contextInfo'] ?? null) ? $data['contextInfo'] : null)
+            ?? [];
+        $quotedMessage = $context['quotedMessage'] ?? $quoted['quotedMessage'] ?? [];
+        $quotedMessage = is_array($quotedMessage) ? $quotedMessage : [];
+        $externalId = $context['stanzaId']
+            ?? $context['stanzaID']
+            ?? $quoted['stanzaId']
+            ?? $quoted['stanzaID']
+            ?? $quoted['messageId']
+            ?? null;
+
+        return [
+            'external_message_id' => is_string($externalId) && $externalId !== '' ? $externalId : null,
+            'participant' => $context['participant'] ?? $quoted['participant'] ?? null,
+            'body' => $quotedMessage !== [] ? $this->extractText($quotedMessage, []) : null,
+        ];
     }
 
     private function extractText(array $message, array $data): ?string
@@ -925,6 +994,15 @@ class EvolutionGoService
         }
 
         return false;
+    }
+
+    /** @return array<string, mixed> */
+    private function legacyQuotedPayload(string $externalMessageId, ?string $body): array
+    {
+        return [
+            'key' => ['id' => $externalMessageId],
+            'message' => ['conversation' => (string) $body],
+        ];
     }
 
     private function extractExternalMessageId(mixed $responseBody): ?string

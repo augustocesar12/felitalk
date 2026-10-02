@@ -4,8 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Legacy\School\SchoolContactCompatibility;
 use App\Models\Contact;
+use App\Models\CustomerCompany;
 use App\Models\Organization;
 use App\Models\Tag;
+use App\Services\Customers\CustomerCompanyAccess;
+use App\Services\Customers\CustomerCompanyContactService;
+use App\Services\Features\FeatureManager;
 use App\Services\Privacy\ContactAnonymizationService;
 use App\Services\WhatsApp\ContactCatalogService;
 use Illuminate\Http\RedirectResponse;
@@ -19,38 +23,54 @@ class ContactSettingsController extends Controller
         private readonly ContactCatalogService $contactCatalogService,
         private readonly ContactAnonymizationService $contactAnonymizationService,
         private readonly SchoolContactCompatibility $schoolCompatibility,
+        private readonly FeatureManager $features,
+        private readonly CustomerCompanyAccess $companyAccess,
+        private readonly CustomerCompanyContactService $companyContacts,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
+        $schoolEnabled = $this->features->enabled($organization, 'school');
+        $contacts = Contact::query()
+            ->with([
+                'tags',
+                'customerCompanies' => fn ($query) => $this->companyAccess->applyVisibility($query, $request->user()),
+            ])
+            ->where('organization_id', $organization->id)
+            ->orderBy('name')
+            ->orderBy('phone')
+            ->get();
 
         return view('settings.contacts.index', [
-            'contacts' => $this->schoolCompatibility->hydrateMany(Contact::query()
-                ->with(['tags'])
-                ->where('organization_id', $organization->id)
-                ->orderBy('name')
-                ->orderBy('phone')
-                ->get()),
-            'contactTypeOptions' => $this->contactTypeOptions(),
+            'contacts' => $schoolEnabled ? $this->schoolCompatibility->hydrateMany($contacts) : $contacts,
+            'contactTypeOptions' => $this->contactTypeOptions($schoolEnabled),
+            'schoolEnabled' => $schoolEnabled,
         ]);
     }
 
     public function create(Request $request): View|RedirectResponse
     {
         $organization = $this->resolveAuthorizedOrganization($request);
-
-        $legacyOptions = $this->schoolCompatibility->options($organization->id);
+        $schoolEnabled = $this->features->enabled($organization, 'school');
+        $legacyOptions = $schoolEnabled
+            ? $this->schoolCompatibility->options($organization->id)
+            : ['students' => collect(), 'classrooms' => collect()];
+        $companies = $this->companyOptions($request);
+        $preselectedCompanyIds = collect([(int) $request->integer('customer_company_id')])
+            ->filter(fn (int $id) => $companies->contains('id', $id))
+            ->all();
+        $contact = new Contact(['contact_type' => 'candidate', 'is_active' => true]);
 
         return view('settings.contacts.form', [
-            'contact' => $this->schoolCompatibility->hydrate(new Contact([
-                'contact_type' => 'candidate',
-                'is_active' => true,
-            ])),
-            'contactTypeOptions' => $this->contactTypeOptions(),
+            'contact' => $schoolEnabled ? $this->schoolCompatibility->hydrate($contact) : $contact,
+            'contactTypeOptions' => $this->contactTypeOptions($schoolEnabled),
             'students' => $legacyOptions['students'],
             'classrooms' => $legacyOptions['classrooms'],
             'tags' => $this->tags($organization->id),
+            'companies' => $companies,
+            'preselectedCompanyIds' => $preselectedCompanyIds,
+            'schoolEnabled' => $schoolEnabled,
             'isEdit' => false,
         ]);
     }
@@ -65,6 +85,12 @@ class ContactSettingsController extends Controller
         ]);
 
         $this->contactCatalogService->save($contact, $organization->id, $validated);
+        $this->companyContacts->syncForContact(
+            $contact,
+            $this->companyOptions($request),
+            $validated['customer_company_ids'] ?? [],
+            $request->user(),
+        );
 
         return redirect()
             ->route('settings.contacts.index')
@@ -75,15 +101,21 @@ class ContactSettingsController extends Controller
     {
         $organization = $this->resolveAuthorizedOrganization($request);
         abort_unless($contact->organization_id === $organization->id, 403);
-
-        $legacyOptions = $this->schoolCompatibility->options($organization->id);
+        $schoolEnabled = $this->features->enabled($organization, 'school');
+        $legacyOptions = $schoolEnabled
+            ? $this->schoolCompatibility->options($organization->id)
+            : ['students' => collect(), 'classrooms' => collect()];
+        $contact->load(['tags', 'customerCompanies']);
 
         return view('settings.contacts.form', [
-            'contact' => $this->schoolCompatibility->hydrate($contact->load(['tags'])),
-            'contactTypeOptions' => $this->contactTypeOptions(),
+            'contact' => $schoolEnabled ? $this->schoolCompatibility->hydrate($contact) : $contact,
+            'contactTypeOptions' => $this->contactTypeOptions($schoolEnabled),
             'students' => $legacyOptions['students'],
             'classrooms' => $legacyOptions['classrooms'],
             'tags' => $this->tags($organization->id),
+            'companies' => $this->companyOptions($request),
+            'preselectedCompanyIds' => [],
+            'schoolEnabled' => $schoolEnabled,
             'isEdit' => true,
         ]);
     }
@@ -95,6 +127,12 @@ class ContactSettingsController extends Controller
 
         $validated = $this->validateContact($request, $organization, $contact);
         $this->contactCatalogService->save($contact, $organization->id, $validated);
+        $this->companyContacts->syncForContact(
+            $contact,
+            $this->companyOptions($request),
+            $validated['customer_company_ids'] ?? [],
+            $request->user(),
+        );
 
         return redirect()
             ->route('settings.contacts.index')
@@ -161,7 +199,9 @@ class ContactSettingsController extends Controller
 
     private function validateContact(Request $request, Organization $organization, ?Contact $contact = null): array
     {
-        return $request->validate([
+        $schoolEnabled = $this->features->enabled($organization, 'school');
+        $companyIds = $this->companyOptions($request)->pluck('id')->all();
+        $rules = [
             'name' => ['required', 'string', 'max:255'],
             'phone' => [
                 'required',
@@ -178,33 +218,47 @@ class ContactSettingsController extends Controller
             'is_active' => ['required', 'boolean'],
             'relationship' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:2000'],
-            'student_ids' => ['nullable', 'array'],
-            'student_ids.*' => [Rule::exists('students', 'id')->where('organization_id', $organization->id)],
-            'new_students' => ['nullable', 'string', 'max:2000'],
-            'classroom_ids' => ['nullable', 'array'],
-            'classroom_ids.*' => [Rule::exists('classrooms', 'id')->where('organization_id', $organization->id)],
-            'new_classrooms' => ['nullable', 'string', 'max:2000'],
             'tag_ids' => ['nullable', 'array'],
             'tag_ids.*' => [Rule::exists('tags', 'id')->where('organization_id', $organization->id)],
             'new_tags' => ['nullable', 'string', 'max:1000'],
-        ]);
+            'customer_company_ids' => ['nullable', 'array'],
+            'customer_company_ids.*' => ['integer', Rule::in($companyIds)],
+        ];
+
+        if ($schoolEnabled) {
+            $rules += [
+                'student_ids' => ['nullable', 'array'],
+                'student_ids.*' => [Rule::exists('students', 'id')->where('organization_id', $organization->id)],
+                'new_students' => ['nullable', 'string', 'max:2000'],
+                'classroom_ids' => ['nullable', 'array'],
+                'classroom_ids.*' => [Rule::exists('classrooms', 'id')->where('organization_id', $organization->id)],
+                'new_classrooms' => ['nullable', 'string', 'max:2000'],
+            ];
+        }
+
+        $validated = $request->validate($rules);
+        $validated['preserve_school_links'] = ! $schoolEnabled;
+
+        return $validated;
     }
 
     /**
      * @return array<string, string>
      */
-    private function contactTypeOptions(): array
+    private function contactTypeOptions(bool $schoolEnabled): array
     {
-        return [
+        $options = [
             'unknown' => 'Não definido',
-            'student' => 'Aluno',
-            'parent' => 'Responsavel',
             'candidate' => 'Candidato',
             'prospect' => 'Lead / interessado',
             'supplier' => 'Fornecedor',
             'employee' => 'Colaborador',
             'community' => 'Comunidade',
         ];
+
+        return $schoolEnabled
+            ? ['student' => 'Aluno', 'parent' => 'Responsável'] + $options
+            : $options;
     }
 
     private function tags(int $organizationId)
@@ -214,5 +268,18 @@ class ContactSettingsController extends Controller
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
+    }
+
+    private function companyOptions(Request $request)
+    {
+        $user = $request->user();
+        $companies = $this->companyAccess->applyVisibility(
+            CustomerCompany::query()->orderBy('trade_name')->orderBy('legal_name'),
+            $user,
+        )->get();
+
+        return $companies
+            ->filter(fn (CustomerCompany $company) => $this->companyAccess->canLinkContacts($user, $company))
+            ->values();
     }
 }

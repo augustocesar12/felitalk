@@ -5,7 +5,7 @@
 <div class="page-header">
     <div>
         <h1>Contatos</h1>
-        <p>Gerencie responsaveis, alunos, candidatos e outros contatos da operacao.</p>
+        <p>Gerencie pessoas, dados de contato e seus vínculos com empresas.</p>
     </div>
     <a href="{{ route('settings.contacts.create') }}" class="btn-primary-erpro">
         <i class="bi bi-person-plus"></i> Novo contato
@@ -19,8 +19,11 @@
                 <th style="min-width:220px;">Contato</th>
                 <th style="min-width:140px;">Tipo</th>
                 <th style="min-width:110px;">Status</th>
-                <th style="min-width:220px;">Alunos</th>
-                <th style="min-width:200px;">Turmas</th>
+                <th style="min-width:220px;">Empresas</th>
+                @if($schoolEnabled)
+                    <th style="min-width:220px;">Alunos</th>
+                    <th style="min-width:200px;">Turmas</th>
+                @endif
                 <th style="min-width:200px;">Tags</th>
                 <th class="no-sort" style="width:240px;">Acoes</th>
             </tr>
@@ -35,7 +38,7 @@
                             <div style="font-size:12px;color:#6b7280;">{{ $contact->email }}</div>
                         @endif
                     </td>
-                    <td>{{ $contactTypeOptions[$contact->contact_type] ?? $contact->contact_type }}</td>
+                    <td>{{ $contactTypeOptions[$contact->contact_type] ?? 'Contato legado' }}</td>
                     <td>
                         @if($contact->is_active)
                             <span class="badge-erpro badge-green">Ativo</span>
@@ -43,6 +46,14 @@
                             <span class="badge-erpro badge-gray">Inativo</span>
                         @endif
                     </td>
+                    <td>
+                        @forelse($contact->customerCompanies as $company)
+                            <a href="{{ route('customer-companies.show', $company) }}" class="badge-erpro badge-blue" style="margin:0 6px 6px 0;text-decoration:none;">{{ $company->displayName() }}</a>
+                        @empty
+                            <span style="color:#9ca3af;">Sem empresa</span>
+                        @endforelse
+                    </td>
+                    @if($schoolEnabled)
                     <td>
                         @forelse($contact->students as $student)
                             <span class="badge-erpro badge-blue" style="margin:0 6px 6px 0;">{{ $student->name }}</span>
@@ -57,6 +68,7 @@
                             <span style="color:#9ca3af;">Sem turmas</span>
                         @endforelse
                     </td>
+                    @endif
                     <td>
                         @forelse($contact->tags as $tag)
                             <span class="badge-erpro badge-yellow" style="margin:0 6px 6px 0;">{{ $tag->name }}</span>
@@ -116,7 +128,7 @@
                 </tr>
             @empty
                 <tr>
-                    <td colspan="7" style="text-align:center;color:#9ca3af;">Nenhum contato cadastrado.</td>
+                    <td colspan="{{ $schoolEnabled ? 8 : 6 }}" style="text-align:center;color:#9ca3af;">Nenhum contato cadastrado.</td>
                 </tr>
             @endforelse
         </tbody>
@@ -125,10 +137,13 @@
 <div class="ft-mobile-records" aria-label="Contatos">
     @forelse($contacts as $contact)
         <x-mobile-record-card :title="$contact->name ?: 'Contato'" :subtitle="$contact->phone" :status="$contact->is_active ? 'Ativo' : 'Inativo'">
-            <p><strong>Tipo:</strong> {{ $contactTypeOptions[$contact->contact_type] ?? $contact->contact_type }}</p>
+            <p><strong>Tipo:</strong> {{ $contactTypeOptions[$contact->contact_type] ?? 'Contato legado' }}</p>
             @if($contact->email)<p><strong>E-mail:</strong> {{ $contact->email }}</p>@endif
-            <p><strong>Alunos:</strong> {{ $contact->students->pluck('name')->join(', ') ?: 'Nenhum' }}</p>
-            <p><strong>Turmas:</strong> {{ $contact->classrooms->pluck('name')->join(', ') ?: 'Nenhuma' }}</p>
+            <p><strong>Empresas:</strong> {{ $contact->customerCompanies->map->displayName()->join(', ') ?: 'Nenhuma' }}</p>
+            @if($schoolEnabled)
+                <p><strong>Alunos:</strong> {{ $contact->students->pluck('name')->join(', ') ?: 'Nenhum' }}</p>
+                <p><strong>Turmas:</strong> {{ $contact->classrooms->pluck('name')->join(', ') ?: 'Nenhuma' }}</p>
+            @endif
             <p><strong>Tags:</strong> {{ $contact->tags->pluck('name')->join(', ') ?: 'Nenhuma' }}</p>
             <a class="btn-outline-erpro" href="{{ route('settings.contacts.edit', $contact) }}">Editar contato</a>
         </x-mobile-record-card>
