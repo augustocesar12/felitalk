@@ -12,7 +12,25 @@
     let submitted = false;
     let active = false;
     let attempt = 0;
+    let attemptId = null;
     let waitTimer = null;
+
+    const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
+    const postDiagnostic = data => {
+        if (!script.dataset.diagnosticsUrl || !attemptId) return;
+        fetch(script.dataset.diagnosticsUrl, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': csrfToken()
+            },
+            credentials: 'same-origin',
+            keepalive: true,
+            body: JSON.stringify({attempt_id: attemptId, ...data})
+        }).catch(() => {});
+    };
+    const oauthStatus = value => ['connected', 'not_authorized', 'unknown'].includes(value) ? value : 'other';
 
     const setStatus = (message, error = false) => {
         status.textContent = message;
@@ -31,12 +49,14 @@
     const waitForCounterpart = () => {
         if (waitTimer !== null || !active || submitting) return;
         waitTimer = setTimeout(() => {
-            const missing = !authorizationCode
+            const missing = !authorizationCode ? 'authorization_code' : !signupData?.waba_id ? 'waba_data' : 'phone_number';
+            const missingLabel = missing === 'authorization_code'
                 ? 'o código de autorização'
-                : !signupData?.waba_id
+                : missing === 'waba_data'
                     ? 'os dados da conta WhatsApp'
                     : 'o número de telefone';
-            fail(`A Meta não devolveu ${missing}. Inicie uma nova conexão.`);
+            postDiagnostic({stage: 'counterpart_timeout', missing});
+            fail(`A Meta não devolveu ${missingLabel}. Inicie uma nova conexão.`);
         }, 90000);
     };
     const loadSdk = () => new Promise((resolve, reject) => {
@@ -64,7 +84,7 @@
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                    'X-CSRF-TOKEN': csrfToken()
                 },
                 credentials: 'same-origin',
                 body: JSON.stringify({
@@ -97,18 +117,28 @@
         if (payload.event === 'FINISH' || payload.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') {
             signupData = payload.data || {};
             connectionMode = payload.event === 'FINISH' ? 'cloud_api' : 'coexistence';
+            postDiagnostic({
+                stage: 'embedded_signup_event',
+                embedded_event: payload.event,
+                has_waba_id: Boolean(signupData.waba_id),
+                has_phone_number_id: Boolean(signupData.phone_number_id),
+                connection_mode: connectionMode
+            });
             setStatus('Configuração concluída na Meta. Aguardando autorização…');
             waitForCounterpart();
             trySubmitConnection();
         } else if (payload.event === 'CANCEL') {
+            postDiagnostic({stage: 'embedded_signup_event', embedded_event: 'CANCEL'});
             fail('Conexão cancelada antes da conclusão.');
         } else if (payload.event === 'ERROR') {
+            postDiagnostic({stage: 'embedded_signup_event', embedded_event: 'ERROR'});
             fail('A Meta informou um erro durante a configuração.');
         }
     });
 
     button.addEventListener('click', async () => {
         const currentAttempt = ++attempt;
+        attemptId = `${Date.now()}-${currentAttempt}-${Math.random().toString(36).slice(2, 14)}`;
         button.disabled = true;
         active = false;
         stopWaiting();
@@ -128,9 +158,16 @@
             if (currentAttempt !== attempt) return;
             window.FB.init({appId: publicConfig.app_id, cookie: true, xfbml: false, version: publicConfig.graph_version});
             active = true;
+            postDiagnostic({stage: 'signup_started'});
             window.FB.login(login => {
                 if (!active || currentAttempt !== attempt || submitted) return;
                 const code = login?.authResponse?.code;
+                postDiagnostic({
+                    stage: 'oauth_callback',
+                    oauth_status: oauthStatus(login?.status),
+                    has_auth_response: Boolean(login?.authResponse),
+                    has_code: Boolean(code)
+                });
                 if (code) {
                     authorizationCode = code;
                     setStatus('Autorização recebida. Aguardando os dados da conta…');
@@ -146,7 +183,10 @@
                 extras: {version: 'v4', setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3'}
             });
         } catch (error) {
-            if (currentAttempt === attempt) fail(error.message || 'Não foi possível abrir a Meta.');
+            if (currentAttempt === attempt) {
+                postDiagnostic({stage: 'client_error'});
+                fail(error.message || 'Não foi possível abrir a Meta.');
+            }
         }
     });
 })();

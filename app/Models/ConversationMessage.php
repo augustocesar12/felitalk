@@ -27,6 +27,8 @@ class ConversationMessage extends Model
         'department_id',
         'whatsapp_instance_id',
         'external_message_id',
+        'reply_to_message_id',
+        'reply_to_external_message_id',
         'direction',
         'sender_type',
         'sender_user_id',
@@ -157,6 +159,11 @@ class ConversationMessage extends Model
         return $this->belongsTo(User::class, 'sender_user_id');
     }
 
+    public function replyToMessage(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reply_to_message_id');
+    }
+
     public function editedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'edited_by');
@@ -202,6 +209,32 @@ class ConversationMessage extends Model
             ?: ($attachmentLabel
                 ? '['.self::typeLabel($this->message_type).'] '.$attachmentLabel
                 : '['.self::typeLabel($this->message_type).']');
+    }
+
+    /** @return array{message_id:?int,label:string,body:string}|null */
+    public function replyPreview(): ?array
+    {
+        $snapshot = is_array($this->payload['reply_context'] ?? null)
+            ? $this->payload['reply_context']
+            : [];
+        $quoted = $this->replyToMessage;
+
+        if (! $quoted && ! $this->reply_to_external_message_id && $snapshot === []) {
+            return null;
+        }
+
+        $label = $quoted
+            ? ($quoted->direction === 'inbound'
+                ? ($quoted->conversation?->contact?->name ?: 'Cliente')
+                : ($quoted->senderUser?->name ?: 'Atendente'))
+            : (string) ($snapshot['label'] ?? 'Mensagem citada');
+        $body = $quoted?->displayBody() ?: (string) ($snapshot['body'] ?? '[Mensagem não disponível]');
+
+        return [
+            'message_id' => $quoted?->id ?? ($snapshot['message_id'] ?? null),
+            'label' => $label,
+            'body' => Str::limit($body, 240),
+        ];
     }
 
     public function displayEditLabel(): ?string

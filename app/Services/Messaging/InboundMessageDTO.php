@@ -41,6 +41,7 @@ final readonly class InboundMessageDTO
                 mimeType: $data['media_mime_type'] ?? null,
             ) : null,
             occurredAt: $data['received_at'] ?? now(),
+            replyTo: $data['reply_to_external_message_id'] ?? null,
             metadata: array_filter([
                 'event_name' => $data['event_name'] ?? null,
                 'instance_name' => $data['instance_name'] ?? null,
@@ -50,6 +51,8 @@ final readonly class InboundMessageDTO
                 'is_group' => $data['is_group'] ?? false,
                 'is_channel' => $data['is_channel'] ?? false,
                 'is_broadcast' => $data['is_broadcast'] ?? false,
+                'reply_to_participant' => $data['reply_to_participant'] ?? null,
+                'reply_to_body' => $data['reply_to_body'] ?? null,
             ], static fn (mixed $value): bool => $value !== null),
             legacy: $data,
         );
@@ -66,6 +69,9 @@ final readonly class InboundMessageDTO
         $legacy['media_url'] = $this->media?->providerMediaId ?? $this->media?->url;
         $legacy['media_mime_type'] = $this->media?->mimeType;
         $legacy['received_at'] = $this->occurredAt;
+        $legacy['reply_to_external_message_id'] = $this->replyTo;
+        $legacy['reply_to_participant'] = $this->metadata['reply_to_participant'] ?? null;
+        $legacy['reply_to_body'] = $this->metadata['reply_to_body'] ?? null;
 
         return $legacy;
     }

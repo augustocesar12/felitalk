@@ -198,7 +198,7 @@
             errors: @json($errors->all()),
         };
         window.erproTutorial = {
-            enabled: @json((bool) ((auth()->user()?->tutorials_enabled ?? true) && (auth()->user()?->organization?->tutorialsEnabled() ?? true))),
+            enabled: @json((bool) (config('tutorials.enabled', false) && (auth()->user()?->tutorials_enabled ?? true) && (auth()->user()?->organization?->tutorialsEnabled() ?? true))),
             payload: @json($activeTutorialPayload),
             progressUrlTemplate: @json(route('tutorials.progress.update', ['tutorialKey' => '__TUTORIAL__'])),
         };

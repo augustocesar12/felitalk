@@ -15,7 +15,8 @@ class TutorialProgressService
     public function currentPayload(?User $user, ?string $routeName): ?array
     {
         if (
-            ! $user
+            ! config('tutorials.enabled', false)
+            || ! $user
             || ! $routeName
             || $user->tutorials_enabled === false
             || ! ($user->organization?->tutorialsEnabled() ?? true)
@@ -76,6 +77,8 @@ class TutorialProgressService
 
     public function update(User $user, string $tutorialKey, string $action, ?int $stepIndex = null): UserTutorialProgress
     {
+        abort_unless(config('tutorials.enabled', false), 404);
+
         $tutorial = $this->catalogService->find($tutorialKey);
         abort_unless($tutorial !== null, 404);
 

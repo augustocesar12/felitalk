@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Contact;
+use App\Models\CustomerCompany;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Models\Student;
@@ -21,6 +22,7 @@ class ContactSettingsTest extends TestCase
             'name' => 'Empresa Base',
             'timezone' => 'America/Sao_Paulo',
             'is_active' => true,
+            'settings' => ['feature_entitlements' => ['school' => true]],
         ]);
 
         $student = Student::query()->create([
@@ -89,6 +91,83 @@ class ContactSettingsTest extends TestCase
         $this->assertSame('Juliana Rocha Atualizada', $contact->name);
         $this->assertSame('parent', $contact->contact_type);
         $this->assertSame('Aluno Base', $contact->student_name);
+    }
+
+    public function test_generic_contact_screen_hides_school_fields_and_syncs_multiple_companies(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+            'settings' => ['feature_entitlements' => ['school' => false]],
+        ]);
+        $foreign = Organization::query()->create([
+            'name' => 'Outro tenant',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_MANAGER,
+        ]);
+        $first = CustomerCompany::query()->create(['organization_id' => $organization->id, 'legal_name' => 'Empresa Um']);
+        $second = CustomerCompany::query()->create(['organization_id' => $organization->id, 'legal_name' => 'Empresa Dois']);
+        $foreignCompany = CustomerCompany::query()->create(['organization_id' => $foreign->id, 'legal_name' => 'Empresa Externa']);
+
+        $this->actingAs($manager)
+            ->get('/settings/contacts/create')
+            ->assertOk()
+            ->assertSee('Empresas vinculadas')
+            ->assertSee('Empresa Um')
+            ->assertDontSee('Alunos vinculados')
+            ->assertDontSee('Criar novas turmas')
+            ->assertDontSee('Empresa Externa');
+
+        $this->actingAs($manager)
+            ->post('/settings/contacts', [
+                'name' => 'Contato empresarial',
+                'phone' => '5511987654321',
+                'contact_type' => 'prospect',
+                'is_active' => '1',
+                'customer_company_ids' => [$first->id, $second->id],
+            ])
+            ->assertRedirect('/settings/contacts');
+
+        $contact = Contact::query()->where('phone', '5511987654321')->firstOrFail();
+        $this->assertEqualsCanonicalizing(
+            [$first->id, $second->id],
+            $contact->customerCompanies()->pluck('customer_companies.id')->all(),
+        );
+
+        $this->actingAs($manager)
+            ->put("/settings/contacts/{$contact->id}", [
+                'name' => 'Contato empresarial',
+                'phone' => '5511987654321',
+                'contact_type' => 'prospect',
+                'is_active' => '1',
+                'customer_company_ids' => [$second->id],
+            ])
+            ->assertRedirect('/settings/contacts');
+
+        $this->assertSame(
+            [$second->id],
+            $contact->customerCompanies()->pluck('customer_companies.id')->all(),
+        );
+
+        $this->actingAs($manager)
+            ->put("/settings/contacts/{$contact->id}", [
+                'name' => 'Contato empresarial',
+                'phone' => '5511987654321',
+                'contact_type' => 'prospect',
+                'is_active' => '1',
+                'customer_company_ids' => [$foreignCompany->id],
+            ])
+            ->assertSessionHasErrors('customer_company_ids.0');
+
+        $this->assertSame(
+            [$second->id],
+            $contact->customerCompanies()->pluck('customer_companies.id')->all(),
+        );
     }
 
     public function test_attendant_cannot_access_contact_settings(): void

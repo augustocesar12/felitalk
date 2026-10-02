@@ -11,6 +11,7 @@
             $mimeType = strtolower((string) ($attachment?->mime_type ?? $message->media_mime_type ?? ''));
             $messageType = strtolower((string) ($message->message_type ?? ''));
             $displayBody = $message->displayBody();
+            $replyPreview = $message->replyPreview();
             $mediaUrl = $attachment
                 ? route('conversations.attachments.show', [$message->conversation_id, $attachment])
                 : ($mediaCaptureStatus === null ? $message->media_url : null);
@@ -52,6 +53,17 @@
                 }
             }
         @endphp
+        @if($replyPreview)
+            <button
+                type="button"
+                class="message-reply-reference"
+                @if($replyPreview['message_id']) data-scroll-to-message="{{ $replyPreview['message_id'] }}" @endif
+                aria-label="Ir para a mensagem citada"
+            >
+                <strong>{{ $replyPreview['label'] }}</strong>
+                <span>{{ $replyPreview['body'] }}</span>
+            </button>
+        @endif
         @if($message->department?->name)
             <div style="font-size:11px;font-weight:700;color:#6b7280;margin-bottom:4px;">
                 {{ $message->department->name }}
@@ -222,6 +234,15 @@
                 <span>{{ $message->displayStatusLabel() }}</span>
             @endif
         </div>
+        @if(($canReply ?? false) && (filled($message->external_message_id) || blank($message->whatsapp_instance_id)) && ! $message->isDeletedFromPanel())
+            <button
+                type="button"
+                class="message-quote-reply"
+                data-reply-message-id="{{ $message->id }}"
+                data-reply-label="{{ $message->direction === 'inbound' ? 'Cliente' : ($message->senderUser?->name ?: 'Atendente') }}"
+                data-reply-preview="{{ \Illuminate\Support\Str::limit($displayBody, 180) }}"
+            ><i class="bi bi-reply"></i> Responder</button>
+        @endif
         @if($canEditMessage || $canDeleteMessage)
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
                 @if($canDeleteMessage)
