@@ -25,3 +25,5 @@ Esta fase cria uma página visual separada do Dashboard operacional. A rota aute
 - API ou provisionamento do FeliMeet.
 
 Nenhum dado demonstrativo é persistido. Esta fase não cria migrations, tabelas, APIs ou novas regras de entitlement.
+
+As métricas locais reais e as decisões adotadas na etapa seguinte estão documentadas em `docs/customer-area-phase-2a.md`.

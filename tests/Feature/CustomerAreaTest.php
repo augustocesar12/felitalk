@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ApiUsageLog;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
 use App\Models\User;
@@ -22,7 +23,9 @@ class CustomerAreaTest extends TestCase
             ->assertOk()
             ->assertViewIs('customer-area.index')
             ->assertSee('Área do Cliente')
-            ->assertSee('Prévia visual · dados demonstrativos')
+            ->assertSee('Dados locais do FeliTalk')
+            ->assertSee('Não sincronizado')
+            ->assertDontSee('FeliTalk Professional')
             ->assertSee('href="'.route('customer-area.index').'"', false);
 
         $this->actingAs($admin)->get(route('dashboard'))
@@ -52,8 +55,7 @@ class CustomerAreaTest extends TestCase
 
         $this->actingAs($admin)->get(route('customer-area.index'))
             ->assertOk()
-            ->assertSee('Custos de IA')
-            ->assertSee('Consumo de IA')
+            ->assertSee('Custo estimado de IA')
             ->assertDontSee('Custos Meta')
             ->assertDontSee('Classificação das mensagens')
             ->assertDontSee('data-meta-component=', false);
@@ -67,11 +69,47 @@ class CustomerAreaTest extends TestCase
         $this->actingAs($admin)->get(route('customer-area.index', ['period' => '90d']))
             ->assertOk()
             ->assertViewHas('selectedPeriod', '90d')
-            ->assertSee('Custos de IA')
+            ->assertSee('Custo estimado de IA')
             ->assertSee('Custos Meta')
             ->assertSee('Classificação das mensagens')
             ->assertSee('data-meta-component="classification"', false)
-            ->assertSee('Webhook Meta OK');
+            ->assertSee('Dados da Meta ainda não disponíveis')
+            ->assertDontSee('Webhook Meta OK')
+            ->assertDontSee('Plano ativo')
+            ->assertDontSee('R$ 326,80');
+    }
+
+    public function test_selected_period_drives_real_ai_usage_without_commercial_values(): void
+    {
+        [$organization, $admin] = $this->tenant();
+        $this->grant($organization, ['conversations' => true, 'whatsapp_meta' => false]);
+        ApiUsageLog::query()->create([
+            'organization_id' => $organization->id,
+            'provider' => 'openai',
+            'feature' => 'ai_summary',
+            'model' => 'test-model',
+            'input_tokens' => 10,
+            'output_tokens' => 5,
+            'total_tokens' => 15,
+            'estimated_cost_usd' => 0.25,
+            'currency' => 'USD',
+        ]);
+        $oldUsage = ApiUsageLog::query()->create([
+            'organization_id' => $organization->id,
+            'provider' => 'openai',
+            'feature' => 'ai_intent',
+            'model' => 'test-model',
+            'estimated_cost_usd' => 2,
+            'currency' => 'USD',
+        ]);
+        $oldUsage->forceFill(['created_at' => now()->subDays(20), 'updated_at' => now()->subDays(20)])->saveQuietly();
+
+        $this->actingAs($admin)->get(route('customer-area.index', ['period' => '7d']))
+            ->assertOk()
+            ->assertViewHas('aiUsage', fn (array $usage) => $usage['calls'] === 1 && $usage['total_tokens'] === 15)
+            ->assertSee('USD 0,250000')
+            ->assertSee('1 chamadas no período')
+            ->assertDontSee('USD 2,250000');
     }
 
     /** @return array{Organization, User} */
