@@ -37,6 +37,9 @@
         @if($user?->isAdmin() && $user->hasFeature('attendance'))
             <a href="{{ route('dashboard') }}" class="sidebar-link {{ request()->routeIs('dashboard') ? 'active' : '' }}"><i class="bi bi-grid"></i><span>Dashboard</span></a>
         @endif
+        @if($user?->isAdmin())
+            <a href="{{ route('customer-area.index') }}" class="sidebar-link {{ request()->routeIs('customer-area.*') ? 'active' : '' }}"><i class="bi bi-person-badge"></i><span>Área do Cliente</span></a>
+        @endif
         <a href="{{ route('conversations.index') }}" title="Atendimentos" class="sidebar-link {{ request()->routeIs('conversations.*') && ! request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
             <i class="bi bi-chat-dots"></i><span>Atendimento</span>
         </a>

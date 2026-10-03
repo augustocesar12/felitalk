@@ -15,6 +15,7 @@ use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSyncController;
 use App\Http\Controllers\CrmOpportunityController;
+use App\Http\Controllers\CustomerAreaController;
 use App\Http\Controllers\CustomerCompanyCnpjLookupController;
 use App\Http\Controllers\CustomerCompanyController;
 use App\Http\Controllers\DashboardController;
@@ -180,6 +181,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
         ->middleware('throttle:5,1')
         ->name('settings.whatsapp.meta.connect');
     Route::get('/dashboard', DashboardController::class)->middleware('feature:attendance')->name('dashboard');
+    Route::get('/customer-area', CustomerAreaController::class)->name('customer-area.index');
     Route::middleware('feature:crm')->prefix('crm')->name('crm.')->group(function () {
         Route::get('/', [CrmOpportunityController::class, 'index'])->name('index');
         Route::post('/opportunities', [CrmOpportunityController::class, 'store'])->name('opportunities.store');
