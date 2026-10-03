@@ -6,13 +6,15 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\MetaEmbeddedSignupSetting;
 use App\Models\WhatsappInstance;
+use App\Services\CustomerUsageMetricsService;
 use App\Services\Onboarding\OnboardingManager;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Throwable;
 
 class DashboardController extends Controller
 {
-    public function __invoke(Request $request, OnboardingManager $onboarding): View
+    public function __invoke(Request $request, OnboardingManager $onboarding, CustomerUsageMetricsService $usageMetrics): View
     {
         abort_unless($request->user()?->isAdmin(), 403);
 
@@ -39,6 +41,8 @@ class DashboardController extends Controller
             ->where('is_active', true)->where('status', 'connected')
             ->selectRaw('provider, COUNT(*) AS total')->groupBy('provider')->pluck('total', 'provider');
         $metaSetting = MetaEmbeddedSignupSetting::active();
+        $sevenDayPeriod = $usageMetrics->period('7d');
+        $currentMonthPeriod = $usageMetrics->period('current_month');
 
         return view('dashboard', [
             'stats' => $stats,
@@ -56,6 +60,20 @@ class DashboardController extends Controller
             'evolutionAllowed' => $onboarding->providerAllowed($organization, 'evolution'),
             'metaReady' => $metaSetting?->isReady() ?? false,
             'recentConversations' => (clone $query)->with('contact:id,name')->orderByDesc('last_message_at')->orderByDesc('id')->limit(6)->get(['id', 'contact_id', 'status', 'last_message_at', 'unread_count']),
+            'sevenDayMessages' => $this->safely(fn () => $usageMetrics->messages((int) $organizationId, $sevenDayPeriod)),
+            'monthlyAiUsage' => $this->safely(fn () => $usageMetrics->aiSummary((int) $organizationId, $currentMonthPeriod)),
+            'storageUsage' => $this->safely(fn () => $usageMetrics->storage((int) $organizationId)),
         ]);
+    }
+
+    private function safely(callable $callback): mixed
+    {
+        try {
+            return $callback();
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return null;
+        }
     }
 }

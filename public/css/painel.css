@@ -1555,6 +1555,32 @@ body.settings-workspace .plan-feature-pill { font-size: 11px; }
 .ft-dashboard-recent-main small, .ft-dashboard-recent-meta { color: #64748b; font-size: 11px; }
 .ft-dashboard-recent-meta { display: grid; justify-items: end; gap: 3px; flex: 0 0 auto; }
 .ft-dashboard-recent-meta b { color: #087f6d; }
+.ft-dashboard-usage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.ft-dashboard-usage-card { display: grid; align-content: space-between; gap: 14px; min-width: 0; min-height: 190px; padding: 18px; border: 1px solid var(--ft-border); border-radius: 16px; background: #fff; box-shadow: var(--ft-shadow-card); }
+.ft-dashboard-usage-card.is-warning { border-top: 3px solid #e2a849; background: #fffdf8; }
+.ft-dashboard-usage-card.is-critical { border-top: 3px solid #cf5353; background: #fffafa; }
+.ft-dashboard-usage-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ft-dashboard-usage-heading > div { display: grid; gap: 2px; }
+.ft-dashboard-usage-heading strong { font-size: 14px; }
+.ft-dashboard-usage-heading small, .ft-dashboard-usage-note { color: #64748b; font-size: 10px; }
+.ft-dashboard-usage-heading > i { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 auto; border-radius: 10px; color: #087f6d; background: #e8f7f2; }
+.ft-dashboard-usage-values { display: flex; flex-wrap: wrap; gap: 8px 15px; color: #52636c; font-size: 11px; }
+.ft-dashboard-usage-values.is-stacked { display: grid; gap: 6px; }
+.ft-dashboard-usage-values b { color: var(--text-primary); font-size: 15px; font-variant-numeric: tabular-nums; }
+.ft-dashboard-message-spark { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: end; gap: 7px; height: 52px; }
+.ft-dashboard-message-spark-day { display: flex; align-items: end; justify-content: center; gap: 2px; height: 100%; }
+.ft-dashboard-message-spark-day i { width: min(40%, 11px); min-height: 2px; border-radius: 3px 3px 1px 1px; }
+.ft-dashboard-message-spark-day .is-received { background: #66c9b7; }
+.ft-dashboard-message-spark-day .is-sent { background: #087f6d; }
+.ft-dashboard-usage-empty { align-self: center; margin: 0; color: #64748b; font-size: 12px; }
+.ft-dashboard-usage-card > a { align-self: end; color: #087f6d; font-size: 11px; font-weight: 700; text-decoration: none; }
+.ft-dashboard-storage-value { display: flex; align-items: baseline; gap: 7px; }
+.ft-dashboard-storage-value strong { font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
+.ft-dashboard-storage-value span { color: #64748b; font-size: 11px; }
+.ft-dashboard-storage-track { height: 7px; overflow: hidden; border-radius: 99px; background: #e9efee; }
+.ft-dashboard-storage-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #22b89b, #087f6d); }
+.ft-dashboard-usage-card.is-warning .ft-dashboard-storage-track span { background: #d99b32; }
+.ft-dashboard-usage-card.is-critical .ft-dashboard-storage-track span { background: #c94b4b; }
 .ft-empty-state { display: grid; justify-items: center; gap: 6px; padding: 34px 16px; text-align: center; color: #52636c; }
 .ft-empty-state i { font-size: 28px; color: var(--ft-focus); }
 .ft-empty-state p { margin: 0; }
@@ -1582,6 +1608,7 @@ body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-settings
     .ft-dashboard-overview { grid-template-columns: 1fr; }
     .ft-dashboard-channels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ft-dashboard-channel-total { grid-column: 1 / -1; }
+    .ft-dashboard-usage { grid-template-columns: 1fr; }
 }
 @media (max-width: 767.98px) {
     .ft-dashboard-hero { align-items: stretch; flex-direction: column; padding: 22px; }
