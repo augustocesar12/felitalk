@@ -77,5 +77,53 @@
             <div class="ft-empty-state"><i class="bi bi-chat-dots" aria-hidden="true"></i><strong>Nenhum atendimento registrado</strong><p>As conversas recentes aparecerão aqui quando a operação começar.</p></div>
         @endforelse
     </section>
+
+    <div class="ft-dashboard-section-heading"><div><span>USO RESUMIDO</span><h2>Consumo local</h2></div><p>Visão compacta; o detalhamento permanece na Área do Cliente.</p></div>
+    <section class="ft-dashboard-usage" aria-label="Resumo local de uso e consumo">
+        <article class="ft-dashboard-usage-card">
+            <div class="ft-dashboard-usage-heading"><div><strong>Mensagens</strong><small>Últimos 7 dias</small></div><i class="bi bi-chat-left-text" aria-hidden="true"></i></div>
+            @if($sevenDayMessages)
+                <div class="ft-dashboard-usage-values"><span><b>{{ number_format($sevenDayMessages['received'], 0, ',', '.') }}</b> recebidas</span><span><b>{{ number_format($sevenDayMessages['sent'], 0, ',', '.') }}</b> enviadas</span></div>
+                <div class="ft-dashboard-message-spark" role="img" aria-label="Mensagens dos últimos sete dias: {{ collect($sevenDayMessages['points'])->map(fn ($day) => $day['label'].' — '.$day['received'].' recebidas e '.$day['sent'].' enviadas')->implode('; ') }}">
+                    @foreach($sevenDayMessages['points'] as $day)
+                        <span class="ft-dashboard-message-spark-day" title="{{ $day['label'] }}: {{ $day['received'] }} recebidas e {{ $day['sent'] }} enviadas">
+                            <i class="is-received" style="height: {{ $day['received'] ? max(8, round($day['received'] / $sevenDayMessages['max'] * 100)) : 0 }}%"></i>
+                            <i class="is-sent" style="height: {{ $day['sent'] ? max(8, round($day['sent'] / $sevenDayMessages['max'] * 100)) : 0 }}%"></i>
+                        </span>
+                    @endforeach
+                </div>
+            @else
+                <p class="ft-dashboard-usage-empty">Resumo temporariamente indisponível.</p>
+            @endif
+            <a href="{{ route('customer-area.index', ['period' => '7d']) }}">Ver detalhes <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+        </article>
+
+        <article class="ft-dashboard-usage-card">
+            <div class="ft-dashboard-usage-heading"><div><strong>Uso de IA</strong><small>Mês atual</small></div><i class="bi bi-cpu" aria-hidden="true"></i></div>
+            @if($monthlyAiUsage && $monthlyAiUsage['calls'] > 0)
+                <div class="ft-dashboard-usage-values is-stacked"><span><b>{{ number_format($monthlyAiUsage['calls'], 0, ',', '.') }}</b> chamadas</span><span><b>{{ number_format($monthlyAiUsage['total_tokens'], 0, ',', '.') }}</b> tokens</span><span title="Estimativa baseada no uso registrado pelo FeliTalk."><b>US$ {{ number_format($monthlyAiUsage['estimated_cost_usd'], 6, ',', '.') }}</b> estimados</span></div>
+                @if($monthlyAiUsage['has_unpriced_usage'])<small class="ft-dashboard-usage-note">A estimativa pode ser parcial.</small>@endif
+            @elseif($monthlyAiUsage)
+                <p class="ft-dashboard-usage-empty">Nenhum consumo de IA no mês.</p>
+            @else
+                <p class="ft-dashboard-usage-empty">Resumo temporariamente indisponível.</p>
+            @endif
+            <a href="{{ route('customer-area.index', ['period' => 'current_month']) }}">Ver consumo <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+        </article>
+
+        @if($storageUsage)
+            @php
+                $storageAttention = in_array($storageUsage['status'], ['warning', 'strong_warning', 'blocked'], true);
+                $storageCritical = in_array($storageUsage['status'], ['strong_warning', 'blocked'], true);
+            @endphp
+            <article class="ft-dashboard-usage-card {{ $storageAttention ? ($storageCritical ? 'is-critical' : 'is-warning') : '' }}">
+                <div class="ft-dashboard-usage-heading"><div><strong>Armazenamento</strong><small>Quota operacional local</small></div><i class="bi bi-cloud" aria-hidden="true"></i></div>
+                <div class="ft-dashboard-storage-value"><strong>{{ $storageUsage['percent'] }}%</strong><span>utilizado</span></div>
+                <div class="ft-dashboard-storage-track" role="progressbar" aria-label="Armazenamento operacional utilizado" aria-valuenow="{{ $storageUsage['percent'] }}" aria-valuemin="0" aria-valuemax="100"><span style="width: {{ $storageUsage['percent'] }}%"></span></div>
+                @if($storageAttention)<small class="ft-dashboard-usage-note">{{ $storageCritical ? 'Ação recomendada: capacidade próxima ou no limite.' : 'Atenção: utilização acima de 80%.' }}</small>@endif
+                <a href="{{ route('customer-area.index') }}">Ver armazenamento <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+            </article>
+        @endif
+    </section>
 </div>
 @endsection
