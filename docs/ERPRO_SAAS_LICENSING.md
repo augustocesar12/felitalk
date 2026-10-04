@@ -26,6 +26,26 @@ Uma falha de comunicação preserva o último grant somente até `valid_until` (
 
 Requests comuns usam snapshot válido. Quando ele está desatualizado mas ainda autorizado, apenas um job de refresh é enfileirado por licença. Um cache lock impede refresh remoto concorrente. `erpro:sync`, executado a cada 15 minutos, é o fallback periódico.
 
+### Contrato comercial v2
+
+Respostas com `schema_version >= 2` preservam `commercial_contract` integralmente no snapshot. Entitlements canônicos e limites efetivos têm precedência sobre os campos legados. Para cada quota, o FeliTalk usa exclusivamente `effective`; `base` e `addon` não são recalculados localmente. `unlimited=true` mantém `effective=null`, sem valores mágicos ou cálculo percentual. Storage permanece em bytes no domínio e só é formatado na interface.
+
+Se um limite específico não existir no contrato v2, a leitura usa os aliases conhecidos do `limits` legado. Snapshots sem `schema_version` continuam sendo interpretados como v1. A Área do Cliente combina essa projeção comercial com o uso local, sem chamar o ERPRO durante o render.
+
+Sincronização administrativa de uma organização:
+
+```bash
+php artisan erpro:sync --organization=ORGANIZATION_ID
+```
+
+Sincronização de todas as organizações:
+
+```bash
+php artisan erpro:sync
+```
+
+O sucesso pode ser verificado em `organization_licenses.last_validated_at`, `snapshot.schema_version`, `snapshot.commercial_contract` e no log `erpro_license_sync_completed`. Esses comandos devem ser executados somente no ambiente pretendido e não fazem parte do deploy desta fase.
+
 ## Propagação imediata
 
 `POST /webhooks/erpro/licensing` exige event ID, timestamp recente e HMAC-SHA256 sobre `timestamp.body`. Eventos são persistidos por UUID para idempotência, limitados ao produto FeliTalk e localizados pelo UUID externo do tenant. Um evento válido enfileira a revalidação; ele não concede acesso diretamente.

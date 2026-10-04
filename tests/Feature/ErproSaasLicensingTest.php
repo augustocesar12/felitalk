@@ -37,6 +37,8 @@ class ErproSaasLicensingTest extends TestCase
         $result = app(ErproLicenseService::class)->refresh($license, true);
 
         $this->assertTrue($result->snapshot['valid']);
+        $this->assertSame(2, $result->snapshot['schema_version']);
+        $this->assertSame(10, data_get($result->snapshot, 'commercial_contract.limits.agents.effective'));
         $this->assertTrue($result->snapshot['entitlements']['crm']);
         $this->assertFalse($result->snapshot['entitlements']['meetings']);
         $this->assertSame(25, $result->snapshot['limits']['crm']);
@@ -237,6 +239,7 @@ class ErproSaasLicensingTest extends TestCase
     {
         return [
             'valid' => true,
+            'schema_version' => 2,
             'reason' => 'ok',
             'deployment_type' => 'saas_multitenant',
             'status' => 'active',
@@ -246,6 +249,12 @@ class ErproSaasLicensingTest extends TestCase
             'plan' => ['id' => 78, 'slug' => 'pro', 'name' => 'Pro', 'status' => 'active'],
             'entitlements' => ['crm' => true, 'meetings' => false],
             'limits' => ['crm' => 25],
+            'commercial_contract' => [
+                'entitlements' => ['crm' => true, 'felimeet' => false],
+                'limits' => [
+                    'agents' => ['unit' => 'users', 'base' => 8, 'addon' => 2, 'effective' => 10, 'unlimited' => false],
+                ],
+            ],
             'license' => ['id' => 77, 'modules' => ['crm'], 'expires_at' => now()->addMonth()->toDateString(), 'grace_until' => null],
             'expires_at' => now()->addMonth()->toDateString(),
             'validated_at' => now()->toIso8601String(),

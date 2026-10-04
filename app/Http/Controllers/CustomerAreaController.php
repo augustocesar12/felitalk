@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\CustomerEntitlementUsageService;
 use App\Services\CustomerUsageMetricsService;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -9,8 +10,11 @@ use Throwable;
 
 class CustomerAreaController extends Controller
 {
-    public function __invoke(Request $request, CustomerUsageMetricsService $metrics): View
-    {
+    public function __invoke(
+        Request $request,
+        CustomerUsageMetricsService $metrics,
+        CustomerEntitlementUsageService $entitlementUsage,
+    ): View {
         abort_unless($request->user()?->isAdmin(), 403);
 
         $periods = [
@@ -24,17 +28,20 @@ class CustomerAreaController extends Controller
             : '30d';
         $organization = $request->user()->organization;
         $period = $metrics->period($selectedPeriod);
+        $commercial = $this->safely(fn () => $entitlementUsage->for($organization), [
+            'plan' => null, 'schema_version' => null, 'stale' => false, 'entitlements' => [], 'limits' => [],
+        ]);
 
         return view('customer-area.index', [
             'periods' => $periods,
             'selectedPeriod' => $selectedPeriod,
             'period' => $period,
-            'hasMetaEntitlement' => $organization->hasFeature('whatsapp_meta'),
+            'hasMetaEntitlement' => ($commercial['entitlements']['whatsapp_meta'] ?? false) === true
+                && data_get($organization->settings, 'feature_entitlements.whatsapp_meta') !== false,
+            'commercial' => $commercial,
             'messageMetrics' => $this->safely(fn () => $metrics->messages((int) $organization->id, $period), [
                 'sent' => 0, 'received' => 0, 'total' => 0, 'points' => [], 'max' => 1,
             ]),
-            'currentUsage' => $this->safely(fn () => $metrics->currentUsage((int) $organization->id), null),
-            'storageUsage' => $this->safely(fn () => $metrics->storage((int) $organization->id), null),
             'aiUsage' => $this->safely(fn () => $metrics->aiUsage((int) $organization->id, $period), [
                 'calls' => 0, 'input_tokens' => 0, 'output_tokens' => 0, 'total_tokens' => 0,
                 'estimated_cost_usd' => 0.0, 'has_unpriced_usage' => false, 'by_feature' => [], 'by_model' => [],
