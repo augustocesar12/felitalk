@@ -14,6 +14,8 @@ use Throwable;
 
 class ErproLicenseService
 {
+    public function __construct(private readonly CommercialEntitlementService $commercial) {}
+
     public function refresh(OrganizationLicense $license, bool $force = false): OrganizationLicense
     {
         if (request()->attributes->has('platform_view')) {
@@ -43,36 +45,9 @@ class ErproLicenseService
     public function allows(OrganizationLicense $license, string $feature): bool
     {
         $license = $this->resolveSnapshot($license);
+        $entitlement = $this->commercial->entitlement($license, $feature);
 
-        $slugs = [$feature];
-        // Existing ERPRO catalogs use a hyphen while FeliTalk uses an underscore.
-        // Keep this alias even when production has an older cached config file.
-        if ($feature === 'whatsapp_meta') {
-            $slugs[] = 'whatsapp-meta';
-        }
-        $mappedSlug = config('event_engine.module_map.'.$feature);
-        if (is_string($mappedSlug) && $mappedSlug !== '') {
-            $slugs[] = $mappedSlug;
-        }
-        $slugs = array_unique($slugs);
-        $entitlements = (array) ($license->snapshot['entitlements'] ?? []);
-        $modules = (array) ($license->snapshot['modules'] ?? []);
-
-        foreach ($slugs as $slug) {
-            if (array_key_exists($slug, $entitlements)) {
-                return $this->hasUsableGrant($license) && $entitlements[$slug] === true;
-            }
-        }
-
-        $allowed = false;
-        foreach ($slugs as $slug) {
-            if (in_array($slug, $modules, true)) {
-                $allowed = true;
-                break;
-            }
-        }
-
-        return $this->hasUsableGrant($license) && $allowed;
+        return $this->hasUsableGrant($license) && $entitlement === true;
     }
 
     public function limit(OrganizationLicense $license, string $limit): int|float|string|null
@@ -82,7 +57,7 @@ class ErproLicenseService
             return null;
         }
 
-        return data_get($license->snapshot, 'limits.'.$limit);
+        return $this->commercial->limit($license, $limit)['effective'] ?? null;
     }
 
     private function resolveSnapshot(OrganizationLicense $license): OrganizationLicense
@@ -135,6 +110,7 @@ class ErproLicenseService
                 'last_error' => $valid ? null : $reason,
                 'valid_until' => $validUntil,
                 'snapshot' => [
+                    'schema_version' => max(1, (int) ($data['schema_version'] ?? 1)),
                     'valid' => $valid,
                     'reason' => $reason,
                     'deployment_type' => $data['deployment_type'] ?? $license->deployment_type,
@@ -146,6 +122,9 @@ class ErproLicenseService
                     'modules' => $modules,
                     'entitlements' => $entitlements,
                     'limits' => $valid ? (array) ($data['limits'] ?? []) : [],
+                    'commercial_contract' => $valid && is_array($data['commercial_contract'] ?? null)
+                        ? $data['commercial_contract']
+                        : [],
                     'validated_at' => $data['validated_at'] ?? $attemptedAt->toIso8601String(),
                 ],
             ]);
