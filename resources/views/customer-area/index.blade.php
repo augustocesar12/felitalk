@@ -14,13 +14,15 @@
         if ($bytes >= 1024) return number_format($bytes / 1024, 1, ',', '.').' KB';
         return number_format($bytes, 0, ',', '.').' B';
     };
-    $storageState = match($storageUsage['status'] ?? null) {
-        'blocked' => ['critical', 'Quota atingida'],
-        'strong_warning' => ['critical', 'Atenção'],
-        'warning' => ['attention', 'Em atenção'],
-        'normal' => ['normal', 'Normal'],
-        default => ['normal', 'Indisponível'],
-    };
+    $limitDefinitions = [
+        'agents' => ['label' => 'Atendentes', 'icon' => 'bi-people'],
+        'departments' => ['label' => 'Departamentos', 'icon' => 'bi-diagram-3'],
+        'channels' => ['label' => 'Canais', 'icon' => 'bi-broadcast-pin'],
+        'storage' => ['label' => 'Armazenamento', 'icon' => 'bi-cloud'],
+    ];
+    $formatLimitValue = static fn (array $row, mixed $value): string => $row['unit'] === 'bytes'
+        ? $formatBytes((int) $value)
+        : number_format((int) $value, 0, ',', '.');
 @endphp
 <div class="container-erpro ft-customer-area">
     <header class="ft-customer-header">
@@ -43,8 +45,13 @@
     <section class="ft-customer-summary" aria-label="Resumo de uso da conta">
         <article class="ft-customer-summary-card is-plan">
             <div class="ft-customer-card-label"><span>Plano atual</span><i class="bi bi-stars" aria-hidden="true"></i></div>
-            <strong>Não sincronizado</strong>
-            <span class="ft-customer-status"><i class="bi bi-info-circle" aria-hidden="true"></i> Dados comerciais virão do ERPRO</span>
+            <strong>{{ data_get($commercial, 'plan.name') ?: 'Não sincronizado' }}</strong>
+            @if(data_get($commercial, 'plan'))
+                <span class="ft-customer-status is-active"><i class="bi bi-check-circle" aria-hidden="true"></i> {{ data_get($commercial, 'plan.status') === 'active' ? 'Plano ativo' : 'Status: '.(data_get($commercial, 'plan.status') ?: 'não informado') }}</span>
+                @if($commercial['stale'])<small class="ft-customer-stale"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Dados comerciais podem estar desatualizados.</small>@endif
+            @else
+                <span class="ft-customer-status"><i class="bi bi-info-circle" aria-hidden="true"></i> Contrato comercial indisponível</span>
+            @endif
         </article>
         <article class="ft-customer-summary-card">
             <div class="ft-customer-card-label"><span>Mensagens enviadas</span><i class="bi bi-arrow-up-right" aria-hidden="true"></i></div>
@@ -66,31 +73,41 @@
     <section class="ft-customer-content-grid">
         <article class="ft-customer-panel ft-customer-limits" aria-labelledby="usage-title">
             <div class="ft-customer-panel-heading">
-                <div><span>SNAPSHOT ATUAL</span><h2 id="usage-title">Uso de recursos locais</h2><p>Sem limites comerciais até a sincronização com o ERPRO.</p></div>
+                <div><span>CONTRATO E USO</span><h2 id="usage-title">Entitlements e limites</h2><p>Uso local real comparado ao limite efetivo do ERPRO.</p></div>
                 <i class="bi bi-sliders2" aria-hidden="true"></i>
             </div>
             <div class="ft-customer-limit-list">
-                <div class="ft-customer-limit-row is-snapshot">
-                    <span class="ft-customer-limit-icon"><i class="bi bi-people" aria-hidden="true"></i></span>
-                    <div class="ft-customer-limit-main"><div><strong>Atendentes utilizados</strong><span>{{ $currentUsage ? number_format($currentUsage['users']['used'], 0, ',', '.').' utilizados' : 'Indisponível' }}</span></div><small>Limite contratual ainda não sincronizado</small></div>
-                </div>
-                <div class="ft-customer-limit-row is-snapshot">
-                    <span class="ft-customer-limit-icon"><i class="bi bi-diagram-3" aria-hidden="true"></i></span>
-                    <div class="ft-customer-limit-main"><div><strong>Departamentos utilizados</strong><span>{{ $currentUsage ? number_format($currentUsage['departments']['used'], 0, ',', '.').' utilizados' : 'Indisponível' }}</span></div><small>Somente departamentos ativos</small></div>
-                </div>
-                <div class="ft-customer-limit-row is-snapshot">
-                    <span class="ft-customer-limit-icon"><i class="bi bi-broadcast-pin" aria-hidden="true"></i></span>
-                    <div class="ft-customer-limit-main"><div><strong>Canais utilizados</strong><span>{{ $currentUsage ? number_format($currentUsage['channels']['used'], 0, ',', '.').' utilizados' : 'Indisponível' }}</span></div><small>@if($currentUsage){{ $currentUsage['channels']['connected'] }} conectados · {{ $currentUsage['channels']['attention'] }} requerem atenção @else Snapshot indisponível @endif</small></div>
-                </div>
-                <div class="ft-customer-limit-row">
-                    <span class="ft-customer-limit-icon"><i class="bi bi-cloud" aria-hidden="true"></i></span>
-                    <div class="ft-customer-limit-main">
-                        <div><strong>Armazenamento operacional</strong><span>@if($storageUsage){{ $formatBytes($storageUsage['occupied_bytes']) }} / {{ $formatBytes($storageUsage['quota_bytes']) }}@else Indisponível @endif</span></div>
-                        <div class="ft-customer-progress" role="progressbar" aria-label="Armazenamento operacional" aria-valuenow="{{ $storageUsage['percent'] ?? 0 }}" aria-valuemin="0" aria-valuemax="100"><span class="is-{{ $storageState[0] }}" style="width: {{ $storageUsage['percent'] ?? 0 }}%"></span></div>
-                        @if($storageUsage)<small>{{ $formatBytes($storageUsage['available_bytes']) }} disponíveis · {{ $storageState[1] }} · quota operacional local</small>@else<small>Não foi possível carregar o snapshot sem interromper os demais blocos.</small>@endif
+                @foreach($limitDefinitions as $key => $definition)
+                    @php $row = $commercial['limits'][$key] ?? ['used' => 0, 'limit' => null, 'unit' => null, 'unlimited' => false, 'percentage' => null, 'source' => null, 'details' => []]; @endphp
+                    <div class="ft-customer-limit-row {{ $row['source'] ? '' : 'is-snapshot' }}">
+                        <span class="ft-customer-limit-icon"><i class="bi {{ $definition['icon'] }}" aria-hidden="true"></i></span>
+                        <div class="ft-customer-limit-main">
+                            <div>
+                                <strong>{{ $definition['label'] }}</strong>
+                                <span>
+                                    {{ $formatLimitValue($row, $row['used']) }}
+                                    @if($row['unlimited']) / ∞
+                                    @elseif($row['limit'] !== null) / {{ $formatLimitValue($row, $row['limit']) }}
+                                    @else utilizados
+                                    @endif
+                                </span>
+                            </div>
+                            @if($row['percentage'] !== null)
+                                <div class="ft-customer-progress" role="progressbar" aria-label="Uso de {{ mb_strtolower($definition['label']) }}" aria-valuenow="{{ $row['percentage'] }}" aria-valuemin="0" aria-valuemax="100"><span style="width: {{ $row['percentage'] }}%"></span></div>
+                            @endif
+                            @if($row['unlimited'])
+                                <small>Limite comercial ilimitado</small>
+                            @elseif(!$row['source'])
+                                <small>Limite comercial não sincronizado</small>
+                            @elseif($key === 'channels')
+                                <small>{{ $row['details']['connected'] }} conectados · {{ $row['details']['attention'] }} requerem atenção</small>
+                            @else
+                                <small>Limite efetivo do contrato comercial</small>
+                            @endif
+                        </div>
+                        @if($row['source'])<b>{{ $row['unlimited'] ? 'Ilimitado' : $row['percentage'].'%' }}</b>@endif
                     </div>
-                    <b>{{ $storageUsage ? $storageUsage['percent'].'%' : '—' }}</b>
-                </div>
+                @endforeach
             </div>
         </article>
 

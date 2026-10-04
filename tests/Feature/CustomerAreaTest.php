@@ -2,10 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Contracts\StorageQuotaResolver;
 use App\Models\ApiUsageLog;
+use App\Models\Department;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
 use App\Models\User;
+use App\Models\WhatsappInstance;
+use App\Services\Storage\StorageQuotaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -110,6 +114,93 @@ class CustomerAreaTest extends TestCase
             ->assertSee('USD 0,250000')
             ->assertSee('1 chamadas no período')
             ->assertDontSee('USD 2,250000');
+    }
+
+    public function test_customer_area_combines_real_tenant_usage_with_v2_effective_limits_and_plan(): void
+    {
+        [$organization, $admin] = $this->tenant();
+        User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ATTENDANT, 'is_active' => true]);
+        Department::query()->create(['organization_id' => $organization->id, 'name' => 'Comercial', 'slug' => 'comercial', 'is_active' => true]);
+        WhatsappInstance::query()->create([
+            'organization_id' => $organization->id, 'name' => 'Meta', 'provider' => 'whatsapp_cloud_api',
+            'instance_key' => 'meta-'.$organization->id, 'base_url' => 'https://graph.facebook.com',
+            'api_key' => 'test-secret', 'status' => 'connected', 'is_active' => true,
+        ]);
+        app()->bind(StorageQuotaResolver::class, fn () => new class implements StorageQuotaResolver
+        {
+            public function quotaBytes(Organization $organization): int
+            {
+                return 100 * 1_073_741_824;
+            }
+        });
+        app(StorageQuotaService::class)->reconcile($organization->id, 12 * 1_073_741_824);
+        OrganizationLicense::query()->create([
+            'organization_id' => $organization->id,
+            'erpro_tenant_id' => $organization->licensing_external_id,
+            'credentials' => [],
+            'status' => 'active',
+            'snapshot' => [
+                'schema_version' => 2, 'valid' => true, 'status' => 'active',
+                'plan' => ['slug' => 'professional', 'name' => 'FeliTalk Professional', 'status' => 'active'],
+                'entitlements' => ['whatsapp-meta' => true],
+                'limits' => ['max_users' => 999],
+                'commercial_contract' => [
+                    'entitlements' => ['whatsapp_meta' => true],
+                    'limits' => [
+                        'agents' => ['unit' => 'users', 'effective' => 10, 'unlimited' => false],
+                        'departments' => ['unit' => 'departments', 'effective' => 6, 'unlimited' => false],
+                        'channels' => ['unit' => 'channels', 'effective' => 2, 'unlimited' => false],
+                        'storage' => ['unit' => 'bytes', 'effective' => 20 * 1_073_741_824, 'unlimited' => false],
+                    ],
+                ],
+            ],
+            'checked_at' => now(), 'last_check_attempt_at' => now(), 'last_validated_at' => now(),
+            'valid_until' => now()->addHour(),
+        ]);
+
+        $this->actingAs($admin)->get(route('customer-area.index'))
+            ->assertOk()
+            ->assertViewHas('commercial', fn (array $commercial) => data_get($commercial, 'limits.agents.used') === 2
+                && data_get($commercial, 'limits.agents.limit') === 10
+                && data_get($commercial, 'limits.departments.used') === 1
+                && data_get($commercial, 'limits.channels.limit') === 2
+                && data_get($commercial, 'limits.storage.used') === 12 * 1_073_741_824
+                && data_get($commercial, 'limits.storage.limit') === 20 * 1_073_741_824)
+            ->assertSee('FeliTalk Professional')
+            ->assertSee('Plano ativo')
+            ->assertSee('12,00 GB')
+            ->assertSee('20,00 GB')
+            ->assertSee('Custos Meta')
+            ->assertDontSee('Limite contratual ainda não sincronizado');
+    }
+
+    public function test_customer_area_represents_unlimited_and_stale_without_a_percentage(): void
+    {
+        [$organization, $admin] = $this->tenant();
+        OrganizationLicense::query()->create([
+            'organization_id' => $organization->id,
+            'erpro_tenant_id' => $organization->licensing_external_id,
+            'credentials' => [],
+            'status' => 'active',
+            'snapshot' => [
+                'schema_version' => 2, 'valid' => true,
+                'plan' => ['slug' => 'unlimited', 'name' => 'Plano Ilimitado', 'status' => 'active'],
+                'commercial_contract' => [
+                    'entitlements' => ['whatsapp_meta' => false],
+                    'limits' => ['agents' => ['unit' => 'users', 'effective' => null, 'unlimited' => true]],
+                ],
+            ],
+            'checked_at' => now(), 'last_check_attempt_at' => now(),
+            'last_validated_at' => now()->subMinutes(5), 'last_failed_at' => now(),
+            'last_error' => 'temporary outage', 'valid_until' => now()->addHour(),
+        ]);
+
+        $this->actingAs($admin)->get(route('customer-area.index'))
+            ->assertOk()
+            ->assertSee('Plano Ilimitado')
+            ->assertSee('Ilimitado')
+            ->assertSee('Dados comerciais podem estar desatualizados.')
+            ->assertDontSee('Custos Meta');
     }
 
     /** @return array{Organization, User} */
