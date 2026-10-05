@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\RefreshErproLicense;
+use App\Models\ErproLicenseEvent;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
 use App\Services\Billing\ErproLicenseService;
@@ -144,13 +145,47 @@ class ErproSaasLicensingTest extends TestCase
         ];
 
         $this->postSignedWebhook($payload)->assertAccepted()->assertJson(['accepted' => true]);
-        Queue::assertPushed(RefreshErproLicense::class, fn ($job) => $job->licenseId === $license->id);
+        Queue::assertPushed(RefreshErproLicense::class, fn ($job) => $job->licenseId === $license->id && $job->eventId !== null);
         $this->postSignedWebhook($payload)->assertOk()->assertJson(['accepted' => true, 'duplicate' => true]);
         $this->assertDatabaseCount('erpro_license_events', 1);
 
         $payload['event_id'] = (string) Str::uuid();
         $payload['tenant']['external_id'] = (string) Str::uuid();
         $this->postSignedWebhook($payload)->assertNotFound();
+    }
+
+    public function test_pending_webhook_event_is_reconciled_without_queue_worker(): void
+    {
+        [$organization, $license] = $this->fixture();
+        $payload = [
+            'event_id' => (string) Str::uuid(),
+            'type' => 'entitlements.updated',
+            'occurred_at' => now()->toIso8601String(),
+            'product' => ['slug' => 'felitalk'],
+            'tenant' => ['external_id' => $organization->licensing_external_id],
+            'license' => ['id' => 77, 'status' => 'active'],
+        ];
+        $contract = $this->validPayload($organization);
+        $contract['contract_revision'] = str_repeat('a', 64);
+        Http::fake(['*' => Http::response($contract, 200)]);
+
+        ErproLicenseEvent::create([
+            'event_id' => $payload['event_id'],
+            'event_type' => $payload['type'],
+            'tenant_external_id' => $organization->licensing_external_id,
+            'organization_id' => $organization->id,
+            'status' => 'accepted',
+            'payload' => $payload,
+            'received_at' => now(),
+        ]);
+        $this->artisan('licensing:refresh-events')->assertSuccessful();
+
+        $this->assertDatabaseHas('erpro_license_events', [
+            'event_id' => $payload['event_id'],
+            'status' => 'applied',
+        ]);
+        $this->assertNotNull($license->fresh()->checked_at);
+        $this->assertSame(str_repeat('a', 64), data_get($license->fresh()->snapshot, 'contract_revision'));
     }
 
     public function test_webhook_rejects_invalid_signature_and_expired_timestamp(): void

@@ -56,7 +56,7 @@ class ErproLicenseWebhookController extends Controller
 
         $license = $organization->license;
         if ($license) {
-            RefreshErproLicense::dispatch($license->id);
+            RefreshErproLicense::dispatch($license->id, null, $event->id);
         } else {
             $event->update(['status' => 'license_binding_missing']);
         }

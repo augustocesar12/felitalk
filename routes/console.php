@@ -9,7 +9,9 @@ require __DIR__.'/platform-console.php';
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
 use App\Jobs\RecordWorkerHeartbeat;
+use App\Jobs\RefreshErproLicense;
 use App\Models\ConversationAttachment;
+use App\Models\ErproLicenseEvent;
 use App\Models\IntegrationApplication;
 use App\Models\Organization;
 use App\Models\User;
@@ -116,6 +118,37 @@ Schedule::command('attachments:retry-pending --limit=100')
     ->withoutOverlapping();
 Schedule::call(fn () => Cache::forever('health:scheduler:last_seen', now()->toISOString()))
     ->name('health-scheduler-heartbeat')->everyMinute();
+
+Artisan::command('licensing:refresh-events {--limit=100}', function (): int {
+    $events = ErproLicenseEvent::query()
+        ->where(function ($query): void {
+            $query->where('status', 'accepted')
+                ->orWhere(fn ($stale) => $stale->where('status', 'processing')->where('updated_at', '<=', now()->subMinutes(5)));
+        })
+        ->whereNotNull('organization_id')
+        ->orderBy('id')
+        ->limit(min(1000, max(1, (int) $this->option('limit'))))
+        ->get();
+
+    foreach ($events as $event) {
+        $licenseId = $event->organization?->license?->id;
+        if (! $licenseId) {
+            $event->update(['status' => 'license_binding_missing']);
+
+            continue;
+        }
+
+        try {
+            RefreshErproLicense::dispatchSync($licenseId, null, $event->id);
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    return 0;
+})->purpose('Reconcilia eventos de licenciamento aceitos que ainda nao foram aplicados.');
+
+Schedule::command('licensing:refresh-events')->everyMinute()->withoutOverlapping();
 foreach (['event_worker', 'realtime_worker', 'automation_worker', 'background_worker', 'payment_worker', 'transcription_worker'] as $worker) {
     if ($worker === 'realtime_worker' && ! config('realtime.broadcast_enabled', false)) {
         continue;
