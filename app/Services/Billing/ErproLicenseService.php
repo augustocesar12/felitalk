@@ -16,7 +16,7 @@ class ErproLicenseService
 {
     public function __construct(private readonly CommercialEntitlementService $commercial) {}
 
-    public function refresh(OrganizationLicense $license, bool $force = false): OrganizationLicense
+    public function refresh(OrganizationLicense $license, bool $force = false, bool $throwOnTransientFailure = false): OrganizationLicense
     {
         if (request()->attributes->has('platform_view')) {
             return $license;
@@ -36,7 +36,7 @@ class ErproLicenseService
                 return $license;
             }
 
-            return $this->performRefresh($license);
+            return $this->performRefresh($license, $throwOnTransientFailure);
         } finally {
             $lock->release();
         }
@@ -74,7 +74,7 @@ class ErproLicenseService
         return $license;
     }
 
-    private function performRefresh(OrganizationLicense $license): OrganizationLicense
+    private function performRefresh(OrganizationLicense $license, bool $throwOnTransientFailure = false): OrganizationLicense
     {
         $attemptedAt = now();
         $base = rtrim((string) config('event_engine.erpro_url'), '/');
@@ -111,6 +111,7 @@ class ErproLicenseService
                 'valid_until' => $validUntil,
                 'snapshot' => [
                     'schema_version' => max(1, (int) ($data['schema_version'] ?? 1)),
+                    'contract_revision' => is_string($data['contract_revision'] ?? null) ? $data['contract_revision'] : null,
                     'valid' => $valid,
                     'reason' => $reason,
                     'deployment_type' => $data['deployment_type'] ?? $license->deployment_type,
@@ -152,6 +153,9 @@ class ErproLicenseService
                 'deployment_type' => $license->deployment_type,
                 'error' => $safeError,
             ]);
+            if ($throwOnTransientFailure) {
+                throw new RuntimeException($safeError, 0, $exception);
+            }
         }
 
         return $license->refresh();
