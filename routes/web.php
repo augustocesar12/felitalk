@@ -347,6 +347,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
         Route::post('/customers', [ConversationSchedulingController::class, 'createCustomer'])->name('customers.store');
         Route::post('/customer-link', [ConversationSchedulingController::class, 'linkCustomer'])->name('customer-link.store');
         Route::post('/appointments', [ConversationSchedulingController::class, 'createAppointment'])->name('appointments.store');
+        Route::patch('/appointments/{appointment}', [ConversationSchedulingController::class, 'updateAppointment'])->name('appointments.update');
         Route::post('/sso', [ConversationSchedulingController::class, 'sso'])->name('sso.store');
     });
     Route::post('/conversations/{conversation}/meetings', [MeetingController::class, 'store'])->middleware('throttle:5,1')->name('conversations.meetings.store');

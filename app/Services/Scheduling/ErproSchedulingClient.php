@@ -23,6 +23,11 @@ final class ErproSchedulingClient
         return $this->send($organization, $user, 'post', $path, $payload, $idempotencyKey);
     }
 
+    public function patch(Organization $organization, User $user, string $path, array $payload): array
+    {
+        return $this->send($organization, $user, 'patch', $path, $payload);
+    }
+
     private function send(Organization $organization, User $user, string $method, string $path, array $data, ?string $idempotencyKey = null): array
     {
         $base = rtrim((string) config('scheduling.base_url'), '/');
@@ -55,9 +60,12 @@ final class ErproSchedulingClient
         try {
             $pending = Http::connectTimeout((int) config('scheduling.connect_timeout', 3))
                 ->timeout((int) config('scheduling.timeout', 8))->withoutRedirecting()->acceptJson()->withHeaders($headers);
-            $response = $method === 'get'
-                ? $pending->get($base.'/api/integrations/felitalk/v1/scheduling/'.ltrim($path, '/'), $data)
-                : $pending->post($base.'/api/integrations/felitalk/v1/scheduling/'.ltrim($path, '/'), $data);
+            $url = $base.'/api/integrations/felitalk/v1/scheduling/'.ltrim($path, '/');
+            $response = match ($method) {
+                'get' => $pending->get($url, $data),
+                'patch' => $pending->patch($url, $data),
+                default => $pending->post($url, $data),
+            };
         } catch (ConnectionException $exception) {
             Log::warning('scheduling.erpro_unavailable', ['organization_id' => $organization->id, 'request_id' => $requestId]);
             throw new SchedulingIntegrationException('erpro_unavailable', 'O ERPRO está indisponível no momento. Tente novamente em instantes.', 503);

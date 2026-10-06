@@ -59,6 +59,7 @@ final class ConversationSchedulingController extends Controller
         $data = $request->validate([
             'service_id' => ['required', 'integer'], 'professional_id' => ['required', 'integer'],
             'date' => ['required', 'date_format:Y-m-d'],
+            'appointment_id' => ['nullable', 'string', 'max:100'],
         ]);
 
         return response()->json($this->call(fn () => $this->erpro->get($conversation->organization, $request->user(), 'availability', $data)));
@@ -137,6 +138,49 @@ final class ConversationSchedulingController extends Controller
         $remote['data']['confirmation_message'] = $this->confirmationMessage($conversation, $appointment);
 
         return response()->json($remote, ($remote['meta']['idempotent_replay'] ?? false) ? 200 : 201);
+    }
+
+    public function updateAppointment(Request $request, Conversation $conversation, string $appointment): JsonResponse
+    {
+        $this->authorizeConversation($request, $conversation);
+        $link = $this->customerLink($conversation);
+        abort_unless($link, 422, 'Vincule um cliente do ERPRO antes de alterar o agendamento.');
+        $data = $request->validate([
+            'service_id' => ['required', 'integer'],
+            'professional_id' => ['required', 'integer'],
+            'starts_at' => ['required', 'date'],
+        ]);
+        $data += [
+            'customer_id' => $link->external_id,
+            'actor' => [
+                'id' => (string) $request->user()->id,
+                'name' => $request->user()->name,
+                'role' => $request->user()->role,
+            ],
+        ];
+        $remote = $this->call(fn () => $this->erpro->patch(
+            $conversation->organization,
+            $request->user(),
+            'appointments/'.rawurlencode($appointment),
+            $data
+        ));
+        $updated = (array) $remote['data'];
+        ConversationEvent::create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $request->user()->id,
+            'event_type' => 'appointment.updated',
+            'description' => sprintf(
+                '%s · %s · %s',
+                data_get($updated, 'service.name'),
+                data_get($updated, 'starts_at'),
+                data_get($updated, 'professional.name')
+            ),
+            'metadata' => ['appointment_id' => $updated['id'] ?? $appointment, 'source' => 'felitalk'],
+        ]);
+
+        return response()->json($remote);
     }
 
     public function sso(Request $request, Conversation $conversation): JsonResponse
