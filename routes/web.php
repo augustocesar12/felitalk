@@ -13,6 +13,7 @@ use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationContextSearchController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
+use App\Http\Controllers\ConversationSchedulingController;
 use App\Http\Controllers\ConversationSyncController;
 use App\Http\Controllers\CrmOpportunityController;
 use App\Http\Controllers\CustomerAreaController;
@@ -337,6 +338,17 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/conversations/{conversation}/reopen', [ConversationController::class, 'reopen'])->name('conversations.reopen');
     Route::delete('/conversations/{conversation}', [ConversationController::class, 'destroy'])->name('conversations.destroy');
     Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store'])->name('conversations.messages.store');
+    Route::prefix('/conversations/{conversation}/scheduling')->name('conversations.scheduling.')->group(function () {
+        Route::get('/state', [ConversationSchedulingController::class, 'state'])->name('state');
+        Route::get('/services', [ConversationSchedulingController::class, 'services'])->name('services');
+        Route::get('/professionals', [ConversationSchedulingController::class, 'professionals'])->name('professionals');
+        Route::get('/availability', [ConversationSchedulingController::class, 'availability'])->name('availability');
+        Route::get('/customers/search', [ConversationSchedulingController::class, 'searchCustomers'])->name('customers.search');
+        Route::post('/customers', [ConversationSchedulingController::class, 'createCustomer'])->name('customers.store');
+        Route::post('/customer-link', [ConversationSchedulingController::class, 'linkCustomer'])->name('customer-link.store');
+        Route::post('/appointments', [ConversationSchedulingController::class, 'createAppointment'])->name('appointments.store');
+        Route::post('/sso', [ConversationSchedulingController::class, 'sso'])->name('sso.store');
+    });
     Route::post('/conversations/{conversation}/meetings', [MeetingController::class, 'store'])->middleware('throttle:5,1')->name('conversations.meetings.store');
     Route::post('/conversations/{conversation}/meetings/{meeting}/invite', [MeetingController::class, 'invite'])->middleware('throttle:10,1')->name('conversations.meetings.invite');
     Route::post('/conversations/{conversation}/meetings/{meeting}/end', [MeetingController::class, 'end'])->middleware('throttle:10,1')->name('conversations.meetings.end');
