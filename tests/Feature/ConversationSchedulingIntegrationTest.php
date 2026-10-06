@@ -67,6 +67,10 @@ class ConversationSchedulingIntegrationTest extends TestCase
         $this->assertDatabaseHas('external_references', ['organization_id' => $conversation->organization_id,
             'entity_type' => Contact::class, 'entity_id' => $conversation->contact_id, 'external_id' => '501']);
 
+        $this->actingAs($user)->postJson(route('conversations.scheduling.customer-link.store', $conversation), $customer)->assertOk();
+        $this->assertDatabaseCount('external_references', 1);
+        $this->assertDatabaseCount('conversation_events', 1);
+
         $this->actingAs($user)->postJson(route('conversations.scheduling.appointments.store', $conversation), [
             'service_id' => 10, 'professional_id' => 20, 'starts_at' => '2026-10-08T14:30:00-03:00',
             'idempotency_key' => (string) Str::uuid(),
@@ -99,6 +103,26 @@ class ConversationSchedulingIntegrationTest extends TestCase
         Http::fake(fn () => Http::failedConnection());
         $this->actingAs($user)->getJson(route('conversations.scheduling.services', $conversation))
             ->assertStatus(503)->assertJsonPath('message', 'O ERPRO está indisponível no momento. Tente novamente em instantes.');
+    }
+
+    public function test_customer_creation_links_the_remote_customer_without_duplicate_references(): void
+    {
+        [$conversation, $user] = $this->conversation();
+        Http::fake(['*/customers' => Http::response(['data' => [
+            'id' => '501', 'name' => 'Cliente ERPRO', 'phone' => '5511999999999', 'email' => 'cliente@example.test',
+        ], 'meta' => ['existing_customer' => true]])]);
+
+        $payload = [
+            'name' => 'Cliente ERPRO', 'phone' => '5511999999999',
+            'email' => 'cliente@example.test', 'confirmed' => true,
+        ];
+        $this->actingAs($user)->postJson(route('conversations.scheduling.customers.store', $conversation), $payload)
+            ->assertCreated()->assertJsonPath('data.id', '501');
+        $this->actingAs($user)->postJson(route('conversations.scheduling.customers.store', $conversation), $payload)
+            ->assertCreated()->assertJsonPath('data.id', '501');
+
+        $this->assertDatabaseCount('external_references', 1);
+        $this->assertDatabaseCount('conversation_events', 1);
     }
 
     public function test_contact_link_and_conversation_access_are_tenant_isolated(): void
