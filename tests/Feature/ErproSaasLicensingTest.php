@@ -188,6 +188,40 @@ class ErproSaasLicensingTest extends TestCase
         $this->assertSame(str_repeat('a', 64), data_get($license->fresh()->snapshot, 'contract_revision'));
     }
 
+    public function test_entitlement_webhook_refresh_revokes_a_previous_local_grant(): void
+    {
+        Queue::fake();
+        [$organization, $license] = $this->fixture();
+        $initial = $this->validPayload($organization);
+        $initial['entitlements']['ai'] = true;
+        $initial['commercial_contract']['entitlements']['ai'] = true;
+        $license->update([
+            'snapshot' => $initial, 'checked_at' => now(), 'last_check_attempt_at' => now(),
+            'last_validated_at' => now(), 'valid_until' => now()->addHour(),
+        ]);
+        $this->assertTrue($organization->fresh()->hasFeature('ai'));
+
+        $updated = $this->validPayload($organization);
+        $updated['entitlements']['ai'] = false;
+        $updated['commercial_contract']['entitlements']['ai'] = false;
+        $updated['license']['modules'] = ['crm'];
+        Http::fake(['*' => Http::response($updated, 200)]);
+        $payload = [
+            'event_id' => (string) Str::uuid(), 'type' => 'entitlements.updated',
+            'occurred_at' => now()->toIso8601String(), 'product' => ['slug' => 'felitalk'],
+            'tenant' => ['external_id' => $organization->licensing_external_id],
+            'license' => ['id' => 77, 'status' => 'active'],
+        ];
+
+        $this->postSignedWebhook($payload)->assertAccepted();
+        $event = ErproLicenseEvent::query()->where('event_id', $payload['event_id'])->sole();
+        (new RefreshErproLicense($license->id, null, $event->id))->handle(app(ErproLicenseService::class));
+
+        $this->assertFalse($organization->fresh()->hasFeature('ai'));
+        $this->assertSame('applied', $event->fresh()->status);
+        $this->assertFalse(data_get($license->fresh()->snapshot, 'commercial_contract.entitlements.ai'));
+    }
+
     public function test_webhook_rejects_invalid_signature_and_expired_timestamp(): void
     {
         [$organization] = $this->fixture();

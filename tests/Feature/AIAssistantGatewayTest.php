@@ -93,6 +93,21 @@ class AIAssistantGatewayTest extends TestCase
         $this->actingAs($otherUser)->postJson(route('conversations.ai', [$conversation, 'summary']))->assertForbidden();
     }
 
+    public function test_copilot_panel_is_hidden_until_its_ui_release_flag_is_enabled(): void
+    {
+        [$conversation, $user] = $this->fixture();
+
+        $this->actingAs($user)->get(route('conversations.show', $conversation))
+            ->assertOk()
+            ->assertDontSee('Copiloto IA');
+
+        config(['features.ui.ai_copilot' => true]);
+
+        $this->actingAs($user)->get(route('conversations.show', $conversation))
+            ->assertOk()
+            ->assertSee('Copiloto IA');
+    }
+
     private function fakeProvider(array $outputs): object
     {
         $provider = new class($outputs) implements AIProvider
