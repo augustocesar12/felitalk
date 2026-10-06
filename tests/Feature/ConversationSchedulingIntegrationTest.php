@@ -40,6 +40,12 @@ class ConversationSchedulingIntegrationTest extends TestCase
                 str_ends_with($path, '/customers/501') => Http::response(['data' => [
                     'id' => '501', 'name' => 'Cliente ERPRO', 'phone' => '5511999999999', 'email' => 'cliente@example.test',
                 ]]),
+                str_ends_with($path, '/appointments/900') && $request->method() === 'PATCH' => Http::response(['data' => [
+                    'id' => '900', 'status' => 'confirmado', 'status_label' => 'Confirmado',
+                    'starts_at' => '2026-10-08T15:30:00-03:00', 'ends_at' => '2026-10-08T16:00:00-03:00',
+                    'service' => ['id' => '10', 'name' => 'Avaliação ortodôntica'],
+                    'professional' => ['id' => '20', 'name' => 'Dra. Ana'],
+                ]]),
                 str_ends_with($path, '/appointments') && $request->method() === 'POST' => Http::response(['data' => [
                     'id' => '900', 'status' => 'confirmado', 'status_label' => 'Confirmado',
                     'starts_at' => '2026-10-08T14:30:00-03:00', 'ends_at' => '2026-10-08T15:00:00-03:00',
@@ -57,7 +63,8 @@ class ConversationSchedulingIntegrationTest extends TestCase
         });
 
         $this->actingAs($user)->get(route('conversations.show', $conversation))
-            ->assertOk()->assertSee('Agenda Integrada')->assertSee('Agendar')->assertSee('schedulingCardStatus');
+            ->assertOk()->assertSee('Agenda Integrada')->assertSee('Agendar')->assertSee('schedulingCardStatus')
+            ->assertSee('data-scheduling-edit-next', false)->assertSee('Salvar alterações');
         $this->actingAs($user)->getJson(route('conversations.scheduling.state', $conversation))
             ->assertOk()->assertJsonPath('data.linked', false)->assertJsonCount(0, 'data.appointments');
         $search = $this->actingAs($user)->getJson(route('conversations.scheduling.customers.search', [$conversation, 'q' => '5511999999999']))
@@ -81,9 +88,16 @@ class ConversationSchedulingIntegrationTest extends TestCase
         $this->actingAs($user)->getJson(route('conversations.scheduling.state', $conversation))
             ->assertOk()->assertJsonPath('data.appointments.0.id', '900')
             ->assertJsonPath('data.appointments.0.status_label', 'Confirmado');
+        $this->actingAs($user)->patchJson(route('conversations.scheduling.appointments.update', [$conversation, 'appointment' => '900']), [
+            'service_id' => 10,
+            'professional_id' => 20,
+            'starts_at' => '2026-10-08T15:30:00-03:00',
+        ])->assertOk()->assertJsonPath('data.id', '900')->assertJsonPath('data.starts_at', '2026-10-08T15:30:00-03:00');
+        $this->assertDatabaseHas('conversation_events', ['conversation_id' => $conversation->id, 'event_type' => 'appointment.updated', 'user_id' => $user->id]);
         Http::assertSent(fn ($request) => $request->hasHeader('X-ERPRO-TENANT-ID', $conversation->organization->licensing_external_id));
         Http::assertSent(fn ($request) => $request->hasHeader('X-ERPRO-TIMESTAMP') && $request->hasHeader('X-ERPRO-SIGNATURE'));
         Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments') && $request->hasHeader('Idempotency-Key'));
+        Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments/900') && $request->method() === 'PATCH');
     }
 
     public function test_empty_availability_conflict_and_timeout_have_human_responses(): void
