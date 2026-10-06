@@ -174,29 +174,54 @@ final class ConversationSchedulingController extends Controller
     {
         abort_unless($conversation->contact_id, 422);
         DB::transaction(function () use ($conversation, $customer, $request) {
-            $foreign = ExternalReference::query()->where([
+            $source = ExternalReference::query()->where([
                 'organization_id' => $conversation->organization_id, 'system' => 'erpro',
                 'resource_type' => 'customer', 'external_id' => (string) $customer['id'],
             ])->lockForUpdate()->first();
-            abort_if($foreign && ((int) $foreign->entity_id !== (int) $conversation->contact_id || $foreign->entity_type !== Contact::class), 409, 'Este cliente ERPRO já está vinculado a outro contato.');
-            ExternalReference::query()->where([
+            abort_if($source && ((int) $source->entity_id !== (int) $conversation->contact_id || $source->entity_type !== Contact::class), 409, 'Este cliente ERPRO já está vinculado a outro contato.');
+
+            $current = ExternalReference::query()->where([
                 'organization_id' => $conversation->organization_id, 'entity_type' => Contact::class,
                 'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
-            ])->delete();
-            ExternalReference::create([
-                'organization_id' => $conversation->organization_id, 'entity_type' => Contact::class,
-                'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
-                'external_id' => (string) $customer['id'],
-                'metadata' => ['name' => $customer['name'] ?? null, 'phone' => $customer['phone'] ?? null,
-                    'email' => $customer['email'] ?? null, 'linked_by_user_id' => $request->user()->id],
-            ]);
-            ConversationEvent::create([
-                'organization_id' => $conversation->organization_id, 'conversation_id' => $conversation->id,
-                'department_id' => $conversation->current_department_id, 'user_id' => $request->user()->id,
-                'event_type' => 'customer.linked', 'description' => 'Contato vinculado ao cliente ERPRO '.($customer['name'] ?? ''),
-                'metadata' => ['customer_id' => (string) $customer['id'], 'source' => 'felitalk'],
-            ]);
-        });
+            ])->lockForUpdate()->first();
+            $changed = ! $current || $current->external_id !== (string) $customer['id'];
+            $metadata = [
+                'name' => $customer['name'] ?? null,
+                'phone' => $customer['phone'] ?? null,
+                'email' => $customer['email'] ?? null,
+                'linked_by_user_id' => $request->user()->id,
+            ];
+
+            if ($current && $current->external_id !== (string) $customer['id']) {
+                $current->delete();
+                $current = null;
+            }
+
+            if ($source) {
+                $source->update(['metadata' => $metadata]);
+            } elseif ($current) {
+                $current->update(['metadata' => $metadata]);
+            } else {
+                ExternalReference::create([
+                    'organization_id' => $conversation->organization_id,
+                    'entity_type' => Contact::class,
+                    'entity_id' => $conversation->contact_id,
+                    'system' => 'erpro',
+                    'resource_type' => 'customer',
+                    'external_id' => (string) $customer['id'],
+                    'metadata' => $metadata,
+                ]);
+            }
+
+            if ($changed) {
+                ConversationEvent::create([
+                    'organization_id' => $conversation->organization_id, 'conversation_id' => $conversation->id,
+                    'department_id' => $conversation->current_department_id, 'user_id' => $request->user()->id,
+                    'event_type' => 'customer.linked', 'description' => 'Contato vinculado ao cliente ERPRO '.($customer['name'] ?? ''),
+                    'metadata' => ['customer_id' => (string) $customer['id'], 'source' => 'felitalk'],
+                ]);
+            }
+        }, 3);
     }
 
     private function call(callable $operation): array
