@@ -36,6 +36,9 @@
                 <span id="conversationAssignmentLabel">{{ $conversation->assignedUser?->name ? 'Responsavel: ' . $conversation->assignedUser->name : 'Aguardando responsavel' }} · {{ $conversation->currentDepartment?->name }}</span>
             </div>
             <span id="conversationStatusBadge" class="atende-sla" data-status-code="{{ $conversation->status }}">{{ $conversation->status === 'waiting' ? 'Aguardando' : \App\Models\Conversation::statusLabel($conversation->status) }}</span>
+            @if($schedulingEnabled)
+            <button type="button" class="btn-outline-erpro ft-scheduling-header-action" data-bs-toggle="offcanvas" data-bs-target="#schedulingDrawer" aria-controls="schedulingDrawer"><i class="bi bi-calendar-plus"></i> <span>Agendar</span></button>
+            @endif
             @unless($embeddedGrant)
             <button type="button" class="atende-icon-button" data-bs-toggle="modal" data-bs-target="#conversationAttachmentsModal" aria-label="Anexos da conversa" title="Anexos da conversa"><i class="bi bi-paperclip"></i></button>
             @endunless
@@ -173,6 +176,9 @@
 @endif
 @unless($embeddedGrant)
 @include('conversations.partials.attachments-modal')
+@if($schedulingEnabled)
+@include('conversations.partials.scheduling-drawer')
+@endif
 @endunless
 @endsection
 

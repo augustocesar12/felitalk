@@ -100,6 +100,21 @@
             </div>
         </section>
 
+        @if($schedulingEnabled ?? false)
+            <section class="atende-context-section" aria-label="Agenda do cliente">
+                <div class="atende-section-title"><strong>Agenda</strong></div>
+                <div class="atende-summary-box" id="schedulingContextCard" aria-live="polite">
+                    <strong>Próximo agendamento</strong>
+                    <span id="schedulingCardStatus">Carregando agenda...</span>
+                    <span id="schedulingCardDetails"></span>
+                </div>
+                <div class="atende-action-grid" style="margin-top:8px;">
+                    <button type="button" class="primary" data-bs-toggle="offcanvas" data-bs-target="#schedulingDrawer">Agendar</button>
+                    <button type="button" data-scheduling-open-erpro>Abrir agenda completa ↗</button>
+                </div>
+            </section>
+        @endif
+
         @if(auth()->user()->hasFeature('ai'))
             <section class="atende-context-section">
                 <div class="atende-section-title"><strong>Copiloto IA</strong><span class="atende-pro-label">Assistivo</span></div>

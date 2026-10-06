@@ -108,6 +108,8 @@ final class TimelineService
             'meeting.participant_left' => 'Participante saiu',
             'meeting.ended' => 'Videochamada encerrada',
             'meeting.failed' => 'Falha na videochamada',
+            'customer.linked' => 'Cliente ERPRO vinculado',
+            'appointment.created' => 'Agendamento criado',
         ][$type] ?? ucfirst(str_replace(['.', '_'], ' ', $type));
     }
 }

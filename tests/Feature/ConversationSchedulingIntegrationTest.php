@@ -1,0 +1,153 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\Department;
+use App\Models\ExternalReference;
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class ConversationSchedulingIntegrationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_ui_and_backend_are_blocked_without_entitlement(): void
+    {
+        [$conversation, $user] = $this->conversation(false);
+        $this->actingAs($user)->get(route('conversations.show', $conversation))
+            ->assertOk()->assertDontSee('Agenda Integrada')->assertDontSee('>Agendar<', false);
+        $this->actingAs($user)->getJson(route('conversations.scheduling.state', $conversation))->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_customer_link_happy_path_appointment_and_timeline(): void
+    {
+        [$conversation, $user] = $this->conversation();
+        Http::fake(function ($request) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+
+            return match (true) {
+                str_ends_with($path, '/customers/search') => Http::response(['data' => [[
+                    'id' => '501', 'name' => 'Cliente ERPRO', 'phone' => '5511999999999', 'email' => 'cliente@example.test',
+                ]]]),
+                str_ends_with($path, '/customers/501') => Http::response(['data' => [
+                    'id' => '501', 'name' => 'Cliente ERPRO', 'phone' => '5511999999999', 'email' => 'cliente@example.test',
+                ]]),
+                str_ends_with($path, '/appointments') && $request->method() === 'POST' => Http::response(['data' => [
+                    'id' => '900', 'status' => 'confirmado', 'status_label' => 'Confirmado',
+                    'starts_at' => '2026-10-08T14:30:00-03:00', 'ends_at' => '2026-10-08T15:00:00-03:00',
+                    'service' => ['id' => '10', 'name' => 'Avaliação ortodôntica'],
+                    'professional' => ['id' => '20', 'name' => 'Dra. Ana'],
+                ], 'meta' => ['idempotent_replay' => false]], 201),
+                str_contains($path, '/customers/501/appointments') => Http::response(['data' => [[
+                    'id' => '900', 'status' => 'confirmado', 'status_label' => 'Confirmado',
+                    'starts_at' => '2026-10-08T14:30:00-03:00', 'ends_at' => '2026-10-08T15:00:00-03:00',
+                    'service' => ['id' => '10', 'name' => 'Avaliação ortodôntica'],
+                    'professional' => ['id' => '20', 'name' => 'Dra. Ana'],
+                ]]]),
+                default => Http::response(['data' => []]),
+            };
+        });
+
+        $this->actingAs($user)->get(route('conversations.show', $conversation))
+            ->assertOk()->assertSee('Agenda Integrada')->assertSee('Agendar')->assertSee('schedulingCardStatus');
+        $this->actingAs($user)->getJson(route('conversations.scheduling.state', $conversation))
+            ->assertOk()->assertJsonPath('data.linked', false)->assertJsonCount(0, 'data.appointments');
+        $search = $this->actingAs($user)->getJson(route('conversations.scheduling.customers.search', [$conversation, 'q' => '5511999999999']))
+            ->assertOk()->assertJsonPath('data.0.id', '501');
+        $customer = $search->json('data.0');
+        $this->actingAs($user)->postJson(route('conversations.scheduling.customer-link.store', $conversation), $customer)->assertOk();
+        $this->assertDatabaseHas('external_references', ['organization_id' => $conversation->organization_id,
+            'entity_type' => Contact::class, 'entity_id' => $conversation->contact_id, 'external_id' => '501']);
+
+        $this->actingAs($user)->postJson(route('conversations.scheduling.appointments.store', $conversation), [
+            'service_id' => 10, 'professional_id' => 20, 'starts_at' => '2026-10-08T14:30:00-03:00',
+            'idempotency_key' => (string) Str::uuid(),
+        ])->assertCreated()->assertJsonPath('data.id', '900')
+            ->assertJsonPath('data.confirmation_message', 'Olá, Cliente. Seu agendamento de Avaliação ortodôntica foi confirmado para 08/10/2026 às 14:30 com Dra. Ana.');
+        $this->assertDatabaseHas('conversation_events', ['conversation_id' => $conversation->id, 'event_type' => 'appointment.created', 'user_id' => $user->id]);
+        $this->assertDatabaseCount('conversation_messages', 0);
+        $this->actingAs($user)->getJson(route('conversations.scheduling.state', $conversation))
+            ->assertOk()->assertJsonPath('data.appointments.0.id', '900')
+            ->assertJsonPath('data.appointments.0.status_label', 'Confirmado');
+        Http::assertSent(fn ($request) => $request->hasHeader('X-ERPRO-TENANT-ID', $conversation->organization->licensing_external_id));
+        Http::assertSent(fn ($request) => $request->hasHeader('X-ERPRO-TIMESTAMP') && $request->hasHeader('X-ERPRO-SIGNATURE'));
+        Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments') && $request->hasHeader('Idempotency-Key'));
+    }
+
+    public function test_empty_availability_conflict_and_timeout_have_human_responses(): void
+    {
+        [$conversation, $user] = $this->conversation();
+        $this->link($conversation, '501');
+        Http::fake([
+            '*/availability*' => Http::response(['data' => [], 'timezone' => 'America/Sao_Paulo']),
+            '*/appointments' => Http::response(['error' => ['code' => 'slot_conflict']], 409),
+        ]);
+        $this->actingAs($user)->getJson(route('conversations.scheduling.availability', [$conversation,
+            'service_id' => 10, 'professional_id' => 20, 'date' => '2026-10-08']))->assertOk()->assertJsonCount(0, 'data');
+        $this->actingAs($user)->postJson(route('conversations.scheduling.appointments.store', $conversation), [
+            'service_id' => 10, 'professional_id' => 20, 'starts_at' => '2026-10-08T14:30:00-03:00', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertConflict()->assertJsonPath('message', 'Esse horário acabou de ficar indisponível. Atualizamos os horários para você escolher outro.');
+
+        Http::fake(fn () => Http::failedConnection());
+        $this->actingAs($user)->getJson(route('conversations.scheduling.services', $conversation))
+            ->assertStatus(503)->assertJsonPath('message', 'O ERPRO está indisponível no momento. Tente novamente em instantes.');
+    }
+
+    public function test_contact_link_and_conversation_access_are_tenant_isolated(): void
+    {
+        [$conversationA, $userA] = $this->conversation();
+        [$conversationB, $userB] = $this->conversation();
+        Http::fake(['*/customers/other' => Http::response(['message' => 'Cliente não encontrado.'], 404)]);
+        $this->actingAs($userA)->postJson(route('conversations.scheduling.customer-link.store', $conversationB), [
+            'id' => 'other', 'name' => 'Outro tenant',
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('external_references', ['organization_id' => $conversationB->organization_id, 'external_id' => 'other']);
+
+        $this->actingAs($userA)->postJson(route('conversations.scheduling.customer-link.store', $conversationA), [
+            'id' => 'other', 'name' => 'Outro tenant',
+        ])->assertNotFound();
+        $this->assertDatabaseMissing('external_references', ['organization_id' => $conversationA->organization_id, 'external_id' => 'other']);
+
+        $this->link($conversationA, 'same');
+        $this->link($conversationB, 'same');
+        $this->assertDatabaseCount('external_references', 2);
+        $this->assertNotSame($userA->organization_id, $userB->organization_id);
+    }
+
+    private function conversation(bool $enabled = true): array
+    {
+        $organization = Organization::create([
+            'name' => 'Empresa '.Str::random(5), 'timezone' => 'America/Sao_Paulo', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => $enabled]],
+        ]);
+        $department = Department::create(['organization_id' => $organization->id, 'name' => 'Atendimento',
+            'slug' => 'atendimento-'.Str::lower(Str::random(5)), 'is_default' => true, 'is_active' => true]);
+        $instance = WhatsappInstance::create(['organization_id' => $organization->id, 'name' => 'WhatsApp', 'provider' => 'evolution_go',
+            'instance_key' => 'main-'.Str::random(5), 'base_url' => 'https://evolution.example.test', 'api_key' => 'secret', 'status' => 'connected', 'is_active' => true]);
+        $contact = Contact::create(['organization_id' => $organization->id, 'name' => 'Cliente', 'phone' => '5511999999999', 'email' => 'cliente@example.test', 'contact_type' => 'prospect']);
+        $conversation = Conversation::create(['organization_id' => $organization->id, 'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id, 'current_department_id' => $department->id, 'status' => 'waiting', 'priority' => 'normal', 'origin' => 'whatsapp']);
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+
+        return [$conversation, $user];
+    }
+
+    private function link(Conversation $conversation, string $externalId): void
+    {
+        ExternalReference::create(['organization_id' => $conversation->organization_id, 'entity_type' => Contact::class,
+            'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
+            'external_id' => $externalId, 'metadata' => ['name' => 'Cliente ERPRO']]);
+    }
+}
