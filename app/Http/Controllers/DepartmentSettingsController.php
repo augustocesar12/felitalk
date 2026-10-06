@@ -347,7 +347,12 @@ class DepartmentSettingsController extends Controller
             'payment_provider' => ['nullable', Rule::in(['abacatepay', 'pagbank', 'asaas'])],
             'payment_api_key' => ['nullable', 'string', 'max:4000'],
             'payment_webhook_secret' => ['nullable', 'string', 'max:255'],
-            'payment_base_url' => ['nullable', 'url', 'max:255'],
+            'payment_base_url' => [
+                Rule::excludeIf(fn () => ! $request->boolean('payment_enabled')),
+                'nullable',
+                'url',
+                'max:255',
+            ],
             'payment_environment' => ['nullable', Rule::in(['production', 'sandbox'])],
             'payment_expires_in' => ['nullable', 'integer', 'min:300', 'max:86400'],
             'payment_default_amount' => ['nullable', 'string', 'max:20'],
@@ -421,8 +426,9 @@ class DepartmentSettingsController extends Controller
             parse_url($this->defaultPaymentBaseUrl($provider, 'production'), PHP_URL_HOST),
             parse_url($this->defaultPaymentBaseUrl($provider, 'sandbox'), PHP_URL_HOST),
         ])->filter()->unique();
-        if (! in_array(parse_url($baseUrl, PHP_URL_SCHEME), ['https'], true)
-            || ! $allowedPaymentHosts->contains(parse_url($baseUrl, PHP_URL_HOST))) {
+        if ($validated['payment_enabled']
+            && (! in_array(parse_url($baseUrl, PHP_URL_SCHEME), ['https'], true)
+                || ! $allowedPaymentHosts->contains(parse_url($baseUrl, PHP_URL_HOST)))) {
             throw ValidationException::withMessages(['payment_base_url' => 'A URL da conta de recebimento não pertence ao serviço e ambiente configurados.']);
         }
         $expiresIn = (int) ($validated['payment_expires_in'] ?? 3600);
