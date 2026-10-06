@@ -103,7 +103,7 @@
         @if($schedulingEnabled ?? false)
             <section class="atende-context-section" aria-label="Agenda do cliente">
                 <div class="atende-section-title"><strong>Agenda</strong></div>
-                <div class="atende-summary-box" id="schedulingContextCard" aria-live="polite">
+                <div class="atende-summary-box" id="schedulingContextCard" aria-live="polite" data-scheduling-edit-next role="button" tabindex="0" aria-label="Editar próximo agendamento">
                     <strong>Próximo agendamento</strong>
                     <span id="schedulingCardStatus">Carregando agenda...</span>
                     <span id="schedulingCardDetails"></span>
