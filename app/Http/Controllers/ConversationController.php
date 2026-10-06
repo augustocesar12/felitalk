@@ -26,6 +26,7 @@ use App\Services\Notifications\DepartmentMailNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Onboarding\OnboardingManager;
 use App\Services\Payments\SalesMenuService;
+use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Templates\MessageTemplateService;
 use App\Services\WhatsApp\AutomationSettingsService;
 use App\Services\WhatsApp\BusinessHoursService;
@@ -284,6 +285,8 @@ class ConversationController extends Controller
         $currentDepartmentUsers = $this->buildCurrentDepartmentUsers($users, $conversation->current_department_id, $conversation->assigned_user_id);
         $eventTimeline = $this->timelineService->forConversation($conversation);
         $meetingsEnabled = ! $embeddedGrant && app(MeetingAccess::class)->enabled($organization);
+        $schedulingEnabled = ! $embeddedGrant
+            && app(SchedulingAccess::class)->enabled($request->user(), $conversation);
         $conversationMeetings = $meetingsEnabled
             ? $conversation->meetings()->latest('id')->limit(10)->get()
             : collect();
@@ -411,6 +414,7 @@ class ConversationController extends Controller
             'currentDepartmentUsers',
             'eventTimeline',
             'meetingsEnabled',
+            'schedulingEnabled',
             'conversationMeetings',
             'contactStudents',
             'contactClassrooms',
