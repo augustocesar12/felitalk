@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'ui' => [
+        // O backend assistivo permanece disponível para validação controlada,
+        // mas o painel só aparece depois da liberação explícita do produto.
+        'ai_copilot' => (bool) env('AI_COPILOT_UI_ENABLED', false),
+    ],
     'catalog' => [
         'school' => ['label' => 'Módulo escolar legado', 'legacy_key' => 'school'],
         'attendance' => ['label' => 'Atendimento', 'legacy_key' => 'conversations'],

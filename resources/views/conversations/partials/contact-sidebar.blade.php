@@ -115,7 +115,7 @@
             </section>
         @endif
 
-        @if(auth()->user()->hasFeature('ai'))
+        @if(config('features.ui.ai_copilot') && auth()->user()->hasFeature('ai'))
             <section class="atende-context-section">
                 <div class="atende-section-title"><strong>Copiloto IA</strong><span class="atende-pro-label">Assistivo</span></div>
                 <div class="atende-summary-box" id="aiCopilotResult">
@@ -251,7 +251,7 @@
     </div>
 </aside>
 
-@if(auth()->user()->hasFeature('ai'))
+@if(config('features.ui.ai_copilot') && auth()->user()->hasFeature('ai'))
 @push('scripts')
 <script>
 (() => {
