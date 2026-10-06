@@ -16,6 +16,7 @@ final class CommercialEntitlementService
         'felimeet' => ['felimeet', 'meetings'],
         'processes' => ['processes'],
         'audio_transcription' => ['audio_transcription', 'audio-transcription'],
+        'scheduling.enabled' => ['scheduling.enabled'],
     ];
 
     /** @var array<string, list<string>> */
