@@ -11,8 +11,9 @@ use App\Models\Tag;
 use App\Models\User;
 use App\Services\Assignments\AssignmentService;
 use App\Services\Conversations\ConversationLifecycleService;
-use App\Services\Messaging\DomainEventBus;
-use App\Services\WhatsApp\MessageService;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Tenancy\TenantContext;
 use InvalidArgumentException;
 
@@ -27,8 +28,7 @@ final readonly class ActionRegistry
         private TenantContext $tenantContext,
         private AssignmentService $assignments,
         private ConversationLifecycleService $lifecycle,
-        private MessageService $messages,
-        private DomainEventBus $events,
+        private OutboundIntentService $outboundIntents,
     ) {}
 
     public function execute(string $name, array $parameters, Conversation $conversation): array
@@ -104,9 +104,14 @@ final readonly class ActionRegistry
         if ($body === '') {
             throw new InvalidArgumentException('A message body is required.');
         }
-        $message = $this->messages->createSystemOutboundMessage($conversation, $body, ['source' => 'automation_rule']);
-        $this->events->record($conversation->organization_id, $conversation->id, 'message.send_requested',
-            ['message_id' => $message->id], 'rule-send:'.$message->id);
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Conversation,
+            ['source' => 'automation_rule'],
+        );
+        $this->outboundIntents->request($message);
 
         return ['message_id' => $message->id];
     }

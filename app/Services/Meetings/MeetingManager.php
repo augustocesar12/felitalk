@@ -8,8 +8,8 @@ use App\Models\Conversation;
 use App\Models\Meeting;
 use App\Models\User;
 use App\Services\Messaging\DomainEventBus;
-use App\Services\Messaging\OutboundMessageSender;
-use App\Services\WhatsApp\MessageService;
+use App\Services\Messaging\OutboundDispatchService;
+use App\Services\Messaging\OutboundIntentService;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -17,8 +17,8 @@ final class MeetingManager
 {
     public function __construct(
         private readonly MeetingProvider $provider,
-        private readonly MessageService $messages,
-        private readonly OutboundMessageSender $sender,
+        private readonly OutboundIntentService $outboundIntents,
+        private readonly OutboundDispatchService $outboundDispatch,
         private readonly DomainEventBus $events,
     ) {}
 
@@ -73,12 +73,13 @@ final class MeetingManager
         }
 
         $message = DB::transaction(function () use ($conversation, $actor, $meeting, $url) {
-            $message = $this->messages->createOutboundMessage($conversation, $actor, 'Entre na videochamada: '.$url);
+            $message = $this->outboundIntents->createHumanText($conversation, $actor, 'Entre na videochamada: '.$url);
             $message->update(['payload' => array_merge($message->payload ?? [], ['meeting_id' => $meeting->id])]);
 
             return $message;
         });
-        $this->sender->send($message);
+        // FeliMeet invitations remain synchronous, but still cross the Governor boundary.
+        $this->outboundDispatch->dispatch($message);
         if ($message->fresh()->status === 'failed') {
             throw new RuntimeException('O convite foi registrado, mas o WhatsApp recusou o envio.');
         }

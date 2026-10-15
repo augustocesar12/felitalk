@@ -9,10 +9,11 @@ use App\Models\Event;
 use App\Models\EventCart;
 use App\Models\EventSector;
 use App\Models\User;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Payments\PaymentFlowService;
-use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageService;
-use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\BrazilianMoney;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -30,8 +31,7 @@ class EventSalesFlowService
         private readonly EventTableAllocator $allocator,
         private readonly PaymentFlowService $payments,
         private readonly MessageService $messages,
-        private readonly EvolutionGoService $evolution,
-        private readonly WhatsAppCloudApiService $cloudApi,
+        private readonly OutboundIntentService $outboundIntents,
     ) {}
 
     public function start(Conversation $conversation, ?User $actor = null, bool $force = false): string
@@ -314,12 +314,22 @@ class EventSalesFlowService
 
     private function send(Conversation $conversation, string $body, string $eventType): void
     {
-        $message = $this->messages->createSystemOutboundMessage($conversation, $body, ['source' => 'event_sales_flow', 'event_type' => $eventType]);
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::Automation,
+            str_contains($eventType, 'payment')
+                ? OutboundMessagePurpose::Transactional
+                : OutboundMessagePurpose::Conversation,
+            ['source' => 'event_sales_flow', 'event_type' => $eventType],
+        );
         try {
-            $response = $conversation->whatsappInstance?->isCloudApiProvider() ? $this->cloudApi->sendText($conversation->whatsappInstance, (string) $conversation->contact?->phone, $body) : $this->evolution->sendText($conversation->whatsappInstance, (string) $conversation->contact?->phone, $body);
-            ($response['ok'] ?? false) ? $this->messages->markAsSent($message, $response) : $this->messages->markAsFailed($message, $response);
+            $this->outboundIntents->request($message);
         } catch (Throwable $e) {
-            $this->messages->markAsFailed($message, ['message' => $e->getMessage()]);
+            $this->messages->markAsFailed($message, [
+                'reason' => 'canonical_outbound_pipeline_failed',
+                'exception' => $e::class,
+            ]);
         }
     }
 }
