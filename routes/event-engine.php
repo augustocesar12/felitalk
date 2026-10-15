@@ -164,9 +164,23 @@ Artisan::command('messaging:resolve {id} {action : retry or skip}', function () 
         return 1;
     }
     if ($event->type === 'message.send_requested' && $this->argument('action') === 'retry') {
-        $this->error('Confira o provedor antes de reenviar pelo atendimento. Use skip apos a verificacao.');
+        $message = ConversationMessage::query()
+            ->where('organization_id', $event->organization_id)
+            ->where('conversation_id', $event->conversation_id)
+            ->whereKey($event->payload['message_id'] ?? 0)->first();
+        $attempts = (int) data_get($message?->payload, 'governor_failure.attempts', 0);
+        $maximum = max(1, (int) config('message_governor.retry.max_attempts', 2));
+        if ($event->status !== 'failed' || ! $message || $message->direction !== 'outbound'
+            || $message->status !== 'pending' || $message->governor_status !== \App\Services\Messaging\GovernorStatus::EvaluationFailed->value
+            || ($message->send_attempts > 0 && data_get($message->payload, 'governor_failure.stage') !== 'safety_revalidation_failed')
+            || $message->external_message_id
+            || data_get($message->payload, 'delivery_uncertain', false)
+            || data_get($message->payload, 'requires_reconciliation', false)
+            || $attempts < 1 || $attempts >= $maximum) {
+            $this->error('Retry negado: apenas falha comprovada antes do provider, abaixo do limite, pode ser reavaliada.');
 
-        return 1;
+            return 1;
+        }
     }
     $event->update(['status' => $this->argument('action') === 'retry' ? 'pending' : 'completed', 'error' => null]);
     $this->info('Evento atualizado. Retry pode repetir efeitos parciais: confira o historico antes.');

@@ -93,7 +93,7 @@ class MessageGovernorPhaseOneTest extends TestCase
         $this->assertCount(1, $this->provider->sent);
     }
 
-    public function test_governor_failure_is_logged_without_content_and_human_message_fails_open(): void
+    public function test_governor_failure_is_logged_without_content_and_non_applicable_human_policy_does_not_block(): void
     {
         $this->app->instance(MessageGovernor::class, new class implements MessageGovernor
         {
@@ -111,10 +111,10 @@ class MessageGovernorPhaseOneTest extends TestCase
 
         $message->refresh();
         $this->assertSame('sent', $message->status);
-        $this->assertSame('internal_error_fail_open', $message->governor_reason_code);
+        $this->assertSame('policy_evaluation_failed', $message->governor_reason_code);
         $this->assertCount(1, $this->provider->sent);
         $record = collect($logHandler->getRecords())->first(
-            static fn ($record): bool => $record->message === 'Message Governor evaluation failed open.'
+            static fn ($record): bool => $record->message === 'Message Governor evaluation failed.'
         );
         $this->assertNotNull($record);
         $this->assertSame('message_governor.evaluation_failed', $record->context['event']);

@@ -76,6 +76,17 @@ class MessageGovernorAtomicMySqlTest extends TestCase
         $first = $intents->createSystemText($conversation, 'Equivalent '.$runId, OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation);
         $second = $intents->createSystemText($conversation, 'Equivalent '.$runId, OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation);
         $this->assertNotSame($first->id, $second->id);
+        // Both intents survived a known pre-provider evaluation fault. Their
+        // simultaneous replay must retain the G0.2-B single-provider guarantee.
+        foreach ([$first, $second] as $recovering) {
+            $recovering->forceFill([
+                'governor_status' => 'evaluation_failed',
+                'governor_reason_code' => 'policy_evaluation_failed',
+                'payload' => array_merge($recovering->payload ?? [], [
+                    'governor_failure' => ['attempts' => 1, 'max_attempts' => 2, 'stage' => 'policy_evaluation_failed'],
+                ]),
+            ])->save();
+        }
 
         $worker = base_path('tests/Support/mysql_atomic_worker.php');
         $one = new Process([PHP_BINARY, $worker, (string) $first->id, $runId, 'one']);
@@ -223,6 +234,8 @@ class MessageGovernorAtomicMySqlTest extends TestCase
         }
         $this->assertSame($sentBeforeFailure + 1, count($provider->sent));
         $this->assertSame('sending', $persistFailure->fresh()->status);
+        $this->assertTrue((bool) data_get($persistFailure->fresh()->payload, 'delivery_uncertain'));
+        $this->assertTrue((bool) data_get($persistFailure->fresh()->payload, 'requires_reconciliation'));
         app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($persistFailure));
         $this->assertSame($sentBeforeFailure + 1, count($provider->sent));
         $equivalentAfterPersistenceFailure = $intents->createSystemText($conversation, 'Persistence failure '.$runId, OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation);

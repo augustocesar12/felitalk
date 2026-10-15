@@ -97,7 +97,54 @@ class OutboundMessageSender
     private function sendClaimed(ConversationMessage $message, Conversation $conversation, WhatsappInstance $instance): void
     {
         $intent = OutboundMessageIntent::fromMessage($message);
-        $safetyDecision = $this->safetyRevalidator->evaluate($intent);
+        try {
+            $safetyDecision = $this->safetyRevalidator->evaluate($intent);
+        } catch (\Throwable $exception) {
+            // No adapter has been entered yet. Restore only this claimed message;
+            // a crashed worker with no such marker remains 'sending' for review.
+            $payload = $message->payload ?? [];
+            $attempts = ((int) data_get($payload, 'governor_failure.attempts', 0)) + 1;
+            $maximum = max(1, (int) config('message_governor.retry.max_attempts', 2));
+            $payload['governor_failure'] = [
+                'attempts' => $attempts,
+                'max_attempts' => $maximum,
+                'stage' => 'safety_revalidation_failed',
+                'last_failed_at' => now()->toISOString(),
+            ];
+            $restored = ConversationMessage::query()->whereKey($message->id)
+                ->where('organization_id', $intent->organizationId)
+                ->where('conversation_id', $intent->conversationId)
+                ->where('whatsapp_instance_id', $intent->whatsappInstanceId)
+                ->where('status', 'sending')->where('send_attempts', $message->send_attempts)
+                ->whereNull('external_message_id')->whereNull('deleted_at')
+                ->update([
+                    'status' => 'pending',
+                    'governor_status' => GovernorStatus::EvaluationFailed->value,
+                    'governor_reason_code' => $attempts >= $maximum
+                        ? GovernorReasonCode::PolicyEvaluationExhausted->value
+                        : GovernorReasonCode::PolicyEvaluationFailed->value,
+                    'governed_at' => now(),
+                    'payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+                ]);
+            if ($restored !== 1) {
+                Log::error('Pre-provider claim could not be restored; reconciliation required.', [
+                    'event' => 'message_governor.claim_restore_failed',
+                    'organization_id' => $intent->organizationId,
+                    'conversation_id' => $intent->conversationId,
+                    'whatsapp_instance_id' => $intent->whatsappInstanceId,
+                    'message_id' => $intent->messageId,
+                ]);
+            }
+            Log::error('Message Governor safety revalidation failed before provider dispatch.', [
+                'event' => 'message_governor.safety_revalidation_failed',
+                'organization_id' => $intent->organizationId,
+                'conversation_id' => $intent->conversationId,
+                'whatsapp_instance_id' => $intent->whatsappInstanceId,
+                'message_id' => $intent->messageId,
+                'exception' => $exception::class,
+            ]);
+            throw $exception;
+        }
         if ($safetyDecision?->type === GovernorDecisionType::Suppress) {
             $this->governorDecisions->record($message, $intent, $safetyDecision);
             Log::notice('Outbound message suppressed at the provider boundary.', [
@@ -130,47 +177,65 @@ class OutboundMessageSender
             throw $e;
         }
         $deliveryUncertain = false;
-        DB::transaction(function () use ($message, $response, $conversation, &$deliveryUncertain) {
-            $service = $this->messages;
-            $failureClass = null;
-            if ($response['ok'] ?? false) {
-                $service->markAsSent($message, $response);
-                $message->update(['sent_at' => now()]);
-                if (! data_get($message->payload, 'preserve_conversation_last_message', false)) {
-                    $conversation->update(['last_message' => mb_substr((string) $message->body, 0, 255), 'last_message_at' => now()]);
-                }
-            } else {
-                $failureClass = $this->retryPolicy->classify($response);
-                if ($failureClass === OutboundFailureClass::Uncertain) {
-                    app(OutboundMessageRetryService::class)->markUncertain($message, $response);
-                    $deliveryUncertain = true;
+        try {
+            DB::transaction(function () use ($message, $response, $conversation, &$deliveryUncertain) {
+                $service = $this->messages;
+                $failureClass = null;
+                if ($response['ok'] ?? false) {
+                    $service->markAsSent($message, $response);
+                    $message->update(['sent_at' => now()]);
+                    if (! data_get($message->payload, 'preserve_conversation_last_message', false)) {
+                        $conversation->update(['last_message' => mb_substr((string) $message->body, 0, 255), 'last_message_at' => now()]);
+                    }
                 } else {
-                    $service->markAsFailed($message, [
-                        'status' => $response['status'] ?? null,
-                        'reason' => 'provider_rejected',
-                        'failure_class' => $failureClass->value,
-                    ]);
-                    $message->update(['payload' => array_merge($message->payload ?? [], [
-                        'failure_class' => $failureClass->value,
-                        'delivery_uncertain' => false,
-                        'requires_reconciliation' => false,
-                    ])]);
-                    if ($failureClass === OutboundFailureClass::Transient) {
-                        app(OutboundMessageRetryService::class)->scheduleIfEligible($message->refresh(), $response);
+                    $failureClass = $this->retryPolicy->classify($response);
+                    if ($failureClass === OutboundFailureClass::Uncertain) {
+                        app(OutboundMessageRetryService::class)->markUncertain($message, $response);
+                        $deliveryUncertain = true;
+                    } else {
+                        $service->markAsFailed($message, [
+                            'status' => $response['status'] ?? null,
+                            'reason' => 'provider_rejected',
+                            'failure_class' => $failureClass->value,
+                        ]);
+                        $message->update(['payload' => array_merge($message->payload ?? [], [
+                            'failure_class' => $failureClass->value,
+                            'delivery_uncertain' => false,
+                            'requires_reconciliation' => false,
+                        ])]);
+                        if ($failureClass === OutboundFailureClass::Transient) {
+                            app(OutboundMessageRetryService::class)->scheduleIfEligible($message->refresh(), $response);
+                        }
                     }
                 }
+                $type = ($response['ok'] ?? false)
+                    ? 'message.sent'
+                    : ($failureClass === OutboundFailureClass::Uncertain ? 'message.delivery_uncertain' : 'message.failed');
+                $deliveryEvent = app(DomainEventBus::class)->record($message->organization_id, $conversation->id, $type,
+                    ['message_id' => $message->id, 'status' => $message->status], $type.':'.$message->id.':'.($message->payload['retry_count'] ?? 0));
+                if (! config('event_engine.enabled')) {
+                    // The synchronous compatibility path has already applied the
+                    // delivery effect; do not leave a nested event blocking the next inbound event.
+                    $deliveryEvent->update(['status' => 'completed', 'error' => null]);
+                }
+            });
+        } catch (\Throwable $exception) {
+            // Transport has already returned. A failed local commit never proves
+            // that the provider did not accept the message.
+            try {
+                app(OutboundMessageRetryService::class)->markUncertain($message, []);
+            } catch (\Throwable $markingFailure) {
+                Log::error('Accepted provider result could not be marked uncertain.', [
+                    'event' => 'message_governor.provider_result_persistence_failed',
+                    'organization_id' => $message->organization_id,
+                    'conversation_id' => $message->conversation_id,
+                    'whatsapp_instance_id' => $message->whatsapp_instance_id,
+                    'message_id' => $message->id,
+                    'exception' => $markingFailure::class,
+                ]);
             }
-            $type = ($response['ok'] ?? false)
-                ? 'message.sent'
-                : ($failureClass === OutboundFailureClass::Uncertain ? 'message.delivery_uncertain' : 'message.failed');
-            $deliveryEvent = app(DomainEventBus::class)->record($message->organization_id, $conversation->id, $type,
-                ['message_id' => $message->id, 'status' => $message->status], $type.':'.$message->id.':'.($message->payload['retry_count'] ?? 0));
-            if (! config('event_engine.enabled')) {
-                // The synchronous compatibility path has already applied the
-                // delivery effect; do not leave a nested event blocking the next inbound event.
-                $deliveryEvent->update(['status' => 'completed', 'error' => null]);
-            }
-        });
+            throw $exception;
+        }
         if ($deliveryUncertain) {
             throw new DeliveryUncertainException((int) $message->id);
         }

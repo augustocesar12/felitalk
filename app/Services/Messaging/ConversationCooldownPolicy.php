@@ -12,20 +12,11 @@ final class ConversationCooldownPolicy implements GovernorPolicy
         OutboundMessageIntent $intent,
         GovernorEvaluationContext $context,
     ): ?GovernorDecision {
-        if (! config('message_governor.cooldown.enabled', false)
-            || $intent->cooldownKey === null
-            || $intent->source === OutboundMessageSource::Human
-            || $intent->purpose === OutboundMessagePurpose::Transactional
-            || in_array($intent->priority, [OutboundMessagePriority::Critical, OutboundMessagePriority::High], true)
-            || ($intent->payload['is_retry'] ?? false)) {
+        if (! $this->appliesTo($intent)) {
             return null;
         }
 
         $windowSeconds = $this->windowSeconds($intent);
-        if ($windowSeconds <= 0) {
-            return null;
-        }
-
         $lastAllowed = $this->lastAttempt(
             $context->conversation,
             $intent->cooldownKey,
@@ -46,6 +37,20 @@ final class ConversationCooldownPolicy implements GovernorPolicy
                 'cooldown_of_message_id' => (int) $lastAllowed->id,
             ],
         );
+    }
+
+    public function appliesTo(OutboundMessageIntent $intent): bool
+    {
+        if (! config('message_governor.cooldown.enabled', false)
+            || $intent->cooldownKey === null
+            || $intent->source === OutboundMessageSource::Human
+            || $intent->purpose === OutboundMessagePurpose::Transactional
+            || in_array($intent->priority, [OutboundMessagePriority::Critical, OutboundMessagePriority::High], true)
+            || ($intent->payload['is_retry'] ?? false)) {
+            return false;
+        }
+
+        return $this->windowSeconds($intent) > 0;
     }
 
     public function isActive(
