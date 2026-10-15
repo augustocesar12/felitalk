@@ -200,6 +200,82 @@ class MessageGovernorScopedActivationTest extends TestCase
         $this->assertCount(4, $this->provider->sent);
     }
 
+    public function test_atomic_path_keeps_purposes_human_messages_and_message_claims_distinct(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Categories');
+        $this->enableDuplicate($organization, $instance);
+        $dispatch = app(OutboundDispatchService::class);
+        $first = $this->send($conversation, 'Identical text', $dispatch);
+        app(TenantContext::class)->run($organization, fn () => $dispatch->dispatch($first));
+        $notification = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Identical text', OutboundMessageSource::Automation, OutboundMessagePurpose::Notification,
+        );
+        $transactional = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Identical text', OutboundMessageSource::Automation, OutboundMessagePurpose::Transactional,
+        );
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin']);
+        $human = app(OutboundIntentService::class)->createHumanText($conversation, $user, 'Identical text');
+        foreach ([$notification, $transactional, $human] as $message) {
+            app(TenantContext::class)->run($organization, fn () => $dispatch->dispatch($message));
+            $this->assertSame('sent', $message->fresh()->status);
+        }
+        $this->assertCount(4, $this->provider->sent);
+        $this->assertSame(1, $first->fresh()->send_attempts);
+    }
+
+    public function test_deduplication_window_expires_without_permanent_reservation(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Window');
+        $this->enableDuplicate($organization, $instance);
+        $this->send($conversation, 'Same');
+        $this->assertSame('suppressed', $this->send($conversation, 'Same')->fresh()->status);
+        $this->travel(61)->seconds();
+        $this->assertSame('sent', $this->send($conversation, 'Same')->fresh()->status);
+        $this->assertCount(2, $this->provider->sent);
+    }
+
+    public function test_shadow_does_not_leave_a_reservation_for_later_enforce(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Shadow transition');
+        $this->enableDuplicate($organization, $instance);
+        $this->change('instance', GovernorMode::Shadow, $organization->id, $instance->id);
+        $shadow = $this->send($conversation, 'Same');
+        $this->assertSame('sent', $shadow->fresh()->status);
+        $this->assertNotNull($shadow->fresh()->deduplication_fingerprint);
+        $shadowDuplicate = $this->send($conversation, 'Same');
+        $this->assertSame('sent', $shadowDuplicate->fresh()->status);
+        $this->assertSame('shadow_would_suppress', $shadowDuplicate->fresh()->governor_reason_code);
+        $this->assertNotNull($shadowDuplicate->fresh()->deduplication_fingerprint);
+
+        $this->change('instance', GovernorMode::Enforce, $organization->id, $instance->id);
+        $enforced = $this->send($conversation, 'Same');
+        $this->assertSame('sent', $enforced->fresh()->status);
+        $this->assertNotNull($enforced->fresh()->deduplication_fingerprint);
+        $this->assertSame('suppressed', $this->send($conversation, 'Same')->fresh()->status);
+        $this->assertCount(3, $this->provider->sent);
+    }
+
+    public function test_uncertain_result_keeps_claim_and_blocks_equivalent_new_intent(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Uncertain');
+        $this->enableDuplicate($organization, $instance);
+        $this->provider->throwNext = true;
+        $first = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Same uncertain', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+        );
+        try {
+            app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($first));
+            $this->fail('The simulated provider timeout should propagate.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Simulated unknown provider result.', $exception->getMessage());
+        }
+        $this->assertSame('sending', $first->fresh()->status);
+        $this->assertTrue($first->fresh()->payload['delivery_uncertain']);
+        $second = $this->send($conversation, 'Same uncertain');
+        $this->assertSame('suppressed', $second->fresh()->status);
+        $this->assertCount(0, $this->provider->sent);
+    }
+
     public function test_policy_modes_are_independent_and_legacy_flags_only_reduce_authority(): void
     {
         [$organization, $instance, $conversation] = $this->fixture('Policies');
@@ -381,6 +457,8 @@ final class ScopedRecordingProvider implements MessagingProvider
     /** @var list<OutboundMessageDTO> */
     public array $sent = [];
 
+    public bool $throwNext = false;
+
     public function key(): string { return 'evolution_go'; }
 
     public function parseInbound(array $payload): InboundMessageDTO { throw new RuntimeException('Not used.'); }
@@ -389,6 +467,10 @@ final class ScopedRecordingProvider implements MessagingProvider
 
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
+        if ($this->throwNext) {
+            $this->throwNext = false;
+            throw new RuntimeException('Simulated unknown provider result.');
+        }
         $this->sent[] = $message;
 
         return new ProviderMessageResult(ok: true, status: 200, providerMessageId: 'scoped-'.count($this->sent));
