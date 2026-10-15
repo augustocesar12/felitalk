@@ -49,13 +49,15 @@ class EventEngineTest extends TestCase
         $this->actingAs($user)->postJson('/conversations/'.$conversation->id.'/messages', ['body' => 'Teste fila'])
             ->assertOk()->assertJsonPath('message.status', 'pending');
         Http::assertNothingSent();
-        $this->assertDatabaseCount('domain_events', 1);
+        $this->assertSame(1, DomainEvent::query()->where('type', 'conversation.human_taken_over')->count());
+        $this->assertSame(1, DomainEvent::query()->where('type', 'message.send_requested')->count());
         $this->assertNull(ConversationMessage::sole()->sent_at);
         Storage::fake('local');
         $this->postJson('/conversations/'.$conversation->id.'/attachments', [
             'attachment' => UploadedFile::fake()->create('teste.pdf', 10, 'application/pdf'),
         ])->assertOk()->assertJsonPath('message.status', 'pending');
-        $this->assertDatabaseCount('domain_events', 2);
+        $this->assertSame(1, DomainEvent::query()->where('type', 'conversation.human_taken_over')->count());
+        $this->assertSame(2, DomainEvent::query()->where('type', 'message.send_requested')->count());
         $this->assertDatabaseCount('conversation_attachments', 1);
         Http::assertNothingSent();
     }
