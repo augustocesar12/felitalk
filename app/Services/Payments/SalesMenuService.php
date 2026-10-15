@@ -6,9 +6,10 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\ConversationPayment;
 use App\Models\Department;
-use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\WhatsApp\MessageService;
-use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\BrazilianMoney;
 use Illuminate\Support\Str;
 use Throwable;
@@ -17,8 +18,7 @@ class SalesMenuService
 {
     public function __construct(
         private readonly MessageService $messageService,
-        private readonly EvolutionGoService $evolutionGoService,
-        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
+        private readonly OutboundIntentService $outboundIntents,
     ) {}
 
     public function handleIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage): bool
@@ -297,37 +297,26 @@ class SalesMenuService
         string $eventType,
         ?ConversationMessage $triggerMessage = null
     ): void {
-        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, [
-            'source' => 'sales_menu',
-            'event_type' => $eventType,
-            'trigger_message_id' => $triggerMessage?->id,
-        ]);
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::Automation,
+            str_contains($eventType, 'status')
+                ? OutboundMessagePurpose::Status
+                : OutboundMessagePurpose::Conversation,
+            [
+                'source' => 'sales_menu',
+                'event_type' => $eventType,
+                'trigger_message_id' => $triggerMessage?->id,
+            ],
+        );
 
         try {
-            $response = $conversation->whatsappInstance?->isCloudApiProvider()
-                ? $this->whatsAppCloudApiService->sendText(
-                    $conversation->whatsappInstance,
-                    (string) ($conversation->contact?->phone ?? $triggerMessage?->contact_phone),
-                    $body
-                )
-                : $this->evolutionGoService->sendText(
-                    $conversation->whatsappInstance,
-                    (string) ($conversation->contact?->phone ?? $triggerMessage?->contact_phone),
-                    $body
-                );
-
-            if (! ($response['ok'] ?? false)) {
-                $this->messageService->markAsFailed($message, $response);
-
-                return;
-            }
-
-            $this->messageService->markAsSent($message, $response);
+            $this->outboundIntents->request($message);
         } catch (Throwable $exception) {
             $this->messageService->markAsFailed($message, [
-                'message' => 'Falha inesperada ao enviar menu comercial.',
+                'reason' => 'canonical_outbound_pipeline_failed',
                 'exception' => $exception::class,
-                'error' => $exception->getMessage(),
             ]);
         }
     }

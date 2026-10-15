@@ -6,6 +6,9 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Services\Events\EventSalesFlowService;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Payments\SalesMenuService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -15,11 +18,9 @@ use Throwable;
 class DepartmentSelectionService
 {
     public function __construct(
-        private readonly EvolutionGoService $evolutionGoService,
-        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
+        private readonly OutboundIntentService $outboundIntents,
         private readonly AutomationSettingsService $settingsService,
-        private readonly OutboundMessageRetryService $outboundMessageRetryService,
         private readonly SalesMenuService $salesMenuService,
         private readonly EventSalesFlowService $eventSalesFlowService,
     ) {}
@@ -270,46 +271,32 @@ class DepartmentSelectionService
         string $eventType,
         string $description
     ): void {
-        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, [
-            'source' => 'department_selection',
-            'trigger_message_id' => $inboundMessage->id,
-            'event_type' => $eventType,
-        ]);
-        $instance = $conversation->whatsappInstance;
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Routing,
+            [
+                'source' => 'department_selection',
+                'trigger_message_id' => $inboundMessage->id,
+                'event_type' => $eventType,
+            ],
+        );
 
         try {
-            $response = $instance?->isCloudApiProvider()
-                ? $this->whatsAppCloudApiService->sendText(
-                    $instance,
-                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                    $body
-                )
-                : $this->evolutionGoService->sendText(
-                    $instance,
-                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                    $body
-                );
-
-            if (! $response['ok']) {
-                $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'O provider WhatsApp retornou erro ao enviar a mensagem de selecao de departamento.',
-                    $response['status'] ?? null,
-                    $response['body'] ?? null
-                );
-                $this->messageService->markAsFailed($message, $errorPayload);
-                $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'department_selection.auto_retry.scheduled');
-
+            $this->outboundIntents->request($message);
+            $message->refresh();
+            if ($message->status === 'failed') {
                 $this->registerFailedEvent($conversation, $message, $eventType.'.failed');
 
                 return;
             }
 
-            $this->messageService->markAsSent($message, $response);
             $conversation->events()->create([
                 'organization_id' => $conversation->organization_id,
                 'department_id' => $message->department_id ?? $conversation->current_department_id,
-                'event_type' => $eventType,
-                'description' => $description,
+                'event_type' => $message->status === 'sent' ? $eventType : $eventType.'.send_requested',
+                'description' => $message->status === 'sent' ? $description : 'Envio da mensagem de selecao solicitado.',
                 'metadata' => [
                     'message_id' => $message->id,
                     'trigger_message_id' => $inboundMessage->id,
@@ -324,16 +311,10 @@ class DepartmentSelectionService
                 'error' => $exception->getMessage(),
             ]);
 
-            $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                'Falha inesperada ao enviar a mensagem de selecao de departamento.',
-                null,
-                [
-                    'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
-                ]
-            );
-            $this->messageService->markAsFailed($message, $errorPayload);
-            $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'department_selection.auto_retry.scheduled');
+            $this->messageService->markAsFailed($message, [
+                'reason' => 'canonical_outbound_pipeline_failed',
+                'exception' => $exception::class,
+            ]);
 
             $this->registerFailedEvent($conversation, $message, $eventType.'.failed');
         }

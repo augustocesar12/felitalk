@@ -9,10 +9,13 @@ use App\Models\Department;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Messaging\ConversationHandoffService;
 use RuntimeException;
 
 class ConversationService
 {
+    public function __construct(private readonly ConversationHandoffService $conversationHandoff) {}
+
     public function findOrCreateForIncomingMessage(
         Contact $contact,
         WhatsappInstance $instance,
@@ -91,7 +94,7 @@ class ConversationService
                 'metadata' => $metadata,
             ])->save();
 
-            $recentClosedConversation->events()->create([
+            $reopenEvent = $recentClosedConversation->events()->create([
                 'organization_id' => $instance->organization_id,
                 'department_id' => $defaultDepartment->id,
                 'event_type' => 'conversation.reopened',
@@ -104,6 +107,11 @@ class ConversationService
                     'reopened_department_id' => $defaultDepartment->id,
                 ],
             ]);
+            $this->conversationHandoff->recordAutomationResumed(
+                $recentClosedConversation,
+                'inbound_reopen',
+                $reopenEvent,
+            );
 
             return $recentClosedConversation;
         }
@@ -200,7 +208,7 @@ class ConversationService
                 ]),
             ])->save();
 
-            $recentClosedConversation->events()->create([
+            $reopenEvent = $recentClosedConversation->events()->create([
                 'organization_id' => $instance->organization_id,
                 'department_id' => $department->id,
                 'user_id' => $user?->id,
@@ -214,6 +222,11 @@ class ConversationService
                     'reopened_department_id' => $department->id,
                 ],
             ]);
+            $this->conversationHandoff->recordAutomationResumed(
+                $recentClosedConversation,
+                'panel_outbound_reopen',
+                $reopenEvent,
+            );
 
             return $recentClosedConversation;
         }

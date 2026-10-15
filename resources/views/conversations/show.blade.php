@@ -663,6 +663,7 @@
 
     if (replyBody && replyForm) {
         const draftKey = `felitalk:conversation:${@json($conversation->id)}:draft`;
+        let activeMessageIdempotencyKey = null;
         if (!replyBody.value) {
             try { replyBody.value = sessionStorage.getItem(draftKey) || ''; } catch (_) {}
         }
@@ -740,10 +741,13 @@
 
             try {
                 let response;
+                activeMessageIdempotencyKey = activeMessageIdempotencyKey
+                    || (window.crypto?.randomUUID?.() ?? `message-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
                 if (hasAttachment) {
                     const formData = new FormData();
                     formData.append('body', originalBody);
+                    formData.append('idempotency_key', activeMessageIdempotencyKey);
                     if (originalAttachmentFiles.length === 1) {
                         formData.append('attachment', originalAttachmentFiles[0]);
                     } else {
@@ -778,12 +782,14 @@
                             body,
                             message_template_id: originalTemplateId || null,
                             reply_to_message_id: originalReplyToMessageId || null,
+                            idempotency_key: activeMessageIdempotencyKey,
                         }),
                     });
                 }
 
                 window.checkEmbeddedAccess?.(response);
                 const data = await response.json();
+                activeMessageIdempotencyKey = null;
 
                 if (Array.isArray(data.results)) {
                     data.results.forEach((result) => {

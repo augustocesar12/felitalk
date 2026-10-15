@@ -4,17 +4,21 @@ namespace App\Services\WhatsApp;
 
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\ConversationCooldownKey;
+use App\Services\Messaging\ConversationCooldownPolicy;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class AutoReplyService
 {
     public function __construct(
-        private readonly EvolutionGoService $evolutionGoService,
-        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
+        private readonly OutboundIntentService $outboundIntents,
         private readonly AutomationSettingsService $settingsService,
-        private readonly OutboundMessageRetryService $outboundMessageRetryService,
+        private readonly ConversationCooldownPolicy $cooldowns,
     ) {}
 
     public function sendForIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage, array $messageData): void
@@ -28,53 +32,56 @@ class AutoReplyService
         $settings = $this->settingsService->resolve($conversation->whatsappInstance);
         $cooldownMinutes = (int) $settings['auto_reply_cooldown_minutes'];
 
-        if ($this->hasRecentAutoReplyAttempt($conversation, $cooldownMinutes)) {
+        $cooldownSeconds = max(0, $cooldownMinutes * 60);
+        $canonicalCooldownEnabled = config('message_governor.enabled', false)
+            && config('message_governor.cooldown.enabled', false);
+        if (! $canonicalCooldownEnabled
+            && $this->cooldowns->isActive($conversation, ConversationCooldownKey::AutoReply, $cooldownSeconds)) {
             return;
         }
 
         $messageBody = $this->settingsService->renderTemplate((string) $settings['auto_reply_message'], $conversation);
 
-        $message = $this->messageService->createSystemOutboundMessage($conversation, $messageBody, [
-            'trigger_message_id' => $inboundMessage->id,
-        ]);
-        $instance = $conversation->whatsappInstance;
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $messageBody,
+            OutboundMessageSource::Bot,
+            OutboundMessagePurpose::Conversation,
+            [
+                'source' => 'auto_reply',
+                'trigger_message_id' => $inboundMessage->id,
+                'cooldown_key' => ConversationCooldownKey::AutoReply->value,
+                'cooldown_seconds' => $cooldownSeconds,
+            ],
+        );
 
         try {
-            $response = $instance?->isCloudApiProvider()
-                ? $this->whatsAppCloudApiService->sendText(
-                    $instance,
-                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                    $messageBody
-                )
-                : $this->evolutionGoService->sendText(
-                    $instance,
-                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                    $messageBody
-                );
+            $this->outboundIntents->request($message);
+            $message->refresh();
 
-            if (! $response['ok']) {
-                $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'O provider WhatsApp retornou erro ao enviar a resposta automatica.',
-                    $response['status'] ?? null,
-                    $response['body'] ?? null
-                );
-                $this->messageService->markAsFailed($message, $errorPayload);
-                $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'auto_reply.auto_retry.scheduled');
+            if ($message->status === 'failed') {
                 $this->registerFailedEvent($conversation, $message, 'Falha ao enviar resposta automatica pelo provider WhatsApp.');
 
                 return;
             }
 
-            $this->messageService->markAsSent($message, $response);
+            $deliveryUncertain = (bool) ($message->payload['delivery_uncertain'] ?? false);
             $conversation->events()->create([
                 'organization_id' => $conversation->organization_id,
                 'department_id' => $message->department_id ?? $conversation->current_department_id,
-                'event_type' => 'auto_reply.sent',
-                'description' => 'Resposta automatica enviada ao contato.',
+                'event_type' => $deliveryUncertain
+                    ? 'auto_reply.delivery_uncertain'
+                    : ($message->status === 'sent' ? 'auto_reply.sent' : 'auto_reply.send_requested'),
+                'description' => $deliveryUncertain
+                    ? 'Resultado do envio automatico incerto; aguardando conciliacao sem retransmitir.'
+                    : ($message->status === 'sent'
+                        ? 'Resposta automatica enviada ao contato.'
+                        : 'Envio da resposta automatica solicitado.'),
                 'metadata' => [
                     'message_id' => $message->id,
                     'trigger_message_id' => $inboundMessage->id,
                     'cooldown_minutes' => $cooldownMinutes,
+                    'requires_reconciliation' => $deliveryUncertain,
                 ],
             ]);
         } catch (Throwable $exception) {
@@ -86,16 +93,10 @@ class AutoReplyService
                 'error' => $exception->getMessage(),
             ]);
 
-            $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                'Falha inesperada ao enviar resposta automatica.',
-                null,
-                [
-                    'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
-                ]
-            );
-            $this->messageService->markAsFailed($message, $errorPayload);
-            $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'auto_reply.auto_retry.scheduled');
+            $this->messageService->markAsFailed($message, [
+                'reason' => 'canonical_outbound_pipeline_failed',
+                'exception' => $exception::class,
+            ]);
             $this->registerFailedEvent($conversation, $message, 'Falha inesperada ao enviar resposta automatica.');
         }
     }
@@ -118,20 +119,6 @@ class AutoReplyService
             && ! (bool) ($conversation->metadata['awaiting_internal_department_selection'] ?? false)
             && $conversation->whatsappInstance
             && $conversation->whatsappInstance->canSendOutboundMessages();
-    }
-
-    private function hasRecentAutoReplyAttempt(Conversation $conversation, int $cooldownMinutes): bool
-    {
-        if ($cooldownMinutes <= 0) {
-            return false;
-        }
-
-        return $conversation->messages()
-            ->where('direction', 'outbound')
-            ->where('sender_type', 'system')
-            ->whereIn('payload->source', ['auto_reply', 'department_selection'])
-            ->where('created_at', '>=', now()->subMinutes($cooldownMinutes))
-            ->exists();
     }
 
     private function registerFailedEvent(Conversation $conversation, ConversationMessage $message, string $description): void

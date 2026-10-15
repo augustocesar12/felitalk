@@ -7,6 +7,9 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\StaffMember;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -16,10 +19,8 @@ class InternalServiceFlowService
 {
     public function __construct(
         private readonly AutomationSettingsService $settingsService,
-        private readonly EvolutionGoService $evolutionGoService,
-        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
-        private readonly OutboundMessageRetryService $outboundMessageRetryService,
+        private readonly OutboundIntentService $outboundIntents,
     ) {}
 
     public function handleIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage): bool
@@ -626,44 +627,34 @@ class InternalServiceFlowService
         string $description,
         array $payload = []
     ): void {
-        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, array_merge([
-            'trigger_message_id' => $inboundMessage->id,
-            'event_type' => $eventType,
-        ], $payload));
-        $instance = $conversation->whatsappInstance;
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::Automation,
+            str_contains($eventType, 'department')
+                ? OutboundMessagePurpose::Routing
+                : OutboundMessagePurpose::Conversation,
+            array_merge([
+                'source' => 'internal_service',
+                'trigger_message_id' => $inboundMessage->id,
+                'event_type' => $eventType,
+            ], $payload),
+        );
 
         try {
-            $response = $instance?->isCloudApiProvider()
-                ? $this->whatsAppCloudApiService->sendText(
-                    $instance,
-                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                    $body
-                )
-                : $this->evolutionGoService->sendText(
-                    $instance,
-                    (string) ($conversation->contact?->phone ?? $inboundMessage->contact_phone),
-                    $body
-                );
-
-            if (! $response['ok']) {
-                $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'O provider WhatsApp retornou erro ao enviar mensagem do modulo interno.',
-                    $response['status'] ?? null,
-                    $response['body'] ?? null
-                );
-                $this->messageService->markAsFailed($message, $errorPayload);
-                $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'internal_service.auto_retry.scheduled');
+            $this->outboundIntents->request($message);
+            $message->refresh();
+            if ($message->status === 'failed') {
                 $this->registerFailedEvent($conversation, $message, $eventType.'.failed');
 
                 return;
             }
 
-            $this->messageService->markAsSent($message, $response);
             $conversation->events()->create([
                 'organization_id' => $conversation->organization_id,
                 'department_id' => $message->department_id ?? $conversation->current_department_id,
-                'event_type' => $eventType,
-                'description' => $description,
+                'event_type' => $message->status === 'sent' ? $eventType : $eventType.'.send_requested',
+                'description' => $message->status === 'sent' ? $description : 'Envio da mensagem do modulo interno solicitado.',
                 'metadata' => [
                     'message_id' => $message->id,
                     'trigger_message_id' => $inboundMessage->id,
@@ -678,16 +669,10 @@ class InternalServiceFlowService
                 'error' => $exception->getMessage(),
             ]);
 
-            $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                'Falha inesperada ao enviar mensagem do modulo interno.',
-                null,
-                [
-                    'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
-                ]
-            );
-            $this->messageService->markAsFailed($message, $errorPayload);
-            $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'internal_service.auto_retry.scheduled');
+            $this->messageService->markAsFailed($message, [
+                'reason' => 'canonical_outbound_pipeline_failed',
+                'exception' => $exception::class,
+            ]);
             $this->registerFailedEvent($conversation, $message, $eventType.'.failed');
         }
     }
