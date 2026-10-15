@@ -16,16 +16,23 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
         }
 
         $fingerprint = $this->fingerprint($intent);
-        $duplicate = ConversationMessage::query()
+        $query = ConversationMessage::query()
             ->where('organization_id', $intent->organizationId)
             ->where('whatsapp_instance_id', $intent->whatsappInstanceId)
             ->where('conversation_id', $intent->conversationId)
             ->where('deduplication_fingerprint', $fingerprint)
             ->where('id', '!=', $intent->messageId)
             ->whereIn('status', ['sending', 'sent', 'read'])
-            ->where('created_at', '>=', now()->subSeconds($windowSeconds))
-            ->latest('id')
-            ->first(['id']);
+            ->where('created_at', '>=', now()->subSeconds($windowSeconds));
+        if ($context->duplicateMode === GovernorMode::Enforce) {
+            // Shadow fingerprints remain useful for simulation, but can never
+            // reserve an effective send after a mode transition.
+            $query->where(function ($query): void {
+                $path = 'payload->governor_resolution->policies->duplicate_suppression';
+                $query->whereNull($path)->orWhere($path, '!=', GovernorMode::Shadow->value);
+            });
+        }
+        $duplicate = $query->latest('id')->first(['id']);
 
         $metadata = [
             'fingerprint' => $fingerprint,
@@ -46,7 +53,7 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
         return null;
     }
 
-    private function windowSeconds(OutboundMessageIntent $intent): ?int
+    public function windowSeconds(OutboundMessageIntent $intent): ?int
     {
         if ($intent->messageType !== CanonicalMessageType::Text
             || $intent->replyToMessageId !== null
