@@ -7,6 +7,9 @@ enum GovernorReasonCode: string
     case PassThrough = 'pass_through';
     case GovernorDisabled = 'governor_disabled';
     case InternalErrorFailOpen = 'internal_error_fail_open';
+    case PolicyEvaluationFailed = 'policy_evaluation_failed';
+    case PolicyEvaluationExhausted = 'policy_evaluation_exhausted';
+    case ShadowEvaluationFailed = 'shadow_evaluation_failed';
     case ShadowWouldSuppress = 'shadow_would_suppress';
     case DuplicateWithinWindow = 'duplicate_within_window';
     case HumanPrecedence = 'human_precedence';

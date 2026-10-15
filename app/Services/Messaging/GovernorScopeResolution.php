@@ -12,6 +12,7 @@ final readonly class GovernorScopeResolution
         public array $policyModes,
         public array $sources,
         public array $versions,
+        public string $resolutionStatus = 'resolved',
     ) {}
 
     public static function off(int $organizationId, int $whatsappInstanceId, string $reason): self
@@ -23,6 +24,12 @@ final readonly class GovernorScopeResolution
             array_fill_keys(array_column(GovernorPolicyId::cases(), 'value'), GovernorMode::Off),
             ['reason' => $reason],
             [],
+            match ($reason) {
+                'legacy_global_off' => 'explicit_off',
+                'configuration_unavailable' => 'read_failed',
+                'invalid_identity', 'scope_not_found' => 'invalid_identity',
+                default => $reason,
+            },
         );
     }
 
@@ -51,6 +58,7 @@ final readonly class GovernorScopeResolution
             'policies' => array_map(static fn (GovernorMode $mode): string => $mode->value, $this->policyModes),
             'sources' => $this->sources,
             'versions' => $this->versions,
+            'resolution_status' => $this->resolutionStatus,
         ];
     }
 }

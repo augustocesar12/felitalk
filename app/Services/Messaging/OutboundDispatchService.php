@@ -17,6 +17,8 @@ final class OutboundDispatchService
         private readonly OutboundMessageSender $sender,
         private readonly GovernorScopeResolver $scopes,
         private readonly DuplicateSuppressionPolicy $duplicates,
+        private readonly HumanPrecedencePolicy $humanPrecedence,
+        private readonly ConversationCooldownPolicy $cooldowns,
     ) {}
 
     public function dispatch(ConversationMessage $message): void
@@ -26,12 +28,20 @@ final class OutboundDispatchService
             return;
         }
 
+        $previousFailure = data_get($message->payload, 'governor_failure.attempts');
+        if ($previousFailure !== null
+            && (int) $previousFailure >= max(1, (int) config('message_governor.retry.max_attempts', 2))) {
+            throw new LogicException('Message Governor evaluation attempts exhausted; operator review required.');
+        }
+
         $intent = OutboundMessageIntent::fromMessage($message);
 
         try {
             $decision = $this->governor->evaluate($intent);
         } catch (Throwable $exception) {
-            Log::error('Message Governor evaluation failed open.', [
+            $scope = $this->scopes->resolve($intent);
+            $hold = $this->mustHoldForFailure($intent, $scope);
+            Log::error('Message Governor evaluation failed.', [
                 'event' => 'message_governor.evaluation_failed',
                 'organization_id' => $intent->organizationId,
                 'conversation_id' => $intent->conversationId,
@@ -40,14 +50,26 @@ final class OutboundDispatchService
                 'source' => $intent->source->value,
                 'purpose' => $intent->purpose->value,
                 'exception' => $exception::class,
+                'resolution_status' => $scope->resolutionStatus,
+                'held' => $hold,
             ]);
-
-            // Phase 1 changes architecture only. Fail open preserves existing
-            // delivery semantics, especially for human messages.
+            if ($hold) {
+                $this->recordFailure($message, $intent, 'policy_evaluation_failed');
+                throw $exception;
+            }
             $decision = GovernorDecision::allow(
-                GovernorReasonCode::InternalErrorFailOpen,
+                $scope->mode === GovernorMode::Shadow || (! config('message_governor.enabled') && config('message_governor.shadow_enabled'))
+                    ? GovernorReasonCode::ShadowEvaluationFailed : GovernorReasonCode::PolicyEvaluationFailed,
                 PassThroughMessageGovernor::POLICY_VERSION,
+                ['governor_resolution' => $scope->metadata()],
             );
+        }
+
+        $resolutionStatus = data_get($decision->metadata, 'governor_resolution.resolution_status');
+        if (in_array($resolutionStatus, ['invalid_configuration', 'read_failed', 'invalid_identity'], true)
+            && $this->mustHoldForFailure($intent, $this->scopes->resolve($intent), true)) {
+            $this->recordFailure($message, $intent, 'scope_resolution_failed');
+            throw new LogicException('Message Governor scope could not be resolved safely.');
         }
 
         $claimedSend = null;
@@ -66,7 +88,23 @@ final class OutboundDispatchService
             }
             $atomicHandled = true;
         } else {
-            $this->decisions->record($message, $intent, $decision);
+            try {
+                $this->decisions->record($message, $intent, $decision);
+            } catch (Throwable $exception) {
+                $this->recordFailure($message, $intent, 'decision_persistence_failed');
+                throw $exception;
+            }
+        }
+
+        if ($previousFailure !== null) {
+            Log::notice('Message Governor evaluation recovered.', [
+                'event' => 'message_governor.evaluation_recovered',
+                'organization_id' => $intent->organizationId,
+                'conversation_id' => $intent->conversationId,
+                'whatsapp_instance_id' => $intent->whatsappInstanceId,
+                'message_id' => $intent->messageId,
+                'attempts_before_recovery' => (int) $previousFailure,
+            ]);
         }
 
         foreach ($decision->metadata['shadow_decisions'] ?? [] as $shadow) {
@@ -180,7 +218,82 @@ final class OutboundDispatchService
                 'message_id' => $intent->messageId,
                 'exception' => $exception::class,
             ]);
+            $this->recordFailure($message, $intent, 'atomic_evaluation_failed');
             throw $exception;
         }
+    }
+
+    private function mustHoldForFailure(
+        OutboundMessageIntent $intent,
+        GovernorScopeResolution $scope,
+        bool $originalResolutionFailed = false,
+    ): bool
+    {
+        if ($scope->resolutionStatus === 'invalid_identity') {
+            return true;
+        }
+        if (! config('message_governor.enabled', false) || $scope->resolutionStatus === 'explicit_off'
+            || (! $originalResolutionFailed && $scope->resolutionStatus === 'absent_configuration')) {
+            return false;
+        }
+        if (! $originalResolutionFailed && $scope->mode === GovernorMode::Shadow) {
+            return false;
+        }
+        if (in_array($intent->priority, [OutboundMessagePriority::High, OutboundMessagePriority::Critical], true)
+            || $intent->source === OutboundMessageSource::Human
+            || $intent->purpose === OutboundMessagePurpose::Transactional) {
+            return false;
+        }
+        $unknownScope = $originalResolutionFailed
+            || in_array($scope->resolutionStatus, ['invalid_configuration', 'read_failed'], true);
+
+        return (($unknownScope || $scope->policyMode(GovernorPolicyId::DuplicateSuppression) === GovernorMode::Enforce)
+                && $this->duplicates->windowSeconds($intent) !== null)
+            || (($unknownScope || $scope->policyMode(GovernorPolicyId::Cooldown) === GovernorMode::Enforce)
+                && $this->cooldowns->appliesTo($intent))
+            || (($unknownScope || $scope->policyMode(GovernorPolicyId::HumanPrecedence) === GovernorMode::Enforce)
+                && $this->humanPrecedence->appliesTo($intent));
+    }
+
+    private function recordFailure(ConversationMessage $message, OutboundMessageIntent $intent, string $stage): void
+    {
+        $message->refresh();
+        if ($message->status !== 'pending' || $message->deleted_at) {
+            return;
+        }
+        $payload = $message->payload ?? [];
+        $attempts = ((int) data_get($payload, 'governor_failure.attempts', 0)) + 1;
+        $maximum = max(1, (int) config('message_governor.retry.max_attempts', 2));
+        $payload['governor_failure'] = [
+            'attempts' => $attempts,
+            'max_attempts' => $maximum,
+            'stage' => $stage,
+            'last_failed_at' => now()->toISOString(),
+        ];
+        $updated = ConversationMessage::query()
+            ->whereKey($message->id)->where('organization_id', $intent->organizationId)
+            ->where('conversation_id', $intent->conversationId)
+            ->where('whatsapp_instance_id', $intent->whatsappInstanceId)
+            ->where('status', 'pending')->whereNull('deleted_at')
+            ->update([
+                'governor_status' => GovernorStatus::EvaluationFailed->value,
+                'governor_reason_code' => $attempts >= $maximum
+                    ? GovernorReasonCode::PolicyEvaluationExhausted->value
+                    : GovernorReasonCode::PolicyEvaluationFailed->value,
+                'governed_at' => now(),
+                'payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+            ]);
+        if ($updated !== 1) {
+            throw new LogicException('Pre-provider Governor failure could not be recorded safely.');
+        }
+        Log::warning('Message Governor pre-provider failure held.', [
+            'event' => $attempts >= $maximum ? 'message_governor.attempts_exhausted' : 'message_governor.pre_provider_failed',
+            'organization_id' => $intent->organizationId,
+            'conversation_id' => $intent->conversationId,
+            'whatsapp_instance_id' => $intent->whatsappInstanceId,
+            'message_id' => $intent->messageId,
+            'stage' => $stage,
+            'attempts' => $attempts,
+        ]);
     }
 }

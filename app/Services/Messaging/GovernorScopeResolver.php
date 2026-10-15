@@ -48,6 +48,16 @@ final class GovernorScopeResolver
         $globalConfig = $global?->value;
         $tenantConfig = $this->scopedConfiguration($organization->settings);
         $instanceConfig = $this->scopedConfiguration($instance->settings);
+        $resolutionStatus = 'resolved';
+        foreach ([$globalConfig, $tenantConfig, $instanceConfig] as $configuration) {
+            if ($configuration !== null && ! $this->validConfiguration($configuration)) {
+                $resolutionStatus = 'invalid_configuration';
+                break;
+            }
+        }
+        if ($resolutionStatus === 'resolved' && ($globalConfig === null || $tenantConfig === null)) {
+            $resolutionStatus = 'absent_configuration';
+        }
         $globalMode = $this->mode($globalConfig);
         $tenantMode = $this->mode($tenantConfig);
         $instanceMode = $this->mode($instanceConfig, $tenantMode);
@@ -93,7 +103,36 @@ final class GovernorScopeResolver
                 'tenant_updated_at' => $organization->updated_at?->toISOString(),
                 'instance_updated_at' => $instance->updated_at?->toISOString(),
             ],
+            $mode === GovernorMode::Off && (
+                $this->isExplicitlyOff($globalConfig)
+                || $this->isExplicitlyOff($tenantConfig)
+                || $this->isExplicitlyOff($instanceConfig)
+            ) ? 'explicit_off' : $resolutionStatus,
         );
+    }
+
+    private function isExplicitlyOff(mixed $configuration): bool
+    {
+        return is_array($configuration) && ($configuration['mode'] ?? null) === GovernorMode::Off->value;
+    }
+
+    private function validConfiguration(mixed $configuration): bool
+    {
+        if (! is_array($configuration) || ! is_string($configuration['mode'] ?? null)
+            || GovernorMode::tryFrom($configuration['mode']) === null) {
+            return false;
+        }
+        $policies = $configuration['policies'] ?? [];
+        if (! is_array($policies)) {
+            return false;
+        }
+        foreach ($policies as $policyMode) {
+            if (! is_string($policyMode) || GovernorMode::tryFrom($policyMode) === null) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function legacyCeiling(): GovernorMode
@@ -143,6 +182,7 @@ final class GovernorScopeResolver
     private function scopedConfiguration(mixed $settings): mixed
     {
         // Invalid JSON roots are not equivalent to an absent instance override.
-        return is_array($settings) ? ($settings[self::SETTINGS_KEY] ?? null) : ['mode' => 'off'];
+        return $settings === null ? null
+            : (is_array($settings) ? ($settings[self::SETTINGS_KEY] ?? null) : ['mode' => 'invalid']);
     }
 }

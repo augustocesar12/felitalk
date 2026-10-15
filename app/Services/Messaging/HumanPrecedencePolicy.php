@@ -19,14 +19,7 @@ final class HumanPrecedencePolicy implements GovernorPolicy
             $context->metadata['automation_state'] = $context->automationState->value;
         }
 
-        if (($intent->payload['human_precedence_exempt'] ?? false)
-            || in_array($intent->priority, [OutboundMessagePriority::Critical, OutboundMessagePriority::High], true)
-            || in_array($intent->source, [OutboundMessageSource::Human, OutboundMessageSource::Integration], true)
-            || in_array($intent->purpose, [
-                OutboundMessagePurpose::Transactional,
-                OutboundMessagePurpose::Template,
-                OutboundMessagePurpose::Notification,
-            ], true)) {
+        if (! $this->appliesTo($intent)) {
             return null;
         }
 
@@ -51,6 +44,22 @@ final class HumanPrecedencePolicy implements GovernorPolicy
         }
 
         return null;
+    }
+
+    public function appliesTo(OutboundMessageIntent $intent): bool
+    {
+        if (($intent->payload['human_precedence_exempt'] ?? false)
+            || in_array($intent->priority, [OutboundMessagePriority::Critical, OutboundMessagePriority::High], true)
+            || in_array($intent->source, [OutboundMessageSource::Human, OutboundMessageSource::Integration], true)
+            || in_array($intent->purpose, [
+                OutboundMessagePurpose::Transactional,
+                OutboundMessagePurpose::Template,
+                OutboundMessagePurpose::Notification,
+            ], true)) {
+            return false;
+        }
+
+        return $this->isInterruptible($intent);
     }
 
     private function isInterruptible(OutboundMessageIntent $intent): bool

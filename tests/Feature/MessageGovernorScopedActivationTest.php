@@ -21,9 +21,12 @@ use App\Services\Messaging\InboundMessageDTO;
 use App\Services\Messaging\MediaReference;
 use App\Services\Messaging\MessagingProvider;
 use App\Services\Messaging\MessagingProviderRegistry;
+use App\Services\Messaging\MessageGovernor;
+use App\Services\Messaging\DeterministicMessageGovernor;
 use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessageDTO;
+use App\Services\Messaging\OutboundMessageSender;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\ProviderMessageResult;
@@ -38,6 +41,193 @@ use Tests\TestCase;
 class MessageGovernorScopedActivationTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_enforce_evaluation_exception_does_not_send_automation(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Fault enforce');
+        $this->enableDuplicate($organization, $instance);
+        $this->change('policy', GovernorMode::Enforce, null, null, GovernorPolicyId::HumanPrecedence);
+        $this->change('policy', GovernorMode::Enforce, $organization->id, null, GovernorPolicyId::HumanPrecedence);
+        $this->change('policy', GovernorMode::Enforce, $organization->id, $instance->id, GovernorPolicyId::HumanPrecedence);
+        config(['message_governor.deduplication.windows.automation.conversation' => 0]);
+        $this->assertSame('enforce', app(GovernorScopeResolver::class)->resolveScope($organization->id, $instance->id)
+            ->policyMode(GovernorPolicyId::HumanPrecedence)->value);
+        $this->app->instance(MessageGovernor::class, \Mockery::mock(MessageGovernor::class, function ($mock): void {
+            $mock->shouldReceive('evaluate')->andThrow(new RuntimeException('Injected policy failure'));
+        }));
+        $message = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Fault probe', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+        );
+        try {
+            app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($message));
+        } catch (RuntimeException) {
+            // A pre-provider failure may surface to the durable event engine.
+        }
+        $this->assertSame('pending', $message->fresh()->status);
+        $this->assertSame('policy_evaluation_failed', $message->fresh()->governor_reason_code);
+        $this->assertCount(0, $this->provider->sent);
+    }
+
+    public function test_scope_resolution_distinguishes_off_missing_invalid_and_read_failure(): void
+    {
+        [$organization, $instance] = $this->fixture('Resolution states');
+        $resolver = app(GovernorScopeResolver::class);
+        $this->assertSame('absent_configuration', $resolver->resolveScope($organization->id, $instance->id)->resolutionStatus);
+        $this->enableDuplicate($organization, $instance);
+        $this->assertSame('resolved', $resolver->resolveScope($organization->id, $instance->id)->resolutionStatus);
+        $this->change('instance', GovernorMode::Off, $organization->id, $instance->id);
+        $this->assertSame('explicit_off', $resolver->resolveScope($organization->id, $instance->id)->resolutionStatus);
+        PlatformSetting::query()->where('key', GovernorScopeResolver::GLOBAL_SETTING_KEY)
+            ->update(['value' => json_encode(['mode' => 'broken'], JSON_THROW_ON_ERROR)]);
+        $this->assertSame('explicit_off', $resolver->resolveScope($organization->id, $instance->id)->resolutionStatus);
+        $instance->forceFill(['settings' => ['message_governor' => ['mode' => 'broken']]])->save();
+        $this->assertSame('invalid_configuration', $resolver->resolveScope($organization->id, $instance->id)->resolutionStatus);
+        Schema::drop('platform_settings');
+        $this->assertSame('read_failed', $resolver->resolveScope($organization->id, $instance->id)->resolutionStatus);
+    }
+
+    public function test_shadow_policy_exception_is_observed_without_simulated_suppression(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Fault shadow');
+        $this->enableDuplicate($organization, $instance);
+        $this->change('instance', GovernorMode::Shadow, $organization->id, $instance->id);
+        $this->app->instance(MessageGovernor::class, \Mockery::mock(MessageGovernor::class, function ($mock): void {
+            $mock->shouldReceive('evaluate')->andThrow(new RuntimeException('Injected shadow failure'));
+        }));
+        $message = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Shadow fault', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+        );
+        app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($message));
+        $this->assertSame('sent', $message->fresh()->status);
+        $this->assertSame('shadow_evaluation_failed', $message->fresh()->governor_reason_code);
+        $this->assertCount(1, $this->provider->sent);
+    }
+
+    public function test_failed_pre_provider_event_can_be_replayed_once_after_recovery(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Durable recovery');
+        $this->enableDuplicate($organization, $instance);
+        $this->app->instance(MessageGovernor::class, \Mockery::mock(MessageGovernor::class, function ($mock): void {
+            $mock->shouldReceive('evaluate')->andThrow(new RuntimeException('Injected policy outage'));
+        }));
+        $message = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Recover me', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+        );
+        $event = app(DomainEventBus::class)->record($organization->id, $conversation->id,
+            'message.send_requested', ['message_id' => $message->id], 'fault-test:'.$message->id);
+        try {
+            (new ProcessDomainEvent($event->id, $organization->id))->handle();
+        } catch (RuntimeException) {
+        }
+        $this->assertSame('failed', $event->fresh()->status);
+        $this->assertSame('pending', $message->fresh()->status);
+        $this->assertSame(0, $message->fresh()->send_attempts);
+        $this->assertSame(0, $this->artisan('messaging:resolve', ['id' => $event->id, 'action' => 'retry'])->run());
+        $this->app->bind(MessageGovernor::class, DeterministicMessageGovernor::class);
+        (new ProcessDomainEvent($event->id, $organization->id))->handle();
+        $this->assertSame('completed', $event->fresh()->status);
+        $this->assertSame('sent', $message->fresh()->status);
+        $this->assertCount(1, $this->provider->sent);
+        $this->assertSame(1, $this->artisan('messaging:resolve', ['id' => $event->id, 'action' => 'retry'])->run());
+    }
+
+    public function test_evaluation_fault_respects_explicit_off_human_and_transactional_exemptions(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Exempt categories');
+        $this->enableDuplicate($organization, $instance);
+        $this->app->instance(MessageGovernor::class, \Mockery::mock(MessageGovernor::class, function ($mock): void {
+            $mock->shouldReceive('evaluate')->andThrow(new RuntimeException('Injected policy failure'));
+        }));
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin']);
+        $human = app(OutboundIntentService::class)->createHumanText($conversation, $user, 'Human response');
+        $transactional = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Receipt', OutboundMessageSource::Automation, OutboundMessagePurpose::Transactional,
+        );
+        $routing = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Routing', OutboundMessageSource::System, OutboundMessagePurpose::Routing,
+        );
+        $critical = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Critical', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+            priority: \App\Services\Messaging\OutboundMessagePriority::Critical,
+        );
+        foreach ([$human, $transactional, $routing, $critical] as $message) {
+            app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($message));
+            $this->assertSame('sent', $message->fresh()->status);
+        }
+        $this->change('instance', GovernorMode::Off, $organization->id, $instance->id);
+        $off = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'OFF automation', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+        );
+        app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($off));
+        $this->assertSame('sent', $off->fresh()->status);
+        $this->assertCount(5, $this->provider->sent);
+    }
+
+    public function test_invalid_configuration_holds_eligible_automation_without_provider_call(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Invalid config hold');
+        $this->enableDuplicate($organization, $instance);
+        $instance->forceFill(['settings' => ['message_governor' => ['mode' => 'broken']]])->save();
+        $message = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Automation', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+        );
+        try {
+            app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($message));
+        } catch (\LogicException) {
+        }
+        $this->assertSame('pending', $message->fresh()->status);
+        $this->assertSame('policy_evaluation_failed', $message->fresh()->governor_reason_code);
+        $this->assertSame('scope_resolution_failed', data_get($message->fresh()->payload, 'governor_failure.stage'));
+        $this->assertCount(0, $this->provider->sent);
+    }
+
+    public function test_pre_provider_retry_is_bounded_and_exhaustion_requires_operator_review(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Bounded recovery');
+        $this->enableDuplicate($organization, $instance);
+        $this->app->instance(MessageGovernor::class, \Mockery::mock(MessageGovernor::class, function ($mock): void {
+            $mock->shouldReceive('evaluate')->andThrow(new RuntimeException('Persistent outage'));
+        }));
+        $message = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Still failing', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+        );
+        $event = app(DomainEventBus::class)->record($organization->id, $conversation->id,
+            'message.send_requested', ['message_id' => $message->id], 'exhaust-test:'.$message->id);
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            try {
+                (new ProcessDomainEvent($event->id, $organization->id))->handle();
+            } catch (RuntimeException) {
+            }
+            $this->assertSame('failed', $event->fresh()->status);
+            $this->assertSame($attempt, data_get($message->fresh()->payload, 'governor_failure.attempts'));
+            if ($attempt === 1) {
+                $this->assertSame(0, $this->artisan('messaging:resolve', ['id' => $event->id, 'action' => 'retry'])->run());
+            }
+        }
+        $this->assertSame('policy_evaluation_exhausted', $message->fresh()->governor_reason_code);
+        $this->assertSame(1, $this->artisan('messaging:resolve', ['id' => $event->id, 'action' => 'retry'])->run());
+        $this->assertSame('pending', $message->fresh()->status);
+        $this->assertCount(0, $this->provider->sent);
+    }
+
+    public function test_scope_failure_at_safety_revalidation_restores_claim_without_provider_call(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Safety fault');
+        $this->enableDuplicate($organization, $instance);
+        $instance->forceFill(['settings' => ['message_governor' => ['mode' => 'broken']]])->save();
+        $message = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Safety fault', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+        );
+        try {
+            app(TenantContext::class)->run($organization, fn () => app(OutboundMessageSender::class)->send($message));
+        } catch (\LogicException) {
+        }
+        $this->assertSame('pending', $message->fresh()->status);
+        $this->assertSame('evaluation_failed', $message->fresh()->governor_status);
+        $this->assertSame('safety_revalidation_failed', data_get($message->fresh()->payload, 'governor_failure.stage'));
+        $this->assertSame(1, $message->fresh()->send_attempts);
+        $this->assertCount(0, $this->provider->sent);
+    }
 
     private ScopedRecordingProvider $provider;
 
