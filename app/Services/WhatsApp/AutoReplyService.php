@@ -7,6 +7,9 @@ use App\Models\ConversationMessage;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\ConversationCooldownKey;
 use App\Services\Messaging\ConversationCooldownPolicy;
+use App\Services\Messaging\GovernorMode;
+use App\Services\Messaging\GovernorPolicyId;
+use App\Services\Messaging\GovernorScopeResolver;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use Illuminate\Support\Facades\Log;
@@ -19,6 +22,7 @@ class AutoReplyService
         private readonly OutboundIntentService $outboundIntents,
         private readonly AutomationSettingsService $settingsService,
         private readonly ConversationCooldownPolicy $cooldowns,
+        private readonly GovernorScopeResolver $governorScopes,
     ) {}
 
     public function sendForIncomingMessage(Conversation $conversation, ConversationMessage $inboundMessage, array $messageData): void
@@ -33,8 +37,10 @@ class AutoReplyService
         $cooldownMinutes = (int) $settings['auto_reply_cooldown_minutes'];
 
         $cooldownSeconds = max(0, $cooldownMinutes * 60);
-        $canonicalCooldownEnabled = config('message_governor.enabled', false)
-            && config('message_governor.cooldown.enabled', false);
+        $canonicalCooldownEnabled = $this->governorScopes->resolveScope(
+            (int) $conversation->organization_id,
+            (int) $conversation->whatsapp_instance_id,
+        )->policyMode(GovernorPolicyId::Cooldown) === GovernorMode::Enforce;
         if (! $canonicalCooldownEnabled
             && $this->cooldowns->isActive($conversation, ConversationCooldownKey::AutoReply, $cooldownSeconds)) {
             return;

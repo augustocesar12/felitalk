@@ -9,15 +9,13 @@ use Throwable;
 
 final readonly class PendingAutomationCancellationService
 {
-    public function __construct(private HumanPrecedencePolicy $humanPrecedence) {}
+    public function __construct(
+        private HumanPrecedencePolicy $humanPrecedence,
+        private GovernorScopeResolver $scopes,
+    ) {}
 
     public function cancelForHumanTakeover(Conversation $conversation): int
     {
-        if (! config('message_governor.enabled', false)
-            || ! config('message_governor.human_precedence.enabled', false)) {
-            return 0;
-        }
-
         $context = new GovernorEvaluationContext(
             $conversation->fresh(),
             ConversationAutomationState::HumanActive,
@@ -35,6 +33,9 @@ final readonly class PendingAutomationCancellationService
             ->each(function (ConversationMessage $message) use ($context, &$cancelled): void {
                 try {
                     $intent = OutboundMessageIntent::fromMessage($message);
+                    if ($this->scopes->resolve($intent)->policyMode(GovernorPolicyId::HumanPrecedence) !== GovernorMode::Enforce) {
+                        return;
+                    }
                     $decision = $this->humanPrecedence->evaluate($intent, $context);
                     if ($decision?->type !== GovernorDecisionType::Suppress
                         || $decision->reason !== GovernorReasonCode::HumanPrecedence) {

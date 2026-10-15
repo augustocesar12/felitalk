@@ -5,13 +5,14 @@ namespace App\Services\Messaging;
 final readonly class DispatchSafetyRevalidator
 {
     public function __construct(
+        private GovernorScopeResolver $scopes,
         private GovernorContextFactory $contexts,
         private HumanPrecedencePolicy $humanPrecedence,
     ) {}
 
     public function evaluate(OutboundMessageIntent $intent): ?GovernorDecision
     {
-        if (! config('message_governor.enabled', false)) {
+        if ($this->scopes->resolve($intent)->policyMode(GovernorPolicyId::HumanPrecedence) !== GovernorMode::Enforce) {
             return null;
         }
 
