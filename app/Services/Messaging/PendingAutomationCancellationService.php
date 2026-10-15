@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Services\Messaging;
+
+use App\Models\Conversation;
+use App\Models\ConversationMessage;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+final readonly class PendingAutomationCancellationService
+{
+    public function __construct(private HumanPrecedencePolicy $humanPrecedence) {}
+
+    public function cancelForHumanTakeover(Conversation $conversation): int
+    {
+        if (! config('message_governor.enabled', false)
+            || ! config('message_governor.human_precedence.enabled', false)) {
+            return 0;
+        }
+
+        $context = new GovernorEvaluationContext(
+            $conversation->fresh(),
+            ConversationAutomationState::HumanActive,
+        );
+        $cancelled = 0;
+
+        ConversationMessage::query()
+            ->with(['conversation.contact', 'conversation.whatsappInstance'])
+            ->where('organization_id', $conversation->organization_id)
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->where('status', 'pending')
+            ->whereNull('deleted_at')
+            ->orderBy('id')
+            ->each(function (ConversationMessage $message) use ($context, &$cancelled): void {
+                try {
+                    $intent = OutboundMessageIntent::fromMessage($message);
+                    $decision = $this->humanPrecedence->evaluate($intent, $context);
+                    if ($decision?->type !== GovernorDecisionType::Suppress
+                        || $decision->reason !== GovernorReasonCode::HumanPrecedence) {
+                        return;
+                    }
+
+                    $updated = ConversationMessage::query()
+                        ->whereKey($message->id)
+                        ->where('organization_id', $intent->organizationId)
+                        ->where('conversation_id', $intent->conversationId)
+                        ->where('status', 'pending')
+                        ->whereNull('deleted_at')
+                        ->update([
+                            'status' => 'suppressed',
+                            'governor_status' => GovernorStatus::Suppressed->value,
+                            'governor_reason_code' => $decision->reason->value,
+                            'governor_policy_version' => $decision->policyVersion,
+                            'governed_at' => now(),
+                        ]);
+                    $cancelled += $updated;
+                } catch (Throwable $exception) {
+                    Log::warning('Pending automation could not be evaluated during human takeover.', [
+                        'event' => 'message_governor.pending_cancellation_failed',
+                        'organization_id' => $message->organization_id,
+                        'conversation_id' => $message->conversation_id,
+                        'message_id' => $message->id,
+                        'exception' => $exception::class,
+                    ]);
+                }
+            });
+
+        Log::info('Pending outbound automation evaluated after human takeover.', [
+            'event' => 'message_governor.pending_automation_cancelled',
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'cancelled_count' => $cancelled,
+            'reason' => GovernorReasonCode::HumanPrecedence->value,
+            'policy_version' => GovernorPolicyVersion::CURRENT,
+        ]);
+
+        return $cancelled;
+    }
+}

@@ -9,6 +9,7 @@ final class EventCatalog
     public const EVENTS = [
         'message.received', 'message.sent', 'message.failed',
         'conversation.created', 'conversation.assigned', 'conversation.transferred',
+        'conversation.human_taken_over', 'conversation.automation_resumed',
         'conversation.status_changed', 'conversation.closed',
         'contact.created', 'contact.updated',
         'opportunity.created', 'opportunity.stage_changed', 'opportunity.won', 'opportunity.lost',

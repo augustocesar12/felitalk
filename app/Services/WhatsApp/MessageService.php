@@ -7,6 +7,10 @@ use App\Models\ConversationMessage;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\DomainEventBus;
+use App\Services\Messaging\GovernorStatus;
+use App\Services\Messaging\OutboundMessagePriority;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -102,11 +106,15 @@ class MessageService
             'reply_to_external_message_id' => $replyTo?->external_message_id,
             'direction' => 'outbound',
             'sender_type' => 'attendant',
+            'outbound_source' => OutboundMessageSource::Human->value,
+            'outbound_purpose' => OutboundMessagePurpose::Conversation->value,
+            'outbound_priority' => OutboundMessagePriority::Normal->value,
             'sender_user_id' => $user?->id,
             'contact_phone' => $conversation->contact?->phone,
             'message_type' => 'text',
             'body' => $body,
             'status' => 'pending',
+            'governor_status' => GovernorStatus::Pending->value,
             'payload' => [
                 'source' => 'panel',
                 'reply_context' => $replyContext,
@@ -134,12 +142,16 @@ class MessageService
             'reply_to_external_message_id' => $replyTo?->external_message_id,
             'direction' => 'outbound',
             'sender_type' => 'attendant',
+            'outbound_source' => OutboundMessageSource::Human->value,
+            'outbound_purpose' => OutboundMessagePurpose::Conversation->value,
+            'outbound_priority' => OutboundMessagePriority::Normal->value,
             'sender_user_id' => $user?->id,
             'contact_phone' => $conversation->contact?->phone,
             'message_type' => $messageType,
             'body' => $body,
             'media_mime_type' => $mimeType,
             'status' => 'pending',
+            'governor_status' => GovernorStatus::Pending->value,
             'payload' => [
                 'source' => 'panel',
                 'reply_context' => $replyContext,
@@ -148,8 +160,14 @@ class MessageService
         ]);
     }
 
-    public function createSystemOutboundMessage(Conversation $conversation, string $body, array $payload = []): ConversationMessage
-    {
+    public function createSystemOutboundMessage(
+        Conversation $conversation,
+        string $body,
+        array $payload = [],
+        OutboundMessageSource $source = OutboundMessageSource::System,
+        OutboundMessagePurpose $purpose = OutboundMessagePurpose::Notification,
+        OutboundMessagePriority $priority = OutboundMessagePriority::Normal,
+    ): ConversationMessage {
         return ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
@@ -157,12 +175,17 @@ class MessageService
             'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
             'direction' => 'outbound',
             'sender_type' => 'system',
+            'outbound_source' => $source->value,
+            'outbound_purpose' => $purpose->value,
+            'outbound_priority' => $priority->value,
             'contact_phone' => $conversation->contact?->phone,
             'message_type' => 'text',
             'body' => $body,
             'status' => 'pending',
+            'governor_status' => GovernorStatus::Pending->value,
             'payload' => array_merge([
                 'source' => 'auto_reply',
+                'preserve_conversation_last_message' => true,
             ], $payload),
             'sent_at' => now(),
         ]);
@@ -173,7 +196,10 @@ class MessageService
         ?string $body,
         string $messageType,
         string $mimeType,
-        array $payload = []
+        array $payload = [],
+        OutboundMessageSource $source = OutboundMessageSource::System,
+        OutboundMessagePurpose $purpose = OutboundMessagePurpose::Notification,
+        OutboundMessagePriority $priority = OutboundMessagePriority::Normal,
     ): ConversationMessage {
         return ConversationMessage::query()->create([
             'organization_id' => $conversation->organization_id,
@@ -182,13 +208,18 @@ class MessageService
             'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
             'direction' => 'outbound',
             'sender_type' => 'system',
+            'outbound_source' => $source->value,
+            'outbound_purpose' => $purpose->value,
+            'outbound_priority' => $priority->value,
             'contact_phone' => $conversation->contact?->phone,
             'message_type' => $messageType,
             'body' => $body,
             'media_mime_type' => $mimeType,
             'status' => 'pending',
+            'governor_status' => GovernorStatus::Pending->value,
             'payload' => array_merge([
                 'source' => 'system_media',
+                'preserve_conversation_last_message' => true,
             ], $payload),
             'sent_at' => now(),
         ]);

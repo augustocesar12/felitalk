@@ -16,6 +16,8 @@ use App\Services\AI\OpenAIProvider;
 use App\Services\Meetings\FeliMeetApiAdapter;
 use App\Services\Messaging\Adapters\EvolutionAdapter;
 use App\Services\Messaging\Adapters\MetaCloudApiAdapter;
+use App\Services\Messaging\DeterministicMessageGovernor;
+use App\Services\Messaging\MessageGovernor;
 use App\Services\Messaging\MessagingProviderRegistry;
 use App\Services\Storage\ConfigStorageQuotaResolver;
 use App\Services\WhatsApp\EvolutionGoProvisioningService;
@@ -36,8 +38,9 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(MeetingProvider::class, FeliMeetApiAdapter::class);
         $this->app->bind(MessagingConnectionProvider::class, EvolutionGoProvisioningService::class);
         $this->app->bind(StorageQuotaResolver::class, ConfigStorageQuotaResolver::class);
+        $this->app->bind(MessageGovernor::class, DeterministicMessageGovernor::class);
         $this->app->singleton(AIProviderRegistry::class, fn ($app) => new AIProviderRegistry([$app->make(OpenAIProvider::class)]));
-        $this->app->singleton(MessagingProviderRegistry::class, fn ($app) => new MessagingProviderRegistry([
+        $this->app->bind(MessagingProviderRegistry::class, fn ($app) => new MessagingProviderRegistry([
             $app->make(EvolutionAdapter::class),
             $app->make(MetaCloudApiAdapter::class),
         ]));
