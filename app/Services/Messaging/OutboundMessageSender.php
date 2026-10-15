@@ -2,7 +2,9 @@
 
 namespace App\Services\Messaging;
 
+use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use App\Models\WhatsappInstance;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\OutboundMessageRetryService;
@@ -23,9 +25,19 @@ class OutboundMessageSender
 
     public function send(ConversationMessage $message): void
     {
+        $complete = $this->claim($message);
+        $complete?->__invoke();
+    }
+
+    /**
+     * Claims without contacting the provider. The returned one-shot closure must
+     * run only after any surrounding database transaction commits.
+     */
+    public function claim(ConversationMessage $message): ?\Closure
+    {
         $message->refresh();
         if ($message->status !== 'pending' || $message->deleted_at) {
-            return;
+            return null;
         }
         $message->loadMissing('conversation.contact', 'conversation.whatsappInstance');
         $conversation = $message->conversation;
@@ -37,7 +49,7 @@ class OutboundMessageSender
         if (! $this->access->allows($instance, true)) {
             $this->messages->markAsFailed($message, ['reason' => 'plan_denied']);
 
-            return;
+            return null;
         }
         // A crash after transport must not cause a second send. Operator reconciles 'sending'.
         $claimed = ConversationMessage::whereKey($message->id)
@@ -59,7 +71,7 @@ class OutboundMessageSender
                 'idempotency_key' => $message->idempotency_key,
             ]);
 
-            return;
+            return null;
         }
         $message->refresh();
         Log::info('Outbound message claim acquired.', [
@@ -70,6 +82,20 @@ class OutboundMessageSender
             'idempotency_key' => $message->idempotency_key,
             'attempt' => $message->send_attempts,
         ]);
+
+        $completed = false;
+
+        return function () use ($message, $conversation, $instance, &$completed): void {
+            if ($completed) {
+                return;
+            }
+            $completed = true;
+            $this->sendClaimed($message, $conversation, $instance);
+        };
+    }
+
+    private function sendClaimed(ConversationMessage $message, Conversation $conversation, WhatsappInstance $instance): void
+    {
         $intent = OutboundMessageIntent::fromMessage($message);
         $safetyDecision = $this->safetyRevalidator->evaluate($intent);
         if ($safetyDecision?->type === GovernorDecisionType::Suppress) {

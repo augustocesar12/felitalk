@@ -12,4 +12,6 @@ final class GovernorEvaluationContext
     ) {}
 
     public array $metadata = [];
+
+    public ?GovernorMode $duplicateMode = null;
 }

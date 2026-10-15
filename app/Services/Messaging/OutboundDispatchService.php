@@ -2,8 +2,11 @@
 
 namespace App\Services\Messaging;
 
+use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use LogicException;
 use Throwable;
 
 final class OutboundDispatchService
@@ -12,6 +15,8 @@ final class OutboundDispatchService
         private readonly MessageGovernor $governor,
         private readonly GovernorDecisionRecorder $decisions,
         private readonly OutboundMessageSender $sender,
+        private readonly GovernorScopeResolver $scopes,
+        private readonly DuplicateSuppressionPolicy $duplicates,
     ) {}
 
     public function dispatch(ConversationMessage $message): void
@@ -45,6 +50,25 @@ final class OutboundDispatchService
             );
         }
 
+        $claimedSend = null;
+        $atomicHandled = false;
+        $duplicateMode = data_get($decision->metadata, 'governor_resolution.policies.duplicate_suppression');
+        if ($duplicateMode === null) {
+            $duplicateMode = $this->scopes->resolve($intent)
+                ->policyMode(GovernorPolicyId::DuplicateSuppression)->value;
+        }
+        if ($decision->type === GovernorDecisionType::Allow
+            && $duplicateMode === GovernorMode::Enforce->value
+            && $this->duplicates->windowSeconds($intent) !== null) {
+            [$decision, $claimedSend] = $this->evaluateAndClaimAtomically($message, $intent);
+            if ($decision === null) {
+                return;
+            }
+            $atomicHandled = true;
+        } else {
+            $this->decisions->record($message, $intent, $decision);
+        }
+
         foreach ($decision->metadata['shadow_decisions'] ?? [] as $shadow) {
             Log::notice('Message Governor shadow policy would suppress this outbound message.', [
                 'event' => 'message_governor.shadow_decision',
@@ -63,7 +87,6 @@ final class OutboundDispatchService
             ]);
         }
 
-        $this->decisions->record($message, $intent, $decision);
         if ($decision->type === GovernorDecisionType::Suppress) {
             Log::notice('Outbound message suppressed by the Governor.', [
                 'event' => match ($decision->reason) {
@@ -103,6 +126,61 @@ final class OutboundDispatchService
                 'policy_version' => $decision->policyVersion,
             ]);
         }
+        if ($atomicHandled) {
+            $claimedSend?->__invoke();
+
+            return;
+        }
         $this->sender->send($message);
+    }
+
+    /** @return array{?GovernorDecision, ?\Closure} */
+    private function evaluateAndClaimAtomically(ConversationMessage $message, OutboundMessageIntent $intent): array
+    {
+        $startedAt = microtime(true);
+        try {
+            if (DB::getDriverName() === 'mysql' && DB::transactionLevel() > 0) {
+                throw new LogicException('Atomic deduplication cannot dispatch inside a caller-owned transaction.');
+            }
+            return DB::transaction(function () use ($message, $intent, $startedAt): array {
+                Conversation::query()
+                    ->whereKey($intent->conversationId)
+                    ->where('organization_id', $intent->organizationId)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                Log::debug('Message Governor deduplication conversation lock acquired.', [
+                    'event' => 'message_governor.dedup_lock_acquired',
+                    'organization_id' => $intent->organizationId,
+                    'conversation_id' => $intent->conversationId,
+                    'whatsapp_instance_id' => $intent->whatsappInstanceId,
+                    'message_id' => $intent->messageId,
+                    'wait_ms' => round((microtime(true) - $startedAt) * 1000, 2),
+                ]);
+                $message->refresh();
+                if ($message->status !== 'pending' || $message->deleted_at) {
+                    return [null, null];
+                }
+                // The first worker commits its sending claim before the next
+                // worker can evaluate the same conversation and fingerprint.
+                $decision = $this->governor->evaluate($intent);
+                $this->decisions->record($message, $intent, $decision);
+                $complete = $decision->type === GovernorDecisionType::Suppress
+                    ? null : $this->sender->claim($message);
+
+                return [$decision, $complete];
+            }, 1);
+        } catch (Throwable $exception) {
+            // Never fail open after an atomic acquisition failure: the provider
+            // may already have received an equivalent message in another worker.
+            Log::error('Message Governor atomic deduplication failed before provider dispatch.', [
+                'event' => 'message_governor.dedup_atomic_failed',
+                'organization_id' => $intent->organizationId,
+                'conversation_id' => $intent->conversationId,
+                'whatsapp_instance_id' => $intent->whatsappInstanceId,
+                'message_id' => $intent->messageId,
+                'exception' => $exception::class,
+            ]);
+            throw $exception;
+        }
     }
 }

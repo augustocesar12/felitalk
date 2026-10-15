@@ -37,9 +37,13 @@ final class DeterministicMessageGovernor implements MessageGovernor
             if ($mode === GovernorMode::Off) {
                 continue;
             }
+            if ($policyId === GovernorPolicyId::DuplicateSuppression->value) {
+                $context->duplicateMode = $mode;
+            }
             $decision = $policy->evaluate($intent, $context);
             if ($decision !== null) {
                 if ($mode === GovernorMode::Shadow) {
+                    $context->metadata = array_merge($context->metadata, $decision->metadata);
                     $shadowDecisions[] = [
                         'policy' => $policyId,
                         'reason' => $decision->reason->value,
