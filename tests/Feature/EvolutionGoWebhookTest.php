@@ -1195,6 +1195,31 @@ class EvolutionGoWebhookTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_auto_reply_keeps_legacy_cooldown_when_policy_flag_is_on_but_governor_is_off(): void
+    {
+        config([
+            'message_governor.enabled' => false,
+            'message_governor.cooldown.enabled' => true,
+        ]);
+        $this->createWhatsappInstance();
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::response([
+                'key' => ['id' => 'AUTO-LEGACY-MASTER-OFF'],
+            ]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-LEGACY-MASTER-OFF-1',
+        ]), $this->headers())->assertOk();
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'MSG-LEGACY-MASTER-OFF-2',
+            'body' => 'Nova mensagem dentro da janela.',
+        ]), $this->headers())->assertOk();
+
+        $this->assertSame(1, ConversationMessage::query()->where('sender_type', 'system')->count());
+        Http::assertSentCount(1);
+    }
+
     public function test_keyword_routing_ignores_internal_only_departments(): void
     {
         $instance = $this->createWhatsappInstance();
@@ -1902,7 +1927,7 @@ class EvolutionGoWebhookTest extends TestCase
         ]);
     }
 
-    public function test_auto_reply_failure_does_not_break_webhook(): void
+    public function test_auto_reply_uncertain_delivery_does_not_break_webhook(): void
     {
         $instance = $this->createWhatsappInstance();
 
@@ -1928,16 +1953,23 @@ class EvolutionGoWebhookTest extends TestCase
             'organization_id' => $instance->organization_id,
             'direction' => 'outbound',
             'sender_type' => 'system',
-            'status' => 'failed',
+            'status' => 'sending',
         ]);
+
+        $message = ConversationMessage::query()
+            ->where('organization_id', $instance->organization_id)
+            ->where('direction', 'outbound')
+            ->sole();
+        $this->assertTrue($message->payload['delivery_uncertain']);
+        $this->assertTrue($message->payload['requires_reconciliation']);
 
         $this->assertDatabaseHas('conversation_events', [
             'organization_id' => $instance->organization_id,
-            'event_type' => 'auto_reply.failed',
+            'event_type' => 'auto_reply.delivery_uncertain',
         ]);
     }
 
-    public function test_auto_reply_failure_still_respects_cooldown(): void
+    public function test_auto_reply_uncertain_delivery_still_respects_cooldown(): void
     {
         Queue::fake([RetryWhatsappOutboundMessage::class]);
 
@@ -1959,7 +1991,7 @@ class EvolutionGoWebhookTest extends TestCase
         ]), $this->headers())->assertOk();
 
         $this->assertSame(1, ConversationMessage::query()->where('sender_type', 'system')->count());
-        $this->assertSame(1, ConversationEvent::query()->where('event_type', 'auto_reply.failed')->count());
+        $this->assertSame(1, ConversationEvent::query()->where('event_type', 'auto_reply.delivery_uncertain')->count());
         Http::assertSentCount(1);
     }
 
