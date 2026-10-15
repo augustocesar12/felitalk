@@ -27,10 +27,15 @@ class ConversationMessage extends Model
         'department_id',
         'whatsapp_instance_id',
         'external_message_id',
+        'idempotency_key',
+        'deduplication_fingerprint',
         'reply_to_message_id',
         'reply_to_external_message_id',
         'direction',
         'sender_type',
+        'outbound_source',
+        'outbound_purpose',
+        'outbound_priority',
         'sender_user_id',
         'contact_phone',
         'message_type',
@@ -39,6 +44,12 @@ class ConversationMessage extends Model
         'media_url',
         'media_mime_type',
         'status',
+        'governor_status',
+        'governor_reason_code',
+        'governor_policy_version',
+        'governed_at',
+        'send_attempts',
+        'last_send_attempt_at',
         'payload',
         'sent_at',
         'received_at',
@@ -63,6 +74,9 @@ class ConversationMessage extends Model
             'read_at' => 'datetime',
             'edited_at' => 'datetime',
             'deleted_at' => 'datetime',
+            'governed_at' => 'datetime',
+            'send_attempts' => 'integer',
+            'last_send_attempt_at' => 'datetime',
             'ai_processed' => 'boolean',
         ];
     }
@@ -79,6 +93,7 @@ class ConversationMessage extends Model
             'read' => 'Lida',
             'failed' => 'Falhou',
             'sent_simulated' => 'Enviada em simulacao',
+            'suppressed' => 'Suprimida pelo controle de duplicidade',
         ];
     }
 
