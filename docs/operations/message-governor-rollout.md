@@ -2,6 +2,8 @@
 
 > Nota G0.1 (14/10/2026): este é o roteiro histórico das Fases 1–3. As etapas de ativação efetiva com flags globais **não** autorizam um canário por tenant na produção compartilhada. O escopo por tenant/instância/política e demais salvaguardas da G0.2 ainda não existem. Manter políticas efetivas desligadas nessa produção. Ver `message-governor-g01-integration.md`.
 
+> Atualização G0.2-A: o controle persistente por escopo foi implementado localmente; ver `message-governor-g02a.md`. As seções abaixo que descrevem apenas flags globais são históricas e **não** são instruções de ativação atual. G0.2-A não conclui a homologação nem autoriza go-live.
+
 Este roteiro prepara observação e smoke das políticas existentes. Ele não inclui aggregation, coalescing ou qualquer item da Fase 4.
 
 ## 1. Inventário do worktree

@@ -36,6 +36,7 @@ use Illuminate\Support\Carbon;
 use Monolog\Handler\TestHandler;
 use RuntimeException;
 use Tests\TestCase;
+use Tests\Support\GovernorScopeFixture;
 
 class MessageGovernorPhaseTwoATest extends TestCase
 {
@@ -519,6 +520,7 @@ class MessageGovernorPhaseTwoATest extends TestCase
             'status' => 'connected',
             'is_active' => true,
         ]);
+        GovernorScopeFixture::enableAll($organization, $instance);
         $contact = Contact::create([
             'organization_id' => $organization->id,
             'name' => 'Cliente',

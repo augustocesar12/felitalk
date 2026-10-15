@@ -28,6 +28,7 @@ use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use RuntimeException;
 use Tests\TestCase;
+use Tests\Support\GovernorScopeFixture;
 
 class MessageGovernorPhaseThreeBTest extends TestCase
 {
@@ -285,6 +286,7 @@ class MessageGovernorPhaseThreeBTest extends TestCase
             'status' => 'connected',
             'is_active' => true,
         ]);
+        GovernorScopeFixture::enableAll($organization, $instance);
         $contact = Contact::create([
             'organization_id' => $organization->id,
             'name' => 'Cliente',

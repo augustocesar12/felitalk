@@ -15,6 +15,7 @@ use App\Services\WhatsApp\ConversationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
+use Tests\Support\GovernorScopeFixture;
 
 class MessageGovernorPhaseThreeATest extends TestCase
 {
@@ -231,6 +232,7 @@ class MessageGovernorPhaseThreeATest extends TestCase
             'status' => 'connected',
             'is_active' => true,
         ]);
+        GovernorScopeFixture::enableAll($organization, $instance);
         $contact = Contact::create([
             'organization_id' => $organization->id,
             'name' => 'Cliente',
