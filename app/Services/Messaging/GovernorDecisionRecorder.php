@@ -30,6 +30,11 @@ final class GovernorDecisionRecorder
                 'governor_policy_version' => $decision->policyVersion,
                 'governed_at' => now(),
                 'deduplication_fingerprint' => $decision->metadata['fingerprint'] ?? null,
+                'payload' => isset($decision->metadata['governor_resolution'])
+                    ? json_encode(array_merge($message->payload ?? [], [
+                        'governor_resolution' => $decision->metadata['governor_resolution'],
+                    ]), JSON_THROW_ON_ERROR)
+                    : null,
                 'status' => $decision->type === GovernorDecisionType::Suppress ? 'suppressed' : null,
             ], static fn (mixed $value): bool => $value !== null));
 

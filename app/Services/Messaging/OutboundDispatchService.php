@@ -45,37 +45,22 @@ final class OutboundDispatchService
             );
         }
 
-        if (! config('message_governor.enabled', false)
-            && config('message_governor.shadow_enabled', false)
-            && $decision->type === GovernorDecisionType::Suppress) {
-            $shadowPolicy = match ($decision->reason) {
-                GovernorReasonCode::HumanPrecedence,
-                GovernorReasonCode::ConversationClosed => HumanPrecedencePolicy::class,
-                GovernorReasonCode::DuplicateWithinWindow => DuplicateSuppressionPolicy::class,
-                GovernorReasonCode::CooldownActive => ConversationCooldownPolicy::class,
-                default => MessageGovernor::class,
-            };
+        foreach ($decision->metadata['shadow_decisions'] ?? [] as $shadow) {
             Log::notice('Message Governor shadow policy would suppress this outbound message.', [
                 'event' => 'message_governor.shadow_decision',
                 'organization_id' => $intent->organizationId,
                 'conversation_id' => $intent->conversationId,
+                'whatsapp_instance_id' => $intent->whatsappInstanceId,
                 'message_id' => $intent->messageId,
                 'source' => $intent->source->value,
                 'purpose' => $intent->purpose->value,
-                'policy' => $shadowPolicy,
+                'policy' => $shadow['policy'],
+                'mode' => GovernorMode::Shadow->value,
                 'would_decision' => GovernorDecisionType::Suppress->value,
-                'reason' => $decision->reason->value,
-                'governor_policy_version' => $decision->policyVersion,
+                'reason' => $shadow['reason'],
+                'governor_policy_version' => $shadow['policy_version'],
+                'configuration' => $decision->metadata['governor_resolution'] ?? null,
             ]);
-            $decision = GovernorDecision::allow(
-                GovernorReasonCode::ShadowWouldSuppress,
-                $decision->policyVersion,
-                array_merge($decision->metadata, [
-                    'shadow_policy' => $shadowPolicy,
-                    'shadow_reason' => $decision->reason->value,
-                    'would_decision' => GovernorDecisionType::Suppress->value,
-                ]),
-            );
         }
 
         $this->decisions->record($message, $intent, $decision);
@@ -95,6 +80,7 @@ final class OutboundDispatchService
                 'purpose' => $intent->purpose->value,
                 'reason' => $decision->reason->value,
                 'policy_version' => $decision->policyVersion,
+                'configuration' => $decision->metadata['governor_resolution'] ?? null,
                 'duplicate_of_message_id' => $decision->metadata['duplicate_of_message_id'] ?? null,
                 'window_seconds' => $decision->metadata['window_seconds'] ?? null,
                 'cooldown_key' => $decision->metadata['cooldown_key'] ?? null,
