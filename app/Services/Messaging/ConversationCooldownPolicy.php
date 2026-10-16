@@ -13,6 +13,15 @@ final class ConversationCooldownPolicy implements GovernorPolicy
         GovernorEvaluationContext $context,
     ): ?GovernorDecision {
         if (! $this->appliesTo($intent)) {
+            $context->metadata['policy_exemptions']['cooldown'] = match (true) {
+                ! config('message_governor.cooldown.enabled', false) => 'cooldown_disabled',
+                $intent->cooldownKey === null => 'no_cooldown_key',
+                $intent->source === OutboundMessageSource::Human => 'human_sender',
+                $intent->hasVerifiedTransactionalPurpose() => 'verified_payment_transaction',
+                ($intent->payload['is_retry'] ?? false) => 'same_intent_retry',
+                default => 'no_configured_window',
+            };
+
             return null;
         }
 
@@ -44,8 +53,7 @@ final class ConversationCooldownPolicy implements GovernorPolicy
         if (! config('message_governor.cooldown.enabled', false)
             || $intent->cooldownKey === null
             || $intent->source === OutboundMessageSource::Human
-            || $intent->purpose === OutboundMessagePurpose::Transactional
-            || in_array($intent->priority, [OutboundMessagePriority::Critical, OutboundMessagePriority::High], true)
+            || $intent->hasVerifiedTransactionalPurpose()
             || ($intent->payload['is_retry'] ?? false)) {
             return false;
         }

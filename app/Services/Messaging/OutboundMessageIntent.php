@@ -59,12 +59,47 @@ final readonly class OutboundMessageIntent
             payload: array_filter([
                 'legacy_source' => data_get($message->payload, 'source'),
                 'event_type' => data_get($message->payload, 'event_type'),
+                'payment_id' => data_get($message->payload, 'payment_id'),
                 'has_media' => $message->message_type !== 'text',
-                'deduplication_exempt' => (bool) data_get($message->payload, 'deduplication_exempt', false),
-                'human_precedence_exempt' => (bool) data_get($message->payload, 'human_precedence_exempt', false),
+                // Only the internal closing-message producer may request this
+                // narrow operational exception; payload flags alone are not authority.
+                'human_precedence_exempt' => $message->outbound_source === OutboundMessageSource::System->value
+                    && $message->outbound_purpose === OutboundMessagePurpose::Status->value
+                    && data_get($message->payload, 'source') === 'conversation_closure'
+                    && data_get($message->payload, 'human_precedence_exempt') === true,
                 'is_retry' => (int) data_get($message->payload, 'retry_count', 0) > 0,
             ], static fn (mixed $value): bool => $value !== null),
         );
+    }
+
+    public function hasVerifiedTransactionalPurpose(): bool
+    {
+        if ($this->purpose !== OutboundMessagePurpose::Transactional
+            || $this->source !== OutboundMessageSource::Automation) {
+            return false;
+        }
+
+        $origin = $this->payload['legacy_source'] ?? null;
+        if ($origin === 'payment_flow') {
+            $eventType = $this->payload['event_type'] ?? null;
+
+            // The payment flow also labels form prompts and invalid answers as
+            // transactional. Only its actual charge/confirmation notices may
+            // continue through a human handoff.
+            return in_array($eventType, [
+                'payment.confirmed',
+                'payment.checkout_link_sent',
+                'payment.pix_copy_paste_sent',
+                'payment.pix_info_sent',
+                'payment.existing_pending',
+                'payment.existing_resent',
+                'payment.flow.charge_failed',
+            ], true);
+        }
+
+        return in_array($origin, ['payment_qr', 'payment_receipt'], true)
+            && filter_var($this->payload['payment_id'] ?? null, FILTER_VALIDATE_INT) !== false
+            && (int) $this->payload['payment_id'] > 0;
     }
 
     private static function sourceFor(ConversationMessage $message): OutboundMessageSource

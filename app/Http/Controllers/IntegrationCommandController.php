@@ -50,6 +50,9 @@ class IntegrationCommandController extends Controller
             'body' => 'required_if:type,message.send|string|max:4000',
             'title' => 'required_if:type,opportunity.create|string|max:255',
             'value' => 'sometimes|integer|min:0',
+            'priority' => 'prohibited', 'source' => 'prohibited', 'purpose' => 'prohibited',
+            'human_precedence_exempt' => 'prohibited', 'deduplication_exempt' => 'prohibited',
+            'cooldown_key' => 'prohibited',
         ]);
         $key = (string) $request->header('Idempotency-Key');
         abort_unless(preg_match('/^[A-Za-z0-9_.:-]{1,128}$/D', $key), 422, 'Informe Idempotency-Key.');

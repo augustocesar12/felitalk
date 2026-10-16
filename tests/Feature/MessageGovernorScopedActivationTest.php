@@ -142,6 +142,7 @@ class MessageGovernorScopedActivationTest extends TestCase
         $human = app(OutboundIntentService::class)->createHumanText($conversation, $user, 'Human response');
         $transactional = app(OutboundIntentService::class)->createSystemText(
             $conversation, 'Receipt', OutboundMessageSource::Automation, OutboundMessagePurpose::Transactional,
+            ['source' => 'payment_flow', 'event_type' => 'payment.confirmed'],
         );
         $routing = app(OutboundIntentService::class)->createSystemText(
             $conversation, 'Routing', OutboundMessageSource::System, OutboundMessagePurpose::Routing,
@@ -150,17 +151,23 @@ class MessageGovernorScopedActivationTest extends TestCase
             $conversation, 'Critical', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
             priority: \App\Services\Messaging\OutboundMessagePriority::Critical,
         );
-        foreach ([$human, $transactional, $routing, $critical] as $message) {
+        foreach ([$human, $transactional, $routing] as $message) {
             app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($message));
             $this->assertSame('sent', $message->fresh()->status);
         }
+        try {
+            app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($critical));
+        } catch (RuntimeException) {
+        }
+        $this->assertSame('pending', $critical->fresh()->status);
+        $this->assertSame('evaluation_failed', $critical->fresh()->governor_status);
         $this->change('instance', GovernorMode::Off, $organization->id, $instance->id);
         $off = app(OutboundIntentService::class)->createSystemText(
             $conversation, 'OFF automation', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
         );
         app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($off));
         $this->assertSame('sent', $off->fresh()->status);
-        $this->assertCount(5, $this->provider->sent);
+        $this->assertCount(4, $this->provider->sent);
     }
 
     public function test_invalid_configuration_holds_eligible_automation_without_provider_call(): void
