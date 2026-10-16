@@ -239,9 +239,7 @@ final class OutboundDispatchService
         if (! $originalResolutionFailed && $scope->mode === GovernorMode::Shadow) {
             return false;
         }
-        if (in_array($intent->priority, [OutboundMessagePriority::High, OutboundMessagePriority::Critical], true)
-            || $intent->source === OutboundMessageSource::Human
-            || $intent->purpose === OutboundMessagePurpose::Transactional) {
+        if ($intent->source === OutboundMessageSource::Human) {
             return false;
         }
         $unknownScope = $originalResolutionFailed

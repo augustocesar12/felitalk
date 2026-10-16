@@ -19,6 +19,7 @@ use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessageDTO;
 use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessagePriority;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\ProviderMessageResult;
 use App\Tenancy\TenantContext;
@@ -60,6 +61,23 @@ class MessageGovernorPhaseThreeDTest extends TestCase
         $this->assertSame('sent', $first->fresh()->status);
         $this->assertSame('suppressed', $second->status);
         $this->assertSame(GovernorReasonCode::CooldownActive->value, $second->governor_reason_code);
+        $this->assertCount(1, $this->provider->sent);
+    }
+
+    public function test_critical_priority_does_not_bypass_functional_cooldown(): void
+    {
+        [$organization, $conversation] = $this->fixture();
+        $intents = app(OutboundIntentService::class);
+        $payload = ['cooldown_key' => ConversationCooldownKey::WaitingForAgent->value, 'cooldown_seconds' => 300];
+        $first = $intents->createSystemText($conversation, 'Primeiro aviso', OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Status, $payload, OutboundMessagePriority::Critical);
+        $second = $intents->createSystemText($conversation, 'Outro aviso', OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Status, $payload, OutboundMessagePriority::Critical);
+        $this->dispatch($organization, $first);
+        $this->dispatch($organization, $second);
+        $this->assertSame('sent', $first->fresh()->status);
+        $this->assertSame('suppressed', $second->fresh()->status);
+        $this->assertSame(GovernorReasonCode::CooldownActive->value, $second->fresh()->governor_reason_code);
         $this->assertCount(1, $this->provider->sent);
     }
 
@@ -166,10 +184,11 @@ class MessageGovernorPhaseThreeDTest extends TestCase
             $body,
             OutboundMessageSource::Automation,
             $purpose,
-            [
+            array_merge([
                 'cooldown_key' => $key->value,
                 'cooldown_seconds' => $seconds,
-            ],
+            ], $purpose === OutboundMessagePurpose::Transactional
+                ? ['source' => 'payment_flow', 'event_type' => 'payment.confirmed'] : []),
         );
     }
 

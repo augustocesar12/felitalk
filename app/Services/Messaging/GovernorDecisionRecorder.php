@@ -23,9 +23,13 @@ final class GovernorDecisionRecorder
             'governor_policy_version' => $decision->policyVersion,
             'governed_at' => now(),
             'payload' => isset($decision->metadata['governor_resolution'])
-                ? json_encode(array_merge($message->payload ?? [], [
+                ? json_encode(array_merge(array_diff_key($message->payload ?? [], array_flip([
+                    'governor_policy_exemptions', 'governor_automation_state',
+                ])), array_filter([
                     'governor_resolution' => $decision->metadata['governor_resolution'],
-                ]), JSON_THROW_ON_ERROR)
+                    'governor_policy_exemptions' => $decision->metadata['policy_exemptions'] ?? null,
+                    'governor_automation_state' => $decision->metadata['automation_state'] ?? null,
+                ], static fn (mixed $value): bool => $value !== null)), JSON_THROW_ON_ERROR)
                 : null,
             'status' => $decision->type === GovernorDecisionType::Suppress ? 'suppressed' : null,
         ], static fn (mixed $value): bool => $value !== null);

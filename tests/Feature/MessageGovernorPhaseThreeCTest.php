@@ -58,7 +58,8 @@ class MessageGovernorPhaseThreeCTest extends TestCase
         $bot = $intents->createSystemText($conversation, 'Bot', OutboundMessageSource::Bot, OutboundMessagePurpose::Conversation);
         $systemStatus = $intents->createSystemText($conversation, 'Status', OutboundMessageSource::System, OutboundMessagePurpose::Status);
         $human = $intents->createHumanText($conversation, $user, 'Humana');
-        $transactional = $intents->createSystemText($conversation, 'Pagamento', OutboundMessageSource::Bot, OutboundMessagePurpose::Transactional);
+        $transactional = $intents->createSystemText($conversation, 'Pagamento', OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Transactional, ['source' => 'payment_flow', 'event_type' => 'payment.confirmed']);
         $high = $intents->createSystemText(
             $conversation,
             'Urgente',
@@ -69,14 +70,36 @@ class MessageGovernorPhaseThreeCTest extends TestCase
 
         $this->actingAs($user)->post("/conversations/{$conversation->id}/assign")->assertRedirect();
 
-        foreach ([$bot, $systemStatus] as $cancelled) {
+        foreach ([$bot, $systemStatus, $high] as $cancelled) {
             $cancelled->refresh();
             $this->assertSame('suppressed', $cancelled->status);
             $this->assertSame(GovernorReasonCode::HumanPrecedence->value, $cancelled->governor_reason_code);
         }
-        foreach ([$human, $transactional, $high] as $preserved) {
+        foreach ([$human, $transactional] as $preserved) {
             $this->assertSame('pending', $preserved->fresh()->status);
         }
+    }
+
+    public function test_high_critical_and_integration_conversation_messages_do_not_bypass_human_takeover(): void
+    {
+        [$organization, $conversation, $user] = $this->fixture();
+        $intents = app(OutboundIntentService::class);
+        $messages = [
+            $intents->createSystemText($conversation, 'High automation', OutboundMessageSource::Automation,
+                OutboundMessagePurpose::Conversation, priority: OutboundMessagePriority::High),
+            $intents->createSystemText($conversation, 'Critical automation', OutboundMessageSource::Automation,
+                OutboundMessagePurpose::Conversation, priority: OutboundMessagePriority::Critical),
+            $intents->createSystemText($conversation, 'Integration reply', OutboundMessageSource::Integration,
+                OutboundMessagePurpose::Conversation),
+        ];
+
+        $this->takeOver($conversation, $user);
+        $this->assertSame(3, app(PendingAutomationCancellationService::class)->cancelForHumanTakeover($conversation));
+        foreach ($messages as $message) {
+            $this->assertSame('suppressed', $message->fresh()->status);
+            $this->assertSame(GovernorReasonCode::HumanPrecedence->value, $message->fresh()->governor_reason_code);
+        }
+        $this->assertCount(0, $this->provider->sent);
     }
 
     public function test_cancellation_wins_before_dispatch_and_provider_is_not_called(): void

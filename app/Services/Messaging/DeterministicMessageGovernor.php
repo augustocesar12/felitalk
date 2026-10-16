@@ -55,7 +55,7 @@ final class DeterministicMessageGovernor implements MessageGovernor
                 return GovernorDecision::suppress(
                     $decision->reason,
                     $decision->policyVersion,
-                    array_merge($decision->metadata, $resolution, ['shadow_decisions' => $shadowDecisions]),
+                    array_merge($context->metadata, $decision->metadata, $resolution, ['shadow_decisions' => $shadowDecisions]),
                 );
             }
         }

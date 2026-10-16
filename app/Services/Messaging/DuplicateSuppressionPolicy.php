@@ -12,6 +12,13 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
     ): ?GovernorDecision {
         $windowSeconds = $this->windowSeconds($intent);
         if ($windowSeconds === null) {
+            $context->metadata['policy_exemptions']['duplicate_suppression'] = match (true) {
+                $intent->messageType !== CanonicalMessageType::Text => 'non_text_message',
+                $intent->replyToMessageId !== null || filled($intent->replyToExternalMessageId) => 'quoted_reply',
+                ($intent->payload['is_retry'] ?? false) => 'same_intent_retry',
+                default => 'no_configured_window',
+            };
+
             return null;
         }
 
@@ -58,9 +65,7 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
         if ($intent->messageType !== CanonicalMessageType::Text
             || $intent->replyToMessageId !== null
             || filled($intent->replyToExternalMessageId)
-            || ($intent->payload['deduplication_exempt'] ?? false)
-            || ($intent->payload['is_retry'] ?? false)
-            || in_array($intent->priority, [OutboundMessagePriority::Critical, OutboundMessagePriority::High], true)) {
+            || ($intent->payload['is_retry'] ?? false)) {
             return null;
         }
 

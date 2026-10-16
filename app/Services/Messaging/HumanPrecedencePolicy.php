@@ -20,6 +20,8 @@ final class HumanPrecedencePolicy implements GovernorPolicy
         }
 
         if (! $this->appliesTo($intent)) {
+            $context->metadata['policy_exemptions']['human_precedence'] = $this->exemptionReason($intent);
+
             return null;
         }
 
@@ -48,18 +50,35 @@ final class HumanPrecedencePolicy implements GovernorPolicy
 
     public function appliesTo(OutboundMessageIntent $intent): bool
     {
-        if (($intent->payload['human_precedence_exempt'] ?? false)
-            || in_array($intent->priority, [OutboundMessagePriority::Critical, OutboundMessagePriority::High], true)
-            || in_array($intent->source, [OutboundMessageSource::Human, OutboundMessageSource::Integration], true)
-            || in_array($intent->purpose, [
-                OutboundMessagePurpose::Transactional,
-                OutboundMessagePurpose::Template,
-                OutboundMessagePurpose::Notification,
-            ], true)) {
+        if ($this->isVerifiedClosure($intent)
+            || $intent->source === OutboundMessageSource::Human
+            || $intent->hasVerifiedTransactionalPurpose()
+            || ($intent->source === OutboundMessageSource::System
+                && $intent->purpose === OutboundMessagePurpose::Notification)) {
             return false;
         }
 
         return $this->isInterruptible($intent);
+    }
+
+    private function exemptionReason(OutboundMessageIntent $intent): string
+    {
+        return match (true) {
+            $intent->source === OutboundMessageSource::Human => 'human_sender',
+            $this->isVerifiedClosure($intent) => 'conversation_closure',
+            $intent->hasVerifiedTransactionalPurpose() => 'verified_payment_transaction',
+            $intent->source === OutboundMessageSource::System
+                && $intent->purpose === OutboundMessagePurpose::Notification => 'internal_operational_notification',
+            default => 'not_interruptible_category',
+        };
+    }
+
+    private function isVerifiedClosure(OutboundMessageIntent $intent): bool
+    {
+        return $intent->source === OutboundMessageSource::System
+            && $intent->purpose === OutboundMessagePurpose::Status
+            && ($intent->payload['legacy_source'] ?? null) === 'conversation_closure'
+            && ($intent->payload['human_precedence_exempt'] ?? false) === true;
     }
 
     private function isInterruptible(OutboundMessageIntent $intent): bool
@@ -68,6 +87,7 @@ final class HumanPrecedencePolicy implements GovernorPolicy
             OutboundMessageSource::Bot,
             OutboundMessageSource::Automation,
             OutboundMessageSource::AI,
+            OutboundMessageSource::Integration,
         ], true)) {
             return true;
         }

@@ -67,14 +67,31 @@ class MessageGovernorPhaseThreeBTest extends TestCase
         $this->assertCount(0, $this->provider->sent);
     }
 
-    public function test_human_transactional_and_high_priority_messages_survive_human_precedence(): void
+    public function test_high_priority_automation_is_still_eligible_for_deduplication(): void
+    {
+        [$organization, $conversation] = $this->fixture();
+        $intents = app(OutboundIntentService::class);
+        $first = $intents->createSystemText($conversation, 'Same high alert', OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Conversation, priority: OutboundMessagePriority::High);
+        $second = $intents->createSystemText($conversation, 'Same high alert', OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Conversation, priority: OutboundMessagePriority::High);
+        $this->dispatch($organization, $first);
+        $this->dispatch($organization, $second);
+        $this->assertSame('sent', $first->fresh()->status);
+        $this->assertSame('suppressed', $second->fresh()->status);
+        $this->assertSame(GovernorReasonCode::DuplicateWithinWindow->value, $second->fresh()->governor_reason_code);
+        $this->assertCount(1, $this->provider->sent);
+    }
+
+    public function test_human_and_verified_payment_messages_survive_but_high_priority_automation_does_not(): void
     {
         [$organization, $conversation, $user] = $this->fixture();
         $this->takeOver($conversation, $user);
         $intents = app(OutboundIntentService::class);
         $messages = [
             $intents->createHumanText($conversation, $user, 'Resposta humana'),
-            $intents->createSystemText($conversation, 'Comprovante', OutboundMessageSource::Bot, OutboundMessagePurpose::Transactional),
+            $intents->createSystemText($conversation, 'Comprovante', OutboundMessageSource::Automation,
+                OutboundMessagePurpose::Transactional, ['source' => 'payment_flow', 'event_type' => 'payment.confirmed']),
             $intents->createSystemText(
                 $conversation,
                 'Alerta importante',
@@ -84,12 +101,36 @@ class MessageGovernorPhaseThreeBTest extends TestCase
             ),
         ];
 
-        foreach ($messages as $message) {
+        foreach (array_slice($messages, 0, 2) as $message) {
             $this->dispatch($organization, $message);
             $this->assertSame('sent', $message->fresh()->status, $message->fresh()->toJson());
         }
+        $this->assertSame('verified_payment_transaction', data_get($messages[1]->fresh()->payload,
+            'governor_policy_exemptions.human_precedence'));
+        $this->assertSame('human_active', data_get($messages[1]->fresh()->payload, 'governor_automation_state'));
+        $this->dispatch($organization, $messages[2]);
+        $this->assertSame('suppressed', $messages[2]->fresh()->status);
+        $this->assertSame(GovernorReasonCode::HumanPrecedence->value, $messages[2]->fresh()->governor_reason_code);
+        $this->assertCount(2, $this->provider->sent);
+    }
 
-        $this->assertCount(3, $this->provider->sent);
+    public function test_payment_flow_prompts_and_unverified_transactional_labels_do_not_bypass_human(): void
+    {
+        [$organization, $conversation, $user] = $this->fixture();
+        $this->takeOver($conversation, $user);
+        $intents = app(OutboundIntentService::class);
+        $messages = [
+            $intents->createSystemText($conversation, 'CPF?', OutboundMessageSource::Automation,
+                OutboundMessagePurpose::Transactional, ['source' => 'payment_flow', 'event_type' => 'payment.flow.ask_cpf']),
+            $intents->createSystemText($conversation, 'Generic transactional', OutboundMessageSource::Automation,
+                OutboundMessagePurpose::Transactional),
+        ];
+        foreach ($messages as $message) {
+            $this->dispatch($organization, $message);
+            $this->assertSame('suppressed', $message->fresh()->status);
+            $this->assertSame(GovernorReasonCode::HumanPrecedence->value, $message->fresh()->governor_reason_code);
+        }
+        $this->assertCount(0, $this->provider->sent);
     }
 
     public function test_informational_system_status_is_suppressed_but_notification_is_allowed(): void

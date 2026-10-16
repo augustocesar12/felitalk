@@ -19,6 +19,7 @@ use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\DomainEventBus;
+use Tests\Support\GovernorScopeFixture;
 use App\Services\Billing\ErproLicenseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
@@ -82,6 +83,42 @@ class EventEngineTest extends TestCase
         $other = app(DomainEventBus::class)->record($otherOrg->id, $otherConversation->id, 'test', [], 'other');
         (new ProcessDomainEvent($other->id))->handle();
         $this->assertSame('completed', $other->fresh()->status);
+    }
+
+    public function test_external_message_command_rejects_priority_and_policy_override_fields(): void
+    {
+        [$organization, $conversation, $client] = $this->fixture();
+        $this->postJson('/api/v1/integrations/commands', [
+            'type' => 'message.send', 'conversation_id' => $conversation->id, 'body' => 'Automated reply',
+            'priority' => 'critical', 'purpose' => 'transactional', 'human_precedence_exempt' => true,
+        ], $this->headers($client))->assertStatus(422);
+        $this->assertDatabaseCount('conversation_messages', 0);
+        $this->assertDatabaseCount('integration_commands', 0);
+    }
+
+    public function test_external_message_command_is_suppressed_after_verified_human_takeover(): void
+    {
+        [$organization, $conversation, $client, $instance] = $this->fixture();
+        GovernorScopeFixture::enableAll($organization, $instance);
+        config(['message_governor.enabled' => true, 'message_governor.human_precedence.enabled' => true]);
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin', 'is_active' => true]);
+        $conversation->forceFill(['assigned_user_id' => $user->id, 'assigned_at' => now(), 'status' => 'open'])->save();
+        $conversation->events()->create([
+            'organization_id' => $organization->id, 'department_id' => $conversation->current_department_id,
+            'user_id' => $user->id, 'event_type' => 'conversation.assigned',
+            'description' => 'Assumida.', 'to_user_id' => $user->id,
+        ]);
+        $this->postJson('/api/v1/integrations/commands', [
+            'type' => 'message.send', 'conversation_id' => $conversation->id, 'body' => 'Resposta do n8n',
+        ], $this->headers($client))->assertStatus(202);
+        $event = DomainEvent::query()->where('type', 'message.send_requested')->sole();
+        (new ProcessDomainEvent($event->id, $organization->id))->handle();
+        $message = ConversationMessage::query()->sole();
+        $this->assertSame('integration', $message->outbound_source);
+        $this->assertSame('normal', $message->outbound_priority);
+        $this->assertSame('suppressed', $message->status);
+        $this->assertSame('human_precedence', $message->governor_reason_code);
+        Http::assertNothingSent();
     }
 
     public function test_crm_command_is_idempotent_and_same_conversation_events_are_ordered(): void
