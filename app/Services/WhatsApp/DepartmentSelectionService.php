@@ -6,11 +6,14 @@ use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Services\Events\EventSalesFlowService;
+use App\Services\Messaging\ContextualMessageIdentity;
 use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessageIntent;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Payments\SalesMenuService;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -74,6 +77,7 @@ class DepartmentSelectionService
         }
 
         $metadata = $conversation->metadata ?? [];
+        $receptionKey = $this->initialReceptionKey($conversation);
 
         if (blank($metadata['department_selection_prompted_at'] ?? null)) {
             $this->sendDepartmentMenu(
@@ -81,14 +85,33 @@ class DepartmentSelectionService
                 $inboundMessage,
                 $this->buildMenuMessage($conversation, $departments, (string) $settings['reopen_department_menu_intro']),
                 'department_selection.prompted',
-                'Menu de departamentos enviado para reiniciar o atendimento.'
+                'Menu de departamentos enviado para reiniciar o atendimento.',
+                $receptionKey,
             );
 
-            $conversation->forceFill([
-                'metadata' => array_merge($metadata, [
-                    'department_selection_prompted_at' => now()->toISOString(),
-                ]),
-            ])->save();
+            if ($receptionKey !== null) {
+                // Dispatch/provider never runs under this short metadata lock.
+                // A late producer must not overwrite a selection or reopen.
+                DB::transaction(function () use ($conversation, $metadata): void {
+                    $fresh = Conversation::query()->where('organization_id', $conversation->organization_id)
+                        ->whereKey($conversation->id)->lockForUpdate()->firstOrFail();
+                    $current = $fresh->metadata ?? [];
+                    if (($current['awaiting_department_selection'] ?? false)
+                        && ($current['department_selection_reception_cycle'] ?? null) === $metadata['department_selection_reception_cycle']
+                        && blank($current['department_selection_prompted_at'] ?? null)) {
+                        $fresh->forceFill(['metadata' => array_merge($current, [
+                            'department_selection_prompted_at' => now()->toISOString(),
+                        ])])->save();
+                    }
+                });
+                $conversation->refresh();
+            } else {
+                $conversation->forceFill([
+                    'metadata' => array_merge($metadata, [
+                        'department_selection_prompted_at' => now()->toISOString(),
+                    ]),
+                ])->save();
+            }
 
             return true;
         }
@@ -96,6 +119,22 @@ class DepartmentSelectionService
         $selectedDepartment = $this->resolveDepartmentSelection($departments, (string) ($inboundMessage->body ?? ''));
 
         if (! $selectedDepartment) {
+            if ($receptionKey !== null) {
+                $initial = $conversation->messages()->where('organization_id', $conversation->organization_id)
+                    ->where('whatsapp_instance_id', $conversation->whatsapp_instance_id)
+                    ->where('idempotency_key', 'application:'.hash('sha256', $receptionKey))->first();
+                // A burst while the first menu is pending, failed or uncertain
+                // must not turn recovery into a new send with a different key.
+                if ($initial && ! in_array($initial->status, ['sent', 'delivered', 'read', 'sent_simulated'], true)) {
+                    $obsoletePending = $initial->status === 'pending'
+                        && $initial->governor_status !== 'evaluation_failed'
+                        && ! data_get($initial->payload, 'requires_reconciliation', false)
+                        && app(ContextualMessageIdentity::class)->isObsolete(OutboundMessageIntent::fromMessage($initial), $conversation);
+                    if (! $obsoletePending && ! ($initial->status === 'suppressed' && $initial->governor_reason_code === 'context_obsolete')) {
+                        return true;
+                    }
+                }
+            }
             $this->sendDepartmentMenu(
                 $conversation,
                 $inboundMessage,
@@ -168,6 +207,22 @@ class DepartmentSelectionService
         ];
     }
 
+    public static function initialReceptionMetadata(): array
+    {
+        return array_merge(self::awaitingMetadata(), [
+            'department_selection_reception_cycle' => (string) Str::uuid(),
+        ]);
+    }
+
+    private function initialReceptionKey(Conversation $conversation): ?string
+    {
+        $cycle = $conversation->metadata['department_selection_reception_cycle'] ?? null;
+
+        return is_string($cycle) && $cycle !== ''
+            ? 'department-reception:'.$conversation->organization_id.':'.$conversation->whatsapp_instance_id.':'.$conversation->id.':'.$cycle
+            : null;
+    }
+
     private function isAwaitingDepartmentSelection(Conversation $conversation): bool
     {
         return (bool) ($conversation->metadata['awaiting_department_selection'] ?? false);
@@ -233,6 +288,7 @@ class DepartmentSelectionService
         unset(
             $metadata['awaiting_department_selection'],
             $metadata['department_selection_prompted_at'],
+            $metadata['department_selection_reception_cycle'],
             $metadata['reopened_after_close_at'],
             $metadata['awaiting_sales_menu_choice'],
             $metadata['sales_menu_prompted_at'],
@@ -269,7 +325,8 @@ class DepartmentSelectionService
         ConversationMessage $inboundMessage,
         string $body,
         string $eventType,
-        string $description
+        string $description,
+        ?string $idempotencyKey = null,
     ): void {
         $message = $this->outboundIntents->createSystemText(
             $conversation,
@@ -281,7 +338,15 @@ class DepartmentSelectionService
                 'trigger_message_id' => $inboundMessage->id,
                 'event_type' => $eventType,
             ],
+            idempotencyKey: $idempotencyKey,
         );
+
+        // Existing initial intent belongs to its original durable dispatch.
+        // Do not reset evaluation_failed, replay a failed event or resend an
+        // uncertain transport merely because another inbound arrived.
+        if ($idempotencyKey !== null && ! $message->wasRecentlyCreated) {
+            return;
+        }
 
         try {
             $this->outboundIntents->request($message);

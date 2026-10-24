@@ -50,7 +50,13 @@ class IncomingMessageProcessor
             return;
         }
 
+        $initialReception = filled($result['conversation']->metadata['department_selection_reception_cycle'] ?? null)
+            && blank($result['conversation']->metadata['department_selection_prompted_at'] ?? null);
         if ($this->departmentSelectionService->handleIncomingMessage($result['conversation'], $result['message'])) {
+            if ($initialReception) {
+                $this->notifyPortalAboutNewArrivalIfNeeded($result['conversation']);
+            }
+
             return;
         }
 

@@ -14,7 +14,10 @@ use RuntimeException;
 
 class ConversationService
 {
-    public function __construct(private readonly ConversationHandoffService $conversationHandoff) {}
+    public function __construct(
+        private readonly ConversationHandoffService $conversationHandoff,
+        private readonly AutomationSettingsService $automationSettings,
+    ) {}
 
     public function findOrCreateForIncomingMessage(
         Contact $contact,
@@ -287,7 +290,25 @@ class ConversationService
         WhatsappInstance $instance,
         array $messageData
     ): Conversation {
+        if ((int) $contact->organization_id !== (int) $instance->organization_id) {
+            throw new RuntimeException('The contact does not belong to the channel organization.');
+        }
+
         $department = $this->getDefaultDepartment($instance->organization);
+        $metadata = $this->channelMetadata($instance);
+        $organization = $instance->organization;
+        $settings = $this->automationSettings->resolve($instance);
+        // Do not interpose department reception on the existing commercial
+        // entry points, external engines or explicit internal shortcuts.
+        if ($instance->is_active && $organization->hasFeature('conversations')
+            && ($organization->settings['automation_engine'] ?? 'internal') === 'internal'
+            && $this->normalizeShortcutCommand((string) ($messageData['body'] ?? '')) === null
+            && ! $department->payment_enabled && ! $department->event_table_sales_enabled
+            && ! $settings['keyword_routing_enabled']
+            && $settings['reopen_department_menu_enabled']
+            && $organization->departments()->where('is_active', true)->where('is_public_entry', true)->exists()) {
+            $metadata = array_merge($metadata, DepartmentSelectionService::initialReceptionMetadata());
+        }
 
         $conversation = Conversation::query()->create([
             'organization_id' => $instance->organization_id,
@@ -300,7 +321,7 @@ class ConversationService
             'last_message' => $messageData['body'],
             'last_message_at' => $messageData['received_at'],
             'unread_count' => 0,
-            'metadata' => $this->channelMetadata($instance),
+            'metadata' => $metadata,
         ]);
 
         $conversation->events()->create([
@@ -358,6 +379,7 @@ class ConversationService
     private function sanitizeMetadataForExternalReopen(array $metadata): array
     {
         unset(
+            $metadata['department_selection_reception_cycle'],
             $metadata['awaiting_internal_registration'],
             $metadata['awaiting_internal_menu_choice'],
             $metadata['awaiting_internal_department_selection'],

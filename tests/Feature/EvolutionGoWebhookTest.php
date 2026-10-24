@@ -114,12 +114,12 @@ class EvolutionGoWebhookTest extends TestCase
             'direction' => 'outbound',
             'sender_type' => 'system',
             'status' => 'sent',
-            'body' => 'Olá Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar irá te responder.',
+            'body' => "Olá! Para iniciar um novo atendimento, escolha o departamento desejado:\n1. Secretaria\n\nResponda com o numero da opcao desejada.",
         ]);
 
         $this->assertDatabaseHas('conversation_events', [
             'organization_id' => $instance->organization_id,
-            'event_type' => 'auto_reply.sent',
+            'event_type' => 'department_selection.prompted',
         ]);
     }
 
@@ -1174,6 +1174,7 @@ class EvolutionGoWebhookTest extends TestCase
     public function test_auto_reply_respects_cooldown(): void
     {
         $instance = $this->createWhatsappInstance();
+        $instance->update(['settings' => ['reopen_department_menu_enabled' => false]]);
 
         Http::fake([
             'https://evolution.example.test/message/sendText/school-main' => Http::response([
@@ -1201,7 +1202,7 @@ class EvolutionGoWebhookTest extends TestCase
             'message_governor.enabled' => false,
             'message_governor.cooldown.enabled' => true,
         ]);
-        $this->createWhatsappInstance();
+        $this->createWhatsappInstance()->update(['settings' => ['reopen_department_menu_enabled' => false]]);
         Http::fake([
             'https://evolution.example.test/message/sendText/school-main' => Http::response([
                 'key' => ['id' => 'AUTO-LEGACY-MASTER-OFF'],
@@ -1338,7 +1339,7 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'external_message_id' => 'AUTO-DISABLED-INTERNAL',
             'sender_type' => 'system',
-            'body' => 'Olá Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar irá te responder.',
+            'body' => "Olá! Para iniciar um novo atendimento, escolha o departamento desejado:\n1. Secretaria\n\nResponda com o numero da opcao desejada.",
         ]);
         $this->assertDatabaseMissing('conversation_events', [
             'event_type' => 'internal_service.audience_prompted',
@@ -1454,7 +1455,7 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'external_message_id' => 'AUTO-INTERNAL-ENABLED-001',
             'sender_type' => 'system',
-            'body' => 'Olá Maria Silva! Recebemos sua mensagem para Secretaria. Em breve um atendente da Portal Escolar irá te responder.',
+            'body' => "Olá! Para iniciar um novo atendimento, escolha o departamento desejado:\n1. Secretaria\n\nResponda com o numero da opcao desejada.",
         ]);
         $this->assertDatabaseMissing('conversation_events', [
             'event_type' => 'internal_service.audience_prompted',
@@ -1930,6 +1931,7 @@ class EvolutionGoWebhookTest extends TestCase
     public function test_auto_reply_uncertain_delivery_does_not_break_webhook(): void
     {
         $instance = $this->createWhatsappInstance();
+        $instance->update(['settings' => ['reopen_department_menu_enabled' => false]]);
 
         Http::fake([
             'https://evolution.example.test/message/sendText/school-main' => Http::response([
@@ -1973,7 +1975,7 @@ class EvolutionGoWebhookTest extends TestCase
     {
         Queue::fake([RetryWhatsappOutboundMessage::class]);
 
-        $this->createWhatsappInstance();
+        $this->createWhatsappInstance()->update(['settings' => ['reopen_department_menu_enabled' => false]]);
 
         Http::fake([
             'https://evolution.example.test/message/sendText/school-main' => Http::response([
@@ -2189,7 +2191,7 @@ class EvolutionGoWebhookTest extends TestCase
         $instance = $this->createWhatsappInstance();
         $instance->forceFill([
             'remote_instance_id' => 'native-instance-123',
-            'settings' => ['driver' => 'evolution_go_native', 'auto_reply_enabled' => false],
+            'settings' => ['driver' => 'evolution_go_native', 'auto_reply_enabled' => false, 'reopen_department_menu_enabled' => false],
         ])->save();
         $binary = 'native-image-binary';
         $providerMessage = [
