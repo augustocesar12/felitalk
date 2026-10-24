@@ -101,4 +101,3 @@ A	tests/Support/mysql_atomic_worker.php
 O commit documental final acrescenta somente `docs/operations/message-governor-g03.md` e este inventário. Fonte reproduzível: `git diff --name-status c53cfe7f686295b3263faff3def5b92e68762c27..HEAD`.
 
 Excluídos: alterações preexistentes de follow/navigation/infinite-list/CSS do checkout original, migrations/model/controllers de follow, arquivos temporários, configurações reais, dumps e chaves. Scheduling e hotfix de departamentos/pagamento da main foram preservados. O diff não modifica MASTER_PLAN, workflow, scripts operacionais, composer.lock ou package-lock.json. Os ajustes de estilo são exclusivamente os exigidos pelo Pint no conjunto de arquivos do Governor.
-
