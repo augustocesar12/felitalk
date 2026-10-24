@@ -261,9 +261,9 @@ class MessageGovernorContextualMenusTest extends TestCase
         $new = app(ConversationService::class)->findOrCreateForIncomingMessage(
             $newContact, $instance, ['body' => 'Ola', 'received_at' => now()],
         );
-        // Existing lifecycle gap: a new external conversation does not set the reopen selection flags.
-        $this->assertFalse((bool) data_get($new->metadata, 'awaiting_department_selection'));
-        $this->assertFalse(app(DepartmentSelectionService::class)->handleIncomingMessage($new, $this->inbound($new, 'Ola')));
+        // New eligible reception now reuses the existing dynamic selector.
+        $this->assertTrue((bool) data_get($new->metadata, 'awaiting_department_selection'));
+        $this->assertTrue(app(DepartmentSelectionService::class)->handleIncomingMessage($new, $this->inbound($new, 'Ola')));
     }
 
     public function test_duplicate_policy_kill_switch_preserves_delivery_even_for_obsolete_context(): void
