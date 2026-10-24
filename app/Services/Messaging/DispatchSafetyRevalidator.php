@@ -10,6 +10,8 @@ final readonly class DispatchSafetyRevalidator
         private GovernorScopeResolver $scopes,
         private GovernorContextFactory $contexts,
         private HumanPrecedencePolicy $humanPrecedence,
+        private DuplicateSuppressionPolicy $duplicates,
+        private ContextualMessageIdentity $identities,
     ) {}
 
     public function evaluate(OutboundMessageIntent $intent): ?GovernorDecision
@@ -17,13 +19,22 @@ final readonly class DispatchSafetyRevalidator
         $scope = $this->scopes->resolve($intent);
         if (config('message_governor.enabled', false)
             && in_array($scope->resolutionStatus, ['invalid_configuration', 'read_failed', 'invalid_identity'], true)
-            && $this->humanPrecedence->appliesTo($intent)) {
+            && ($this->humanPrecedence->appliesTo($intent) || $this->identities->forIntent($intent) !== null)) {
             throw new LogicException('Human precedence scope became unavailable before provider dispatch.');
         }
-        if ($scope->policyMode(GovernorPolicyId::HumanPrecedence) !== GovernorMode::Enforce) {
-            return null;
+        $context = null;
+        if ($scope->policyMode(GovernorPolicyId::HumanPrecedence) === GovernorMode::Enforce) {
+            $context = $this->contexts->make($intent);
+            if ($decision = $this->humanPrecedence->evaluate($intent, $context)) {
+                return $decision;
+            }
         }
 
-        return $this->humanPrecedence->evaluate($intent, $this->contexts->make($intent));
+        if ($scope->policyMode(GovernorPolicyId::DuplicateSuppression) === GovernorMode::Enforce
+            && $this->identities->forIntent($intent) !== null) {
+            return $this->duplicates->evaluateContext($intent, $context ?? $this->contexts->make($intent));
+        }
+
+        return null;
     }
 }

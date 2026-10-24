@@ -406,6 +406,13 @@ class InternalServiceFlowService
         array $settings,
         StaffMember $staffMember
     ): bool {
+        $conversation->forceFill([
+            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
+                'service_audience' => 'internal',
+                'awaiting_internal_menu_choice' => true,
+            ]),
+        ])->save();
+
         $this->sendSystemMessage(
             $conversation,
             $inboundMessage,
@@ -417,13 +424,6 @@ class InternalServiceFlowService
                 'staff_member_id' => $staffMember->id,
             ]
         );
-
-        $conversation->forceFill([
-            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
-                'service_audience' => 'internal',
-                'awaiting_internal_menu_choice' => true,
-            ]),
-        ])->save();
 
         return true;
     }
@@ -448,6 +448,14 @@ class InternalServiceFlowService
             return true;
         }
 
+        $conversation->forceFill([
+            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
+                'service_audience' => 'internal',
+                'awaiting_internal_department_selection' => true,
+                'internal_request_type' => 'request',
+            ]),
+        ])->save();
+
         $this->sendSystemMessage(
             $conversation,
             $inboundMessage,
@@ -456,14 +464,6 @@ class InternalServiceFlowService
             'Menu de departamentos internos enviado ao contato.',
             ['source' => 'internal_service']
         );
-
-        $conversation->forceFill([
-            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
-                'service_audience' => 'internal',
-                'awaiting_internal_department_selection' => true,
-                'internal_request_type' => 'request',
-            ]),
-        ])->save();
 
         return true;
     }
@@ -485,6 +485,14 @@ class InternalServiceFlowService
             return true;
         }
 
+        $conversation->forceFill([
+            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
+                'service_audience' => 'internal',
+                'awaiting_internal_ticket_department_selection' => true,
+                'internal_request_type' => 'ticket',
+            ]),
+        ])->save();
+
         $this->sendSystemMessage(
             $conversation,
             $inboundMessage,
@@ -493,14 +501,6 @@ class InternalServiceFlowService
             'Menu de departamentos de chamados enviado ao contato.',
             ['source' => 'internal_service']
         );
-
-        $conversation->forceFill([
-            'metadata' => array_merge($this->clearInternalFlowMetadata($conversation->metadata ?? []), [
-                'service_audience' => 'internal',
-                'awaiting_internal_ticket_department_selection' => true,
-                'internal_request_type' => 'ticket',
-            ]),
-        ])->save();
 
         return true;
     }

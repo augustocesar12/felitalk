@@ -11,6 +11,9 @@ use App\Services\Messaging\MessagingProviderRegistry;
 use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundMessageDTO;
 use App\Services\Messaging\OutboundMessageIntent;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessageSource;
+use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\ProviderMessageResult;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Console\Kernel;
@@ -77,6 +80,16 @@ $app->instance(MessageGovernor::class, new class($real, $runId, $worker) impleme
 });
 
 $message = ConversationMessage::query()->findOrFail((int) $messageId);
+if (getenv('G02E_GENERATE_MENU') === '1') {
+    $message = $app->make(OutboundIntentService::class)->createSystemText(
+        $message->conversation,
+        ($worker === 'one' ? '' : "Opcao invalida.\n\n")."1. Service\nResponda com o numero.",
+        OutboundMessageSource::Automation,
+        OutboundMessagePurpose::Routing,
+        ['source' => 'department_selection', 'event_type' => $worker === 'one'
+            ? 'department_selection.prompted' : 'department_selection.invalid', 'trigger_message_id' => $message->id],
+    );
+}
 $startedAt = microtime(true);
 $app->make(TenantContext::class)->run((int) $message->organization_id, function () use ($app, $message): void {
     $app->make(OutboundDispatchService::class)->dispatch($message);

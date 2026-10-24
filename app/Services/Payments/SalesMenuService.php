@@ -106,6 +106,7 @@ class SalesMenuService
         }
 
         $metadata = $conversation->metadata ?? [];
+        $explicitRequestId = $force && ($metadata['awaiting_sales_menu_choice'] ?? false) ? $triggerMessage?->id : null;
         $metadata = $this->clearMenuMetadata($metadata);
         $metadata['awaiting_sales_menu_choice'] = true;
         $metadata['sales_menu_prompted_at'] = now()->toISOString();
@@ -116,7 +117,7 @@ class SalesMenuService
         ])->save();
 
         $body = $this->buildMenuMessage($department);
-        $this->sendText($conversation, $body, 'sales_menu.prompted', $triggerMessage);
+        $this->sendText($conversation, $body, 'sales_menu.prompted', $triggerMessage, $explicitRequestId);
 
         return true;
     }
@@ -295,7 +296,8 @@ class SalesMenuService
         Conversation $conversation,
         string $body,
         string $eventType,
-        ?ConversationMessage $triggerMessage = null
+        ?ConversationMessage $triggerMessage = null,
+        ?int $menuRequestId = null,
     ): void {
         $message = $this->outboundIntents->createSystemText(
             $conversation,
@@ -308,6 +310,7 @@ class SalesMenuService
                 'source' => 'sales_menu',
                 'event_type' => $eventType,
                 'trigger_message_id' => $triggerMessage?->id,
+                'menu_request_id' => $menuRequestId,
             ],
         );
 

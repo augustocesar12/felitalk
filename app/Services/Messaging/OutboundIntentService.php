@@ -67,6 +67,12 @@ final readonly class OutboundIntentService
         OutboundMessagePriority $priority = OutboundMessagePriority::Normal,
         ?string $idempotencyKey = null,
     ): ConversationMessage {
+        unset($payload['contextual_identity']);
+        $identity = app(ContextualMessageIdentity::class)->capture($conversation, $source, $payload, $body);
+        if ($identity !== null) {
+            $payload['contextual_identity'] = $identity;
+        }
+
         return $this->createOnce(
             $conversation,
             $idempotencyKey,

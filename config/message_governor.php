@@ -22,6 +22,7 @@ return [
         ),
     ],
     'deduplication' => [
+        'contextual_window_seconds' => 120,
         'windows' => [
             'bot' => [
                 'conversation' => 120,
