@@ -7,8 +7,8 @@ use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\MessageTemplate;
 use App\Services\Events\EventSalesFlowService;
-use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\Messaging\ConversationHandoffService;
+use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Payments\PaymentFlowService;
 use App\Services\Templates\MessageTemplateService;
@@ -952,6 +952,7 @@ class ConversationMessageController extends Controller
             $permissions = $request->attributes->get('embed_grant')->identity->application->permissions ?? [];
             $canReply = $canReply && in_array('reply', $permissions, true);
         }
+
         return view($request->attributes->has('embed_grant') ? 'embed.message' : 'conversations.partials.message-bubble', [
             'message' => $message,
             'canReply' => $canReply,

@@ -45,7 +45,10 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
                 $query->whereNull($path)->orWhere($path, '!=', GovernorMode::Shadow->value);
             });
         }
-        $duplicate = $query->latest('id')->first(['id']);
+        // Any equivalent reserved/sent intent is sufficient. Ordering by ID can
+        // make MySQL scan the entire instance backwards instead of using the
+        // selective fingerprint index on large legacy message tables.
+        $duplicate = $query->first(['id']);
 
         $metadata = [
             'fingerprint' => $fingerprint,

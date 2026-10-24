@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Models\DomainEvent;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
@@ -28,15 +30,14 @@ use App\Tenancy\TenantContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
-use App\Jobs\RetryWhatsappOutboundMessage;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Monolog\Handler\TestHandler;
 use RuntimeException;
-use Tests\TestCase;
 use Tests\Support\GovernorScopeFixture;
+use Tests\TestCase;
 
 class MessageGovernorPhaseTwoATest extends TestCase
 {
@@ -91,8 +92,8 @@ class MessageGovernorPhaseTwoATest extends TestCase
 
         $this->assertSame($first->json('message.id'), $second->json('message.id'));
         $this->assertDatabaseCount('conversation_messages', 1);
-        $this->assertSame(1, \App\Models\DomainEvent::query()->where('type', 'message.send_requested')->count());
-        $this->assertSame(1, \App\Models\DomainEvent::query()->where('type', 'conversation.human_taken_over')->count());
+        $this->assertSame(1, DomainEvent::query()->where('type', 'message.send_requested')->count());
+        $this->assertSame(1, DomainEvent::query()->where('type', 'conversation.human_taken_over')->count());
     }
 
     public function test_repeated_attachment_request_key_reuses_message_and_attachment(): void
@@ -119,8 +120,8 @@ class MessageGovernorPhaseTwoATest extends TestCase
         $this->assertSame($first->json('message.id'), $second->json('message.id'));
         $this->assertDatabaseCount('conversation_messages', 1);
         $this->assertDatabaseCount('conversation_attachments', 1);
-        $this->assertSame(1, \App\Models\DomainEvent::query()->where('type', 'message.send_requested')->count());
-        $this->assertSame(1, \App\Models\DomainEvent::query()->where('type', 'conversation.human_taken_over')->count());
+        $this->assertSame(1, DomainEvent::query()->where('type', 'message.send_requested')->count());
+        $this->assertSame(1, DomainEvent::query()->where('type', 'conversation.human_taken_over')->count());
     }
 
     public function test_duplicate_dispatch_and_reentrant_claim_call_provider_once(): void
@@ -556,14 +557,20 @@ final class PhaseTwoRecordingProvider implements MessagingProvider
     /** @var list<ProviderMessageResult> */
     public array $results = [];
 
-    public function key(): string { return 'evolution_go'; }
+    public function key(): string
+    {
+        return 'evolution_go';
+    }
 
     public function parseInbound(array $payload): InboundMessageDTO
     {
         throw new RuntimeException('Not used.');
     }
 
-    public function shouldProcessInbound(InboundMessageDTO $message): bool { return true; }
+    public function shouldProcessInbound(InboundMessageDTO $message): bool
+    {
+        return true;
+    }
 
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
@@ -578,5 +585,8 @@ final class PhaseTwoRecordingProvider implements MessagingProvider
             ?? new ProviderMessageResult(true, 200, 'provider-'.count($this->sent));
     }
 
-    public function download(MediaReference $media): ?string { return null; }
+    public function download(MediaReference $media): ?string
+    {
+        return null;
+    }
 }

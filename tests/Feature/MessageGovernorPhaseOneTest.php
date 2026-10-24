@@ -10,8 +10,8 @@ use App\Models\Department;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
-use App\Services\Messaging\DomainEventBus;
 use App\Services\Messaging\DeterministicMessageGovernor;
+use App\Services\Messaging\DomainEventBus;
 use App\Services\Messaging\GovernorDecision;
 use App\Services\Messaging\InboundMessageDTO;
 use App\Services\Messaging\MediaReference;
@@ -28,8 +28,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Monolog\Handler\TestHandler;
 use RuntimeException;
-use Tests\TestCase;
 use Tests\Support\GovernorScopeFixture;
+use Tests\TestCase;
 
 class MessageGovernorPhaseOneTest extends TestCase
 {

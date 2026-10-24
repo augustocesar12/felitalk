@@ -115,11 +115,21 @@ final class MeetingManager
         }
 
         $changes = ['status' => $status];
-        if ($remote->hostUrl || $remote->joinUrl) $changes['host_url'] = $remote->hostUrl ?: $remote->joinUrl;
-        if ($remote->guestUrl) $changes['guest_url'] = $remote->guestUrl;
-        if ($remote->expiresAt) $changes['expires_at'] = $remote->expiresAt;
-        if ($remote->startsAt) $changes['started_at'] = $remote->startsAt;
-        if ($remote->endedAt) $changes['ended_at'] = $remote->endedAt;
+        if ($remote->hostUrl || $remote->joinUrl) {
+            $changes['host_url'] = $remote->hostUrl ?: $remote->joinUrl;
+        }
+        if ($remote->guestUrl) {
+            $changes['guest_url'] = $remote->guestUrl;
+        }
+        if ($remote->expiresAt) {
+            $changes['expires_at'] = $remote->expiresAt;
+        }
+        if ($remote->startsAt) {
+            $changes['started_at'] = $remote->startsAt;
+        }
+        if ($remote->endedAt) {
+            $changes['ended_at'] = $remote->endedAt;
+        }
         $previousStatus = $meeting->status;
         $meeting->update($changes);
 

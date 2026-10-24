@@ -18,16 +18,16 @@ use App\Services\Messaging\MessagingProviderRegistry;
 use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessageDTO;
-use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessagePriority;
+use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\ProviderMessageResult;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use RuntimeException;
-use Tests\TestCase;
 use Tests\Support\GovernorScopeFixture;
+use Tests\TestCase;
 
 class MessageGovernorPhaseThreeDTest extends TestCase
 {
@@ -251,14 +251,20 @@ final class PhaseThreeCooldownProvider implements MessagingProvider
     /** @var list<OutboundMessageDTO> */
     public array $sent = [];
 
-    public function key(): string { return 'evolution_go'; }
+    public function key(): string
+    {
+        return 'evolution_go';
+    }
 
     public function parseInbound(array $payload): InboundMessageDTO
     {
         throw new RuntimeException('Not used.');
     }
 
-    public function shouldProcessInbound(InboundMessageDTO $message): bool { return true; }
+    public function shouldProcessInbound(InboundMessageDTO $message): bool
+    {
+        return true;
+    }
 
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
@@ -267,5 +273,8 @@ final class PhaseThreeCooldownProvider implements MessagingProvider
         return new ProviderMessageResult(true, 200, 'provider-'.count($this->sent));
     }
 
-    public function download(MediaReference $media): ?string { return null; }
+    public function download(MediaReference $media): ?string
+    {
+        return null;
+    }
 }

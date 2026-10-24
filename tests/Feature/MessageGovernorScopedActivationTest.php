@@ -12,6 +12,7 @@ use App\Models\PlatformAuditLog;
 use App\Models\PlatformSetting;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Messaging\DeterministicMessageGovernor;
 use App\Services\Messaging\DomainEventBus;
 use App\Services\Messaging\GovernorConfigurationWriter;
 use App\Services\Messaging\GovernorMode;
@@ -19,15 +20,15 @@ use App\Services\Messaging\GovernorPolicyId;
 use App\Services\Messaging\GovernorScopeResolver;
 use App\Services\Messaging\InboundMessageDTO;
 use App\Services\Messaging\MediaReference;
+use App\Services\Messaging\MessageGovernor;
 use App\Services\Messaging\MessagingProvider;
 use App\Services\Messaging\MessagingProviderRegistry;
-use App\Services\Messaging\MessageGovernor;
-use App\Services\Messaging\DeterministicMessageGovernor;
 use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessageDTO;
-use App\Services\Messaging\OutboundMessageSender;
+use App\Services\Messaging\OutboundMessagePriority;
 use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSender;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\ProviderMessageResult;
 use App\Tenancy\TenantContext;
@@ -149,7 +150,7 @@ class MessageGovernorScopedActivationTest extends TestCase
         );
         $critical = app(OutboundIntentService::class)->createSystemText(
             $conversation, 'Critical', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
-            priority: \App\Services\Messaging\OutboundMessagePriority::Critical,
+            priority: OutboundMessagePriority::Critical,
         );
         foreach ([$human, $transactional, $routing] as $message) {
             app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($message));
@@ -656,11 +657,20 @@ final class ScopedRecordingProvider implements MessagingProvider
 
     public bool $throwNext = false;
 
-    public function key(): string { return 'evolution_go'; }
+    public function key(): string
+    {
+        return 'evolution_go';
+    }
 
-    public function parseInbound(array $payload): InboundMessageDTO { throw new RuntimeException('Not used.'); }
+    public function parseInbound(array $payload): InboundMessageDTO
+    {
+        throw new RuntimeException('Not used.');
+    }
 
-    public function shouldProcessInbound(InboundMessageDTO $message): bool { return true; }
+    public function shouldProcessInbound(InboundMessageDTO $message): bool
+    {
+        return true;
+    }
 
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
@@ -673,5 +683,8 @@ final class ScopedRecordingProvider implements MessagingProvider
         return new ProviderMessageResult(ok: true, status: 200, providerMessageId: 'scoped-'.count($this->sent));
     }
 
-    public function download(MediaReference $media): ?string { return null; }
+    public function download(MediaReference $media): ?string
+    {
+        return null;
+    }
 }

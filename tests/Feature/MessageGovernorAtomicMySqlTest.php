@@ -9,13 +9,13 @@ use App\Models\Department;
 use App\Models\Organization;
 use App\Models\PlatformSetting;
 use App\Models\WhatsappInstance;
+use App\Services\Messaging\GovernorDecisionRecorder;
+use App\Services\Messaging\GovernorScopeResolver;
 use App\Services\Messaging\InboundMessageDTO;
 use App\Services\Messaging\MediaReference;
 use App\Services\Messaging\MessageGovernor;
 use App\Services\Messaging\MessagingProvider;
 use App\Services\Messaging\MessagingProviderRegistry;
-use App\Services\Messaging\GovernorDecisionRecorder;
-use App\Services\Messaging\GovernorScopeResolver;
 use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessageDTO;
@@ -25,14 +25,14 @@ use App\Services\Messaging\OutboundMessageSender;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\ProviderMessageResult;
 use App\Tenancy\TenantContext;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Database\Schema\Blueprint;
-use Symfony\Component\Process\Process;
 use LogicException;
-use Throwable;
+use Symfony\Component\Process\Process;
 use Tests\Support\GovernorScopeFixture;
 use Tests\TestCase;
+use Throwable;
 
 /** Opt-in multiprocess proof; run only against the dedicated disposable MySQL schema. */
 class MessageGovernorAtomicMySqlTest extends TestCase
@@ -346,7 +346,9 @@ class MessageGovernorAtomicMySqlTest extends TestCase
         OutboundIntentService $intents,
     ): void {
         $queryCount = 0;
-        DB::listen(static function () use (&$queryCount): void { $queryCount++; });
+        DB::listen(static function () use (&$queryCount): void {
+            $queryCount++;
+        });
         $samples = ['configuration' => [], 'baseline_sequential' => [], 'no_collision' => [], 'collision' => [], 'distinct_conversations' => []];
         $measure = function (string $group, callable $callback) use (&$samples, &$queryCount): void {
             $queryCount = 0;
@@ -411,13 +413,31 @@ class MessageGovernorAtomicMySqlTest extends TestCase
 final class MySqlRecordingProvider implements MessagingProvider
 {
     public array $sent = [];
-    public function key(): string { return 'evolution_go'; }
-    public function parseInbound(array $payload): InboundMessageDTO { throw new \RuntimeException('Not used.'); }
-    public function shouldProcessInbound(InboundMessageDTO $message): bool { return true; }
+
+    public function key(): string
+    {
+        return 'evolution_go';
+    }
+
+    public function parseInbound(array $payload): InboundMessageDTO
+    {
+        throw new \RuntimeException('Not used.');
+    }
+
+    public function shouldProcessInbound(InboundMessageDTO $message): bool
+    {
+        return true;
+    }
+
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
         $this->sent[] = $message;
+
         return new ProviderMessageResult(ok: true, status: 200, providerMessageId: 'mysql-test-'.bin2hex(random_bytes(8)));
     }
-    public function download(MediaReference $media): ?string { return null; }
+
+    public function download(MediaReference $media): ?string
+    {
+        return null;
+    }
 }

@@ -14,8 +14,8 @@ use App\Services\Messaging\ConversationAutomationStateResolver;
 use App\Services\WhatsApp\ConversationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
 use Tests\Support\GovernorScopeFixture;
+use Tests\TestCase;
 
 class MessageGovernorPhaseThreeATest extends TestCase
 {

@@ -242,6 +242,18 @@ class MessageService
 
     public function markAsFailed(ConversationMessage $message, array $response): void
     {
+        if (($response['reason'] ?? null) === 'canonical_outbound_pipeline_failed') {
+            $message->refresh();
+            // Legacy synchronous producers catch pipeline exceptions. Preserve
+            // the durable Governor/reconciliation outcome instead of replacing
+            // it with a generic failure that loses its recovery semantics.
+            if ($message->governor_status === 'evaluation_failed'
+                || data_get($message->payload, 'delivery_uncertain', false)
+                || data_get($message->payload, 'requires_reconciliation', false)) {
+                return;
+            }
+        }
+
         $message->forceFill([
             'status' => 'failed',
             'payload' => array_merge($message->payload ?? [], [
