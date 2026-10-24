@@ -60,6 +60,7 @@ final readonly class OutboundMessageIntent
                 'legacy_source' => data_get($message->payload, 'source'),
                 'event_type' => data_get($message->payload, 'event_type'),
                 'payment_id' => data_get($message->payload, 'payment_id'),
+                'contextual_identity' => data_get($message->payload, 'contextual_identity'),
                 'has_media' => $message->message_type !== 'text',
                 // Only the internal closing-message producer may request this
                 // narrow operational exception; payload flags alone are not authority.

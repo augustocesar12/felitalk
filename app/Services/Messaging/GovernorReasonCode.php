@@ -15,4 +15,5 @@ enum GovernorReasonCode: string
     case HumanPrecedence = 'human_precedence';
     case ConversationClosed = 'conversation_closed';
     case CooldownActive = 'cooldown_active';
+    case ContextObsolete = 'context_obsolete';
 }

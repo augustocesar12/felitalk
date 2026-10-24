@@ -6,6 +6,8 @@ use App\Models\ConversationMessage;
 
 final class DuplicateSuppressionPolicy implements GovernorPolicy
 {
+    public function __construct(private readonly ContextualMessageIdentity $identities) {}
+
     public function evaluate(
         OutboundMessageIntent $intent,
         GovernorEvaluationContext $context,
@@ -20,6 +22,10 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
             };
 
             return null;
+        }
+
+        if ($obsolete = $this->evaluateContext($intent, $context)) {
+            return $obsolete;
         }
 
         $fingerprint = $this->fingerprint($intent);
@@ -50,7 +56,7 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
 
             return GovernorDecision::suppress(
                 GovernorReasonCode::DuplicateWithinWindow,
-                'v2-deterministic-dedup',
+                $this->identities->forIntent($intent) !== null ? GovernorPolicyVersion::CURRENT : 'v2-deterministic-dedup',
                 $metadata,
             );
         }
@@ -69,6 +75,10 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
             return null;
         }
 
+        if ($this->identities->forIntent($intent) !== null) {
+            return max(1, (int) config('message_governor.deduplication.contextual_window_seconds', 120));
+        }
+
         $configured = config(sprintf(
             'message_governor.deduplication.windows.%s.%s',
             $intent->source->value,
@@ -78,6 +88,16 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
         return is_numeric($configured) && (int) $configured > 0
             ? (int) $configured
             : null;
+    }
+
+    public function evaluateContext(OutboundMessageIntent $intent, GovernorEvaluationContext $context): ?GovernorDecision
+    {
+        if ($this->identities->isObsolete($intent, $context->conversation)) {
+            return GovernorDecision::suppress(GovernorReasonCode::ContextObsolete, GovernorPolicyVersion::CURRENT,
+                ['contextual_family' => $this->identities->forIntent($intent)['family']]);
+        }
+
+        return null;
     }
 
     private function fingerprint(OutboundMessageIntent $intent): string
@@ -92,7 +112,7 @@ final class DuplicateSuppressionPolicy implements GovernorPolicy
             'source' => $intent->source->value,
             'purpose' => $intent->purpose->value,
             'message_type' => $intent->messageType->value,
-            'content' => $content,
+            'content' => $this->identities->forIntent($intent) ?? $content,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
     }
 }

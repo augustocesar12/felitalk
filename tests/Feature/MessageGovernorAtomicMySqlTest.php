@@ -37,6 +37,51 @@ use Tests\TestCase;
 /** Opt-in multiprocess proof; run only against the dedicated disposable MySQL schema. */
 class MessageGovernorAtomicMySqlTest extends TestCase
 {
+    public function test_two_workers_generating_contextually_equivalent_menus_send_once(): void
+    {
+        if (getenv('GOVERNOR_MYSQL_CONCURRENCY') !== '1') {
+            $this->markTestSkipped('Requires explicit disposable MySQL opt-in.');
+        }
+        $this->assertSame('mysql', DB::getDriverName());
+        $this->assertSame('felitalk_g02b', DB::getDatabaseName());
+        $this->prepareProbeTables();
+        $run = bin2hex(random_bytes(8));
+        $organization = Organization::create(['name' => 'Context '.$run, 'is_active' => true, 'plan' => 'pro']);
+        $department = Department::create(['organization_id' => $organization->id, 'name' => 'Service',
+            'slug' => 'context-'.$run, 'is_active' => true, 'is_public_entry' => true, 'is_default' => true]);
+        $instance = WhatsappInstance::create(['organization_id' => $organization->id, 'name' => 'Context',
+            'provider' => 'evolution_go', 'instance_key' => 'context-'.$run, 'base_url' => 'https://evolution.example.test',
+            'api_key' => 'test-only', 'status' => 'connected', 'is_active' => true]);
+        GovernorScopeFixture::enableAll($organization, $instance);
+        $contact = Contact::create(['organization_id' => $organization->id, 'name' => 'Probe',
+            'phone' => '5511999900000', 'is_active' => true]);
+        $conversation = Conversation::create(['organization_id' => $organization->id, 'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id, 'current_department_id' => $department->id, 'origin' => 'whatsapp',
+            'status' => 'waiting', 'metadata' => ['awaiting_department_selection' => true]]);
+        $seed = $conversation->messages()->create(['organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id, 'direction' => 'inbound', 'sender_type' => 'contact',
+            'message_type' => 'text', 'body' => 'Ola', 'status' => 'received']);
+        $worker = base_path('tests/Support/mysql_atomic_worker.php');
+        $one = new Process([PHP_BINARY, $worker, (string) $seed->id, $run, 'one'], null, ['G02E_GENERATE_MENU' => '1']);
+        $two = new Process([PHP_BINARY, $worker, (string) $seed->id, $run, 'two'], null, ['G02E_GENERATE_MENU' => '1']);
+        $one->setTimeout(30);
+        $two->setTimeout(30);
+        $one->start();
+        $two->start();
+        $one->wait();
+        $two->wait();
+        $this->assertTrue($one->isSuccessful(), $one->getErrorOutput().' '.$one->getOutput());
+        $this->assertTrue($two->isSuccessful(), $two->getErrorOutput().' '.$two->getOutput());
+        $this->assertSame(1, DB::table('g02b_provider_probe')->where('run_id', $run)->count());
+        $this->assertSame(['sent', 'suppressed'], $conversation->messages()->where('direction', 'outbound')
+            ->pluck('status')->sort()->values()->all());
+        $this->assertSame('received', $seed->fresh()->status);
+        fwrite(STDERR, 'G02E_MYSQL_CONTEXTUAL_MENUS '.json_encode([
+            'first' => json_decode($one->getOutput(), true), 'second' => json_decode($two->getOutput(), true),
+            'provider_calls' => 1,
+        ], JSON_THROW_ON_ERROR).PHP_EOL);
+    }
+
     public function test_two_distinct_equivalent_intents_have_only_one_provider_call(): void
     {
         if (getenv('GOVERNOR_MYSQL_CONCURRENCY') !== '1') {
