@@ -9,11 +9,11 @@ use App\Services\Messaging\MessageGovernor;
 use App\Services\Messaging\MessagingProvider;
 use App\Services\Messaging\MessagingProviderRegistry;
 use App\Services\Messaging\OutboundDispatchService;
+use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessageDTO;
 use App\Services\Messaging\OutboundMessageIntent;
-use App\Services\Messaging\OutboundIntentService;
-use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\ProviderMessageResult;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Console\Kernel;
@@ -30,11 +30,25 @@ config([
 ]);
 
 $app->instance(MessagingProviderRegistry::class, new MessagingProviderRegistry([
-    new class($runId, $worker) implements MessagingProvider {
+    new class($runId, $worker) implements MessagingProvider
+    {
         public function __construct(private string $runId, private string $worker) {}
-        public function key(): string { return 'evolution_go'; }
-        public function parseInbound(array $payload): InboundMessageDTO { throw new RuntimeException('Not used.'); }
-        public function shouldProcessInbound(InboundMessageDTO $message): bool { return true; }
+
+        public function key(): string
+        {
+            return 'evolution_go';
+        }
+
+        public function parseInbound(array $payload): InboundMessageDTO
+        {
+            throw new RuntimeException('Not used.');
+        }
+
+        public function shouldProcessInbound(InboundMessageDTO $message): bool
+        {
+            return true;
+        }
+
         public function send(OutboundMessageDTO $message): ProviderMessageResult
         {
             if (getenv('G02B_CRASH_IN_PROVIDER') === '1') {
@@ -44,15 +58,23 @@ $app->instance(MessagingProviderRegistry::class, new MessagingProviderRegistry([
                 'run_id' => $this->runId, 'message_id' => $message->metadata['message_id'],
                 'worker' => $this->worker, 'created_at' => now(),
             ]);
+
             return new ProviderMessageResult(ok: true, status: 200, providerMessageId: 'fake-'.$this->worker);
         }
-        public function download(MediaReference $media): ?string { return null; }
+
+        public function download(MediaReference $media): ?string
+        {
+            return null;
+        }
     },
 ]));
 $real = $app->make(DeterministicMessageGovernor::class);
-$app->instance(MessageGovernor::class, new class($real, $runId, $worker) implements MessageGovernor {
+$app->instance(MessageGovernor::class, new class($real, $runId, $worker) implements MessageGovernor
+{
     private bool $waited = false;
+
     public function __construct(private DeterministicMessageGovernor $real, private string $runId, private string $worker) {}
+
     public function evaluate(OutboundMessageIntent $intent): GovernorDecision
     {
         $decision = $this->real->evaluate($intent);
@@ -75,6 +97,7 @@ $app->instance(MessageGovernor::class, new class($real, $runId, $worker) impleme
                 }
             }
         }
+
         return $decision;
     }
 });

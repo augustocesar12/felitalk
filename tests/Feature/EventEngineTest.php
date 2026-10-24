@@ -18,9 +18,10 @@ use App\Models\Organization;
 use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Models\WhatsappInstance;
-use App\Services\Messaging\DomainEventBus;
-use Tests\Support\GovernorScopeFixture;
 use App\Services\Billing\ErproLicenseService;
+use App\Services\Messaging\DomainEventBus;
+use App\Services\WhatsApp\OutboundMessageRetryService;
+use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
@@ -29,6 +30,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\GovernorScopeFixture;
 use Tests\TestCase;
 
 class EventEngineTest extends TestCase
@@ -201,11 +203,11 @@ class EventEngineTest extends TestCase
             'body' => 'Teste', 'status' => 'failed']);
 
         (new RetryWhatsappOutboundMessage($message->id, $other->id))->handle(
-            app(\App\Services\WhatsApp\OutboundMessageRetryService::class), app(\App\Tenancy\TenantContext::class)
+            app(OutboundMessageRetryService::class), app(TenantContext::class)
         );
         $this->assertSame('failed', $message->fresh()->status);
         Http::assertNothingSent();
-        $this->assertFalse(app(\App\Tenancy\TenantContext::class)->hasTenant());
+        $this->assertFalse(app(TenantContext::class)->hasTenant());
     }
 
     public function test_license_revoked_after_outbound_enqueue_blocks_external_send(): void
@@ -223,7 +225,7 @@ class EventEngineTest extends TestCase
 
     public function test_legacy_retry_classifies_ambiguous_http_results_as_unknown(): void
     {
-        $retry = app(\App\Services\WhatsApp\OutboundMessageRetryService::class);
+        $retry = app(OutboundMessageRetryService::class);
         foreach ([408, 429, 500, 504] as $status) {
             $this->assertSame('outcome_unknown', $retry->failureClass(['status' => $status]));
         }

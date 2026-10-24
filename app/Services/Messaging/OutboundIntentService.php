@@ -207,10 +207,13 @@ final readonly class OutboundIntentService
             'send:'.$message->id.':'.($message->payload['retry_count'] ?? 0),
         );
 
-        if (! config('event_engine.enabled')) {
+        if (! config('event_engine.enabled')
+            && ! in_array($event->fresh()->status, ['completed', 'failed'], true)) {
             // Transitional legacy mode preserves its synchronous response while
             // reusing the exact Dispatch/Governor/Sender boundary. Production's
             // enabled event engine continues through ProcessDomainEvent.
+            // DomainEventBus may already have run that handler synchronously;
+            // a failed evaluation must not be retried by the same request.
             try {
                 $this->tenants->run(
                     (int) $message->organization_id,

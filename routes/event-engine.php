@@ -16,6 +16,7 @@ use App\Services\Billing\ErproLicenseService;
 use App\Services\Billing\PlatformBillingService;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\DomainEventBus;
+use App\Services\Messaging\GovernorStatus;
 use App\Services\Operations\MessagingOperationsReport;
 use App\Services\Operations\UncertainMessageReconciler;
 use Illuminate\Support\Facades\Artisan;
@@ -171,7 +172,7 @@ Artisan::command('messaging:resolve {id} {action : retry or skip}', function () 
         $attempts = (int) data_get($message?->payload, 'governor_failure.attempts', 0);
         $maximum = max(1, (int) config('message_governor.retry.max_attempts', 2));
         if ($event->status !== 'failed' || ! $message || $message->direction !== 'outbound'
-            || $message->status !== 'pending' || $message->governor_status !== \App\Services\Messaging\GovernorStatus::EvaluationFailed->value
+            || $message->status !== 'pending' || $message->governor_status !== GovernorStatus::EvaluationFailed->value
             || ($message->send_attempts > 0 && data_get($message->payload, 'governor_failure.stage') !== 'safety_revalidation_failed')
             || $message->external_message_id
             || data_get($message->payload, 'delivery_uncertain', false)

@@ -180,6 +180,7 @@ final class OutboundDispatchService
             if (DB::getDriverName() === 'mysql' && DB::transactionLevel() > 0) {
                 throw new LogicException('Atomic deduplication cannot dispatch inside a caller-owned transaction.');
             }
+
             return DB::transaction(function () use ($message, $intent, $startedAt): array {
                 Conversation::query()
                     ->whereKey($intent->conversationId)
@@ -227,8 +228,7 @@ final class OutboundDispatchService
         OutboundMessageIntent $intent,
         GovernorScopeResolution $scope,
         bool $originalResolutionFailed = false,
-    ): bool
-    {
+    ): bool {
         if ($scope->resolutionStatus === 'invalid_identity') {
             return true;
         }

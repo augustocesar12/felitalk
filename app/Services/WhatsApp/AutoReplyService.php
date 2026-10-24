@@ -4,12 +4,12 @@ namespace App\Services\WhatsApp;
 
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
-use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\ConversationCooldownKey;
 use App\Services\Messaging\ConversationCooldownPolicy;
 use App\Services\Messaging\GovernorMode;
 use App\Services\Messaging\GovernorPolicyId;
 use App\Services\Messaging\GovernorScopeResolver;
+use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use Illuminate\Support\Facades\Log;

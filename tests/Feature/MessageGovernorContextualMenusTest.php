@@ -6,6 +6,7 @@ use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Models\DomainEvent;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
@@ -28,6 +29,7 @@ use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\Support\GovernorScopeFixture;
 use Tests\TestCase;
 
@@ -276,6 +278,59 @@ class MessageGovernorContextualMenusTest extends TestCase
         $this->assertCount(1, $this->provider->sent);
     }
 
+    public function test_synchronous_producer_preserves_uncertain_transport_outcome_when_catching_exception(): void
+    {
+        config(['event_engine.enabled' => false]);
+        [$organization, $instance, $conversation] = $this->fixture();
+        $this->provider->throwOnSend = true;
+        app(DepartmentSelectionService::class)->handleIncomingMessage($conversation, $this->inbound($conversation, 'Ola'));
+        $menu = $conversation->messages()->where('direction', 'outbound')->firstOrFail();
+        $this->assertSame('sending', $menu->status);
+        $this->assertTrue((bool) data_get($menu->payload, 'delivery_uncertain'));
+        $this->assertCount(1, $this->provider->sent);
+    }
+
+    public function test_synchronous_producer_preserves_governor_failure_for_controlled_recovery(): void
+    {
+        config(['event_engine.enabled' => false]);
+        [$organization, $instance, $conversation] = $this->fixture();
+        $this->app->instance(MessageGovernor::class, new class implements MessageGovernor
+        {
+            public function evaluate(OutboundMessageIntent $intent): GovernorDecision
+            {
+                throw new \RuntimeException('Injected synchronous evaluation failure');
+            }
+        });
+        app(DepartmentSelectionService::class)->handleIncomingMessage($conversation, $this->inbound($conversation, 'Ola'));
+        $menu = $conversation->messages()->where('direction', 'outbound')->firstOrFail();
+        $this->assertSame('pending', $menu->status);
+        $this->assertSame('evaluation_failed', $menu->governor_status);
+        $this->assertSame(1, data_get($menu->payload, 'governor_failure.attempts'));
+        $this->assertCount(0, $this->provider->sent);
+    }
+
+    public function test_generic_producer_failure_cannot_replace_a_recorded_canonical_hold(): void
+    {
+        config(['event_engine.enabled' => false]);
+        [$organization, $instance, $conversation] = $this->fixture();
+        DomainEvent::create(['organization_id' => $organization->id, 'conversation_id' => $conversation->id,
+            'event_id' => (string) Str::uuid(), 'type' => 'internal.health', 'payload' => [],
+            'deduplication_key' => 'prior-failed-probe', 'status' => 'failed']);
+        $this->app->instance(MessageGovernor::class, new class implements MessageGovernor
+        {
+            public function evaluate(OutboundMessageIntent $intent): GovernorDecision
+            {
+                throw new \RuntimeException('Injected fallback evaluation failure');
+            }
+        });
+        app(DepartmentSelectionService::class)->handleIncomingMessage($conversation, $this->inbound($conversation, 'Ola'));
+        $menu = $conversation->messages()->where('direction', 'outbound')->firstOrFail();
+        $this->assertSame('pending', $menu->status);
+        $this->assertSame('evaluation_failed', $menu->governor_status);
+        $this->assertSame(1, data_get($menu->payload, 'governor_failure.attempts'));
+        $this->assertCount(0, $this->provider->sent);
+    }
+
     private function fixture(): array
     {
         $organization = Organization::create(['name' => 'Menus', 'is_active' => true, 'plan' => 'pro']);
@@ -318,6 +373,8 @@ final class ContextualMenuProvider implements MessagingProvider
 
     public bool $uncertain = false;
 
+    public bool $throwOnSend = false;
+
     public function key(): string
     {
         return 'evolution_go';
@@ -336,6 +393,10 @@ final class ContextualMenuProvider implements MessagingProvider
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
         $this->sent[] = $message;
+
+        if ($this->throwOnSend) {
+            throw new \RuntimeException('Injected adapter disconnect');
+        }
 
         if ($this->uncertain) {
             return new ProviderMessageResult(false, 504, null);

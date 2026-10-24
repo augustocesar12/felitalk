@@ -2,6 +2,28 @@
 
 ## Objetivo e escopo
 
+### Compatibilidade do release Message Governor G0.3
+
+O contrato de `POST /api/v1/integrations/commands` para `message.send` permanece
+`type`, `conversation_id`, `body` e cabeçalho `Idempotency-Key`. A aplicação fixa
+`integration/conversation/normal`. Os campos `priority`, `source`, `purpose`,
+`human_precedence_exempt`, `deduplication_exempt` e `cooldown_key`, quando enviados
+com valor, passam a causar HTTP 422. Remova esses campos do nó HTTP do workflow;
+não substitua essa correção por retry com outra chave. Essa validação é do
+contrato e continua ativa mesmo com todas as políticas do Governor em OFF.
+
+HTTP 202 confirma persistência do comando, não entrega WhatsApp. Com precedência
+humana ENFORCE, a intenção pode terminar `suppressed`; consulte a mensagem pelo
+endpoint existente e respeite esse resultado. Não recrie o mesmo texto com nova
+Idempotency-Key para contornar uma supressão. Erros 409 indicam reutilização da
+chave para outro conteúdo; timeout deve consultar o resultado antes de reenviar.
+
+Os arquivos versionados contêm documentação, mas não uma exportação dos workflows
+ativos. A compatibilidade dos nós em execução ainda precisa ser conferida pelo
+operador antes da publicação. A G0.3 não consultou nem modificou o n8n real. A
+inscrição em `message.sent` ou `*` exige filtro de origem/tipo e deduplicação de
+`event_id`; a prevenção completa de ciclos continua sendo validação operacional.
+
 Este guia descreve a configuração, homologação, ativação, monitoramento, rollback e manutenção da integração entre o FeliTalk e o n8n. As configurações são isoladas por empresa: webhooks, motor de automação, Client ID, Secret e permissões de um cliente não devem ser reutilizados por outro.
 
 A integração tem dois sentidos:

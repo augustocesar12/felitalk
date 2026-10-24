@@ -12,6 +12,7 @@ use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\WhatsApp\MessageService;
+use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -117,7 +118,7 @@ class EventCartService
 
     public function expire(EventCart $cart): bool
     {
-        $tenantContext = app(\App\Tenancy\TenantContext::class);
+        $tenantContext = app(TenantContext::class);
         if (! $tenantContext->hasTenant()) {
             return $tenantContext->run((int) $cart->organization_id, fn () => $this->expire($cart));
         }

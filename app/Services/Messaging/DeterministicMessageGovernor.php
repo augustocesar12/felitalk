@@ -49,6 +49,7 @@ final class DeterministicMessageGovernor implements MessageGovernor
                         'reason' => $decision->reason->value,
                         'policy_version' => $decision->policyVersion,
                     ];
+
                     continue;
                 }
 
