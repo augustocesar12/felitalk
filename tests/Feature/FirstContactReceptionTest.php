@@ -208,7 +208,8 @@ class FirstContactReceptionTest extends TestCase
         $conversation->update(['status' => 'closed', 'closed_at' => now()]);
         $reopened = $this->createIncoming($contact, $instance);
         $this->assertSame($conversation->id, $reopened->id);
-        $this->assertNull(data_get($reopened->metadata, 'department_selection_reception_cycle'));
+        $this->assertNotEmpty(data_get($reopened->metadata, 'department_selection_reception_cycle'));
+        $this->assertNotSame($cycle, data_get($reopened->metadata, 'department_selection_reception_cycle'));
         app(DepartmentSelectionService::class)->handleIncomingMessage($reopened, $this->inbound($reopened));
         $this->assertCount(2, $this->provider->sent);
         $reopened->update(['status' => 'closed', 'closed_at' => now()->subHours(25)]);
