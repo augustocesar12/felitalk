@@ -90,6 +90,9 @@ push/merge em main continua exigindo bloqueio operacional prévio.
 
 Leitura autorizada em 25/10/2026 identificou MariaDB **10.11.16** produtivo,
 não MySQL 8.4. Por isso a validação isolada inclui também essa versão MariaDB.
+O teste de EXPLAIN mantém a exigência do índice seletivo; quando o MariaDB
+escolhe rowid filtering, confirma o índice efetivamente usado no filtro via
+EXPLAIN JSON, em vez de exigir o formato textual de um único índice MySQL.
 As duas migrations Governor ainda não estavam aplicadas. As coletas de
 schema/tamanho não substituem backup, avaliação de DDL ou locks privilegiados.
 
