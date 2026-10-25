@@ -116,7 +116,27 @@ class MessageGovernorReleaseMySqlTest extends TestCase
         DB::disableQueryLog();
         DB::flushQueryLog();
         $explain = DB::select('EXPLAIN '.$query['query'], $query['bindings']);
-        $this->assertSame('conv_msg_dedup_lookup_idx', $explain[0]->key);
+        if (str_contains((string) $explain[0]->type, '|filter')) {
+            // MariaDB may use a selective rowid filter as a second index.
+            // Verify the index actually used by that filter, not possible_keys.
+            $jsonPlan = DB::select('EXPLAIN FORMAT=JSON '.$query['query'], $query['bindings']);
+            $filters = [];
+            $visit = function (array $node) use (&$visit, &$filters): void {
+                if (isset($node['rowid_filter']['range']['key'])) {
+                    $filters[] = $node['rowid_filter']['range']['key'];
+                }
+                foreach ($node as $value) {
+                    if (is_array($value)) {
+                        $visit($value);
+                    }
+                }
+            };
+            $visit(json_decode($jsonPlan[0]->EXPLAIN, true, flags: JSON_THROW_ON_ERROR));
+            $this->assertContains('conv_msg_dedup_lookup_idx', $filters);
+            $this->assertContains(explode('|', $explain[0]->type)[0], ['ref', 'range', 'eq_ref']);
+        } else {
+            $this->assertSame('conv_msg_dedup_lookup_idx', $explain[0]->key);
+        }
         $latencies = [];
         for ($sample = 0; $sample < 20; $sample++) {
             $started = microtime(true);
@@ -127,7 +147,7 @@ class MessageGovernorReleaseMySqlTest extends TestCase
         $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
         fwrite(STDERR, 'G03_MYSQL_RELEASE '.json_encode(['rows' => 100000, 'conversations' => 50,
             'synthetic_body_bytes' => 200, 'seed_ms' => $seedMs, 'migration_ms' => $timings,
-            'explain_key' => $explain[0]->key, 'legacy_rows_preserved' => true,
+            'explain_key' => $explain[0]->key, 'explain_type' => $explain[0]->type, 'legacy_rows_preserved' => true,
             'duplicate_query_ms_p50' => $latencies[9], 'duplicate_query_ms_p95' => $latencies[18],
             'warning' => 'Local synthetic data; not production lock duration or volume.'], JSON_THROW_ON_ERROR).PHP_EOL);
     }
