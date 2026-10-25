@@ -10,6 +10,7 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\ConversationHandoffService;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class ConversationService
@@ -24,6 +25,29 @@ class ConversationService
         WhatsappInstance $instance,
         array $messageData
     ): Conversation {
+        if ((int) $contact->organization_id !== (int) $instance->organization_id) {
+            throw new RuntimeException('The contact does not belong to the channel organization.');
+        }
+
+        return DB::transaction(function () use ($contact, $instance, $messageData): Conversation {
+            // Serialize on an existing tenant-owned row, including when there is
+            // no conversation yet. The enclosing webhook keeps this lock until
+            // its inbound message and event have committed.
+            $lockedContact = Contact::query()
+                ->where('organization_id', $instance->organization_id)
+                ->whereKey($contact->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            return $this->resolveIncomingConversation($lockedContact, $instance, $messageData);
+        });
+    }
+
+    private function resolveIncomingConversation(
+        Contact $contact,
+        WhatsappInstance $instance,
+        array $messageData
+    ): Conversation {
         $openConversations = Conversation::query()
             ->with('whatsappInstance')
             ->where('organization_id', $instance->organization_id)
@@ -31,6 +55,9 @@ class ConversationService
             ->whereIn('status', ['waiting', 'open', 'pending_contact', 'pending_agent', 'transferred'])
             ->latest('last_message_at')
             ->latest('id')
+            // Current reads are required: ContactService may already have
+            // established an older REPEATABLE READ snapshot before the lock.
+            ->lockForUpdate()
             ->get();
         $openConversations = $openConversations
             ->filter(fn (Conversation $conversation) => $conversation->usesSameChannelAs($instance))
@@ -68,6 +95,7 @@ class ConversationService
             ->where('closed_at', '>=', now()->subHours(24))
             ->latest('closed_at')
             ->latest('id')
+            ->lockForUpdate()
             ->get()
             ->first(fn (Conversation $conversation) => $conversation->usesSameChannelAs($instance));
 
@@ -77,7 +105,9 @@ class ConversationService
             $baseMetadata = $this->sanitizeMetadataForExternalReopen($recentClosedConversation->metadata ?? []);
             $metadata = array_merge(
                 $baseMetadata,
-                DepartmentSelectionService::awaitingMetadata(),
+                // A reopened inbound cycle gets its own initial identity too:
+                // concurrent inbounds must not become two initial prompts in OFF.
+                DepartmentSelectionService::initialReceptionMetadata(),
                 $this->channelMetadata($instance),
                 [
                     'service_audience' => 'external',
@@ -413,7 +443,9 @@ class ConversationService
     {
         $conversation->syncWhatsappChannel($instance);
 
-        return $conversation->refresh();
+        // syncWhatsappChannel updates this model in place. A plain refresh
+        // could return to the webhook's pre-lock snapshot under MySQL RR.
+        return $conversation->setRelation('whatsappInstance', $instance);
     }
 
     /**

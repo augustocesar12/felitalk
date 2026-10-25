@@ -1,0 +1,103 @@
+name: Governor isolated validation
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11.16
+        env:
+          MARIADB_ROOT_PASSWORD: ci-only
+        ports: [3307:3306]
+        options: >-
+          --health-cmd="mariadb-admin ping -h localhost -pci-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+        ports: [3306:3306]
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pci-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      BROADCAST_CONNECTION: 'null'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      HEALTH_QUEUE_REQUIRED: 'false'
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USERNAME: root
+      DB_PASSWORD: ci-only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, pdo_mysql
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify exact candidate
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git rev-parse HEAD
+          git diff --check
+      - name: Install and validate
+        run: |
+          composer validate --strict
+          composer install --no-interaction --prefer-dist
+          npm ci
+          cp .env.example .env
+      - name: Formatting and PHP lint
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t files < <(git diff --name-only -z --diff-filter=ACMR "$BASE_SHA" HEAD -- '*.php')
+          if [ "${#files[@]}" -gt 0 ]; then
+            vendor/bin/pint --test "${files[@]}"
+            for file in "${files[@]}"; do php -l "$file"; done
+          fi
+      - name: Full regression and POSIX permissions
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+        run: |
+          php artisan test
+          node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs
+          bash -n deployment/deploy-release.sh deployment/felitalk-release-runtime.sh
+          python3 tests/deployment/test_runtime_permissions.py
+          npm run build
+      - name: Disposable MySQL and production-compatible MariaDB regression
+        env:
+          DB_CONNECTION: mysql
+        run: |
+          set -euo pipefail
+          for port in 3306 3307; do
+            export DB_PORT="$port"
+            php -r '$p = new PDO("mysql:host=127.0.0.1;port=".getenv("DB_PORT"), "root", "ci-only"); echo "Database: ".$p->query("SELECT VERSION()")->fetchColumn().PHP_EOL; foreach (["felitalk_g04a3", "felitalk_reception_test", "felitalk_g02b", "felitalk_g03_schema_ci"] as $db) { $p->exec("CREATE DATABASE ".$db); }'
+            DB_DATABASE=felitalk_g04a3 G04A3_MYSQL=1 php artisan test --filter=ConversationCreationAtomicMySqlTest
+            DB_DATABASE=felitalk_reception_test RECEPTION_MYSQL_CONCURRENCY=1 php artisan test --filter=FirstContactReceptionMySqlTest
+            DB_DATABASE=felitalk_g02b php artisan migrate --force
+            DB_DATABASE=felitalk_g02b GOVERNOR_MYSQL_CONCURRENCY=1 php artisan test --filter=MessageGovernorAtomicMySqlTest
+            DB_DATABASE=felitalk_g03_schema_ci GOVERNOR_MYSQL_RELEASE=1 php artisan test --filter=MessageGovernorReleaseMySqlTest
+          done

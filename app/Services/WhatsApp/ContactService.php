@@ -4,6 +4,7 @@ namespace App\Services\WhatsApp;
 
 use App\Models\Contact;
 use App\Models\Organization;
+use Illuminate\Database\UniqueConstraintViolationException;
 
 class ContactService
 {
@@ -13,21 +14,32 @@ class ContactService
             ? trim((string) $data['photo_url'])
             : null;
 
-        $contact = Contact::query()->firstOrCreate(
-            [
-                'organization_id' => $organization->id,
-                'phone' => $data['phone'],
-            ],
-            [
-                'name' => $data['name'] ?: null,
-                'contact_type' => 'unknown',
-                'metadata' => array_filter([
-                    'source' => 'whatsapp',
-                    'photo_url' => $photoUrl,
-                    'provider_jid' => filled($data['provider_jid'] ?? null) ? trim((string) $data['provider_jid']) : null,
-                ], fn ($value) => $value !== null && $value !== ''),
-            ]
-        );
+        try {
+            $contact = Contact::query()->firstOrCreate(
+                [
+                    'organization_id' => $organization->id,
+                    'phone' => $data['phone'],
+                ],
+                [
+                    'name' => $data['name'] ?: null,
+                    'contact_type' => 'unknown',
+                    'metadata' => array_filter([
+                        'source' => 'whatsapp',
+                        'photo_url' => $photoUrl,
+                        'provider_jid' => filled($data['provider_jid'] ?? null) ? trim((string) $data['provider_jid']) : null,
+                    ], fn ($value) => $value !== null && $value !== ''),
+                ]
+            );
+        } catch (UniqueConstraintViolationException $exception) {
+            // Another webhook may have committed this contact after our RR
+            // snapshot. Laravel's plain fallback read cannot see it; use the
+            // same unique tenant/phone identity with a current locking read.
+            $contact = Contact::query()
+                ->where('organization_id', $organization->id)
+                ->where('phone', $data['phone'])
+                ->lockForUpdate()
+                ->first() ?? throw $exception;
+        }
 
         $attributes = [];
 

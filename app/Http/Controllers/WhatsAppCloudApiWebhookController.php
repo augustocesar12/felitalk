@@ -188,7 +188,7 @@ class WhatsAppCloudApiWebhookController extends Controller
                     'message.received', ['message_id' => $message->id, 'message_data' => $data], 'received:'.$message->id);
 
                 return compact('contact', 'conversation', 'message');
-            });
+            }, attempts: 3);
         } catch (UniqueConstraintViolationException $exception) {
             if ($this->messageService->isDuplicate($instance->organization_id, $data['external_message_id'], $instance->id)) {
                 return ['success' => true, 'duplicate' => true];

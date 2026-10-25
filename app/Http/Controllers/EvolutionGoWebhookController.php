@@ -22,7 +22,6 @@ use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
-use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,6 +30,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use PDOException;
 use Throwable;
 
 class EvolutionGoWebhookController extends Controller
@@ -175,7 +175,7 @@ class EvolutionGoWebhookController extends Controller
                         'message.received', ['message_id' => $message->id, 'message_data' => $messageData], 'received:'.$message->id);
 
                     return compact('contact', 'conversation', 'message');
-                });
+                }, attempts: 3);
             } catch (UniqueConstraintViolationException $exception) {
                 if ($this->messageService->isDuplicate($instance->organization_id, $messageData['external_message_id'], $instance->id)) {
                     return response()->json(['success' => true, 'duplicate' => true]);
@@ -193,7 +193,7 @@ class EvolutionGoWebhookController extends Controller
             ]);
         } catch (Throwable $exception) {
             Log::error('Failed to process Evolution Go webhook.', [
-                'message' => $exception instanceof QueryException
+                'message' => $exception instanceof PDOException
                     ? 'Database query failed while processing webhook.'
                     : Str::limit($exception->getMessage(), 500),
                 'exception' => $exception::class,
