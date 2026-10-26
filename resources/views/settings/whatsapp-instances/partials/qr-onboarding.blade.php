@@ -1,5 +1,5 @@
 <div class="modal fade" id="whatsappOnboardingModal" tabindex="-1" aria-labelledby="whatsappOnboardingModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content" style="border:0;border-radius:18px;overflow:hidden;">
             <div class="modal-header" style="padding:22px 24px;">
                 <div>
@@ -85,8 +85,14 @@
     let loading = false;
     let correlationId = null;
     let selectedInstanceId = null;
+    let connectionIntent = 'resume';
+    let creationAttemptId = null;
+    let modalGeneration = 0;
 
-    const requestId = () => window.crypto?.randomUUID?.() || `wa-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const requestId = () => window.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, value => {
+        const random = Math.floor(Math.random() * 16);
+        return (value === 'x' ? random : (random & 3) | 8).toString(16);
+    });
     const fetchWithTimeout = async (url, options = {}, timeoutMs = 20000) => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -162,9 +168,12 @@
     };
 
     const pollStatus = async () => {
+        const generation = modalGeneration;
+        const instanceId = selectedInstanceId;
+        if (!instanceId) return;
         try {
             const statusUrl = new URL(@json(route('onboarding.whatsapp.status')), window.location.origin);
-            if (selectedInstanceId) statusUrl.searchParams.set('instance_id', selectedInstanceId);
+            statusUrl.searchParams.set('instance_id', instanceId);
             const response = await fetchWithTimeout(statusUrl.toString(), {
                 headers: {
                     'Accept': 'application/json',
@@ -174,6 +183,7 @@
                 credentials: 'same-origin',
             }, 12000);
             const data = await response.json();
+            if (generation !== modalGeneration) return;
             if (!response.ok) return;
 
             if (data.connected) {
@@ -183,7 +193,7 @@
                 qrImage.hidden = true;
                 pairingCode.hidden = true;
                 retry.hidden = true;
-                setTimeout(() => window.location.reload(), 1200);
+                setTimeout(() => { if (generation === modalGeneration) window.location.reload(); }, 1200);
                 return;
             }
 
@@ -205,6 +215,7 @@
 
     const startConnection = async () => {
         if (loading) return;
+        const generation = modalGeneration;
         setLoading(true);
         correlationId = requestId();
         errorBox.hidden = true;
@@ -229,10 +240,17 @@
                     'X-Correlation-ID': correlationId,
                 },
                 credentials: 'same-origin',
-                body: JSON.stringify({mode: modeInput.value, phone: phoneInput.value, instance_id: selectedInstanceId, name: selectedInstanceId ? null : nameInput.value.trim() || null}),
+                body: JSON.stringify({
+                    mode: modeInput.value, phone: phoneInput.value, intent: connectionIntent,
+                    instance_id: connectionIntent === 'add' ? null : selectedInstanceId,
+                    attempt_id: connectionIntent === 'add' ? creationAttemptId : null,
+                    name: connectionIntent === 'reconnect' ? null : nameInput.value.trim() || null,
+                }),
             }, 20000);
             const data = await response.json();
+            if (generation !== modalGeneration) return;
             correlationId = data.correlation_id || correlationId;
+            if (data.instance_id) selectedInstanceId = data.instance_id;
             if (!response.ok) {
                 const reference = data.correlation_id ? ` Referência: ${data.correlation_id}.` : '';
                 throw new Error((data.message || 'Não foi possível iniciar a conexão.') + reference);
@@ -251,6 +269,7 @@
             statusTimer = setInterval(pollStatus, 4000);
             pollStatus();
         } catch (error) {
+            if (generation !== modalGeneration) return;
             form.hidden = false;
             result.hidden = true;
             errorBox.textContent = error.name === 'AbortError'
@@ -258,7 +277,7 @@
                 : error.message;
             errorBox.hidden = false;
         } finally {
-            setLoading(false);
+            if (generation === modalGeneration) setLoading(false);
         }
     };
 
@@ -271,11 +290,25 @@
     });
     retry.addEventListener('click', startConnection);
     document.getElementById('whatsappOnboardingModal')?.addEventListener('show.bs.modal', event => {
+        modalGeneration++;
+        clearInterval(statusTimer);
+        clearTimeout(expiryTimer);
         selectedInstanceId = event.relatedTarget?.dataset.instanceId || null;
-        nameBlock.hidden = Boolean(selectedInstanceId);
-        nameInput.disabled = Boolean(selectedInstanceId);
+        connectionIntent = selectedInstanceId ? 'reconnect' : event.relatedTarget?.dataset.connectionIntent || 'resume';
+        if (connectionIntent === 'add') creationAttemptId ||= requestId();
+        nameBlock.hidden = connectionIntent === 'reconnect';
+        nameInput.disabled = connectionIntent === 'reconnect';
+        document.getElementById('whatsappOnboardingModalLabel').textContent = connectionIntent === 'add' ? 'Adicionar canal pelo aplicativo' : 'Conectar pelo aplicativo';
+        form.hidden = false;
+        result.hidden = true;
+        errorBox.hidden = true;
+        qrImage.hidden = true;
+        pairingCode.hidden = true;
+        retry.hidden = true;
+        setLoading(false);
     });
     document.getElementById('whatsappOnboardingModal')?.addEventListener('hidden.bs.modal', () => {
+        modalGeneration++;
         clearInterval(statusTimer);
         clearTimeout(expiryTimer);
         setLoading(false);
