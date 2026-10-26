@@ -14,8 +14,9 @@ O telefone preenchido também impedia a consulta à identidade real do provider.
   por tenant/provider. Usa o lock de conexão compartilhado e uma transação curta
   com lock da organização; nenhuma chamada ao provider acontece nessa transação.
 - Repetir a mesma tentativa reutiliza o registro e o remote ID conhecido.
-  Uma tentativa inativa não é reativada. Clientes sem `intent` e o onboarding
-  inicial mantêm a retomada anterior, para compatibilidade.
+  Uma tentativa inativa não é reativada. Clientes da API sem `intent` mantêm
+  a retomada anterior para compatibilidade. As telas Canais e onboarding
+  enviam explicitamente `add` ao adicionar um canal.
 - A resposta fornece `instance_id`; polling/retry não escolhem outro canal.
   O modal mantém o UUID durante retry/reabertura na mesma página e ignora
   respostas de uma abertura anterior. Após recarregar, use Reconectar no canal
@@ -64,3 +65,35 @@ completa. Smoke autenticado/provider e publicação são etapas separadas.
   ainda não tinha commit, push, PR ou deploy. Naquela etapa, produção e o worktree
   Governor não foram alterados. Publicação posterior exige autorização separada,
   CI Linux aprovado e verificação da release/health no procedimento versionado.
+
+## Correção complementar — gerenciamento e remoção
+
+- O onboarding lista apenas canais ativos do próprio tenant, mostra o número
+  observado e reutiliza as ações da tela Canais: Preferências, Verificar,
+  Reconectar e Remover. Adicionar no onboarding não retoma outra sessão.
+- `DELETE /settings/whatsapp-instances/{instance}` exige permissão de gestão,
+  organização proprietária, CSRF e confirmação `remove`. A operação é lógica,
+  usando `is_active=false`, idempotente e auditada pelo mecanismo existente.
+  Não há migration, exclusão física de registros ou reescrita de históricos.
+- A confirmação informa que NÃO há logout/removal remoto nem revogação de
+  credenciais no provider; um envio já em andamento não é cancelado. A sessão
+  externa só pode ser encerrada por operação própria, não por esta ação.
+- A remoção compartilha o lock do onboarding e recusa a operação durante uma
+  conexão em andamento. Falha de auditoria reverte a transação local.
+- O onboarding deixa de exibir inativas. Reconectar/polling não selecionam uma
+  instância removida. A política de mensagens existente já recusa `is_active=false`.
+- Callbacks autenticados por mecanismo ainda válido para uma rota inativa são
+  reconhecidos sem processar mensagens/lifecycle. Credenciais recusadas continuam
+  recusadas: não houve relaxamento da autenticação. Uma observação do provider
+  iniciada antes da remoção não sobrescreve o estado após a desativação.
+- Dados e credenciais permanecem para histórico/auditoria. Eventual restauração
+  é uma reativação administrativa explícita pelos mecanismos existentes; não
+  há limpeza definitiva nem reativação automática.
+
+Validação complementar local: 726 testes PHP / 4178 assertions e 18 testes
+JavaScript aprovados; Pint, lint PHP, Composer validate, build e diff check
+aprovados. Branch `codex/whatsapp-instance-management`, derivada de `6e851f8`.
+Ao concluir a implementação local, ainda não havia commit, push ou publicação.
+Revisão visual autenticada e validação com provider real continuam separadas;
+nenhum canal real foi removido nos testes. A publicação posterior, autorizada
+separadamente, exige CI Linux e confirmação da release e readiness.

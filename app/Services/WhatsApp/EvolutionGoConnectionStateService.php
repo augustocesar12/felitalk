@@ -27,6 +27,9 @@ final class EvolutionGoConnectionStateService
         DB::transaction(function () use ($instance, $verifiedPhone) {
             $current = WhatsappInstance::query()->where('organization_id', $instance->organization_id)
                 ->whereKey($instance->id)->lockForUpdate()->firstOrFail();
+            if (! $current->is_active) {
+                return;
+            }
             $settings = $current->settings ?? [];
             $phone = $current->phone_number;
             if ($verifiedPhone !== null) {

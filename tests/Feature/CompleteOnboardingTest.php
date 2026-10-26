@@ -104,7 +104,8 @@ class CompleteOnboardingTest extends TestCase
         $this->actingAs($admin)->get(route('onboarding.show'))
             ->assertOk()
             ->assertSee('Conectar com a Meta')
-            ->assertSee('Conectar por QR Code');
+            ->assertSee('Adicionar canal por QR Code')
+            ->assertSee('data-connection-intent="add"', false);
     }
 
     public function test_admin_dashboard_shows_tenant_scoped_channel_indicators_and_meta_readiness(): void
