@@ -8,12 +8,13 @@ use App\Models\Organization;
 use App\Models\WhatsappInstance;
 use App\Services\Onboarding\OnboardingManager;
 use App\Services\WhatsApp\AutomationSettingsService;
-use App\Services\WhatsApp\EvolutionGoProvisioningService;
+use App\Services\WhatsApp\EvolutionGoConnectionStateService;
 use App\Services\WhatsApp\PhoneNumberNormalizer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -35,7 +36,15 @@ class WhatsAppOnboardingController extends Controller
             'phone' => ['nullable', 'required_if:mode,pairing_code', 'string', 'max:30'],
             'instance_id' => ['nullable', 'integer', 'min:1'],
             'name' => ['nullable', 'string', 'max:255'],
+            'intent' => ['nullable', 'in:add,reconnect,resume'],
+            'attempt_id' => ['nullable', 'required_if:intent,add', 'uuid'],
         ]);
+        if (($data['intent'] ?? null) === 'reconnect') {
+            $request->validate(['instance_id' => ['required', 'integer', 'min:1']]);
+        }
+        if (($data['intent'] ?? null) === 'add') {
+            $request->validate(['instance_id' => ['prohibited']]);
+        }
         $mode = (string) $data['mode'];
         try {
             $phone = $mode === 'pairing_code' ? $this->phones->normalize((string) ($data['phone'] ?? '')) : null;
@@ -58,8 +67,8 @@ class WhatsAppOnboardingController extends Controller
             return response()->json(['message' => $exception->getMessage(), 'code' => 'entitlement'], 403);
         }
         $this->onboarding->channelEvent($organization, $request->user(), 'onboarding.channel_started', 'evolution');
-        $instance = $this->selectedInstance($organization, $data['instance_id'] ?? null);
-        $lock = Cache::lock('whatsapp-onboarding:'.$organization->id, 40);
+        // A connection may perform several bounded provider requests, not just one.
+        $lock = Cache::lock('whatsapp-onboarding:'.$organization->id, max(300, (int) config('services.evolution_go.timeout', 30) * 12));
         if (! $lock->get()) {
             return response()->json([
                 'message' => 'Uma tentativa de conexão já está em andamento. Aguarde alguns instantes.',
@@ -68,6 +77,11 @@ class WhatsAppOnboardingController extends Controller
         }
 
         try {
+            // Resolve after acquiring the lock: retries must see the persisted attempt.
+            $instance = ($data['intent'] ?? null) === 'add'
+                ? $this->newChannelAttempt($organization, $data['attempt_id'], $phone, $data['name'] ?? null)
+                : $this->selectedInstance($organization, $data['instance_id'] ?? null);
+
             return $this->prepare($organization, $mode, $phone, $correlationId, $instance, $data['name'] ?? null);
         } finally {
             $lock->release();
@@ -90,7 +104,7 @@ class WhatsAppOnboardingController extends Controller
             if ($status->connected) {
                 $this->markConnected($request->user()->organization, $instance);
 
-                return response()->json(['status' => 'connected', 'connected' => true, 'correlation_id' => $correlationId]);
+                return response()->json(['status' => 'connected', 'connected' => true, 'instance_id' => $instance->id, 'correlation_id' => $correlationId]);
             }
 
             if ($instance->pairing_expires_at?->isPast() && $instance->status === 'awaiting_pairing') {
@@ -148,8 +162,9 @@ class WhatsAppOnboardingController extends Controller
                     $this->markConnected($organization, $instance);
 
                     return response()->json([
-                        'message' => 'Esta organização já possui uma conexão ativa.',
+                        'message' => 'Este canal já está conectado.',
                         'code' => 'already_connected', 'status' => 'connected', 'connected' => true,
+                        'instance_id' => $instance->id,
                         'correlation_id' => $correlationId,
                     ]);
                 }
@@ -165,8 +180,29 @@ class WhatsAppOnboardingController extends Controller
             }
 
             if (blank($instance->remote_instance_id)) {
-                $created = $this->provider->createConnection($instance->instance_key, (string) $instance->api_key, $correlationId);
-                $instance->forceFill(['remote_instance_id' => $created['remote_id'], 'api_key' => $created['token']])->save();
+                $settings = $instance->settings ?? [];
+                $newAttempt = filled($settings['onboarding_attempt_id'] ?? null);
+                if ($newAttempt && ($settings['onboarding_remote_creation_uncertain'] ?? false)) {
+                    return $this->uncertainCreation($instance, $correlationId);
+                }
+                if ($newAttempt) {
+                    // Persist before IO: a crash or lost acknowledgement must not trigger blind reprovisioning.
+                    $settings['onboarding_remote_creation_uncertain'] = true;
+                    $instance->forceFill(['settings' => $settings])->save();
+                }
+                try {
+                    $created = $this->provider->createConnection($instance->instance_key, (string) $instance->api_key, $correlationId);
+                } catch (MessagingConnectionException $exception) {
+                    if ($newAttempt && in_array($exception->category, ['configuration', 'authentication', 'not_found', 'rate_limit'], true)) {
+                        $settings['onboarding_remote_creation_uncertain'] = false;
+                        $instance->forceFill(['settings' => $settings])->save();
+                    }
+                    throw $exception;
+                }
+                if ($newAttempt) {
+                    $settings['onboarding_remote_creation_uncertain'] = false;
+                }
+                $instance->forceFill(['remote_instance_id' => $created['remote_id'], 'api_key' => $created['token'], 'settings' => $settings])->save();
             }
 
             $settings = $instance->settings ?? [];
@@ -194,6 +230,7 @@ class WhatsAppOnboardingController extends Controller
             return response()->json([
                 'message' => $mode === 'qr' ? 'Conexão preparada. Escaneie o QR Code no WhatsApp.' : 'Conexão preparada. Digite o código no WhatsApp.',
                 'status' => 'awaiting_pairing', 'mode' => $mode, 'correlation_id' => $correlationId,
+                'instance_id' => $instance->id,
                 ...$challenge->toArray(),
             ]);
         } catch (Throwable $exception) {
@@ -205,6 +242,7 @@ class WhatsAppOnboardingController extends Controller
                         return response()->json([
                             'message' => 'WhatsApp conectado.', 'status' => 'connected',
                             'connected' => true, 'correlation_id' => $correlationId,
+                            'instance_id' => $instance->id,
                         ]);
                     }
                 } catch (Throwable) {
@@ -214,12 +252,16 @@ class WhatsAppOnboardingController extends Controller
             $instance?->forceFill(['status' => 'error', 'provisioning_error' => $this->diagnosticCode($exception)])->save();
             $this->logFailure($exception, $organization, $instance, $mode, $correlationId, $startedAt);
             $this->onboarding->channelEvent($organization, auth()->user(), 'onboarding.channel_failed', 'evolution', ['instance_id' => $instance?->id, 'error_code' => $this->diagnosticCode($exception)]);
+            if ($instance && blank($instance->remote_instance_id) && ($instance->settings['onboarding_remote_creation_uncertain'] ?? false)) {
+                return $this->uncertainCreation($instance, $correlationId);
+            }
             $safeMessage = $exception instanceof MessagingConnectionException ? $exception->safeMessage() : 'Não foi possível preparar a conexão agora. Tente novamente ou contate o suporte.';
 
             return response()->json([
                 'message' => $safeMessage, 'code' => $exception instanceof MessagingConnectionException ? $exception->category : 'unexpected_error',
                 'retryable' => $exception instanceof MessagingConnectionException && $exception->retryable,
                 'correlation_id' => $correlationId,
+                'instance_id' => $instance?->id,
             ], $this->responseStatus($exception));
         }
     }
@@ -230,24 +272,39 @@ class WhatsAppOnboardingController extends Controller
             ->where('provider', 'evolution_go')->where('is_active', true)->latest('id')->first();
     }
 
+    private function uncertainCreation(WhatsappInstance $instance, string $correlationId): JsonResponse
+    {
+        return response()->json([
+            'message' => 'A criação da instância no provider precisa de conferência técnica. Não inicie outro cadastro nem remova sessões; contate o suporte.',
+            'code' => 'provisioning_uncertain', 'retryable' => false,
+            'instance_id' => $instance->id, 'correlation_id' => $correlationId,
+        ], 409);
+    }
+
     private function markConnected(Organization $organization, WhatsappInstance $instance): void
     {
-        $phone = $instance->phone_number;
-        if (blank($phone)) {
-            try {
-                $phone = app(EvolutionGoProvisioningService::class)->connectedPhoneNumber($instance);
-            } catch (Throwable $exception) {
-                Log::warning('Evolution Go connected phone could not be synchronized.', [
-                    'whatsapp_instance_id' => $instance->id, 'exception' => $exception::class,
-                ]);
-            }
-        }
-        $instance->forceFill([
-            'status' => 'connected', 'last_connected_at' => now(),
-            'pairing_expires_at' => null, 'provisioning_error' => null,
-            'phone_number' => $phone ?: $instance->phone_number,
-        ])->save();
+        app(EvolutionGoConnectionStateService::class)->markConnected($instance);
         $this->onboarding->channelEvent($organization, auth()->user(), 'onboarding.channel_connected', 'evolution', ['instance_id' => $instance->id, 'status' => 'connected']);
+    }
+
+    private function newChannelAttempt(Organization $organization, string $attemptId, ?string $phone, ?string $name): WhatsappInstance
+    {
+        $attemptId = Str::lower($attemptId);
+
+        // This short database transaction only reserves a local attempt. No provider IO.
+        return DB::transaction(function () use ($organization, $attemptId, $phone, $name) {
+            Organization::query()->whereKey($organization->id)->lockForUpdate()->firstOrFail();
+            $existing = WhatsappInstance::query()->where('organization_id', $organization->id)
+                ->where('provider', 'evolution_go')->where('settings->onboarding_attempt_id', $attemptId)
+                ->lockForUpdate()->first();
+            if ($existing) {
+                abort_unless($existing->is_active, 409, 'Esta tentativa foi desativada. Inicie um novo cadastro.');
+
+                return $existing;
+            }
+
+            return $this->createLocalInstance($organization, $phone, $name, $attemptId);
+        });
     }
 
     private function selectedInstance(Organization $organization, mixed $instanceId): ?WhatsappInstance
@@ -263,11 +320,14 @@ class WhatsAppOnboardingController extends Controller
             ->findOrFail((int) $instanceId);
     }
 
-    private function createLocalInstance(Organization $organization, ?string $phone, ?string $name): WhatsappInstance
+    private function createLocalInstance(Organization $organization, ?string $phone, ?string $name, ?string $attemptId = null): WhatsappInstance
     {
         $settings = AutomationSettingsService::defaultSettings();
         $settings['driver'] = 'evolution_go_native';
         $settings['onboarding_webhook_secret'] = Crypt::encryptString(Str::random(64));
+        if ($attemptId !== null) {
+            $settings['onboarding_attempt_id'] = $attemptId;
+        }
 
         return WhatsappInstance::query()->create([
             'organization_id' => $organization->id, 'name' => trim($name ?? '') !== '' ? trim($name) : 'WhatsApp principal', 'provider' => 'evolution_go',

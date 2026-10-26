@@ -17,6 +17,7 @@ use App\Services\WhatsApp\ContactService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\DepartmentSelectionService;
+use App\Services\WhatsApp\EvolutionGoConnectionStateService;
 use App\Services\WhatsApp\EvolutionGoProvisioningService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\InternalServiceFlowService;
@@ -276,23 +277,7 @@ class EvolutionGoWebhookController extends Controller
         }
 
         if ($providerConnected ?? false) {
-            $phone = $instance->phone_number;
-            if (blank($phone)) {
-                try {
-                    $phone = app(EvolutionGoProvisioningService::class)->connectedPhoneNumber($instance);
-                } catch (Throwable $exception) {
-                    Log::warning('Evolution Go connected phone could not be synchronized.', [
-                        'whatsapp_instance_id' => $instance->id, 'exception' => $exception::class,
-                    ]);
-                }
-            }
-            $instance->forceFill([
-                'status' => 'connected',
-                'last_connected_at' => now(),
-                'pairing_expires_at' => null,
-                'provisioning_error' => null,
-                'phone_number' => $phone ?: $instance->phone_number,
-            ])->save();
+            app(EvolutionGoConnectionStateService::class)->markConnected($instance);
         } elseif (in_array($eventName, ['disconnected', 'loggedout'], true)) {
             $instance->forceFill(['status' => 'disconnected'])->save();
         } elseif (in_array($eventName, ['connected', 'offlinesynccompleted', 'qrsuccess', 'pairsuccess'], true)) {
