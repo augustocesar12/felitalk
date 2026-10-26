@@ -120,3 +120,37 @@ de reconexão reproduziu HTTP 403 antes da alteração. Sem migrations, endpoint
 novos, alteração no Governor ou publicação nesta etapa. O `npm ci` apontou quatro
 alertas de dependências (dois altos e dois críticos); não houve atualização do
 lockfile nem correção automática de dependências fora deste escopo.
+
+## Meta — recuperação da autorização de canal existente
+
+Na leitura sanitizada de 26/10/2026, o canal Meta do tenant 6 / instância 9
+(final 8598, Coexistence) estava salvo como conectado, mas GET do Phone Number
+ID e GET dos telefones da WABA retornaram HTTP 400, código 100/subcódigo 33.
+Isso comprova recusa de acesso com a credencial armazenada, não permite concluir
+isoladamente que o objeto foi excluído. Não houve POST de envio na inspeção.
+
+Foram encontrados atalhos no controller e no serviço que devolviam o canal
+`connected` sem persistir uma credencial recém-autorizada. Agora novo consentimento
+consome a autorização existente e valida a lista de telefones com o token novo.
+O canal é atualizado no lugar, sem renomear nem trocar telefone/modo de conexão.
+Coexistence não registra o telefone nem gera PIN; renovação de canal Cloud API já
+registrado preserva seu PIN e não repete o registro.
+
+Repetição do mesmo callback concluído usa recibo persistido no onboarding:
+nonce consumido, validade, fingerprint de usuário/código/conta/telefone/modo e
+ID do canal do mesmo tenant. O fingerprint não guarda código/token em texto.
+Não existe sucesso baseado apenas no status antigo nem replay em outro tenant.
+
+Recusa 100/33 dos endpoints do telefone em consulta, envio ou upload marca o
+canal como `error` (Precisa de atenção), com diagnóstico `meta_asset_access_denied`.
+Timeouts, falhas transitórias ou erros de destinatário não recebem essa classificação.
+Resposta antiga não sobrescreve credencial renovada nem altera canal removido.
+O feedback de abertura, encerramento e transferência identifica corretamente
+Meta/Cloud API, mantendo Evolution como provider separado.
+
+Conversas antigas da Evolution continuam intactas. Não houve transferência de
+histórico, reenvio, retry automático novo, alteração em migrations ou Governor.
+Validação local: 748 testes PHP / 4306 assertions; 18 testes JavaScript; Pint,
+lint, Composer validate, build e diff check aprovados. Parte do diff de Pint em
+OnboardingManager é apenas formatação preexistente. Publicação e consentimento
+real ainda pendentes; não considerar acesso à Meta ou entrega recuperados.

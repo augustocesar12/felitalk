@@ -1122,7 +1122,9 @@ class ConversationController extends Controller
 
                 if (! $response['ok']) {
                     $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                        'A Evolution Go retornou erro ao iniciar a conversa.',
+                        $conversation->whatsappInstance?->isCloudApiProvider()
+                            ? 'A Meta WhatsApp Cloud API retornou erro ao iniciar a conversa.'
+                            : 'A Evolution Go retornou erro ao iniciar a conversa.',
                         $response['status'] ?? null,
                         $response['body'] ?? null
                     );
@@ -1323,7 +1325,9 @@ class ConversationController extends Controller
 
             if (! $response['ok']) {
                 $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'A Evolution Go retornou erro ao enviar a mensagem de encerramento.',
+                    $conversation->whatsappInstance?->isCloudApiProvider()
+                        ? 'A Meta WhatsApp Cloud API retornou erro ao enviar a mensagem de encerramento.'
+                        : 'A Evolution Go retornou erro ao enviar a mensagem de encerramento.',
                     $response['status'] ?? null,
                     $response['body'] ?? null
                 );
@@ -1465,7 +1469,9 @@ class ConversationController extends Controller
                     $this->messageService->markAsFailed(
                         $message,
                         $this->evolutionGoService->sanitizedErrorPayload(
-                            'A Evolution Go retornou erro ao enviar o aviso de transferencia ao cliente.',
+                            $conversation->whatsappInstance?->isCloudApiProvider()
+                                ? 'A Meta WhatsApp Cloud API retornou erro ao enviar o aviso de transferencia ao cliente.'
+                                : 'A Evolution Go retornou erro ao enviar o aviso de transferencia ao cliente.',
                             $response['status'] ?? null,
                             $response['body'] ?? null
                         )
