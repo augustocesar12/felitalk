@@ -104,6 +104,6 @@
 
 @if($metaAllowed)
 @push('scripts')
-<script src="{{ asset('js/meta-embedded-signup.js') }}?v={{ filemtime(public_path('js/meta-embedded-signup.js')) }}" data-configuration-url="{{ route('settings.whatsapp.meta.configuration') }}" data-diagnostics-url="{{ route('settings.whatsapp.meta.diagnostics') }}" data-connect-url="{{ route('settings.whatsapp.meta.connect') }}"></script>
+<script src="{{ asset('js/meta-embedded-signup.js') }}?v={{ filemtime(public_path('js/meta-embedded-signup.js')) }}" data-organization-id="{{ auth()->user()?->organization_id }}" data-configuration-url="{{ route('settings.whatsapp.meta.configuration') }}" data-diagnostics-url="{{ route('settings.whatsapp.meta.diagnostics') }}" data-connect-url="{{ route('settings.whatsapp.meta.connect') }}"></script>
 @endpush
 @endif
