@@ -4,6 +4,7 @@
     const status = document.getElementById('metaSignupStatus');
     const nameInput = document.getElementById('metaSignupName');
     if (!button || !status || !script) return;
+    const organizationId = script.dataset.organizationId;
 
     let publicConfig = null;
     let authorizationCode = null;
@@ -25,7 +26,8 @@
             headers: {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
-                'X-CSRF-TOKEN': csrfToken()
+                'X-CSRF-TOKEN': csrfToken(),
+                'X-Organization-ID': organizationId
             },
             credentials: 'same-origin',
             keepalive: true,
@@ -86,7 +88,8 @@
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken()
+                    'X-CSRF-TOKEN': csrfToken(),
+                    'X-Organization-ID': organizationId
                 },
                 credentials: 'same-origin',
                 body: JSON.stringify({
@@ -155,7 +158,7 @@
         setStatus('Abrindo o ambiente seguro da Meta…');
         try {
             const response = await fetch(script.dataset.configurationUrl, {
-                headers: {'Accept': 'application/json'}, credentials: 'same-origin'
+                headers: {'Accept': 'application/json', 'X-Organization-ID': organizationId}, credentials: 'same-origin'
             });
             publicConfig = await response.json();
             if (!response.ok) throw new Error(publicConfig.message || 'Conexão indisponível.');

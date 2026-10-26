@@ -10,6 +10,7 @@ function setup(returnTo = '', name = null) {
     const handlers = {};
     const requests = [];
     const diagnostics = [];
+    const contexts = [];
     const button = {disabled: false, addEventListener: (_, handler) => { handlers.click = handler; }};
     const status = {textContent: '', style: {}};
     const nameInput = name === null ? null : {value: name, reportValidity() { return this.value.length <= 255; }};
@@ -17,7 +18,7 @@ function setup(returnTo = '', name = null) {
     let loginOptions;
     const context = {
         document: {
-            currentScript: {dataset: {configurationUrl: '/configuration', diagnosticsUrl: '/diagnostics', connectUrl: '/connect', returnTo}},
+            currentScript: {dataset: {configurationUrl: '/configuration', diagnosticsUrl: '/diagnostics', connectUrl: '/connect', returnTo, organizationId: '6'}},
             getElementById: id => ({metaSignupButton: button, metaSignupStatus: status, metaSignupName: nameInput})[id],
             querySelector: () => ({content: 'csrf-token'})
         },
@@ -30,6 +31,7 @@ function setup(returnTo = '', name = null) {
             }
         },
         fetch: async (url, options) => {
+            contexts.push(options.headers['X-Organization-ID']);
             if (url === '/configuration') return {ok: true, json: async () => ({
                 app_id: '1', configuration_id: '2', graph_version: 'v23.0', onboarding_token: 'nonce'
             })};
@@ -45,7 +47,7 @@ function setup(returnTo = '', name = null) {
     };
     vm.runInNewContext(source, context);
     return {
-        button, status, nameInput, handlers, requests, diagnostics,
+        button, status, nameInput, handlers, requests, diagnostics, contexts,
         click: () => handlers.click(),
         login: response => loginCallback(response),
         options: () => loginOptions,
@@ -56,6 +58,16 @@ function setup(returnTo = '', name = null) {
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('Meta configuration diagnostics and consent carry the tenant of the rendered page', async () => {
+    const ui = setup();
+    await ui.click();
+    ui.login({authResponse: {code: 'private-code'}});
+    ui.message('FINISH', {waba_id: '100', phone_number_id: '200'});
+    await flush();
+    assert.ok(ui.contexts.length >= 3);
+    assert.equal(ui.contexts.every(context => context === '6'), true);
+});
 
 test('internal name is trimmed and captured before signup without reaching Meta or diagnostics', async () => {
     const ui = setup('', '  Comercial São Paulo  ');

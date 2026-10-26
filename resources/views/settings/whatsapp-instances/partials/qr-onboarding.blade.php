@@ -9,8 +9,16 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body" style="padding:24px;">
-                <form id="whatsappOnboardingForm">
+                <div style="margin-bottom:16px;font-size:13px;color:#475569;">
+                    Empresa deste canal: <strong>{{ auth()->user()?->organization?->name }}</strong>.
+                    Confira a empresa antes de escanear; não use o telefone de outro cliente.
+                </div>
+                <form id="whatsappOnboardingForm" data-organization-id="{{ auth()->user()?->organization_id }}">
                     @csrf
+                    <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:16px;font-size:13px;">
+                        <input type="checkbox" id="whatsappOnboardingConfirmOrganization" required>
+                        <span>Confirmo que este telefone será cadastrado em <strong>{{ auth()->user()?->organization?->name }}</strong>.</span>
+                    </label>
                     <div id="whatsappOnboardingNameBlock" style="margin-bottom:18px;">
                         <label class="form-label-erpro" for="whatsappOnboardingName">Nome do novo canal (opcional)</label>
                         <input type="text" name="name" id="whatsappOnboardingName" class="form-control-erpro" maxlength="255" placeholder="Ex.: Comercial ou Suporte">
@@ -63,6 +71,8 @@
 (() => {
     const form = document.getElementById('whatsappOnboardingForm');
     if (!form) return;
+    const organizationId = form.dataset.organizationId;
+    const confirmOrganization = document.getElementById('whatsappOnboardingConfirmOrganization');
 
     const result = document.getElementById('whatsappOnboardingResult');
     const errorBox = document.getElementById('whatsappOnboardingError');
@@ -179,12 +189,25 @@
                     'Accept': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-Correlation-ID': correlationId || requestId(),
+                    'X-Organization-ID': organizationId,
                 },
                 credentials: 'same-origin',
             }, 12000);
             const data = await response.json();
             if (generation !== modalGeneration) return;
-            if (!response.ok) return;
+            if (!response.ok) {
+                if (data.code === 'organization_context_changed') {
+                    clearInterval(statusTimer);
+                    clearTimeout(expiryTimer);
+                    qrImage.hidden = true;
+                    pairingCode.hidden = true;
+                    spinner.hidden = true;
+                    retry.hidden = true;
+                    errorBox.textContent = data.message;
+                    errorBox.hidden = false;
+                }
+                return;
+            }
 
             if (data.connected) {
                 clearInterval(statusTimer);
@@ -215,6 +238,11 @@
 
     const startConnection = async () => {
         if (loading) return;
+        if (!confirmOrganization.checked) {
+            errorBox.textContent = 'Confirme a empresa antes de conectar o telefone.';
+            errorBox.hidden = false;
+            return;
+        }
         const generation = modalGeneration;
         setLoading(true);
         correlationId = requestId();
@@ -238,10 +266,12 @@
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-Correlation-ID': correlationId,
+                    'X-Organization-ID': organizationId,
                 },
                 credentials: 'same-origin',
                 body: JSON.stringify({
                     mode: modeInput.value, phone: phoneInput.value, intent: connectionIntent,
+                    confirm_organization: confirmOrganization.checked,
                     instance_id: connectionIntent === 'add' ? null : selectedInstanceId,
                     attempt_id: connectionIntent === 'add' ? creationAttemptId : null,
                     name: connectionIntent === 'reconnect' ? null : nameInput.value.trim() || null,

@@ -152,6 +152,79 @@ class PlatformSupportWhatsappTest extends TestCase
         return array_map(fn ($value) => [$value], ['expired', 'ended', 'operator_revoked', 'tenant_changed']);
     }
 
+    public function test_support_rejects_connection_and_poll_from_a_screen_for_another_tenant(): void
+    {
+        [$operator, , $channel] = $this->access();
+        $other = Organization::create(['name' => 'Other client tab', 'is_active' => true]);
+        $headers = ['X-Organization-ID' => (string) $other->id];
+        $this->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr', 'intent' => 'add', 'attempt_id' => (string) Str::uuid()], $headers)
+            ->assertConflict()->assertJsonPath('code', 'organization_context_changed');
+        $this->getJson(route('onboarding.whatsapp.status', ['instance_id' => $channel->id]), $headers)
+            ->assertConflict()->assertJsonPath('code', 'organization_context_changed');
+        $this->assertDatabaseCount('whatsapp_instances', 1);
+        $this->assertAuthenticatedAs($operator);
+        Http::assertNothingSent();
+    }
+
+    public function test_context_is_not_a_tenant_selector_and_matching_context_still_uses_tenant_binding(): void
+    {
+        [, $target, $channel] = $this->access();
+        $headers = ['X-Organization-ID' => (string) $target->organization_id];
+        $this->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr', 'organization_id' => 99999], $headers)
+            ->assertConflict()->assertJsonPath('code', 'organization_context_changed');
+        $other = Organization::create(['name' => 'Other', 'is_active' => true]);
+        $foreign = $this->channel($other);
+        $this->getJson(route('onboarding.whatsapp.status', ['instance_id' => $foreign->id]), $headers)->assertNotFound();
+        Http::assertNothingSent();
+        $this->fakeProvider();
+        $this->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr', 'intent' => 'reconnect', 'instance_id' => $channel->id, 'confirm_organization' => true], $headers)
+            ->assertOk()->assertJsonPath('instance_id', $channel->id);
+    }
+
+    public function test_invalid_context_never_starts_a_provider_operation(): void
+    {
+        $this->access();
+        foreach (['0', '-1', 'invalid', '1.0'] as $context) {
+            $this->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'], ['X-Organization-ID' => $context])
+                ->assertConflict()->assertJsonPath('code', 'organization_context_changed');
+        }
+        $this->assertDatabaseCount('whatsapp_instances', 1);
+        Http::assertNothingSent();
+    }
+
+    public function test_stale_tenant_context_blocks_meta_before_configuration_or_consent(): void
+    {
+        [, $target] = $this->access();
+        $this->post('/platform/view/stop')->assertRedirect();
+        $this->actingAs($target);
+        $other = Organization::create(['name' => 'Another screen', 'is_active' => true]);
+        $headers = ['X-Organization-ID' => (string) $other->id];
+        $this->getJson(route('settings.whatsapp.meta.configuration'), $headers)
+            ->assertConflict()->assertJsonPath('code', 'organization_context_changed');
+        $this->postJson(route('settings.whatsapp.meta.connect'), [], $headers)
+            ->assertConflict()->assertJsonPath('code', 'organization_context_changed');
+        Http::assertNothingSent();
+    }
+
+    public function test_operator_without_tenant_cannot_fall_back_to_first_company(): void
+    {
+        [$operator] = $this->access();
+        $this->post('/platform/view/stop')->assertRedirect();
+        $this->actingAs($operator)->get(route('settings.whatsapp-instances.index'))->assertForbidden();
+        $this->post(route('settings.whatsapp-instances.store'), [])->assertForbidden();
+        $this->assertDatabaseCount('whatsapp_instances', 1);
+        Http::assertNothingSent();
+    }
+
+    public function test_contextual_qr_request_requires_explicit_company_confirmation(): void
+    {
+        [, $target] = $this->access();
+        $this->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr'], ['X-Organization-ID' => (string) $target->organization_id])
+            ->assertUnprocessable()->assertJsonValidationErrors('confirm_organization');
+        $this->assertDatabaseCount('whatsapp_instances', 1);
+        Http::assertNothingSent();
+    }
+
     private function access(string $mode = 'configure'): array
     {
         $org = Organization::create(['name' => 'Tenant', 'is_active' => true, 'plan' => Organization::PLAN_ESSENTIAL, 'licensing_status' => 'licensed', 'licensing_external_id' => (string) Str::uuid()]);
