@@ -31,6 +31,10 @@ class WhatsAppOnboardingController extends Controller
     public function connect(Request $request): JsonResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+        $this->assertOrganizationContext($request);
+        if ($request->hasHeader('X-Organization-ID')) {
+            $request->validate(['confirm_organization' => ['required', 'accepted']]);
+        }
         $data = $request->validate([
             'mode' => ['required', 'in:qr,pairing_code'],
             'phone' => ['nullable', 'required_if:mode,pairing_code', 'string', 'max:30'],
@@ -91,6 +95,7 @@ class WhatsAppOnboardingController extends Controller
     public function status(Request $request): JsonResponse
     {
         abort_unless($request->user()?->canManageWhatsappInstances(), 403);
+        $this->assertOrganizationContext($request);
         $correlationId = (string) $request->attributes->get('correlation_id');
         $request->validate(['instance_id' => ['nullable', 'integer', 'min:1']]);
         $instance = $this->selectedInstance($request->user()->organization, $request->input('instance_id'));
@@ -263,6 +268,23 @@ class WhatsAppOnboardingController extends Controller
                 'correlation_id' => $correlationId,
                 'instance_id' => $instance?->id,
             ], $this->responseStatus($exception));
+        }
+    }
+
+    private function assertOrganizationContext(Request $request): void
+    {
+        $actual = (int) $request->user()?->organization_id;
+        abort_unless($actual > 0, 403, 'Selecione uma empresa antes de configurar o WhatsApp.');
+        // A screen in another tab can outlive a change of support session. This
+        // value is only an assertion, never a selector or grant of tenant access.
+        foreach ([$request->input('organization_id')] as $expected) {
+            if ($expected === null) {
+                continue; // Existing integration clients without UI context remain compatible.
+            }
+            if (! is_scalar($expected) || ! preg_match('/^[1-9][0-9]*$/', (string) $expected) || (int) $expected !== $actual) {
+                abort(response()->json(['code' => 'organization_context_changed',
+                    'message' => 'A empresa em uso mudou. Atualize a página e confira a empresa antes de conectar o WhatsApp.'], 409));
+            }
         }
     }
 

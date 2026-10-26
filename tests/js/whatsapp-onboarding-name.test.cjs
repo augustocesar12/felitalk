@@ -8,16 +8,18 @@ const blade = fs.readFileSync(path.join(__dirname, '../../resources/views/settin
 const source = blade.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/@json\(route\('[^']+'\)\)/g, JSON.stringify('/connect'));
 
-function setup({responses = [{connected: true}], crypto = true} = {}) {
+function setup({responses = [{connected: true}], crypto = true, confirmOrganization = true} = {}) {
     const nodes = {};
     const requests = [];
     const polls = [];
+    const contexts = [];
     let reloads = 0;
     let sequence = 0;
     const node = id => nodes[id] ||= {
-        value: '', hidden: false, disabled: false, handlers: {},
+        value: '', hidden: false, disabled: false, handlers: {}, dataset: {organizationId: '6'},
         addEventListener(event, handler) { this.handlers[event] = handler; }
     };
+    node('whatsappOnboardingConfirmOrganization').checked = confirmOrganization;
     vm.runInNewContext(source, {
         document: {
             getElementById: node,
@@ -27,6 +29,7 @@ function setup({responses = [{connected: true}], crypto = true} = {}) {
         window: {crypto: crypto ? {randomUUID: () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`} : null,
             location: {origin: 'https://felitalk.test', reload() { reloads++; }}},
         fetch: async (url, options) => {
+            contexts.push(options.headers['X-Organization-ID']);
             if (options.method !== 'POST') {
                 polls.push(url);
                 return {ok: true, json: async () => ({connected: false})};
@@ -41,7 +44,7 @@ function setup({responses = [{connected: true}], crypto = true} = {}) {
         setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}
     });
     return {
-        node, requests, polls,
+        node, requests, polls, contexts,
         reloads: () => reloads,
         open: (id, intent = 'add') => node('whatsappOnboardingModal').handlers['show.bs.modal']({relatedTarget: {dataset: id ? {instanceId: id} : {connectionIntent: intent}}}),
         close: () => node('whatsappOnboardingModal').handlers['hidden.bs.modal'](),
@@ -136,4 +139,25 @@ test('UUID fallback remains compatible with backend validation', async () => {
     ui.open();
     await ui.submit();
     assert.match(ui.requests[0].attempt_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+test('connect retries and polling preserve the tenant rendered with the screen', async () => {
+    const ui = setup({responses: [{instance_id: 77, qr_code: 'fake'}, {instance_id: 77, qr_code: 'fake'}]});
+    ui.open();
+    await ui.submit();
+    ui.node('whatsappOnboardingForm').dataset.organizationId = '7';
+    await ui.retry();
+    assert.equal(ui.contexts.length, 4);
+    assert.equal(ui.contexts.every(value => value === '6'), true);
+});
+
+test('QR generation requires explicit confirmation of the company on screen', async () => {
+    const ui = setup({confirmOrganization: false});
+    ui.open();
+    await ui.submit();
+    assert.equal(ui.requests.length, 0);
+    assert.match(ui.node('whatsappOnboardingError').textContent, /Confirme a empresa/);
+    ui.node('whatsappOnboardingConfirmOrganization').checked = true;
+    await ui.submit();
+    assert.equal(ui.requests[0].confirm_organization, true);
 });

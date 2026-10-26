@@ -154,3 +154,38 @@ Validação local: 748 testes PHP / 4306 assertions; 18 testes JavaScript; Pint,
 lint, Composer validate, build e diff check aprovados. Parte do diff de Pint em
 OnboardingManager é apenas formatação preexistente. Publicação e consentimento
 real ainda pendentes; não considerar acesso à Meta ou entrega recuperados.
+
+## Contexto explícito do tenant nas telas de conexão
+
+As telas QR e Meta agora enviam `X-Organization-ID` com o tenant renderizado.
+O middleware de tenancy compara esse contexto com a organização autenticada
+(incluindo suporte assistido), antes de executar a operação. Divergência ou
+contexto inválido retorna HTTP 409 / `organization_context_changed`, sem provider
+IO nem seleção de outro tenant. O valor do cliente é somente uma asserção:
+nunca escolhe a organização autorizada. Clientes legados sem esse cabeçalho
+continuam sujeitos à autenticação, tenancy, RBAC e entitlements existentes.
+
+O QR mostra explicitamente a empresa e exige confirmação dessa empresa em
+requisições contextualizadas. O polling interrompe a apresentação do QR quando
+detecta mudança de contexto. Foi removido o fallback do controller de canais
+que selecionava a primeira organização para usuário sem organização; a rota
+já possui proteção de tenancy, mantida nesta correção.
+
+Inspeção sanitizada de 26/10 identificou tenant 6 como Felício Soluções Integradas
+e tenant 7 como Escritório de Boni. Cadastros recentes de final 5079 e seus eventos
+foram persistidos no tenant 6, pelo ator 7 também vinculado ao tenant 6; o canal
+existente do tenant 7 tem final 4257. Não se conclui apenas disso que houve acesso
+cross-tenant ou que a causa histórica foi troca de abas. A proteção implementada
+cobre esse risco reproduzido em teste; não comprova titularidade de um telefone.
+
+Não houve reatribuição dos cadastros produtivos, alteração de credenciais,
+desconexão, novo pareamento, envio ou replay. Restaurar o 8598 exige confirmar um
+canal desse número no tenant correto; o canal de cliente não é fallback. Corrigir
+a propriedade do cadastro 5079 requer operação administrativa específica,
+preservando o canal 4257 já existente e o histórico. Sem migrations, endpoints
+novos ou alteração no Governor. Publicação e revisão visual ainda pendentes.
+
+Validação local: 754 testes PHP / 4353 assertions, 21 testes JavaScript, Pint,
+lint, Composer validate, build e diff check aprovados. A última leitura às
+20:13 de Brasília encontrou nenhum canal ativo no tenant 6; esta correção local
+não restabelece uma sessão 8598 ausente nem comprova entrega WhatsApp.
