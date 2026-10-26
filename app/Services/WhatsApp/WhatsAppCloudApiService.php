@@ -7,6 +7,8 @@ use App\Models\ConversationMessage;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\Storage\AttachmentStorageService;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
@@ -44,6 +46,7 @@ class WhatsAppCloudApiService
             throw $exception;
         }
 
+        $this->recordAssetAccessFailure($instance, $response);
         $body = $response->json() ?? $response->body();
 
         return [
@@ -160,6 +163,7 @@ class WhatsAppCloudApiService
             throw $exception;
         }
 
+        $this->recordAssetAccessFailure($instance, $response);
         $responseBody = $response->json() ?? $response->body();
 
         return [
@@ -219,6 +223,7 @@ class WhatsAppCloudApiService
             throw $exception;
         }
 
+        $this->recordAssetAccessFailure($instance, $response);
         $responseBody = $response->json() ?? $response->body();
 
         return [
@@ -313,6 +318,7 @@ class WhatsAppCloudApiService
                 'type' => $attachment->mime_type,
             ]);
 
+        $this->recordAssetAccessFailure($instance, $response);
         if (! $response->successful()) {
             throw new InvalidArgumentException('WhatsApp Cloud API returned an error while uploading the attachment.');
         }
@@ -454,6 +460,29 @@ class WhatsAppCloudApiService
             'document' => 'document',
             default => 'document',
         };
+    }
+
+    private function recordAssetAccessFailure(WhatsappInstance $instance, Response $response): void
+    {
+        // Only a definitive refusal of this phone resource, not a timeout, recipient
+        // error or missing media object, invalidates the observed channel health.
+        if (! in_array($response->status(), [400, 401, 403], true)
+            || (int) $response->json('error.code') !== 100
+            || (int) $response->json('error.error_subcode') !== 33) {
+            return;
+        }
+        $observedSettings = $instance->settings ?? [];
+        DB::transaction(function () use ($instance, $observedSettings) {
+            $current = WhatsappInstance::query()->where('organization_id', $instance->organization_id)
+                ->where('provider', 'whatsapp_cloud_api')->whereKey($instance->id)->lockForUpdate()->first();
+            if (! $current?->is_active
+                || $current->cloudApiPhoneNumberId() !== $instance->cloudApiPhoneNumberId()
+                || ($current->settings['cloud_api_access_token'] ?? null) !== ($observedSettings['cloud_api_access_token'] ?? null)) {
+                return; // An old response must not invalidate newer consent or reactivate a removed channel.
+            }
+            $current->forceFill(['status' => 'error', 'provisioning_error' => 'meta_asset_access_denied'])->save();
+            $instance->setRawAttributes($current->getAttributes(), true);
+        });
     }
 
     private function request(WhatsappInstance $instance)

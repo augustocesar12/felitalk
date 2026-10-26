@@ -242,12 +242,22 @@ class MetaEmbeddedSignupService
                 throw new RuntimeException('Este telefone já está conectado a outra empresa no FeliTalk.');
             }
 
-            if ($existing?->status === 'connected') {
-                return $existing;
+            if ($existing) {
+                $savedPhone = preg_replace('/\D+/', '', (string) $existing->phone_number);
+                $authorizedPhone = preg_replace('/\D+/', '', (string) ($phone['display_phone_number'] ?? ''));
+                if ($savedPhone !== '' && $authorizedPhone !== $savedPhone) {
+                    throw new RuntimeException('A autorização retornou outro número para este canal. O histórico foi preservado; revise a conta selecionada na Meta.');
+                }
+                if ($existing->isMetaManagedCloudApi()
+                    && ($existing->settings['cloud_api_connection_mode'] ?? $connectionMode) !== $connectionMode) {
+                    throw new RuntimeException('Mantenha o modo de conexão original ao renovar a autorização deste canal.');
+                }
             }
 
             $twoStepPin = null;
-            if ($connectionMode === 'cloud_api') {
+            $alreadyRegistered = $existing?->isMetaManagedCloudApi()
+                && filled($existing->settings['cloud_api_connected_at'] ?? null);
+            if ($connectionMode === 'cloud_api' && ! $alreadyRegistered) {
                 $twoStepPin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
                 $registration = $request->post($this->endpoint($setting, '/'.$phoneNumberId.'/register'), [
                     'messaging_product' => 'whatsapp',
@@ -281,7 +291,7 @@ class MetaEmbeddedSignupService
                 $currentSettings['cloud_api_connected_at'] = now()->toIso8601String();
                 if ($twoStepPin !== null) {
                     $currentSettings['cloud_api_two_step_pin'] = 'enc::'.Crypt::encryptString($twoStepPin);
-                } else {
+                } elseif ($connectionMode === 'coexistence') {
                     unset($currentSettings['cloud_api_two_step_pin']);
                 }
                 $currentSettings['cloud_api_token_expires_at'] = $tokenResponse->json('expires_in')
