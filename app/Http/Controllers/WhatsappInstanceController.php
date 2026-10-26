@@ -9,6 +9,7 @@ use App\Services\Mail\InstanceMailService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Onboarding\OnboardingManager;
 use App\Services\WhatsApp\AutomationSettingsService;
+use App\Services\WhatsApp\EvolutionGoConnectionStateService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\PhoneNumber;
@@ -251,6 +252,10 @@ class WhatsappInstanceController extends Controller
             'status' => $result['instance_status'] ?? 'connected',
             'settings' => $updatedSettings,
         ])->save();
+
+        if ($instance->isEvolutionProvider() && ($instance->settings['driver'] ?? null) === 'evolution_go_native' && $instance->status === 'connected') {
+            app(EvolutionGoConnectionStateService::class)->markConnected($instance);
+        }
 
         if ($instance->isCloudApiProvider()) {
             return redirect()
