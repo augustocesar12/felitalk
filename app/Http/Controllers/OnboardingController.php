@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\Onboarding\OnboardingManager;
-use App\Services\Onboarding\OnboardingSetupService;
 use App\Models\Department;
 use App\Models\User;
+use App\Services\Onboarding\OnboardingManager;
+use App\Services\Onboarding\OnboardingSetupService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -26,7 +26,7 @@ class OnboardingController extends Controller
             'diagnostics' => $manager->diagnostics($organization),
             'metaAllowed' => $organization->licensing_status === 'licensed' && $manager->providerAllowed($organization, 'whatsapp_meta'),
             'evolutionAllowed' => $organization->licensing_status === 'licensed' && $manager->providerAllowed($organization, 'evolution'),
-            'instances' => $organization->whatsappInstances()->latest()->get(),
+            'instances' => $organization->whatsappInstances()->where('is_active', true)->latest()->get(),
             'departments' => $organization->departments()->orderBy('sort_order')->get(),
             'users' => $organization->users()->where('is_active', true)->orderBy('name')->get(),
             'roles' => User::roleOptions(),
@@ -42,8 +42,12 @@ class OnboardingController extends Controller
             'document' => ['required', 'string', 'max:30'], 'email' => ['required', 'email', 'max:190'],
             'phone' => ['nullable', 'string', 'max:30'], 'timezone' => ['required', 'timezone'],
         ]);
-        try { $setup->updateOrganization($request->user()->organization, $request->user(), $data); }
-        catch (RuntimeException $e) { return back()->with('error', $e->getMessage()); }
+        try {
+            $setup->updateOrganization($request->user()->organization, $request->user(), $data);
+        } catch (RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
         return back()->with('success', 'Dados da organização salvos.');
     }
 
@@ -59,8 +63,12 @@ class OnboardingController extends Controller
 
     public function destroyDepartment(Request $request, Department $department, OnboardingSetupService $setup): RedirectResponse
     {
-        try { $setup->deleteDepartment($request->user()->organization, $request->user(), $department); }
-        catch (RuntimeException $e) { return back()->with('error', $e->getMessage()); }
+        try {
+            $setup->deleteDepartment($request->user()->organization, $request->user(), $department);
+        } catch (RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
         return back()->with('success', 'Departamento removido.');
     }
 
@@ -71,8 +79,14 @@ class OnboardingController extends Controller
             'role' => ['required', 'in:admin,manager,responsible,attendant,viewer'],
             'department_ids' => ['nullable', 'array'], 'department_ids.*' => ['integer'],
         ]);
-        try { $setup->inviteMember($request->user()->organization, $request->user(), $data); }
-        catch (\Throwable $e) { report($e); return back()->with('error', $e instanceof RuntimeException ? $e->getMessage() : 'Usuário salvo, mas não foi possível enviar o convite.'); }
+        try {
+            $setup->inviteMember($request->user()->organization, $request->user(), $data);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return back()->with('error', $e instanceof RuntimeException ? $e->getMessage() : 'Usuário salvo, mas não foi possível enviar o convite.');
+        }
+
         return back()->with('success', 'Membro convidado e vinculado à equipe.');
     }
 
@@ -82,8 +96,12 @@ class OnboardingController extends Controller
             'department_id' => ['required', 'integer'], 'initial_message' => ['nullable', 'string', 'max:2000'],
             'is_public_entry' => ['nullable', 'boolean'], 'show_attendant_name_on_messages' => ['nullable', 'boolean'],
         ]);
-        try { $setup->saveOperations($request->user()->organization, $request->user(), $data); }
-        catch (RuntimeException $e) { return back()->with('error', $e->getMessage()); }
+        try {
+            $setup->saveOperations($request->user()->organization, $request->user(), $data);
+        } catch (RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
         return back()->with('success', 'Configuração operacional salva.');
     }
 
@@ -94,8 +112,12 @@ class OnboardingController extends Controller
             'description' => ['nullable', 'string', 'max:500'], 'sort_order' => ['nullable', 'integer', 'min:0'],
             'is_active' => ['nullable', 'boolean'], 'is_public_entry' => ['nullable', 'boolean'],
         ]);
-        try { $setup->saveDepartment($request->user()->organization, $request->user(), $data, $department); }
-        catch (RuntimeException $e) { return back()->with('error', $e->getMessage()); }
+        try {
+            $setup->saveDepartment($request->user()->organization, $request->user(), $data, $department);
+        } catch (RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
         return back()->with('success', 'Departamento salvo.');
     }
 
@@ -103,6 +125,7 @@ class OnboardingController extends Controller
     {
         try {
             $manager->start($request->user()->organization, $request->user());
+
             return back()->with('success', 'Onboarding iniciado. Seu progresso ficará salvo.');
         } catch (RuntimeException $exception) {
             return back()->with('error', $exception->getMessage());
@@ -113,6 +136,7 @@ class OnboardingController extends Controller
     {
         try {
             $manager->completeStep($request->user()->organization, $request->user(), $step);
+
             return back()->with('success', 'Etapa concluída.');
         } catch (RuntimeException $exception) {
             return back()->with('error', $exception->getMessage());
@@ -123,6 +147,7 @@ class OnboardingController extends Controller
     {
         try {
             $manager->complete($request->user()->organization, $request->user());
+
             return redirect()->route('conversations.index')->with('success', 'Configuração concluída. O FeliTalk está pronto para uso.');
         } catch (RuntimeException $exception) {
             return back()->with('error', $exception->getMessage());
@@ -133,6 +158,7 @@ class OnboardingController extends Controller
     {
         try {
             $manager->revisit($request->user()->organization, $request->user(), $step);
+
             return back();
         } catch (RuntimeException $exception) {
             return back()->with('error', $exception->getMessage());
