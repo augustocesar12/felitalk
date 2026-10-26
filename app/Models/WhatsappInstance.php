@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\PhoneNumber;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -80,6 +81,15 @@ class WhatsappInstance extends Model
     public function isEvolutionProvider(): bool
     {
         return $this->provider === 'evolution_go';
+    }
+
+    public function displayPhoneNumber(): ?string
+    {
+        $observed = $this->isEvolutionProvider()
+            ? PhoneNumber::normalize($this->settings['evolution_connected_phone_number'] ?? null)
+            : null;
+
+        return $observed ?: $this->phone_number;
     }
 
     public function isCloudApiProvider(): bool
