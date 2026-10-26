@@ -107,15 +107,15 @@ class MetaWhatsAppOnboardingController extends Controller
             return response()->json(['message' => $exception->getMessage()], 403);
         }
 
-        $existing = filled($data['phone_number_id'] ?? null)
-            ? WhatsappInstance::query()->where('organization_id', $request->user()->organization_id)
-                ->where('provider', 'whatsapp_cloud_api')->get()
-                ->first(fn (WhatsappInstance $instance) => $instance->cloudApiPhoneNumberId() === $data['phone_number_id'])
-            : null;
-        if ($existing?->status === 'connected') {
-            $onboarding->channelEvent($request->user()->organization, $request->user(), 'onboarding.channel_connected', 'whatsapp_meta', ['instance_id' => $existing->id, 'status' => 'connected']);
-
-            return response()->json(['message' => 'Este WhatsApp já está conectado.', 'instance_id' => $existing->id, 'redirect_url' => $this->redirectUrl($data)]);
+        // A saved connected state does not prove that the old token still has access.
+        // Every new consent must consume its grant and validate the freshly issued token.
+        $fingerprint = hash('sha256', json_encode([
+            $request->user()->id, $data['code'], $data['waba_id'], $data['phone_number_id'] ?? null, $data['connection_mode'],
+        ], JSON_THROW_ON_ERROR));
+        $completed = $onboarding->completedMetaAuthorization($request->user()->organization, $data['onboarding_token'], $fingerprint);
+        if ($completed) {
+            return response()->json(['message' => 'WhatsApp conectado diretamente à Meta com sucesso.',
+                'instance_id' => $completed->id, 'redirect_url' => $this->redirectUrl($data)]);
         }
         if (! $onboarding->consumeMetaAuthorization($request->user()->organization, $data['onboarding_token'])) {
             return response()->json(['message' => 'Esta autorização expirou. Inicie novamente a conexão com a Meta.'], 419);
@@ -132,6 +132,8 @@ class MetaWhatsAppOnboardingController extends Controller
                 'ip_address' => $request->ip(),
                 'metadata' => ['whatsapp_instance_id' => $instance->id, 'phone_number_id_suffix' => substr((string) $instance->cloudApiPhoneNumberId(), -4)],
             ]);
+
+            $onboarding->completeMetaAuthorization($request->user()->organization, $data['onboarding_token'], $fingerprint, $instance);
 
             return response()->json([
                 'message' => 'WhatsApp conectado diretamente à Meta com sucesso.',
