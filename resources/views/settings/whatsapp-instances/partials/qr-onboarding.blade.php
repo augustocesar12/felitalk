@@ -11,6 +11,11 @@
             <div class="modal-body" style="padding:24px;">
                 <form id="whatsappOnboardingForm">
                     @csrf
+                    <div id="whatsappOnboardingNameBlock" style="margin-bottom:18px;">
+                        <label class="form-label-erpro" for="whatsappOnboardingName">Nome do novo canal (opcional)</label>
+                        <input type="text" name="name" id="whatsappOnboardingName" class="form-control-erpro" maxlength="255" placeholder="Ex.: Comercial ou Suporte">
+                        <div style="font-size:12px;color:#6b7280;margin-top:6px;">Se uma conexão existente for retomada, seu nome será mantido. Para renomeá-la, use Preferências.</div>
+                    </div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:18px;">
                         <button type="button" class="btn-primary-erpro whatsapp-pairing-mode" data-mode="qr" style="justify-content:center;">
                             <i class="bi bi-qr-code"></i> QR Code
@@ -66,6 +71,8 @@
     const spinner = document.getElementById('whatsappOnboardingSpinner');
     const modeInput = document.getElementById('whatsappOnboardingMode');
     const phoneInput = document.getElementById('whatsappOnboardingPhone');
+    const nameInput = document.getElementById('whatsappOnboardingName');
+    const nameBlock = document.getElementById('whatsappOnboardingNameBlock');
     const phoneBlock = document.getElementById('whatsappOnboardingPhoneBlock');
     const qrHelp = document.getElementById('whatsappOnboardingQrHelp');
     const submit = document.getElementById('whatsappOnboardingSubmit');
@@ -222,7 +229,7 @@
                     'X-Correlation-ID': correlationId,
                 },
                 credentials: 'same-origin',
-                body: JSON.stringify({mode: modeInput.value, phone: phoneInput.value, instance_id: selectedInstanceId}),
+                body: JSON.stringify({mode: modeInput.value, phone: phoneInput.value, instance_id: selectedInstanceId, name: selectedInstanceId ? null : nameInput.value.trim() || null}),
             }, 20000);
             const data = await response.json();
             correlationId = data.correlation_id || correlationId;
@@ -265,6 +272,8 @@
     retry.addEventListener('click', startConnection);
     document.getElementById('whatsappOnboardingModal')?.addEventListener('show.bs.modal', event => {
         selectedInstanceId = event.relatedTarget?.dataset.instanceId || null;
+        nameBlock.hidden = Boolean(selectedInstanceId);
+        nameInput.disabled = Boolean(selectedInstanceId);
     });
     document.getElementById('whatsappOnboardingModal')?.addEventListener('hidden.bs.modal', () => {
         clearInterval(statusTimer);

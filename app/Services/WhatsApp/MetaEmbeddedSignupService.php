@@ -209,6 +209,7 @@ class MetaEmbeddedSignupService
         $accessToken = (string) $tokenResponse->json('access_token');
         $wabaId = (string) $payload['waba_id'];
         $connectionMode = (string) $payload['connection_mode'];
+        $name = trim($payload['name'] ?? '');
         $phoneNumberId = (string) ($payload['phone_number_id'] ?? '');
         $request = $this->authorizedRequest($accessToken);
 
@@ -230,7 +231,7 @@ class MetaEmbeddedSignupService
         }
 
         return Cache::lock('meta-phone:'.$phoneNumberId, 90)->block(15, function () use (
-            $organization, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $connectionMode, $request
+            $organization, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $connectionMode, $request, $name
         ) {
             $existing = WhatsappInstance::query()
                 ->where('provider', 'whatsapp_cloud_api')
@@ -262,7 +263,7 @@ class MetaEmbeddedSignupService
                 throw new RuntimeException($this->apiError($subscribe->json(), 'Não foi possível assinar os webhooks da conta WhatsApp.'));
             }
 
-            return DB::transaction(function () use ($organization, $existing, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $twoStepPin, $connectionMode) {
+            return DB::transaction(function () use ($organization, $existing, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $twoStepPin, $connectionMode, $name) {
                 $instance = $existing ?: new WhatsappInstance;
                 $currentSettings = array_merge(AutomationSettingsService::defaultSettings(), $instance->settings ?? []);
                 $currentSettings['cloud_api_access_token'] = 'enc::'.Crypt::encryptString($accessToken);
@@ -289,7 +290,7 @@ class MetaEmbeddedSignupService
 
                 $instance->forceFill([
                     'organization_id' => $organization->id,
-                    'name' => $instance->exists ? $instance->name : 'WhatsApp Meta · '.($phone['verified_name'] ?? 'Principal'),
+                    'name' => $instance->exists ? $instance->name : ($name !== '' ? $name : 'WhatsApp Meta · '.($phone['verified_name'] ?? 'Principal')),
                     'provider' => 'whatsapp_cloud_api',
                     'instance_key' => $instance->exists ? $instance->instance_key : 'meta-'.Str::lower(Str::random(16)),
                     'base_url' => 'https://graph.facebook.com',
