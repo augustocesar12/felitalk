@@ -137,6 +137,9 @@
                     </div>
                 @elseif($state->current_step === 'channel')
                     <h2>Conecte o WhatsApp</h2><p>Os providers abaixo são exibidos conforme os entitlements liberados pelo ERPRO.</p>
+                    @if($metaAllowed)
+                        @include('settings.whatsapp-instances.partials.meta-channel-name')
+                    @endif
                     <div id="metaSignupStatus" role="status" style="font-size:13px;color:#475569;margin:8px 0"></div>
                     @if($metaAllowed)<button type="button" id="metaSignupButton" class="btn-primary-erpro">Conectar com a Meta</button>@endif
                     @if($evolutionAllowed)<button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal">Conectar por QR Code</button>@endif

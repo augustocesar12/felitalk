@@ -24,6 +24,59 @@ class WhatsappOnboardingReliabilityTest extends TestCase
         config()->set('services.evolution_go.default_country_code', '55');
     }
 
+    #[DataProvider('channelNames')]
+    public function test_new_channel_accepts_optional_name_without_renaming_on_reconnect(?string $name, string $expected, string $mode): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://evolution.test/instance/create' => Http::response(['data' => ['id' => 'named-remote', 'token' => 'token-1']]),
+            'http://evolution.test/instance/connect' => Http::response(['data' => ['Qrcode' => 'qr', 'PairingCode' => '1234']]),
+            'http://evolution.test/instance/pair' => Http::response(['data' => ['PairingCode' => '1234']]),
+            'http://evolution.test/instance/status' => Http::response(['data' => ['Connected' => true, 'LoggedIn' => true]]),
+        ]);
+        $admin = $this->admin();
+        $this->actingAs($admin)->postJson(route('onboarding.whatsapp.connect'), [
+            'mode' => $mode, 'phone' => '11999999999', 'name' => $name,
+        ])->assertOk();
+        $instance = WhatsappInstance::query()->sole();
+        $this->assertSame($expected, $instance->name);
+        $this->assertStringStartsWith('org-'.$admin->organization_id.'-', $instance->instance_key);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/instance/create')
+            && ! str_contains(json_encode($request->data()), $expected));
+        $instance->update(['phone_number' => '5511999999999']);
+
+        foreach ([null, $instance->id] as $selectedId) {
+            $this->postJson(route('onboarding.whatsapp.connect'), [
+                'mode' => 'qr', 'instance_id' => $selectedId, 'name' => 'Não substituir',
+            ])->assertOk()->assertJsonPath('code', 'already_connected');
+            $this->assertSame($expected, $instance->fresh()->name);
+            $this->assertDatabaseCount('whatsapp_instances', 1);
+        }
+    }
+
+    public static function channelNames(): array
+    {
+        return [
+            'legacy' => [null, 'WhatsApp principal', 'qr'],
+            'blank' => ['   ', 'WhatsApp principal', 'qr'],
+            'custom qr' => ['  Comercial São Paulo  ', 'Comercial São Paulo', 'qr'],
+            'custom pairing' => ['Suporte', 'Suporte', 'pairing_code'],
+            'maximum length' => [str_repeat('á', 255), str_repeat('á', 255), 'qr'],
+        ];
+    }
+
+    public function test_invalid_channel_names_are_rejected_without_provider_io(): void
+    {
+        Http::fake();
+        $this->actingAs($this->admin());
+        foreach ([str_repeat('á', 256), ['invalid']] as $name) {
+            $this->postJson(route('onboarding.whatsapp.connect'), ['mode' => 'qr', 'name' => $name])
+                ->assertUnprocessable()->assertJsonValidationErrors('name');
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('whatsapp_instances', 0);
+    }
+
     public function test_qr_is_normalized_directly_from_connect_response_without_extra_request(): void
     {
         Http::fake([

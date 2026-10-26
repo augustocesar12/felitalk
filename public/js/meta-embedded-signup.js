@@ -2,12 +2,14 @@
     const script = document.currentScript;
     const button = document.getElementById('metaSignupButton');
     const status = document.getElementById('metaSignupStatus');
+    const nameInput = document.getElementById('metaSignupName');
     if (!button || !status || !script) return;
 
     let publicConfig = null;
     let authorizationCode = null;
     let signupData = null;
     let connectionMode = null;
+    let instanceName = null;
     let submitting = false;
     let submitted = false;
     let active = false;
@@ -92,6 +94,7 @@
                     waba_id: String(signupData.waba_id),
                     phone_number_id: signupData.phone_number_id ? String(signupData.phone_number_id) : null,
                     connection_mode: connectionMode,
+                    name: instanceName,
                     onboarding_token: publicConfig.onboarding_token,
                     ...(script.dataset.returnTo ? {return_to: script.dataset.returnTo} : {})
                 })
@@ -137,6 +140,8 @@
     });
 
     button.addEventListener('click', async () => {
+        if (nameInput && !nameInput.reportValidity()) return;
+        instanceName = nameInput?.value.trim() || null;
         const currentAttempt = ++attempt;
         attemptId = `${Date.now()}-${currentAttempt}-${Math.random().toString(36).slice(2, 14)}`;
         button.disabled = true;
