@@ -20,6 +20,9 @@
             @else
                 <p style="margin:7px 0 0;color:#475569;line-height:1.55;">Nenhum provider de WhatsApp está liberado para esta organização na licença atualmente reconhecida pelo FeliTalk.</p>
             @endif
+            @if($metaAllowed)
+                @include('settings.whatsapp-instances.partials.meta-channel-name')
+            @endif
             <div id="metaSignupStatus" role="status" style="font-size:13px;color:#475569;margin-top:8px;"></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">

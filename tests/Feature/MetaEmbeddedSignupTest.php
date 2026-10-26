@@ -7,11 +7,13 @@ use App\Models\Organization;
 use App\Models\PlatformAuditLog;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Onboarding\OnboardingManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class MetaEmbeddedSignupTest extends TestCase
@@ -216,7 +218,8 @@ class MetaEmbeddedSignupTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_client_connects_meta_account_without_pasting_credentials(): void
+    #[DataProvider('channelNames')]
+    public function test_client_connects_meta_account_without_pasting_credentials(?string $name, string $expected): void
     {
         $user = $this->tenantAdmin();
         $this->metaSetting();
@@ -245,9 +248,12 @@ class MetaEmbeddedSignupTest extends TestCase
             'waba_id' => '445566778899',
             'phone_number_id' => '998800112233',
             'onboarding_token' => $token,
+            'name' => $name,
         ])->assertOk()->assertJsonPath('message', 'WhatsApp conectado diretamente à Meta com sucesso.');
 
         $instance = WhatsappInstance::query()->firstOrFail();
+        $this->assertSame($expected, $instance->name);
+        $this->assertSame('Cliente Exemplo', $instance->settings['cloud_api_verified_name']);
         $this->assertSame($user->organization_id, $instance->organization_id);
         $this->assertSame('whatsapp_cloud_api', $instance->provider);
         $this->assertSame('connected', $instance->status);
@@ -262,6 +268,49 @@ class MetaEmbeddedSignupTest extends TestCase
         $this->assertStringNotContainsString('customer-authorized-access-token', $raw);
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/998800112233/register'));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/445566778899/subscribed_apps'));
+
+        // Reauthorization and an already-connected repeat must not rename the channel.
+        foreach (['disconnected', 'connected'] as $status) {
+            $this->travel(61)->seconds();
+            $instance->update(['status' => $status]);
+            $nextToken = $this->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+            $this->postJson(route('settings.whatsapp.meta.connect'), [
+                'code' => 'new-authorization-code', 'waba_id' => '445566778899',
+                'phone_number_id' => '998800112233', 'onboarding_token' => $nextToken,
+                'name' => 'Não substituir',
+            ])->assertOk();
+            $this->assertSame($expected, $instance->fresh()->name);
+            $this->assertDatabaseCount('whatsapp_instances', 1);
+        }
+        Http::assertNotSent(fn ($request) => isset($request->data()['name']));
+    }
+
+    public static function channelNames(): array
+    {
+        return [
+            'legacy' => [null, 'WhatsApp Meta · Cliente Exemplo'],
+            'blank' => ['   ', 'WhatsApp Meta · Cliente Exemplo'],
+            'custom' => ['  Comercial São Paulo  ', 'Comercial São Paulo'],
+            'maximum length' => [str_repeat('á', 255), str_repeat('á', 255)],
+        ];
+    }
+
+    public function test_invalid_channel_names_do_not_consume_authorization_or_call_meta(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        Http::fake();
+        $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        foreach ([str_repeat('á', 256), ['invalid']] as $name) {
+            $this->postJson(route('settings.whatsapp.meta.connect'), [
+                'code' => 'code', 'waba_id' => '445566778899', 'phone_number_id' => '998800112233',
+                'onboarding_token' => $token, 'name' => $name,
+            ])->assertUnprocessable()->assertJsonValidationErrors('name');
+        }
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('whatsapp_instances', 0);
+        $this->assertTrue(app(OnboardingManager::class)
+            ->consumeMetaAuthorization($user->organization, $token));
     }
 
     public function test_coexistence_resolves_one_business_app_number_without_registration_or_pin(): void
@@ -281,10 +330,12 @@ class MetaEmbeddedSignupTest extends TestCase
         $this->postJson(route('settings.whatsapp.meta.connect'), [
             'code' => 'private-authorization-code', 'waba_id' => '445566778899',
             'connection_mode' => 'coexistence', 'onboarding_token' => $token,
+            'name' => 'Suporte Business App',
         ])->assertOk();
 
         $instance = WhatsappInstance::query()->sole();
         $this->assertSame('222', $instance->cloudApiPhoneNumberId());
+        $this->assertSame('Suporte Business App', $instance->name);
         $this->assertSame('coexistence', $instance->settings['cloud_api_connection_mode']);
         $this->assertSame('embedded_signup', $instance->settings['cloud_api_authorization_flow']);
         $this->assertArrayNotHasKey('cloud_api_two_step_pin', $instance->settings);

@@ -99,6 +99,7 @@ class MetaWhatsAppOnboardingController extends Controller
             'phone_number_id' => ['required_if:connection_mode,cloud_api', 'nullable', 'string', 'regex:/^[0-9]+$/', 'max:40'],
             'onboarding_token' => ['required', 'string', 'size:64'],
             'return_to' => ['nullable', 'in:onboarding'],
+            'name' => ['nullable', 'string', 'max:255'],
         ]);
         try {
             $onboarding->assertProviderAllowed($request->user()->organization, 'whatsapp_meta');
