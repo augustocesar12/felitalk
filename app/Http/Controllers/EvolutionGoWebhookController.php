@@ -62,6 +62,11 @@ class EvolutionGoWebhookController extends Controller
             return $authorization;
         }
 
+        $routeInstance = $this->routeWhatsappInstance($request);
+        if ($routeInstance && ! $routeInstance->is_active) {
+            return response()->json(['success' => true, 'ignored' => true, 'reason' => 'instance_inactive']);
+        }
+
         try {
             $payload = $request->all();
             $eventName = $this->normalizeWebhookEventName(

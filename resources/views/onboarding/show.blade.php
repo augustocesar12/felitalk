@@ -142,9 +142,17 @@
                     @endif
                     <div id="metaSignupStatus" role="status" style="font-size:13px;color:#475569;margin:8px 0"></div>
                     @if($metaAllowed)<button type="button" id="metaSignupButton" class="btn-primary-erpro">Conectar com a Meta</button>@endif
-                    @if($evolutionAllowed)<button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal">Conectar por QR Code</button>@endif
+                    @if($evolutionAllowed)<button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal" data-connection-intent="add">Adicionar canal por QR Code</button>@endif
                     @if(!$metaAllowed && !$evolutionAllowed)<div class="alert alert-warning">Nenhum provider de WhatsApp está liberado nesta licença.</div>@endif
-                    @foreach($instances as $instance)<div class="ob-row"><span>{{ $instance->name }}</span><strong>{{ $instance->status === 'connected' ? 'Conectado' : 'Precisa de atenção' }}</strong></div>@endforeach
+                    @foreach($instances as $instance)
+                        <div class="ob-row" style="flex-wrap:wrap;gap:10px;">
+                            <div><strong>{{ $instance->name }}</strong><div>@include('settings.whatsapp-instances.partials.phone-number')</div></div>
+                            <span>{{ $instance->status === 'connected' ? 'Conectado' : 'Precisa de atenção' }}</span>
+                            @if(auth()->user()->canManageWhatsappInstances())
+                                <div style="flex-basis:100%;">@include('settings.whatsapp-instances.partials.instance-actions', ['instanceReturnTo' => 'onboarding'])</div>
+                            @endif
+                        </div>
+                    @endforeach
                 @elseif($state->current_step === 'departments')
                     <h2>Departamentos</h2><p>O menu inicial continuará sendo construído dinamicamente a partir destes departamentos.</p>
                     @foreach($departments as $department)
