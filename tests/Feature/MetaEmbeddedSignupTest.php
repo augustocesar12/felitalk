@@ -477,6 +477,13 @@ class MetaEmbeddedSignupTest extends TestCase
             'is_active' => true,
             'settings' => ['cloud_api_phone_number_id' => '998800112233'],
         ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/oauth/access_token*' => Http::response(['access_token' => 'new-authorized-token']),
+            '*/445566778899/phone_numbers*' => Http::response(['data' => [['id' => '998800112233', 'display_phone_number' => '5511999998598']]]),
+            '*/998800112233/register' => Http::response(['success' => true]),
+            '*/445566778899/subscribed_apps' => Http::response(['success' => true]),
+        ]);
         $token = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
         $payload = ['code' => 'already-used-code', 'waba_id' => '445566778899', 'phone_number_id' => '998800112233', 'connection_mode' => 'cloud_api', 'onboarding_token' => $token];
 
@@ -484,7 +491,7 @@ class MetaEmbeddedSignupTest extends TestCase
         $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertOk();
 
         $this->assertSame(1, WhatsappInstance::query()->where('provider', 'whatsapp_cloud_api')->count());
-        Http::assertNothingSent();
+        Http::assertSentCount(4); // One verified authorization; replay adds no provider operation.
     }
 
     public function test_meta_managed_credentials_are_hidden_and_preserved_when_editing_preferences(): void
@@ -556,6 +563,65 @@ class MetaEmbeddedSignupTest extends TestCase
             'hub_verify_token' => $setting->verify_token,
             'hub_challenge' => 'challenge-123',
         ]))->assertOk()->assertSeeText('challenge-123');
+    }
+
+    public function test_connected_coexistence_channel_renews_consent_in_place_instead_of_reusing_old_token(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        $instance = WhatsappInstance::create([
+            'organization_id' => $user->organization_id, 'name' => 'Meu canal', 'provider' => 'whatsapp_cloud_api',
+            'instance_key' => 'meta-existing', 'api_key' => '', 'base_url' => 'https://graph.facebook.com',
+            'phone_number' => '5511999998598', 'status' => 'connected', 'is_active' => true,
+            'settings' => ['cloud_api_phone_number_id' => '222', 'cloud_api_access_token' => 'enc::'.Crypt::encryptString('old-token'),
+                'cloud_api_connection_mode' => 'coexistence', 'cloud_api_authorization_flow' => 'embedded_signup'],
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/oauth/access_token*' => Http::response(['access_token' => 'fresh-private-token']),
+            '*/445566778899/phone_numbers*' => Http::response(['data' => [['id' => '222', 'display_phone_number' => '+55 11 99999-8598', 'is_on_biz_app' => true]]]),
+            '*/445566778899/subscribed_apps*' => Http::response(['success' => true]),
+        ]);
+        $grant = $this->actingAs($user)->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $payload = ['code' => 'new-code', 'waba_id' => '445566778899', 'phone_number_id' => '222',
+            'connection_mode' => 'coexistence', 'onboarding_token' => $grant, 'name' => 'Do not rename'];
+        $this->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertOk()->assertJsonPath('instance_id', $instance->id);
+        $instance->refresh();
+        $this->assertSame('fresh-private-token', $instance->cloudApiAccessToken());
+        $this->assertSame('Meu canal', $instance->name);
+        $this->assertSame('5511999998598', $instance->phone_number);
+        $this->assertDatabaseCount('whatsapp_instances', 1);
+        Http::assertSentCount(3);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/register') || str_contains($request->url(), '/messages'));
+        $this->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertOk()->assertJsonPath('instance_id', $instance->id);
+        Http::assertSentCount(3);
+    }
+
+    public function test_connected_channel_cannot_bypass_expired_grant_or_overwrite_identity(): void
+    {
+        $user = $this->tenantAdmin();
+        $this->metaSetting();
+        $instance = WhatsappInstance::create([
+            'organization_id' => $user->organization_id, 'name' => 'Original', 'provider' => 'whatsapp_cloud_api',
+            'instance_key' => 'meta-existing', 'api_key' => '', 'base_url' => 'https://graph.facebook.com',
+            'phone_number' => '5511999998598', 'status' => 'connected', 'is_active' => true,
+            'settings' => ['cloud_api_phone_number_id' => '222', 'cloud_api_access_token' => 'old-token',
+                'cloud_api_connection_mode' => 'coexistence', 'cloud_api_authorization_flow' => 'embedded_signup'],
+        ]);
+        $settings = $instance->settings;
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/oauth/access_token*' => Http::response(['access_token' => 'fresh-token']),
+            '*/445566778899/phone_numbers*' => Http::response(['data' => [['id' => '222', 'display_phone_number' => '+55 11 99999-0000', 'is_on_biz_app' => true]]]),
+        ]);
+        $payload = ['code' => 'new-code', 'waba_id' => '445566778899', 'phone_number_id' => '222', 'connection_mode' => 'coexistence', 'onboarding_token' => str_repeat('x', 64)];
+        $this->actingAs($user)->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertStatus(419);
+        Http::assertNothingSent();
+        $payload['onboarding_token'] = $this->getJson(route('settings.whatsapp.meta.configuration'))->json('onboarding_token');
+        $this->postJson(route('settings.whatsapp.meta.connect'), $payload)->assertUnprocessable()->assertJsonPath('message', 'A autorização retornou outro número para este canal. O histórico foi preservado; revise a conta selecionada na Meta.');
+        $this->assertSame($settings, $instance->fresh()->settings);
+        $this->assertSame('5511999998598', $instance->fresh()->phone_number);
+        Http::assertSentCount(2);
     }
 
     private function tenantAdmin(): User
