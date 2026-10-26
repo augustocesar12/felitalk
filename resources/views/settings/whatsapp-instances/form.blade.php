@@ -41,8 +41,8 @@
 
         <div class="row g-3">
             <div class="col-md-6">
-                <label class="form-label-erpro">Nome deste canal</label>
-                <input type="text" name="name" class="form-control-erpro" value="{{ old('name', $instance->name) }}" required>
+                <label class="form-label-erpro" for="whatsappInstanceName">Nome deste canal</label>
+                <input type="text" id="whatsappInstanceName" name="name" class="form-control-erpro" maxlength="255" value="{{ old('name', $instance->name) }}" required>
                 <div style="font-size:12px;color:#6b7280;margin-top:4px;">Exemplo: Atendimento principal ou Secretaria.</div>
             </div>
             @if($isEdit && ! $isMetaManaged && ! $showTechnical)
