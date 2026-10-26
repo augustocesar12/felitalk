@@ -648,7 +648,7 @@ class WhatsappInstanceController extends Controller
             return Organization::query()->find($request->user()->organization_id);
         }
 
-        return Organization::query()->orderBy('id')->first();
+        return null;
     }
 
     private function authorizeOrganization(Request $request, WhatsappInstance $instance): void
