@@ -367,6 +367,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
         Route::post('/', [WhatsappInstanceController::class, 'store'])->name('store');
         Route::get('/{instance}/edit', [WhatsappInstanceController::class, 'edit'])->name('edit');
         Route::put('/{instance}', [WhatsappInstanceController::class, 'update'])->name('update');
+        Route::delete('/{instance}', [WhatsappInstanceController::class, 'destroy'])->name('destroy');
         Route::post('/{instance}/test', [WhatsappInstanceController::class, 'test'])->name('test');
         Route::post('/{instance}/test-email', [WhatsappInstanceController::class, 'testEmail'])->name('test-email');
         Route::post('/{instance}/test-portal-notification', [WhatsappInstanceController::class, 'testPortalNotification'])->name('test-portal-notification');
