@@ -97,3 +97,26 @@ Ao concluir a implementação local, ainda não havia commit, push ou publicaç�
 Revisão visual autenticada e validação com provider real continuam separadas;
 nenhum canal real foi removido nos testes. A publicação posterior, autorizada
 separadamente, exige CI Linux e confirmação da release e readiness.
+
+## Acesso assistido de configuração
+
+O modo de suporte `configure` permite explicitamente `onboarding.whatsapp.connect`,
+`onboarding.whatsapp.status` e `settings.whatsapp-instances.destroy`. Antes desta
+correção, a tela de canais era acessível, mas gerar QR retornava HTTP 403 no
+middleware de acesso assistido. Não foi usado wildcard nem liberado o onboarding
+inteiro. As três operações continuam bloqueadas no modo somente leitura.
+
+São preservadas a duração/revogação da sessão, identidade do operador na sessão,
+auditoria por operador/usuário representado/tenant, permissões do administrador
+representado, entitlement de conexão, isolamento por organização e confirmação
+da remoção lógica. Isso não autoriza envios de teste, alteração de credenciais de
+usuários, logout remoto nem exclusão física. A reconexão real exige pareamento no
+aparelho; teste com provider fake não comprova esse pareamento.
+
+Validação local desta correção: 738 testes PHP / 4261 assertions (12 testes
+específicos de suporte / 83 assertions), 18 testes JavaScript, Pint, lint PHP,
+Composer validate/platform requirements, build e diff check aprovados. O teste
+de reconexão reproduziu HTTP 403 antes da alteração. Sem migrations, endpoints
+novos, alteração no Governor ou publicação nesta etapa. O `npm ci` apontou quatro
+alertas de dependências (dois altos e dois críticos); não houve atualização do
+lockfile nem correção automática de dependências fora deste escopo.
