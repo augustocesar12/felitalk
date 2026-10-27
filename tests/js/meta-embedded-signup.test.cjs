@@ -6,18 +6,20 @@ const path = require('node:path');
 
 const source = fs.readFileSync(path.join(__dirname, '../../public/js/meta-embedded-signup.js'), 'utf8');
 
-function setup(returnTo = '') {
+function setup(returnTo = '', name = null) {
     const handlers = {};
     const requests = [];
     const diagnostics = [];
+    const contexts = [];
     const button = {disabled: false, addEventListener: (_, handler) => { handlers.click = handler; }};
     const status = {textContent: '', style: {}};
+    const nameInput = name === null ? null : {value: name, reportValidity() { return this.value.length <= 255; }};
     let loginCallback;
     let loginOptions;
     const context = {
         document: {
-            currentScript: {dataset: {configurationUrl: '/configuration', diagnosticsUrl: '/diagnostics', connectUrl: '/connect', returnTo}},
-            getElementById: id => id === 'metaSignupButton' ? button : status,
+            currentScript: {dataset: {configurationUrl: '/configuration', diagnosticsUrl: '/diagnostics', connectUrl: '/connect', returnTo, organizationId: '6'}},
+            getElementById: id => ({metaSignupButton: button, metaSignupStatus: status, metaSignupName: nameInput})[id],
             querySelector: () => ({content: 'csrf-token'})
         },
         window: {
@@ -29,6 +31,7 @@ function setup(returnTo = '') {
             }
         },
         fetch: async (url, options) => {
+            contexts.push(options.headers['X-Organization-ID']);
             if (url === '/configuration') return {ok: true, json: async () => ({
                 app_id: '1', configuration_id: '2', graph_version: 'v23.0', onboarding_token: 'nonce'
             })};
@@ -44,7 +47,7 @@ function setup(returnTo = '') {
     };
     vm.runInNewContext(source, context);
     return {
-        button, status, handlers, requests, diagnostics,
+        button, status, nameInput, handlers, requests, diagnostics, contexts,
         click: () => handlers.click(),
         login: response => loginCallback(response),
         options: () => loginOptions,
@@ -55,6 +58,54 @@ function setup(returnTo = '') {
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('Meta configuration diagnostics and consent carry the tenant of the rendered page', async () => {
+    const ui = setup();
+    await ui.click();
+    ui.login({authResponse: {code: 'private-code'}});
+    ui.message('FINISH', {waba_id: '100', phone_number_id: '200'});
+    await flush();
+    assert.ok(ui.contexts.length >= 3);
+    assert.equal(ui.contexts.every(context => context === '6'), true);
+});
+
+test('internal name is trimmed and captured before signup without reaching Meta or diagnostics', async () => {
+    const ui = setup('', '  Comercial São Paulo  ');
+    await ui.click();
+    ui.nameInput.value = 'Alterado durante a autorização';
+    ui.login({authResponse: {code: 'private-code'}});
+    ui.message('FINISH', {waba_id: '100', phone_number_id: '200'});
+    await flush();
+    assert.equal(ui.requests[0].name, 'Comercial São Paulo');
+    assert.doesNotMatch(JSON.stringify(ui.options()), /Comercial|Alterado/);
+    assert.doesNotMatch(JSON.stringify(ui.diagnostics), /Comercial|Alterado/);
+});
+
+test('empty or absent name remains optional for existing clients', async () => {
+    for (const name of [null, '', '   ']) {
+        const ui = setup('', name);
+        await ui.click();
+        ui.login({authResponse: {code: 'private-code'}});
+        ui.message('FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING', {waba_id: '100'});
+        await flush();
+        assert.equal(ui.requests[0].name, null);
+    }
+});
+
+test('invalid name does not open signup and a corrected attempt can proceed', async () => {
+    const ui = setup('', 'a'.repeat(256));
+    await ui.click();
+    assert.equal(ui.options(), undefined);
+    assert.equal(ui.diagnostics.length, 0);
+    assert.equal(ui.requests.length, 0);
+    assert.equal(ui.button.disabled, false);
+    ui.nameInput.value = 'Suporte';
+    await ui.click();
+    ui.login({authResponse: {code: 'private-code'}});
+    ui.message('FINISH', {waba_id: '100', phone_number_id: '200'});
+    await flush();
+    assert.equal(ui.requests[0].name, 'Suporte');
+});
 
 test('FINISH waits for authorization code and submits Cloud API once', async () => {
     const ui = setup();

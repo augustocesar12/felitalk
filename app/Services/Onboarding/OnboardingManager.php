@@ -86,6 +86,7 @@ final class OnboardingManager
             $state->forceFill(['status' => 'in_progress', 'current_step' => $next, 'started_at' => $state->started_at ?? now(),
                 'last_activity_at' => now(), 'last_error' => null, 'metadata' => array_merge($state->metadata ?? [], ['completed_steps' => $completed])])->save();
             $this->event($organization, $actor, 'onboarding.step_completed', $step);
+
             return $state;
         });
     }
@@ -99,6 +100,7 @@ final class OnboardingManager
             throw new RuntimeException('Esta etapa ainda não está disponível.');
         }
         $state->forceFill(['current_step' => $step, 'last_activity_at' => now()])->save();
+
         return $state;
     }
 
@@ -135,11 +137,45 @@ final class OnboardingManager
             if (! is_array($auth) || ($auth['expires_at'] ?? 0) < now()->timestamp || ! hash_equals((string) ($auth['nonce_hash'] ?? ''), hash('sha256', $nonce))) {
                 return false;
             }
-            if (! empty($auth['consumed_at'])) return false;
+            if (! empty($auth['consumed_at'])) {
+                return false;
+            }
             $metadata = $state->metadata ?? [];
             $metadata['meta_authorization']['consumed_at'] = now()->toIso8601String();
             $state->forceFill(['metadata' => $metadata, 'last_activity_at' => now()])->save();
+
             return true;
+        });
+    }
+
+    public function completedMetaAuthorization(Organization $organization, string $nonce, string $fingerprint): ?WhatsappInstance
+    {
+        $auth = $organization->onboarding()->first()?->metadata['meta_authorization'] ?? null;
+        if (! is_array($auth) || ($auth['expires_at'] ?? 0) < now()->timestamp
+            || ! hash_equals((string) ($auth['nonce_hash'] ?? ''), hash('sha256', $nonce))
+            || ! hash_equals((string) ($auth['completion']['fingerprint'] ?? ''), $fingerprint)
+            || empty($auth['consumed_at'])) {
+            return null;
+        }
+
+        return WhatsappInstance::query()->where('organization_id', $organization->id)
+            ->where('provider', 'whatsapp_cloud_api')->where('is_active', true)->where('status', 'connected')
+            ->find($auth['completion']['instance_id'] ?? 0);
+    }
+
+    public function completeMetaAuthorization(Organization $organization, string $nonce, string $fingerprint, WhatsappInstance $instance): void
+    {
+        abort_unless($instance->organization_id === $organization->id, 403);
+        DB::transaction(function () use ($organization, $nonce, $fingerprint, $instance) {
+            $state = OrganizationOnboarding::query()->where('organization_id', $organization->id)->lockForUpdate()->first();
+            $auth = $state?->metadata['meta_authorization'] ?? null;
+            if (! is_array($auth) || empty($auth['consumed_at'])
+                || ! hash_equals((string) ($auth['nonce_hash'] ?? ''), hash('sha256', $nonce))) {
+                return;
+            }
+            $metadata = $state->metadata;
+            $metadata['meta_authorization']['completion'] = ['fingerprint' => $fingerprint, 'instance_id' => $instance->id];
+            $state->forceFill(['metadata' => $metadata])->save();
         });
     }
 
@@ -154,6 +190,7 @@ final class OnboardingManager
                 && data_get($license->snapshot, 'valid') === true
                 && ($license->valid_until === null || $license->valid_until->isFuture());
         $state = $organization->onboarding()->first();
+
         return [
             'application_registration' => $this->applicationRegistered($organization),
             'provisioning' => $this->isProvisioned($organization),
@@ -186,6 +223,7 @@ final class OnboardingManager
             $state->forceFill(['status' => 'completed', 'current_step' => 'review', 'completed_at' => now(), 'last_activity_at' => now(), 'last_error' => null])->save();
             $this->event($organization, $actor, 'onboarding.completed', 'review', ['diagnostics' => $diagnostics]);
         }
+
         return $state;
     }
 
@@ -209,18 +247,34 @@ final class OnboardingManager
 
     private function assertStepReady(Organization $organization, string $step): void
     {
-        if ($step === 'organization' && ! $this->diagnostics($organization)['organization']) throw new RuntimeException('Preencha nome, documento, e-mail e timezone válidos.');
-        if ($step === 'channel' && ! $this->diagnostics($organization)['channel']) throw new RuntimeException('Conecte um canal antes de continuar.');
-        if ($step === 'departments' && ! $this->diagnostics($organization)['departments']) throw new RuntimeException('Configure ao menos um departamento ativo.');
-        if ($step === 'team' && ! $this->diagnostics($organization)['administrator']) throw new RuntimeException('A organização precisa de um administrador ativo.');
-        if ($step === 'operations' && ! $this->diagnostics($organization)['operations']) throw new RuntimeException('Salve a configuração operacional antes de continuar.');
+        if ($step === 'organization' && ! $this->diagnostics($organization)['organization']) {
+            throw new RuntimeException('Preencha nome, documento, e-mail e timezone válidos.');
+        }
+        if ($step === 'channel' && ! $this->diagnostics($organization)['channel']) {
+            throw new RuntimeException('Conecte um canal antes de continuar.');
+        }
+        if ($step === 'departments' && ! $this->diagnostics($organization)['departments']) {
+            throw new RuntimeException('Configure ao menos um departamento ativo.');
+        }
+        if ($step === 'team' && ! $this->diagnostics($organization)['administrator']) {
+            throw new RuntimeException('A organização precisa de um administrador ativo.');
+        }
+        if ($step === 'operations' && ! $this->diagnostics($organization)['operations']) {
+            throw new RuntimeException('Salve a configuração operacional antes de continuar.');
+        }
     }
 
     private function assertLicensed(Organization $organization): void
     {
-        if (! $this->applicationRegistered($organization)) throw new RuntimeException('O FeliTalk ainda não foi registrado no Control Plane do ERPRO.');
-        if (! $this->isProvisioned($organization)) throw new RuntimeException('O ambiente da organização ainda está sendo provisionado pelo ERPRO.');
-        if (! $this->diagnostics($organization)['license']) throw new RuntimeException('A licença precisa estar ativa e validada pelo ERPRO para continuar.');
+        if (! $this->applicationRegistered($organization)) {
+            throw new RuntimeException('O FeliTalk ainda não foi registrado no Control Plane do ERPRO.');
+        }
+        if (! $this->isProvisioned($organization)) {
+            throw new RuntimeException('O ambiente da organização ainda está sendo provisionado pelo ERPRO.');
+        }
+        if (! $this->diagnostics($organization)['license']) {
+            throw new RuntimeException('A licença precisa estar ativa e validada pelo ERPRO para continuar.');
+        }
     }
 
     public function applicationRegistered(Organization $organization): bool
@@ -236,7 +290,9 @@ final class OnboardingManager
 
     private function assertManager(User $actor, Organization $organization): void
     {
-        if ($actor->organization_id !== $organization->id || ! $actor->canManageCompanySettings()) throw new RuntimeException('Usuário sem permissão para administrar este onboarding.');
+        if ($actor->organization_id !== $organization->id || ! $actor->canManageCompanySettings()) {
+            throw new RuntimeException('Usuário sem permissão para administrar este onboarding.');
+        }
     }
 
     private function event(Organization $organization, ?User $actor, string $type, ?string $step, array $metadata = []): void
@@ -256,7 +312,10 @@ final class OnboardingManager
 
     private function initialStatus(Organization $organization): string
     {
-        if ($organization->usesLegacyLocalLicensing()) return 'completed';
+        if ($organization->usesLegacyLocalLicensing()) {
+            return 'completed';
+        }
+
         return $this->isProvisioned($organization) && $organization->licensing_status === 'licensed' ? 'not_started' : 'blocked';
     }
 }

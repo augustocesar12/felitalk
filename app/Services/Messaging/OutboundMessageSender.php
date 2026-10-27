@@ -178,7 +178,7 @@ class OutboundMessageSender
         }
         $deliveryUncertain = false;
         try {
-            DB::transaction(function () use ($message, $response, $conversation, &$deliveryUncertain) {
+            DB::transaction(function () use ($message, $response, $conversation, $instance, &$deliveryUncertain) {
                 $service = $this->messages;
                 $failureClass = null;
                 if ($response['ok'] ?? false) {
@@ -194,6 +194,9 @@ class OutboundMessageSender
                         $deliveryUncertain = true;
                     } else {
                         $service->markAsFailed($message, [
+                            'message' => $instance->isCloudApiProvider()
+                                ? 'A Meta WhatsApp Cloud API recusou o envio da mensagem.'
+                                : 'A Evolution Go recusou o envio da mensagem.',
                             'status' => $response['status'] ?? null,
                             'reason' => 'provider_rejected',
                             'failure_class' => $failureClass->value,

@@ -20,11 +20,14 @@
             @else
                 <p style="margin:7px 0 0;color:#475569;line-height:1.55;">Nenhum provider de WhatsApp está liberado para esta organização na licença atualmente reconhecida pelo FeliTalk.</p>
             @endif
+            @if($metaAllowed)
+                @include('settings.whatsapp-instances.partials.meta-channel-name')
+            @endif
             <div id="metaSignupStatus" role="status" style="font-size:13px;color:#475569;margin-top:8px;"></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
             @if($metaAllowed)<button type="button" id="metaSignupButton" class="btn-primary-erpro"><i class="bi bi-facebook"></i> Conectar com a Meta</button>@endif
-            @if($evolutionAllowed)<button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal"><i class="bi bi-qr-code"></i> Conectar por QR Code</button>@endif
+            @if($evolutionAllowed)<button type="button" class="btn-outline-erpro" data-bs-toggle="modal" data-bs-target="#whatsappOnboardingModal" data-connection-intent="add"><i class="bi bi-qr-code"></i> Adicionar canal por QR Code</button>@endif
             @if(!$metaAllowed && !$evolutionAllowed)<span class="badge-erpro badge-gray">Sem provider contratado</span>@endif
         </div>
     </div>
@@ -54,7 +57,7 @@
                             <div style="font-weight:700;color:#111827;">{{ $instance->name }}</div>
                             <div style="font-size:12px;color:#64748b;">{{ $instance->isCloudApiProvider() ? 'Conexão oficial' : 'Conexão pelo celular' }}</div>
                         </td>
-                        <td>{{ $instance->phone_number ?: 'Aguardando confirmação' }}</td>
+                        <td>@include('settings.whatsapp-instances.partials.phone-number')</td>
                         <td>
                             <span class="badge-erpro {{ $instance->status === 'connected' ? 'badge-green' : ($instance->status === 'error' ? 'badge-red' : 'badge-gray') }}">
                                 {{ ['connected' => 'Conectado', 'pending' => 'Pendente', 'awaiting_pairing' => 'Aguardando celular', 'disconnected' => 'Desconectado', 'error' => 'Precisa de atenção'][$instance->status] ?? 'Em configuração' }}
@@ -76,7 +79,7 @@
             @foreach($instances as $instance)
                 <article class="ft-mobile-record-card">
                     <header><strong>{{ $instance->name }}</strong><span class="ft-mobile-record-status">{{ ['connected' => 'Conectado', 'pending' => 'Pendente', 'awaiting_pairing' => 'Aguardando celular', 'disconnected' => 'Desconectado', 'error' => 'Precisa de atenção'][$instance->status] ?? 'Em configuração' }}</span></header>
-                    <p>{{ $instance->phone_number ?: 'Número aguardando confirmação' }}</p>
+                    <div>@include('settings.whatsapp-instances.partials.phone-number')</div>
                     <details><summary>Ver canal e ações</summary><div class="ft-mobile-record-details">
                         <p><strong>Tipo:</strong> {{ $instance->isCloudApiProvider() ? 'Conexão oficial' : 'Conexão pelo celular' }}</p>
                         <p><strong>Disponível para atendimento:</strong> {{ $instance->is_active ? 'Sim' : 'Não' }}</p>
@@ -101,6 +104,6 @@
 
 @if($metaAllowed)
 @push('scripts')
-<script src="{{ asset('js/meta-embedded-signup.js') }}?v={{ filemtime(public_path('js/meta-embedded-signup.js')) }}" data-configuration-url="{{ route('settings.whatsapp.meta.configuration') }}" data-diagnostics-url="{{ route('settings.whatsapp.meta.diagnostics') }}" data-connect-url="{{ route('settings.whatsapp.meta.connect') }}"></script>
+<script src="{{ asset('js/meta-embedded-signup.js') }}?v={{ filemtime(public_path('js/meta-embedded-signup.js')) }}" data-organization-id="{{ auth()->user()?->organization_id }}" data-configuration-url="{{ route('settings.whatsapp.meta.configuration') }}" data-diagnostics-url="{{ route('settings.whatsapp.meta.diagnostics') }}" data-connect-url="{{ route('settings.whatsapp.meta.connect') }}"></script>
 @endpush
 @endif

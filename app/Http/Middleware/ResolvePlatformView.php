@@ -54,6 +54,8 @@ class ResolvePlatformView
             'settings.message-templates.edit', 'settings.message-templates.update',
             'settings.whatsapp-instances.index', 'settings.whatsapp-instances.create', 'settings.whatsapp-instances.store',
             'settings.whatsapp-instances.edit', 'settings.whatsapp-instances.update',
+            'settings.whatsapp-instances.destroy',
+            'onboarding.whatsapp.connect', 'onboarding.whatsapp.status',
             'help.index'
         );
         $allowed = $accessMode === 'configure' ? $configurationAllowed : $readOnlyAllowed;

@@ -1,5 +1,5 @@
 <div class="modal fade" id="whatsappOnboardingModal" tabindex="-1" aria-labelledby="whatsappOnboardingModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content" style="border:0;border-radius:18px;overflow:hidden;">
             <div class="modal-header" style="padding:22px 24px;">
                 <div>
@@ -9,8 +9,21 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body" style="padding:24px;">
-                <form id="whatsappOnboardingForm">
+                <div style="margin-bottom:16px;font-size:13px;color:#475569;">
+                    Empresa deste canal: <strong>{{ auth()->user()?->organization?->name }}</strong>.
+                    Confira a empresa antes de escanear; não use o telefone de outro cliente.
+                </div>
+                <form id="whatsappOnboardingForm" data-organization-id="{{ auth()->user()?->organization_id }}">
                     @csrf
+                    <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:16px;font-size:13px;">
+                        <input type="checkbox" id="whatsappOnboardingConfirmOrganization" required>
+                        <span>Confirmo que este telefone será cadastrado em <strong>{{ auth()->user()?->organization?->name }}</strong>.</span>
+                    </label>
+                    <div id="whatsappOnboardingNameBlock" style="margin-bottom:18px;">
+                        <label class="form-label-erpro" for="whatsappOnboardingName">Nome do novo canal (opcional)</label>
+                        <input type="text" name="name" id="whatsappOnboardingName" class="form-control-erpro" maxlength="255" placeholder="Ex.: Comercial ou Suporte">
+                        <div style="font-size:12px;color:#6b7280;margin-top:6px;">Se uma conexão existente for retomada, seu nome será mantido. Para renomeá-la, use Preferências.</div>
+                    </div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:18px;">
                         <button type="button" class="btn-primary-erpro whatsapp-pairing-mode" data-mode="qr" style="justify-content:center;">
                             <i class="bi bi-qr-code"></i> QR Code
@@ -58,6 +71,8 @@
 (() => {
     const form = document.getElementById('whatsappOnboardingForm');
     if (!form) return;
+    const organizationId = form.dataset.organizationId;
+    const confirmOrganization = document.getElementById('whatsappOnboardingConfirmOrganization');
 
     const result = document.getElementById('whatsappOnboardingResult');
     const errorBox = document.getElementById('whatsappOnboardingError');
@@ -66,6 +81,8 @@
     const spinner = document.getElementById('whatsappOnboardingSpinner');
     const modeInput = document.getElementById('whatsappOnboardingMode');
     const phoneInput = document.getElementById('whatsappOnboardingPhone');
+    const nameInput = document.getElementById('whatsappOnboardingName');
+    const nameBlock = document.getElementById('whatsappOnboardingNameBlock');
     const phoneBlock = document.getElementById('whatsappOnboardingPhoneBlock');
     const qrHelp = document.getElementById('whatsappOnboardingQrHelp');
     const submit = document.getElementById('whatsappOnboardingSubmit');
@@ -78,8 +95,14 @@
     let loading = false;
     let correlationId = null;
     let selectedInstanceId = null;
+    let connectionIntent = 'resume';
+    let creationAttemptId = null;
+    let modalGeneration = 0;
 
-    const requestId = () => window.crypto?.randomUUID?.() || `wa-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const requestId = () => window.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, value => {
+        const random = Math.floor(Math.random() * 16);
+        return (value === 'x' ? random : (random & 3) | 8).toString(16);
+    });
     const fetchWithTimeout = async (url, options = {}, timeoutMs = 20000) => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -155,19 +178,36 @@
     };
 
     const pollStatus = async () => {
+        const generation = modalGeneration;
+        const instanceId = selectedInstanceId;
+        if (!instanceId) return;
         try {
             const statusUrl = new URL(@json(route('onboarding.whatsapp.status')), window.location.origin);
-            if (selectedInstanceId) statusUrl.searchParams.set('instance_id', selectedInstanceId);
+            statusUrl.searchParams.set('instance_id', instanceId);
             const response = await fetchWithTimeout(statusUrl.toString(), {
                 headers: {
                     'Accept': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-Correlation-ID': correlationId || requestId(),
+                    'X-Organization-ID': organizationId,
                 },
                 credentials: 'same-origin',
             }, 12000);
             const data = await response.json();
-            if (!response.ok) return;
+            if (generation !== modalGeneration) return;
+            if (!response.ok) {
+                if (data.code === 'organization_context_changed') {
+                    clearInterval(statusTimer);
+                    clearTimeout(expiryTimer);
+                    qrImage.hidden = true;
+                    pairingCode.hidden = true;
+                    spinner.hidden = true;
+                    retry.hidden = true;
+                    errorBox.textContent = data.message;
+                    errorBox.hidden = false;
+                }
+                return;
+            }
 
             if (data.connected) {
                 clearInterval(statusTimer);
@@ -176,7 +216,7 @@
                 qrImage.hidden = true;
                 pairingCode.hidden = true;
                 retry.hidden = true;
-                setTimeout(() => window.location.reload(), 1200);
+                setTimeout(() => { if (generation === modalGeneration) window.location.reload(); }, 1200);
                 return;
             }
 
@@ -198,6 +238,12 @@
 
     const startConnection = async () => {
         if (loading) return;
+        if (!confirmOrganization.checked) {
+            errorBox.textContent = 'Confirme a empresa antes de conectar o telefone.';
+            errorBox.hidden = false;
+            return;
+        }
+        const generation = modalGeneration;
         setLoading(true);
         correlationId = requestId();
         errorBox.hidden = true;
@@ -220,12 +266,21 @@
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-Correlation-ID': correlationId,
+                    'X-Organization-ID': organizationId,
                 },
                 credentials: 'same-origin',
-                body: JSON.stringify({mode: modeInput.value, phone: phoneInput.value, instance_id: selectedInstanceId}),
+                body: JSON.stringify({
+                    mode: modeInput.value, phone: phoneInput.value, intent: connectionIntent,
+                    confirm_organization: confirmOrganization.checked,
+                    instance_id: connectionIntent === 'add' ? null : selectedInstanceId,
+                    attempt_id: connectionIntent === 'add' ? creationAttemptId : null,
+                    name: connectionIntent === 'reconnect' ? null : nameInput.value.trim() || null,
+                }),
             }, 20000);
             const data = await response.json();
+            if (generation !== modalGeneration) return;
             correlationId = data.correlation_id || correlationId;
+            if (data.instance_id) selectedInstanceId = data.instance_id;
             if (!response.ok) {
                 const reference = data.correlation_id ? ` Referência: ${data.correlation_id}.` : '';
                 throw new Error((data.message || 'Não foi possível iniciar a conexão.') + reference);
@@ -244,6 +299,7 @@
             statusTimer = setInterval(pollStatus, 4000);
             pollStatus();
         } catch (error) {
+            if (generation !== modalGeneration) return;
             form.hidden = false;
             result.hidden = true;
             errorBox.textContent = error.name === 'AbortError'
@@ -251,7 +307,7 @@
                 : error.message;
             errorBox.hidden = false;
         } finally {
-            setLoading(false);
+            if (generation === modalGeneration) setLoading(false);
         }
     };
 
@@ -264,9 +320,25 @@
     });
     retry.addEventListener('click', startConnection);
     document.getElementById('whatsappOnboardingModal')?.addEventListener('show.bs.modal', event => {
+        modalGeneration++;
+        clearInterval(statusTimer);
+        clearTimeout(expiryTimer);
         selectedInstanceId = event.relatedTarget?.dataset.instanceId || null;
+        connectionIntent = selectedInstanceId ? 'reconnect' : event.relatedTarget?.dataset.connectionIntent || 'resume';
+        if (connectionIntent === 'add') creationAttemptId ||= requestId();
+        nameBlock.hidden = connectionIntent === 'reconnect';
+        nameInput.disabled = connectionIntent === 'reconnect';
+        document.getElementById('whatsappOnboardingModalLabel').textContent = connectionIntent === 'add' ? 'Adicionar canal pelo aplicativo' : 'Conectar pelo aplicativo';
+        form.hidden = false;
+        result.hidden = true;
+        errorBox.hidden = true;
+        qrImage.hidden = true;
+        pairingCode.hidden = true;
+        retry.hidden = true;
+        setLoading(false);
     });
     document.getElementById('whatsappOnboardingModal')?.addEventListener('hidden.bs.modal', () => {
+        modalGeneration++;
         clearInterval(statusTimer);
         clearTimeout(expiryTimer);
         setLoading(false);
