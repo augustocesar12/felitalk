@@ -65,6 +65,7 @@ jobs:
         run: |
           composer validate --strict
           composer install --no-interaction --prefer-dist
+          composer check-platform-reqs
           npm ci
           cp .env.example .env
       - name: Formatting and PHP lint
@@ -83,7 +84,7 @@ jobs:
           DB_DATABASE: ':memory:'
         run: |
           php artisan test
-          node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs
+          node --test tests/js/*.test.js tests/js/*.test.cjs
           bash -n deployment/deploy-release.sh deployment/felitalk-release-runtime.sh
           python3 tests/deployment/test_runtime_permissions.py
           npm run build

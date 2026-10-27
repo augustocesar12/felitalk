@@ -12,8 +12,8 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Onboarding\OnboardingManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -70,7 +70,7 @@ class CompleteOnboardingTest extends TestCase
         $this->actingAs($admin)->get(route('settings.whatsapp-instances.index'))
             ->assertOk()
             ->assertSee('Conectar com a Meta')
-            ->assertDontSee('Conectar por QR Code');
+            ->assertDontSee('Adicionar canal por QR Code');
     }
 
     public function test_licensed_tenant_with_evolution_instance_can_see_both_provider_options(): void
@@ -96,14 +96,16 @@ class CompleteOnboardingTest extends TestCase
         $this->actingAs($admin)->get(route('settings.whatsapp-instances.index'))
             ->assertOk()
             ->assertSee('Conectar com a Meta')
-            ->assertSee('Conectar por QR Code');
+            ->assertSee('Adicionar canal por QR Code')
+            ->assertSee('data-connection-intent="add"', false);
 
         $this->actingAs($admin)->post(route('onboarding.start'))->assertSessionHas('success');
         $this->actingAs($admin)->post(route('onboarding.steps.complete', 'organization'))->assertSessionHas('success');
         $this->actingAs($admin)->get(route('onboarding.show'))
             ->assertOk()
             ->assertSee('Conectar com a Meta')
-            ->assertSee('Conectar por QR Code');
+            ->assertSee('Adicionar canal por QR Code')
+            ->assertSee('data-connection-intent="add"', false);
     }
 
     public function test_admin_dashboard_shows_tenant_scoped_channel_indicators_and_meta_readiness(): void
@@ -166,7 +168,7 @@ class CompleteOnboardingTest extends TestCase
             ->assertOk()
             ->assertDontSee('Conectar com a Meta')
             ->assertSee('Meta/Cloud API não está liberada')
-            ->assertSee('Conectar por QR Code');
+            ->assertSee('Adicionar canal por QR Code');
     }
 
     public function test_final_diagnostic_completes_idempotently_without_cross_tenant_resources(): void
@@ -240,6 +242,7 @@ class CompleteOnboardingTest extends TestCase
             'licensing_external_id' => (string) Str::uuid(), 'licensing_status' => $status,
         ]);
         $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+
         return [$organization, $admin];
     }
 

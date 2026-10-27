@@ -61,6 +61,9 @@ class ConversationCreationAtomicMySqlTest extends TestCase
             foreach (['duplicate', 'four', 'same_channel', 'different_channel', 'different_contact', 'different_tenant', 'menu_off', 'external', 'internal', 'open', 'reopen', 'old_closed', 'rollback', 'assignment', 'timeout', 'deadlock'] as $variant) {
                 $this->scenario($isolation, 'off', 'evolution_go', $variant);
             }
+            foreach (['off', 'shadow', 'enforce'] as $mode) {
+                $this->scenario($isolation, $mode, 'evolution_go', 'observed_identity');
+            }
         }
     }
 
@@ -78,6 +81,13 @@ class ConversationCreationAtomicMySqlTest extends TestCase
                 'cloud_api_app_secret' => 'race-secret', 'reopen_department_menu_enabled' => $variant !== 'menu_off',
                 'internal_service_enabled' => $variant === 'internal', 'auto_reply_enabled' => false]]);
         GovernorScopeFixture::enableAll($organization, $instance);
+        if ($variant === 'observed_identity') {
+            $instance->update(['settings' => array_merge($instance->settings, [
+                'evolution_connected_phone_number' => '5511000000009',
+                'evolution_phone_identity_mismatch' => true,
+            ])]);
+            $this->assertSame('5511000000009', $instance->displayPhoneNumber());
+        }
         config(['event_engine.enabled' => true, 'message_governor.enabled' => $mode === 'enforce',
             'message_governor.shadow_enabled' => $mode === 'shadow']);
         $phone = '55119999'.str_pad((string) $organization->id, 5, '0', STR_PAD_LEFT);
@@ -174,6 +184,12 @@ class ConversationCreationAtomicMySqlTest extends TestCase
         $conversations = Conversation::whereIn('organization_id', $tenantIds)->get();
         $expectedConversations = in_array($variant, ['different_channel', 'different_contact', 'different_tenant', 'old_closed', 'deadlock'], true) ? 2 : 1;
         $this->assertCount($expectedConversations, $conversations, $variant);
+        if ($variant === 'observed_identity') {
+            $this->assertSame($instance->id, $conversations->sole()->whatsapp_instance_id);
+            $this->assertSame('5511000000001', $conversations->sole()->metadata['channel_phone_number']);
+            $this->assertSame('5511000000001', $instance->fresh()->phone_number);
+            $this->assertTrue($instance->fresh()->settings['evolution_phone_identity_mismatch']);
+        }
         if ($variant === 'different_tenant') {
             foreach ($tenantIds as $tenantId) {
                 $this->assertSame(1, $conversations->where('organization_id', $tenantId)->count());

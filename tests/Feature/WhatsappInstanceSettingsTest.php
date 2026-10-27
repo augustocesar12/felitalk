@@ -56,15 +56,17 @@ class WhatsappInstanceSettingsTest extends TestCase
             'base_url' => 'https://evolution.example.test', 'api_key' => 'token',
             'settings' => ['driver' => 'evolution_go_native'], 'status' => 'connected', 'is_active' => true,
         ]);
+        config()->set('services.evolution_go.base_url', 'https://evolution.example.test');
         Http::fake(['https://evolution.example.test/instance/status' => Http::response([
             'data' => ['LoggedIn' => true, 'Connected' => true],
-        ])]);
+        ]), 'https://evolution.example.test/instance/info/*' => Http::response(['data' => ['jid' => '5511999998598@s.whatsapp.net']])]);
 
         $this->actingAs($admin)->post(route('settings.whatsapp-instances.test', $instance))
             ->assertRedirect(route('settings.whatsapp-instances.index'));
 
         $this->assertSame('connected', $instance->fresh()->status);
-        Http::assertSentCount(1);
+        $this->assertSame('5511999998598', $instance->fresh()->phone_number);
+        Http::assertSentCount(2);
     }
 
     public function test_verify_native_go_keeps_current_status_when_provider_request_fails(): void
@@ -510,7 +512,7 @@ class WhatsappInstanceSettingsTest extends TestCase
             ->get('/settings/whatsapp-instances')
             ->assertOk()
             ->assertSee('WhatsApp Secretaria')
-            ->assertSee('Conectar por QR Code')
+            ->assertSee('Adicionar canal por QR Code')
             ->assertSee('Gerar QR Code');
 
         $this->actingAs($user)

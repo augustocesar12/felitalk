@@ -209,6 +209,7 @@ class MetaEmbeddedSignupService
         $accessToken = (string) $tokenResponse->json('access_token');
         $wabaId = (string) $payload['waba_id'];
         $connectionMode = (string) $payload['connection_mode'];
+        $name = trim($payload['name'] ?? '');
         $phoneNumberId = (string) ($payload['phone_number_id'] ?? '');
         $request = $this->authorizedRequest($accessToken);
 
@@ -230,7 +231,7 @@ class MetaEmbeddedSignupService
         }
 
         return Cache::lock('meta-phone:'.$phoneNumberId, 90)->block(15, function () use (
-            $organization, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $connectionMode, $request
+            $organization, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $connectionMode, $request, $name
         ) {
             $existing = WhatsappInstance::query()
                 ->where('provider', 'whatsapp_cloud_api')
@@ -241,12 +242,22 @@ class MetaEmbeddedSignupService
                 throw new RuntimeException('Este telefone já está conectado a outra empresa no FeliTalk.');
             }
 
-            if ($existing?->status === 'connected') {
-                return $existing;
+            if ($existing) {
+                $savedPhone = preg_replace('/\D+/', '', (string) $existing->phone_number);
+                $authorizedPhone = preg_replace('/\D+/', '', (string) ($phone['display_phone_number'] ?? ''));
+                if ($savedPhone !== '' && $authorizedPhone !== $savedPhone) {
+                    throw new RuntimeException('A autorização retornou outro número para este canal. O histórico foi preservado; revise a conta selecionada na Meta.');
+                }
+                if ($existing->isMetaManagedCloudApi()
+                    && ($existing->settings['cloud_api_connection_mode'] ?? $connectionMode) !== $connectionMode) {
+                    throw new RuntimeException('Mantenha o modo de conexão original ao renovar a autorização deste canal.');
+                }
             }
 
             $twoStepPin = null;
-            if ($connectionMode === 'cloud_api') {
+            $alreadyRegistered = $existing?->isMetaManagedCloudApi()
+                && filled($existing->settings['cloud_api_connected_at'] ?? null);
+            if ($connectionMode === 'cloud_api' && ! $alreadyRegistered) {
                 $twoStepPin = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
                 $registration = $request->post($this->endpoint($setting, '/'.$phoneNumberId.'/register'), [
                     'messaging_product' => 'whatsapp',
@@ -262,7 +273,7 @@ class MetaEmbeddedSignupService
                 throw new RuntimeException($this->apiError($subscribe->json(), 'Não foi possível assinar os webhooks da conta WhatsApp.'));
             }
 
-            return DB::transaction(function () use ($organization, $existing, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $twoStepPin, $connectionMode) {
+            return DB::transaction(function () use ($organization, $existing, $setting, $tokenResponse, $accessToken, $wabaId, $phoneNumberId, $phone, $twoStepPin, $connectionMode, $name) {
                 $instance = $existing ?: new WhatsappInstance;
                 $currentSettings = array_merge(AutomationSettingsService::defaultSettings(), $instance->settings ?? []);
                 $currentSettings['cloud_api_access_token'] = 'enc::'.Crypt::encryptString($accessToken);
@@ -280,7 +291,7 @@ class MetaEmbeddedSignupService
                 $currentSettings['cloud_api_connected_at'] = now()->toIso8601String();
                 if ($twoStepPin !== null) {
                     $currentSettings['cloud_api_two_step_pin'] = 'enc::'.Crypt::encryptString($twoStepPin);
-                } else {
+                } elseif ($connectionMode === 'coexistence') {
                     unset($currentSettings['cloud_api_two_step_pin']);
                 }
                 $currentSettings['cloud_api_token_expires_at'] = $tokenResponse->json('expires_in')
@@ -289,7 +300,7 @@ class MetaEmbeddedSignupService
 
                 $instance->forceFill([
                     'organization_id' => $organization->id,
-                    'name' => $instance->exists ? $instance->name : 'WhatsApp Meta · '.($phone['verified_name'] ?? 'Principal'),
+                    'name' => $instance->exists ? $instance->name : ($name !== '' ? $name : 'WhatsApp Meta · '.($phone['verified_name'] ?? 'Principal')),
                     'provider' => 'whatsapp_cloud_api',
                     'instance_key' => $instance->exists ? $instance->instance_key : 'meta-'.Str::lower(Str::random(16)),
                     'base_url' => 'https://graph.facebook.com',

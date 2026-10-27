@@ -9,13 +9,16 @@ use App\Services\Mail\InstanceMailService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Onboarding\OnboardingManager;
 use App\Services\WhatsApp\AutomationSettingsService;
+use App\Services\WhatsApp\EvolutionGoConnectionStateService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\PhoneNumber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -99,6 +102,42 @@ class WhatsappInstanceController extends Controller
         return redirect()
             ->route('settings.whatsapp-instances.index')
             ->with('success', 'Instancia WhatsApp cadastrada com sucesso.');
+    }
+
+    public function destroy(Request $request, WhatsappInstance $instance): RedirectResponse|JsonResponse
+    {
+        $this->authorizeOrganization($request, $instance);
+        $data = $request->validate([
+            'confirmation' => ['required', 'in:remove'],
+            'return_to' => ['nullable', 'in:onboarding'],
+        ]);
+        $redirect = ($data['return_to'] ?? null) === 'onboarding'
+            ? route('onboarding.show') : route('settings.whatsapp-instances.index');
+        $lock = Cache::lock('whatsapp-onboarding:'.$instance->organization_id, 30);
+        if (! $lock->get()) {
+            $message = 'Há uma conexão em andamento. Aguarde a conclusão antes de remover o canal.';
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message, 'code' => 'connection_in_progress'], 409)
+                : redirect($redirect)->with('error', $message);
+        }
+        try {
+            DB::transaction(function () use ($instance, $request) {
+                $current = WhatsappInstance::query()->where('organization_id', $instance->organization_id)
+                    ->whereKey($instance->id)->lockForUpdate()->firstOrFail();
+                if (! $current->is_active) {
+                    return;
+                }
+                // Physical deletion cascades into conversations/messages. Preserve the record and transport identity.
+                $current->forceFill(['is_active' => false])->save();
+                $this->onboardingManager->channelEvent($current->organization, $request->user(), 'onboarding.channel_removed',
+                    $current->isCloudApiProvider() ? 'whatsapp_meta' : 'evolution', ['instance_id' => $current->id, 'status' => 'inactive']);
+            });
+        } finally {
+            $lock->release();
+        }
+
+        return redirect($redirect)->with('success', 'Canal removido do FeliTalk. Histórico preservado; a sessão no provider não foi desconectada.');
     }
 
     public function edit(Request $request, WhatsappInstance $instance): View
@@ -251,6 +290,10 @@ class WhatsappInstanceController extends Controller
             'status' => $result['instance_status'] ?? 'connected',
             'settings' => $updatedSettings,
         ])->save();
+
+        if ($instance->isEvolutionProvider() && ($instance->settings['driver'] ?? null) === 'evolution_go_native' && $instance->status === 'connected') {
+            app(EvolutionGoConnectionStateService::class)->markConnected($instance);
+        }
 
         if ($instance->isCloudApiProvider()) {
             return redirect()
@@ -605,7 +648,7 @@ class WhatsappInstanceController extends Controller
             return Organization::query()->find($request->user()->organization_id);
         }
 
-        return Organization::query()->orderBy('id')->first();
+        return null;
     }
 
     private function authorizeOrganization(Request $request, WhatsappInstance $instance): void
