@@ -24,6 +24,7 @@ use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSender;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\ProviderMessageResult;
+use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Tenancy\TenantContext;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -80,6 +81,57 @@ class MessageGovernorAtomicMySqlTest extends TestCase
             'first' => json_decode($one->getOutput(), true), 'second' => json_decode($two->getOutput(), true),
             'provider_calls' => 1,
         ], JSON_THROW_ON_ERROR).PHP_EOL);
+    }
+
+    public function test_two_feedback_producers_for_same_inbound_send_once_in_off_shadow_and_enforce(): void
+    {
+        if (getenv('GOVERNOR_MYSQL_CONCURRENCY') !== '1') {
+            $this->markTestSkipped('Requires explicit disposable MySQL opt-in.');
+        }
+        $this->assertSame('mysql', DB::getDriverName());
+        $this->assertSame('felitalk_g02b', DB::getDatabaseName());
+        $this->prepareProbeTables();
+        foreach (['off', 'shadow', 'enforce'] as $mode) {
+            config(['event_engine.enabled' => false, 'message_governor.enabled' => $mode === 'enforce',
+                'message_governor.shadow_enabled' => $mode === 'shadow']);
+            $this->app->instance(MessagingProviderRegistry::class, new MessagingProviderRegistry([new MySqlRecordingProvider]));
+            $run = bin2hex(random_bytes(8));
+            $organization = Organization::create(['name' => 'Feedback '.$run, 'is_active' => true, 'plan' => 'pro']);
+            $department = Department::create(['organization_id' => $organization->id, 'name' => 'Service',
+                'slug' => 'feedback-'.$run, 'is_active' => true, 'is_public_entry' => true]);
+            $instance = WhatsappInstance::create(['organization_id' => $organization->id, 'name' => 'Feedback',
+                'provider' => 'evolution_go', 'instance_key' => 'feedback-'.$run, 'base_url' => 'https://evolution.example.test',
+                'api_key' => 'test-only', 'status' => 'connected', 'is_active' => true]);
+            GovernorScopeFixture::enableAll($organization, $instance);
+            $contact = Contact::create(['organization_id' => $organization->id, 'name' => 'Synthetic', 'phone' => '5511999900000']);
+            $conversation = Conversation::create(['organization_id' => $organization->id, 'contact_id' => $contact->id,
+                'whatsapp_instance_id' => $instance->id, 'current_department_id' => $department->id, 'origin' => 'whatsapp',
+                'status' => 'waiting', 'metadata' => DepartmentSelectionService::awaitingMetadata()]);
+            $seed = $conversation->messages()->create(['organization_id' => $organization->id,
+                'whatsapp_instance_id' => $instance->id, 'direction' => 'inbound', 'sender_type' => 'contact',
+                'message_type' => 'text', 'body' => 'Ola', 'status' => 'received']);
+            app(TenantContext::class)->run($organization->id, fn () => app(DepartmentSelectionService::class)
+                ->handleIncomingMessage($conversation, $seed));
+            $invalid = $conversation->messages()->create(['organization_id' => $organization->id,
+                'whatsapp_instance_id' => $instance->id, 'direction' => 'inbound', 'sender_type' => 'contact',
+                'message_type' => 'text', 'body' => '???', 'status' => 'received']);
+            $workers = [];
+            foreach (['one', 'two'] as $name) {
+                $worker = new Process([PHP_BINARY, base_path('tests/Support/mysql_atomic_worker.php'), (string) $invalid->id, $run, $name], null,
+                    ['G04_INVALID_FEEDBACK' => '1', 'G04_SCOPE_MODE' => $mode, 'G02B_SKIP_BARRIER' => '1']);
+                $worker->setTimeout(30);
+                $worker->start();
+                $workers[] = $worker;
+            }
+            foreach ($workers as $worker) {
+                $worker->wait();
+                $this->assertTrue($worker->isSuccessful(), $worker->getErrorOutput().' '.$worker->getOutput());
+            }
+            $this->assertSame(1, DB::table('g02b_provider_probe')->where('run_id', $run)->count(), $mode);
+            $this->assertSame(1, $conversation->messages()->where('payload->event_type', 'department_selection.invalid')->count(), $mode);
+            $this->assertSame('sent', $conversation->messages()->where('payload->event_type', 'department_selection.invalid')->value('status'), $mode);
+            fwrite(STDERR, 'INVALID_FEEDBACK_CONCURRENCY '.json_encode(['mode' => $mode, 'provider_calls' => 1, 'intent_count' => 1]).PHP_EOL);
+        }
     }
 
     public function test_two_distinct_equivalent_intents_have_only_one_provider_call(): void

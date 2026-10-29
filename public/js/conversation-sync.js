@@ -17,6 +17,29 @@
             .always(() => { running = false; drain(); });
     }
     window.FeliTalkSync = {
+        replyControls(initialCanReply, fields, actions) {
+            let canReply = initialCanReply === true;
+            let busy = false;
+            const allowed = () => canReply && !window.etecEmbedEnded;
+            const render = () => {
+                fields.filter(Boolean).forEach(element => { element.disabled = !allowed(); });
+                actions.filter(Boolean).forEach(element => { element.disabled = !allowed() || busy; });
+            };
+            render();
+            return {
+                update(conversation) {
+                    if (typeof conversation?.can_reply === 'boolean') canReply = conversation.can_reply;
+                    render();
+                },
+                begin() {
+                    if (!allowed() || busy) return false;
+                    busy = true;
+                    render();
+                    return true;
+                },
+                end() { busy = false; render(); },
+            };
+        },
         ajax(options) {
             const result = jQuery.Deferred();
             queue.push({ options, result });

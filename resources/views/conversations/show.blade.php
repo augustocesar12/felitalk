@@ -235,6 +235,11 @@
     const clearReplyContext = document.getElementById('clearReplyContext');
     const quickChargeButton = document.getElementById('quickChargeButton');
     const eventSaleButton = document.getElementById('eventSaleButton');
+    const replyAvailability = window.FeliTalkSync.replyControls(@json((bool) $canReply), [replyBody], [
+        replySubmitButton, replyAttachButton, replyAttachment, quickChargeButton, eventSaleButton,
+        @if($manualMessageTemplates->isNotEmpty()) replyTemplateButton, @endif
+        ...document.querySelectorAll('[data-quick-reply]'),
+    ]);
     const attachmentStoreUrl = @json(\App\Support\ConversationRoutes::url('conversations.attachments.store', $conversation));
     const attachmentBatchMaxFiles = @json($attachmentBatchMaxFiles);
     const attachmentBatchMaxBytes = @json($attachmentBatchMaxBytes);
@@ -393,6 +398,7 @@
                 lastMessageId = Math.max(lastMessageId, Number(data.last_message_id || 0));
             }
             if (data.has_more) syncQueued = true;
+            replyAvailability.update(data.conversation);
             window.dispatchEvent(new CustomEvent('felitalk:conversation-state', { detail: data.conversation }));
             document.querySelectorAll('[data-sync-sla]').forEach(element => {
                 const value = data.conversation?.[element.dataset.syncSla];
@@ -429,6 +435,7 @@
             consecutiveSyncFailures = Math.min(4, consecutiveSyncFailures + 1);
             if (connectionNotice) connectionNotice.hidden = false;
             window.checkEmbeddedAccess?.(xhr);
+            if ([401, 403].includes(xhr.status)) replyAvailability.update({ can_reply: false });
             console.debug('Não foi possível atualizar mensagens agora.', status, error || xhr.status);
         }).always(() => {
             syncInFlight = false;
@@ -726,6 +733,7 @@
             const hasAttachment = selectedAttachmentFiles.length > 0;
 
             if (!body && !hasAttachment) return;
+            if (!replyAvailability.begin()) return;
 
             const originalBody = replyBody.value;
             const originalTemplateId = replyTemplateId?.value || '';
@@ -736,8 +744,6 @@
             closeVariableMenu();
             closeTemplateMenu();
             showChatFeedback('info', hasAttachment ? 'Preparando envio…' : 'Enviando mensagem…');
-            replySubmitButton?.setAttribute('disabled', 'disabled');
-            replyAttachButton?.setAttribute('disabled', 'disabled');
 
             try {
                 let response;
@@ -846,8 +852,7 @@
                 if (replyTemplateInfo) replyTemplateInfo.style.display = originalTemplateId ? 'block' : 'none';
                 showChatFeedback('error', 'Não foi possível enviar a mensagem agora.');
             } finally {
-                replySubmitButton?.removeAttribute('disabled');
-                replyAttachButton?.removeAttribute('disabled');
+                replyAvailability.end();
                 replyBody.focus();
             }
         });
@@ -946,9 +951,7 @@
     });
 
     quickChargeButton?.addEventListener('click', async function () {
-        quickChargeButton.setAttribute('disabled', 'disabled');
-        replySubmitButton?.setAttribute('disabled', 'disabled');
-        replyAttachButton?.setAttribute('disabled', 'disabled');
+        if (!replyAvailability.begin()) return;
 
         try {
             const response = await fetch(replyForm.action, {
@@ -978,15 +981,13 @@
         } catch (error) {
             showChatFeedback('error', 'Nao foi possivel iniciar a cobranca agora.');
         } finally {
-            quickChargeButton.removeAttribute('disabled');
-            replySubmitButton?.removeAttribute('disabled');
-            replyAttachButton?.removeAttribute('disabled');
+            replyAvailability.end();
             replyBody?.focus();
         }
     });
 
     eventSaleButton?.addEventListener('click', async function () {
-        eventSaleButton.setAttribute('disabled', 'disabled');
+        if (!replyAvailability.begin()) return;
         try {
             const response = await fetch(replyForm.action, {
                 method: 'POST',
@@ -999,7 +1000,7 @@
         } catch (error) {
             showChatFeedback('error', 'Nao foi possivel iniciar a venda de evento agora.');
         } finally {
-            eventSaleButton.removeAttribute('disabled');
+            replyAvailability.end();
             replyBody?.focus();
         }
     });

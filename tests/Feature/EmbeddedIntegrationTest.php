@@ -55,6 +55,7 @@ class EmbeddedIntegrationTest extends TestCase
         $this->get($url)->assertOk()->assertSee('Cliente Integrado')->assertSee('embedded-workspace')->assertDontSee('id="sidebar"', false)
             ->assertHeader('Content-Security-Policy', "frame-ancestors 'self' https://sistema.example.com");
         $this->assertGuest('web');
+        $this->getJson($url.'/messages/latest')->assertOk()->assertJsonPath('conversation.can_reply', true);
         $this->get('/settings/organization')->assertRedirect('/login');
     }
 
@@ -106,6 +107,7 @@ class EmbeddedIntegrationTest extends TestCase
         $app->update(['permissions' => ['read']]);
         $url = $this->open($conversation);
         $this->get($url)->assertOk();
+        $this->getJson($url.'/messages/latest')->assertOk()->assertJsonPath('conversation.can_reply', false);
         $this->postJson($url.'/messages', ['body' => 'Olá'])->assertForbidden();
         $this->post($url.'/close')->assertForbidden();
     }
