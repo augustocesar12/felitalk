@@ -34,6 +34,10 @@ class AutoReplyService
         }
 
         $settings = $this->settingsService->resolve($conversation->whatsappInstance);
+        if ($settings['reduce_redundant_reception_messages'] && $this->hasReceptionInCurrentCycle($conversation)) {
+            return;
+        }
+
         $cooldownMinutes = (int) $settings['auto_reply_cooldown_minutes'];
 
         $cooldownSeconds = max(0, $cooldownMinutes * 60);
@@ -110,6 +114,17 @@ class AutoReplyService
     public static function defaultSettings(): array
     {
         return AutomationSettingsService::defaultSettings();
+    }
+
+    private function hasReceptionInCurrentCycle(Conversation $conversation): bool
+    {
+        $lastReopenId = $conversation->events()->where('organization_id', $conversation->organization_id)
+            ->where('event_type', 'conversation.reopened')->max('id') ?? 0;
+
+        return $conversation->events()->where('organization_id', $conversation->organization_id)
+            ->where('id', '>', $lastReopenId)
+            ->whereIn('event_type', ['conversation.department_selected', 'conversation.internal_department_selected'])
+            ->exists();
     }
 
     private function shouldAttemptAutoReply(Conversation $conversation, array $messageData): bool

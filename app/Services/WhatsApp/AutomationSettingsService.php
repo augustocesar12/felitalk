@@ -66,6 +66,7 @@ class AutomationSettingsService
     {
         return [
             'auto_reply_enabled' => self::DEFAULT_AUTO_REPLY_ENABLED,
+            'reduce_redundant_reception_messages' => false,
             'auto_reply_message' => self::DEFAULT_AUTO_REPLY_MESSAGE,
             'auto_reply_cooldown_minutes' => self::DEFAULT_AUTO_REPLY_COOLDOWN_MINUTES,
             'closing_message_enabled' => self::DEFAULT_CLOSING_MESSAGE_ENABLED,
@@ -99,6 +100,7 @@ class AutomationSettingsService
     {
         $settings = array_merge(self::defaultSettings(), $instance?->settings ?? []);
 
+        $settings['reduce_redundant_reception_messages'] = filter_var($settings['reduce_redundant_reception_messages'], FILTER_VALIDATE_BOOL);
         $settings['auto_reply_enabled'] = filter_var($settings['auto_reply_enabled'], FILTER_VALIDATE_BOOL);
         $settings['auto_reply_message'] = $this->normalizeMessage(
             $settings['auto_reply_message'] ?? null,

@@ -457,6 +457,7 @@ class WhatsappInstanceController extends Controller
             'status' => ['required', Rule::in(['pending', 'connected', 'disconnected', 'error'])],
             'is_active' => ['nullable', 'boolean'],
             'auto_reply_enabled' => ['nullable', 'boolean'],
+            'reduce_redundant_reception_messages' => ['sometimes', 'boolean'],
             'auto_reply_message' => ['nullable', 'string', 'max:2000'],
             'auto_reply_cooldown_minutes' => ['nullable', 'integer', 'min:0', 'max:10080'],
             'closing_message_enabled' => ['nullable', 'boolean'],
@@ -528,6 +529,9 @@ class WhatsappInstanceController extends Controller
         $settings = array_merge(AutomationSettingsService::defaultSettings(), $instance?->settings ?? []);
 
         $settings['auto_reply_enabled'] = $request->boolean('auto_reply_enabled');
+        if ($request->has('reduce_redundant_reception_messages')) {
+            $settings['reduce_redundant_reception_messages'] = $request->boolean('reduce_redundant_reception_messages');
+        }
         $settings['auto_reply_message'] = $request->filled('auto_reply_message')
             ? $request->string('auto_reply_message')->toString()
             : AutomationSettingsService::DEFAULT_AUTO_REPLY_MESSAGE;
@@ -607,6 +611,7 @@ class WhatsappInstanceController extends Controller
     {
         unset(
             $validated['auto_reply_enabled'],
+            $validated['reduce_redundant_reception_messages'],
             $validated['auto_reply_message'],
             $validated['auto_reply_cooldown_minutes'],
             $validated['closing_message_enabled'],

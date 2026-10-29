@@ -6,6 +6,7 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Notifications\PortalAlertNotification;
+use App\Services\WhatsApp\AutomationSettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -161,6 +162,31 @@ class WhatsappInstanceSettingsTest extends TestCase
         $this->assertSame('WhatsApp Atualizado', $instance->name);
         $this->assertSame('secret-key', $instance->api_key);
         $this->assertSame('connected', $instance->status);
+    }
+
+    public function test_reception_reduction_is_explicit_persisted_and_tenant_scoped(): void
+    {
+        $organization = Organization::create(['name' => 'Pilot', 'is_active' => true]);
+        $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN]);
+        $payload = ['name' => 'Pilot channel', 'provider' => 'evolution_go', 'instance_key' => 'pilot',
+            'base_url' => 'https://evolution.example.test', 'api_key' => 'test-key', 'status' => 'pending', 'is_active' => '1'];
+        $this->actingAs($admin)->post('/settings/whatsapp-instances', $payload)->assertRedirect('/settings/whatsapp-instances');
+        $instance = WhatsappInstance::firstOrFail();
+        $service = app(AutomationSettingsService::class);
+        $this->assertFalse($service->resolve($instance)['reduce_redundant_reception_messages']);
+        $url = '/settings/whatsapp-instances/'.$instance->id;
+        $this->put($url, $payload + ['reduce_redundant_reception_messages' => '1'])->assertRedirect('/settings/whatsapp-instances');
+        $this->assertTrue($service->resolve($instance->fresh())['reduce_redundant_reception_messages']);
+        $this->get($url.'/edit')->assertOk()->assertSee('reduce_redundant_reception_messages', false);
+        $this->put($url, $payload)->assertRedirect('/settings/whatsapp-instances');
+        $this->assertTrue($service->resolve($instance->fresh())['reduce_redundant_reception_messages']);
+        $this->put($url, $payload + ['reduce_redundant_reception_messages' => 'not-a-boolean'])->assertSessionHasErrors('reduce_redundant_reception_messages');
+        $foreign = Organization::create(['name' => 'Other', 'is_active' => true]);
+        $otherAdmin = User::factory()->create(['organization_id' => $foreign->id, 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($otherAdmin)->put($url, $payload + ['reduce_redundant_reception_messages' => '0'])->assertForbidden();
+        $this->assertTrue($service->resolve($instance->fresh())['reduce_redundant_reception_messages']);
+        $this->actingAs($admin)->put($url, $payload + ['reduce_redundant_reception_messages' => '0'])->assertRedirect('/settings/whatsapp-instances');
+        $this->assertFalse($service->resolve($instance->fresh())['reduce_redundant_reception_messages']);
     }
 
     public function test_it_stores_selected_message_template_profile_in_settings(): void

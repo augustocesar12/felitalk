@@ -169,17 +169,21 @@ class DepartmentSelectionService
             ],
         ]);
 
-        $this->sendDepartmentMenu(
-            $conversation,
-            $inboundMessage,
-            $this->settingsService->renderTemplate(
-                (string) $settings['reopen_department_confirmation_message'],
+        $reduceConfirmation = $settings['reduce_redundant_reception_messages']
+            && trim((string) $settings['reopen_department_confirmation_message']) === AutomationSettingsService::DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE;
+        if (! $reduceConfirmation) {
+            $this->sendDepartmentMenu(
                 $conversation,
-                ['department' => $selectedDepartment->name]
-            ),
-            'department_selection.confirmed',
-            'Confirmacao de departamento enviada ao cliente.'
-        );
+                $inboundMessage,
+                $this->settingsService->renderTemplate(
+                    (string) $settings['reopen_department_confirmation_message'],
+                    $conversation,
+                    ['department' => $selectedDepartment->name]
+                ),
+                'department_selection.confirmed',
+                'Confirmacao de departamento enviada ao cliente.'
+            );
+        }
 
         $this->sendDepartmentInitialMessageIfConfigured($conversation, $inboundMessage, $selectedDepartment);
 
@@ -187,6 +191,20 @@ class DepartmentSelectionService
         $promptedEventSales = $this->eventSalesFlowService->promptIfEligible($freshConversation, $inboundMessage);
         $promptedSalesMenu = $promptedEventSales
             || $this->salesMenuService->promptMenuIfEligible($freshConversation, $inboundMessage, true);
+
+        if ($reduceConfirmation && ! filled($selectedDepartment->initialMessage()) && ! $promptedSalesMenu) {
+            $this->sendDepartmentMenu(
+                $conversation,
+                $inboundMessage,
+                $this->settingsService->renderTemplate(
+                    (string) $settings['reopen_department_confirmation_message'],
+                    $conversation,
+                    ['department' => $selectedDepartment->name]
+                ),
+                'department_selection.confirmed',
+                'Confirmacao de departamento enviada ao cliente.'
+            );
+        }
 
         if (! $promptedSalesMenu) {
             Log::info('Sales menu was not prompted after department selection.', [

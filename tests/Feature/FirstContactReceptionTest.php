@@ -8,6 +8,7 @@ use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
+use App\Services\Events\EventSalesFlowService;
 use App\Services\Messaging\Adapters\EvolutionAdapter;
 use App\Services\Messaging\GovernorDecision;
 use App\Services\Messaging\InboundMessageDTO;
@@ -20,8 +21,11 @@ use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundMessageDTO;
 use App\Services\Messaging\OutboundMessageIntent;
 use App\Services\Messaging\ProviderMessageResult;
+use App\Services\Payments\SalesMenuService;
+use App\Services\WhatsApp\AutoReplyService;
 use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\DepartmentSelectionService;
+use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -277,6 +281,154 @@ class FirstContactReceptionTest extends TestCase
         $this->assertCount(3, $this->provider->sent);
         $this->expectException(\RuntimeException::class);
         $this->createIncoming($contact, $foreignInstance);
+    }
+
+    public function test_reduced_reception_sends_sector_message_instead_of_default_confirmation_in_all_modes(): void
+    {
+        foreach (['off', 'shadow', 'enforce'] as $mode) {
+            foreach ([false, true] as $reduce) {
+                [$org, $instance, $contact, $department] = $this->fixture([
+                    'reduce_redundant_reception_messages' => $reduce,
+                ]);
+                GovernorScopeFixture::enableAll($org, $instance);
+                config(['message_governor.enabled' => $mode === 'enforce',
+                    'message_governor.shadow_enabled' => $mode === 'shadow',
+                    'message_governor.human_precedence.enabled' => true, 'message_governor.cooldown.enabled' => true]);
+                $department->update(['initial_message' => 'Informe o assunto para o setor.']);
+                $conversation = $this->createIncoming($contact, $instance);
+                $service = app(DepartmentSelectionService::class);
+                $service->handleIncomingMessage($conversation, $this->inbound($conversation));
+                $service->handleIncomingMessage($conversation->fresh(), $this->inbound($conversation, '1'));
+                $outbound = $conversation->messages()->where('direction', 'outbound')->get();
+                $this->assertCount($reduce ? 2 : 3, $outbound, $mode);
+                $this->assertCount($reduce ? 0 : 1, $outbound->filter(fn ($m) => data_get($m->payload, 'event_type') === 'department_selection.confirmed'));
+                $this->assertCount(1, $outbound->where('body', 'Informe o assunto para o setor.'));
+                $this->assertFalse((bool) data_get($conversation->fresh()->metadata, 'awaiting_department_selection'));
+                $before = $outbound->count();
+                $this->travel(361)->minutes();
+                app(AutoReplyService::class)->sendForIncomingMessage($conversation->fresh(), $this->inbound($conversation, 'Preciso de ajuda'), []);
+                $this->travelBack();
+                $this->assertSame($before + ($reduce ? 0 : 1), $conversation->messages()->where('direction', 'outbound')->count(), $mode.' reduce='.(int) $reduce);
+            }
+        }
+    }
+
+    public function test_reduced_reception_preserves_fallback_and_custom_confirmation(): void
+    {
+        foreach ([false, true] as $custom) {
+            [, $instance, $contact, $department] = $this->fixture([
+                'reduce_redundant_reception_messages' => true,
+                ...($custom ? ['reopen_department_confirmation_message' => 'Guarde seu protocolo de atendimento.'] : []),
+            ]);
+            if ($custom) {
+                $department->update(['initial_message' => 'Informe o assunto.']);
+            }
+            $conversation = $this->createIncoming($contact, $instance);
+            $service = app(DepartmentSelectionService::class);
+            $service->handleIncomingMessage($conversation, $this->inbound($conversation));
+            $service->handleIncomingMessage($conversation->fresh(), $this->inbound($conversation, '1'));
+            $outbound = $conversation->messages()->where('direction', 'outbound')->get();
+            $this->assertCount($custom ? 3 : 2, $outbound);
+            $this->assertCount(1, $outbound->filter(fn ($m) => data_get($m->payload, 'event_type') === 'department_selection.confirmed'));
+            if ($custom) {
+                $this->assertCount(1, $outbound->where('body', 'Guarde seu protocolo de atendimento.'));
+            }
+        }
+    }
+
+    public function test_reduced_reception_preserves_commercial_prompt_without_extra_confirmation(): void
+    {
+        foreach (['events', 'sales'] as $flow) {
+            [, $instance, $contact] = $this->fixture(['reduce_redundant_reception_messages' => true]);
+            $conversation = $this->createIncoming($contact, $instance);
+            $events = \Mockery::mock(EventSalesFlowService::class);
+            $events->shouldReceive('promptIfEligible')->once()->andReturn($flow === 'events');
+            $this->app->instance(EventSalesFlowService::class, $events);
+            $sales = \Mockery::mock(SalesMenuService::class);
+            if ($flow === 'sales') {
+                $sales->shouldReceive('promptMenuIfEligible')->once()->withArgs(fn ($c, $m, $force) => $force === true)->andReturn(true);
+            } else {
+                $sales->shouldNotReceive('promptMenuIfEligible');
+            }
+            $this->app->instance(SalesMenuService::class, $sales);
+            $service = app(DepartmentSelectionService::class);
+            $service->handleIncomingMessage($conversation, $this->inbound($conversation));
+            $service->handleIncomingMessage($conversation->fresh(), $this->inbound($conversation, '1'));
+            $this->assertSame(1, $conversation->messages()->where('direction', 'outbound')->count());
+        }
+    }
+
+    public function test_reception_reduction_keeps_uncertain_sector_intent_without_fallback_or_new_greeting(): void
+    {
+        [, $instance, $contact, $department] = $this->fixture(['reduce_redundant_reception_messages' => true]);
+        $department->update(['initial_message' => 'Detalhe sua solicitacao.']);
+        $conversation = $this->createIncoming($contact, $instance);
+        $service = app(DepartmentSelectionService::class);
+        $service->handleIncomingMessage($conversation, $this->inbound($conversation));
+        $this->provider->uncertain = true;
+        $service->handleIncomingMessage($conversation->fresh(), $this->inbound($conversation, '1'));
+        $snapshot = $conversation->messages()->where('body', 'Detalhe sua solicitacao.')->firstOrFail()->only(['status', 'payload', 'send_attempts']);
+        $this->travel(361)->minutes();
+        app(AutoReplyService::class)->sendForIncomingMessage($conversation->fresh(), $this->inbound($conversation, 'Ola?'), []);
+        $this->travelBack();
+        $this->assertSame($snapshot, $conversation->messages()->where('body', 'Detalhe sua solicitacao.')->firstOrFail()->only(array_keys($snapshot)));
+        $this->assertCount(2, $this->provider->sent);
+        $this->assertSame(2, $conversation->messages()->where('direction', 'outbound')->count());
+        $this->assertSame('sending', $conversation->messages()->where('body', 'Detalhe sua solicitacao.')->firstOrFail()->status);
+    }
+
+    public function test_reduced_reception_does_not_replace_a_sector_intent_waiting_for_dispatch(): void
+    {
+        [, $instance, $contact, $department] = $this->fixture(['reduce_redundant_reception_messages' => true]);
+        $department->update(['initial_message' => 'Detalhe seu pedido.']);
+        $conversation = $this->createIncoming($contact, $instance);
+        $service = app(DepartmentSelectionService::class);
+        $service->handleIncomingMessage($conversation, $this->inbound($conversation));
+        config(['event_engine.enabled' => true]);
+        Queue::fake();
+        $service->handleIncomingMessage($conversation->fresh(), $this->inbound($conversation, '1'));
+        $sector = $conversation->messages()->where('body', 'Detalhe seu pedido.')->firstOrFail();
+        $this->assertSame('pending', $sector->status);
+        $this->travel(361)->minutes();
+        app(AutoReplyService::class)->sendForIncomingMessage($conversation->fresh(), $this->inbound($conversation), []);
+        $this->travelBack();
+        $this->assertSame(2, $conversation->messages()->where('direction', 'outbound')->count());
+        $this->assertSame('pending', $sector->fresh()->status);
+        $this->assertCount(1, $this->provider->sent);
+    }
+
+    public function test_reception_reduction_resets_on_reopen_and_is_isolated_by_instance(): void
+    {
+        [, $instance, $contact] = $this->fixture(['reduce_redundant_reception_messages' => true, 'reopen_department_menu_enabled' => false]);
+        $conversation = $this->createIncoming($contact, $instance);
+        $conversation->events()->create(['organization_id' => $conversation->organization_id,
+            'event_type' => 'conversation.department_selected', 'description' => 'Selected']);
+        app(AutoReplyService::class)->sendForIncomingMessage($conversation, $this->inbound($conversation), []);
+        $this->assertCount(0, $this->provider->sent);
+        $conversation->events()->create(['organization_id' => $conversation->organization_id,
+            'event_type' => 'conversation.reopened', 'description' => 'Reopened']);
+        app(AutoReplyService::class)->sendForIncomingMessage($conversation->fresh(), $this->inbound($conversation), []);
+        $this->assertCount(1, $this->provider->sent);
+        [$org, $legacy, $contact] = $this->fixture(['reopen_department_menu_enabled' => false]);
+        $conversation = $this->createIncoming($contact, $legacy);
+        $conversation->events()->create(['organization_id' => $org->id,
+            'event_type' => 'conversation.department_selected', 'description' => 'Selected']);
+        app(AutoReplyService::class)->sendForIncomingMessage($conversation, $this->inbound($conversation), []);
+        $this->assertCount(2, $this->provider->sent);
+    }
+
+    public function test_reduced_internal_reception_preserves_sector_message(): void
+    {
+        [, $instance, $contact, $department] = $this->fixture([
+            'reduce_redundant_reception_messages' => true, 'internal_service_enabled' => true,
+        ]);
+        $department->update(['is_internal_entry' => true, 'initial_message' => 'Descreva seu pedido interno.']);
+        $conversation = $this->createIncoming($contact, $instance);
+        $conversation->update(['metadata' => ['awaiting_internal_department_selection' => true]]);
+        app(InternalServiceFlowService::class)->handleIncomingMessage($conversation, $this->inbound($conversation, '1'));
+        $outbound = $conversation->messages()->where('direction', 'outbound')->get();
+        $this->assertCount(1, $outbound);
+        $this->assertSame('Descreva seu pedido interno.', $outbound->first()->body);
     }
 
     private function fixture(array $settings = [], array $organizationSettings = []): array

@@ -213,18 +213,23 @@ class InternalServiceFlowService
             ],
         ]);
 
-        $this->sendSystemMessage(
-            $conversation,
-            $inboundMessage,
-            $this->settingsService->renderTemplate(
-                (string) $settings['internal_service_confirmation_message'],
+        $reduceConfirmation = $settings['reduce_redundant_reception_messages']
+            && filled($selectedDepartment->initialMessage())
+            && trim((string) $settings['internal_service_confirmation_message']) === AutomationSettingsService::DEFAULT_INTERNAL_SERVICE_CONFIRMATION_MESSAGE;
+        if (! $reduceConfirmation) {
+            $this->sendSystemMessage(
                 $conversation,
-                ['department' => $selectedDepartment->name]
-            ),
-            'internal_service.department_confirmed',
-            'Confirmacao de departamento interno enviada ao contato.',
-            ['source' => 'internal_service']
-        );
+                $inboundMessage,
+                $this->settingsService->renderTemplate(
+                    (string) $settings['internal_service_confirmation_message'],
+                    $conversation,
+                    ['department' => $selectedDepartment->name]
+                ),
+                'internal_service.department_confirmed',
+                'Confirmacao de departamento interno enviada ao contato.',
+                ['source' => 'internal_service']
+            );
+        }
 
         $this->sendDepartmentInitialMessageIfConfigured($conversation, $inboundMessage, $selectedDepartment);
 
