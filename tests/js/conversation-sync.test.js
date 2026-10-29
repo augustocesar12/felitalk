@@ -108,3 +108,46 @@ test('polling cannot unlock buttons during send or override revoked permissions 
     assert.equal(button.disabled, true);
     assert.equal(state.begin(), false);
 });
+
+test('lifecycle actions follow close and incoming reopen without reload', () => {
+    const { context } = fixture();
+    const form = action => ({ dataset: { conversationAction: action }, hidden: false,
+        buttons: [{ disabled: false }], querySelectorAll() { return this.buttons; } });
+    const close = form('close'), reopen = form('reopen');
+    const more = { dataset: { canDelete: 'false' } }, badge = { dataset: {} };
+    const controls = context.window.FeliTalkSync.lifecycleControls(
+        { status: 'open', can_close: true, can_reopen: false }, [close, reopen], more, badge);
+    assert.equal(close.hidden, false);
+    assert.equal(reopen.hidden, true);
+    controls.update({ status: 'closed', can_close: false, can_reopen: true });
+    assert.equal(close.hidden, true);
+    assert.equal(close.buttons[0].disabled, true);
+    assert.equal(reopen.hidden, false);
+    assert.equal(more.hidden, true);
+    assert.equal(badge.dataset.statusCode, 'closed');
+    controls.update({ status: 'waiting', can_close: true, can_reopen: false });
+    assert.equal(close.hidden, false);
+    assert.equal(reopen.hidden, true);
+    assert.equal(more.hidden, false);
+    assert.equal(badge.dataset.statusCode, 'waiting');
+});
+
+test('lifecycle controls require server permission and fail closed on revoked access', () => {
+    const { context } = fixture();
+    const close = { dataset: { conversationAction: 'close' }, querySelectorAll: () => [] };
+    const reopen = { dataset: { conversationAction: 'reopen' }, querySelectorAll: () => [] };
+    const more = { dataset: { canDelete: 'true' } };
+    const controls = context.window.FeliTalkSync.lifecycleControls(
+        { status: 'closed', can_close: false, can_reopen: false }, [close, reopen], more, null);
+    assert.equal(reopen.hidden, true);
+    assert.equal(more.hidden, false);
+    controls.update({ status: 'open', can_close: true, can_reopen: true });
+    assert.equal(close.hidden, false);
+    assert.equal(reopen.hidden, true);
+    controls.update({ can_close: false, can_reopen: false });
+    assert.equal(close.hidden, true);
+    assert.equal(reopen.hidden, true);
+    context.window.etecEmbedEnded = true;
+    controls.update({ status: 'closed', can_reopen: true });
+    assert.equal(reopen.hidden, true);
+});

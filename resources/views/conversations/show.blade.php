@@ -240,6 +240,10 @@
         @if($manualMessageTemplates->isNotEmpty()) replyTemplateButton, @endif
         ...document.querySelectorAll('[data-quick-reply]'),
     ]);
+    const lifecycleAvailability = window.FeliTalkSync.lifecycleControls({
+        status: @json($conversation->status), can_close: @json((bool) $canClose), can_reopen: @json((bool) $canReopen),
+    }, [...document.querySelectorAll('[data-conversation-action]')],
+    document.querySelector('[data-conversation-more-actions]'), statusBadge);
     const attachmentStoreUrl = @json(\App\Support\ConversationRoutes::url('conversations.attachments.store', $conversation));
     const attachmentBatchMaxFiles = @json($attachmentBatchMaxFiles);
     const attachmentBatchMaxBytes = @json($attachmentBatchMaxBytes);
@@ -399,6 +403,7 @@
             }
             if (data.has_more) syncQueued = true;
             replyAvailability.update(data.conversation);
+            lifecycleAvailability.update(data.conversation);
             window.dispatchEvent(new CustomEvent('felitalk:conversation-state', { detail: data.conversation }));
             document.querySelectorAll('[data-sync-sla]').forEach(element => {
                 const value = data.conversation?.[element.dataset.syncSla];
@@ -435,7 +440,10 @@
             consecutiveSyncFailures = Math.min(4, consecutiveSyncFailures + 1);
             if (connectionNotice) connectionNotice.hidden = false;
             window.checkEmbeddedAccess?.(xhr);
-            if ([401, 403].includes(xhr.status)) replyAvailability.update({ can_reply: false });
+            if ([401, 403].includes(xhr.status)) {
+                replyAvailability.update({ can_reply: false });
+                lifecycleAvailability.update({ can_close: false, can_reopen: false });
+            }
             console.debug('Não foi possível atualizar mensagens agora.', status, error || xhr.status);
         }).always(() => {
             syncInFlight = false;

@@ -59,6 +59,22 @@ class EmbeddedIntegrationTest extends TestCase
         $this->get('/settings/organization')->assertRedirect('/login');
     }
 
+    public function test_polling_lifecycle_permissions_require_embedded_manage_permission(): void
+    {
+        [$app, $user, $conversation] = $this->fixture();
+        $user->departments()->updateExistingPivot($conversation->current_department_id, ['role' => 'manager']);
+        $app->update(['permissions' => ['read', 'reply']]);
+        $url = $this->open($conversation);
+        $this->getJson($url.'/messages/latest')->assertOk()
+            ->assertJsonPath('conversation.can_close', false)->assertJsonPath('conversation.can_reopen', false);
+        $conversation->update(['status' => 'closed', 'closed_at' => now()]);
+        $this->getJson($url.'/messages/latest')->assertOk()
+            ->assertJsonPath('conversation.can_close', false)->assertJsonPath('conversation.can_reopen', false);
+        $app->update(['permissions' => ['read', 'reply', 'manage']]);
+        $this->getJson($url.'/messages/latest')->assertOk()
+            ->assertJsonPath('conversation.can_close', false)->assertJsonPath('conversation.can_reopen', true);
+    }
+
     public function test_rejects_invalid_credentials_origin_and_identity(): void
     {
         [, , $conversation] = $this->fixture();

@@ -59,3 +59,23 @@ git diff --check aprovados. Instância MySQL temporária encerrada após os test
 Sem migrations, novos endpoints, mudanças em licenciamento, envio para clientes
 ou ativação ENFORCE. O teste visual em navegador e o smoke produtivo desta
 correção não são substituídos pelos testes automatizados e seguem separados.
+
+
+## Correção complementar: ações de encerrar e reabrir
+
+O polling atualizava status e compositor, mas os formulários de encerramento e
+reabertura eram condicionais ao render inicial. Agora os dois permanecem no DOM,
+ocultos e desabilitados quando não permitidos. O endpoint latest existente
+retorna can_close e can_reopen pelo ConversationPermissionService; sessões
+incorporadas exigem também manage. A atualização altera formulários, menu Mais
+ações e data-status-code do badge no mesmo ciclo de sincronização. Usuário leitor,
+outro tenant e perda de acesso continuam restritos. Nenhum endpoint ou migration
+novo; sem alteração no Governor ou na configuração de encerramento silencioso.
+
+Validação local: 120 testes PHP de ConversationInterfaceTest e
+EmbeddedIntegrationTest aprovados (773 assertions), incluindo ciclo
+fechada → inbound → aberta → fechada, leitor e outro tenant, grant sem manage
+e com manage. Os 25 testes JavaScript foram aprovados, incluindo alternância
+das duas ações, permissão ausente,
+revogação de acesso e grant encerrado. Build e Pint aprovados. A publicação e
+a validação visual em produção desta alteração permanecem separadas.

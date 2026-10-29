@@ -87,8 +87,13 @@ class ConversationMessageController extends Controller
 
         $conversation->refresh()->load(['assignedUser', 'currentDepartment']);
         $canReply = $this->permissionService->canReply($request->user(), $conversation);
+        $canClose = $this->permissionService->canClose($request->user(), $conversation);
+        $canReopen = $this->permissionService->canReopen($request->user(), $conversation);
         if ($grant = $request->attributes->get('embed_grant')) {
-            $canReply = $canReply && in_array('reply', $grant->identity->application->permissions ?? [], true);
+            $permissions = $grant->identity->application->permissions ?? [];
+            $canReply = $canReply && in_array('reply', $permissions, true);
+            $canClose = $canClose && in_array('manage', $permissions, true);
+            $canReopen = $canReopen && in_array('manage', $permissions, true);
         }
 
         return response()->json([
@@ -109,6 +114,8 @@ class ConversationMessageController extends Controller
             'last_message_id' => $messages->last()?->id ?? $lastMessageId,
             'conversation' => [
                 'can_reply' => $canReply,
+                'can_close' => $canClose,
+                'can_reopen' => $canReopen,
                 'status' => $conversation->status,
                 'unread_count' => $conversation->unread_count,
                 'last_message_at' => $conversation->last_message_at?->format('d/m/Y H:i'),
