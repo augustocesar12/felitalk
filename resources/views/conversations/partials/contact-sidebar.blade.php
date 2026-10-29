@@ -160,22 +160,17 @@
                 @endif
                 <button type="button" data-bs-toggle="modal" data-bs-target="#transferModal" data-transfer-tab="user" @disabled(! $canTransfer)>Transferir</button>
                 <button type="button" data-bs-toggle="modal" data-bs-target="#transferModal" data-transfer-tab="department" @disabled(! $canTransfer)>Encaminhar</button>
-                @if($conversation->status === 'closed')
-                    <form method="POST" action="{{ route('conversations.reopen', $conversation) }}" data-swal-confirm="true" data-swal-icon="question" data-swal-title="Reabrir atendimento?" data-swal-text="A conversa voltara para a fila ativa e podera receber novas mensagens." data-swal-confirm-button="Sim, reabrir">
+                    <form data-conversation-action="reopen" @if(! $canReopen) hidden @endif method="POST" action="{{ route('conversations.reopen', $conversation) }}" data-swal-confirm="true" data-swal-icon="question" data-swal-title="Reabrir atendimento?" data-swal-text="A conversa voltara para a fila ativa e podera receber novas mensagens." data-swal-confirm-button="Sim, reabrir">
                         @csrf
-                        <button type="submit">Reabrir</button>
+                        <button type="submit" @disabled(! $canReopen)>Reabrir</button>
                     </form>
-                @endif
-                @if($canClose || $canDelete)
-                <details class="ft-more-actions">
+                <details class="ft-more-actions" data-conversation-more-actions data-can-delete="{{ $canDelete ? 'true' : 'false' }}" @if(! $canClose && ! $canDelete) hidden @endif>
                     <summary>Mais ações</summary>
                     <div>
-                @if($conversation->status !== 'closed' && $canClose)
-                    <form method="POST" action="{{ route('conversations.close', $conversation) }}" data-swal-confirm="true" data-swal-icon="warning" data-swal-title="Encerrar atendimento?" data-swal-text="O atendimento sera encerrado e o cliente precisara enviar nova mensagem para reabrir o fluxo." data-swal-confirm-button="Sim, encerrar" data-swal-confirm-color="#dc2626">
+                    <form data-conversation-action="close" @if(! $canClose) hidden @endif method="POST" action="{{ route('conversations.close', $conversation) }}" data-swal-confirm="true" data-swal-icon="warning" data-swal-title="Encerrar atendimento?" data-swal-text="O atendimento sera encerrado e o cliente precisara enviar nova mensagem para reabrir o fluxo." data-swal-confirm-button="Sim, encerrar" data-swal-confirm-color="#dc2626">
                         @csrf
                         <button type="submit" class="danger" @disabled(! $canClose)>Encerrar</button>
                     </form>
-                @endif
                 @if($canDelete)
                     <form method="POST" action="{{ route('conversations.destroy', $conversation) }}" data-swal-confirm="true" data-swal-icon="warning" data-swal-title="Excluir atendimento?" data-swal-text="O atendimento sairá da central. Mensagens e anexos serão preservados para auditoria." data-swal-confirm-button="Sim, excluir" data-swal-confirm-color="#dc2626">
                         @csrf
@@ -185,7 +180,6 @@
                 @endif
                     </div>
                 </details>
-                @endif
             </div>
         </section>
 

@@ -2497,15 +2497,18 @@ class ConversationInterfaceTest extends TestCase
         $user = User::factory()->create(['organization_id' => $conversation->organization_id, 'role' => User::ROLE_ADMIN]);
         $conversation->update(['status' => 'closed', 'closed_at' => now()]);
         $this->actingAs($user)->getJson("/conversations/{$conversation->id}/messages/latest")
-            ->assertOk()->assertJsonPath('conversation.can_reply', false);
+            ->assertOk()->assertJsonPath('conversation.can_reply', false)
+            ->assertJsonPath('conversation.can_close', false)->assertJsonPath('conversation.can_reopen', true);
         app(ConversationService::class)->findOrCreateForIncomingMessage(
             $conversation->contact, $conversation->whatsappInstance, ['body' => 'Voltei', 'received_at' => now()],
         );
         $this->getJson("/conversations/{$conversation->id}/messages/latest")
-            ->assertOk()->assertJsonPath('conversation.can_reply', true);
+            ->assertOk()->assertJsonPath('conversation.can_reply', true)
+            ->assertJsonPath('conversation.can_close', true)->assertJsonPath('conversation.can_reopen', false);
         $conversation->refresh()->update(['status' => 'closed', 'closed_at' => now()]);
         $this->getJson("/conversations/{$conversation->id}/messages/latest")
-            ->assertOk()->assertJsonPath('conversation.can_reply', false);
+            ->assertOk()->assertJsonPath('conversation.can_reply', false)
+            ->assertJsonPath('conversation.can_close', false)->assertJsonPath('conversation.can_reopen', true);
     }
 
     public function test_polling_keeps_viewer_read_only_and_rejects_other_tenant(): void
@@ -2516,7 +2519,8 @@ class ConversationInterfaceTest extends TestCase
             'organization_id' => $conversation->organization_id, 'is_active' => true, 'role' => 'attendant',
         ]);
         $this->actingAs($viewer)->getJson("/conversations/{$conversation->id}/messages/latest")
-            ->assertOk()->assertJsonPath('conversation.can_reply', false);
+            ->assertOk()->assertJsonPath('conversation.can_reply', false)
+            ->assertJsonPath('conversation.can_close', false)->assertJsonPath('conversation.can_reopen', false);
         $other = Organization::create(['name' => 'Other tenant', 'is_active' => true, 'plan' => 'pro']);
         $foreign = User::factory()->create(['organization_id' => $other->id, 'role' => User::ROLE_ADMIN]);
         $this->actingAs($foreign)->getJson("/conversations/{$conversation->id}/messages/latest")->assertForbidden();
