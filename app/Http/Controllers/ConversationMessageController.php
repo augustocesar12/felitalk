@@ -86,6 +86,10 @@ class ConversationMessageController extends Controller
         }
 
         $conversation->refresh()->load(['assignedUser', 'currentDepartment']);
+        $canReply = $this->permissionService->canReply($request->user(), $conversation);
+        if ($grant = $request->attributes->get('embed_grant')) {
+            $canReply = $canReply && in_array('reply', $grant->identity->application->permissions ?? [], true);
+        }
 
         return response()->json([
             'full_sync' => $fullSync,
@@ -104,6 +108,7 @@ class ConversationMessageController extends Controller
             ])->values(),
             'last_message_id' => $messages->last()?->id ?? $lastMessageId,
             'conversation' => [
+                'can_reply' => $canReply,
                 'status' => $conversation->status,
                 'unread_count' => $conversation->unread_count,
                 'last_message_at' => $conversation->last_message_at?->format('d/m/Y H:i'),

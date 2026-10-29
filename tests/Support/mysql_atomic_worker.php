@@ -15,6 +15,7 @@ use App\Services\Messaging\OutboundMessageIntent;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Messaging\ProviderMessageResult;
+use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,10 @@ config([
     'message_governor.enabled' => true,
     'message_governor.shadow_enabled' => false,
 ]);
+if (getenv('G04_SCOPE_MODE')) {
+    config(['message_governor.enabled' => getenv('G04_SCOPE_MODE') === 'enforce',
+        'message_governor.shadow_enabled' => getenv('G04_SCOPE_MODE') === 'shadow']);
+}
 
 $app->instance(MessagingProviderRegistry::class, new MessagingProviderRegistry([
     new class($runId, $worker) implements MessagingProvider
@@ -103,6 +108,21 @@ $app->instance(MessageGovernor::class, new class($real, $runId, $worker) impleme
 });
 
 $message = ConversationMessage::query()->findOrFail((int) $messageId);
+if (getenv('G04_INVALID_FEEDBACK') === '1') {
+    DB::table('g02b_worker_barrier')->insert(['run_id' => $runId, 'worker' => $worker]);
+    $deadline = microtime(true) + 15;
+    while (DB::table('g02b_worker_barrier')->where('run_id', $runId)->count() < 2) {
+        if (microtime(true) > $deadline) {
+            throw new RuntimeException('Feedback producer barrier timed out.');
+        }
+        usleep(20_000);
+    }
+    $app->make(TenantContext::class)->run((int) $message->organization_id, function () use ($app, $message): void {
+        $app->make(DepartmentSelectionService::class)->handleIncomingMessage($message->conversation, $message);
+    });
+    echo json_encode(['producer' => $worker, 'completed' => true], JSON_THROW_ON_ERROR);
+    exit(0);
+}
 if (getenv('G02E_GENERATE_MENU') === '1') {
     $message = $app->make(OutboundIntentService::class)->createSystemText(
         $message->conversation,

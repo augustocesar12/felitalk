@@ -71,3 +71,40 @@ test('queued calls recheck connectivity and embedded access', () => {
     requests[0].request.resolve({});
     assert.equal(requests.length, 1);
 });
+
+test('composer follows authorized close and reopen without losing the draft', () => {
+    const { context } = fixture();
+    const field = { disabled: true, value: 'Rascunho preservado' };
+    const send = { disabled: true };
+    const state = context.window.FeliTalkSync.replyControls(false, [field], [send]);
+    state.update({ status: 'waiting', can_reply: true });
+    assert.equal(field.disabled, false);
+    assert.equal(send.disabled, false);
+    assert.equal(field.value, 'Rascunho preservado');
+    state.update({ status: 'closed', can_reply: false });
+    assert.equal(field.disabled, true);
+    assert.equal(send.disabled, true);
+    state.update({ status: 'open' });
+    assert.equal(field.disabled, true, 'status alone must not grant reply access');
+    assert.equal(state.begin(), false);
+});
+
+test('polling cannot unlock buttons during send or override revoked permissions on completion', () => {
+    const { context } = fixture();
+    const field = { disabled: false, value: 'draft' };
+    const button = { disabled: false };
+    const state = context.window.FeliTalkSync.replyControls(true, [field], [button]);
+    assert.equal(state.begin(), true);
+    assert.equal(state.begin(), false, 'double submit must not begin a second send');
+    state.update({ can_reply: true });
+    assert.equal(button.disabled, true);
+    state.update({ can_reply: false });
+    state.end();
+    assert.equal(field.disabled, true);
+    assert.equal(button.disabled, true);
+    state.update({ can_reply: true });
+    context.window.etecEmbedEnded = true;
+    state.update({ can_reply: true });
+    assert.equal(button.disabled, true);
+    assert.equal(state.begin(), false);
+});

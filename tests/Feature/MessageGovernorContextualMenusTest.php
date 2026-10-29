@@ -88,6 +88,33 @@ class MessageGovernorContextualMenusTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_invalid_feedback_after_sent_menu_is_legitimate_and_replayed_inbound_is_idempotent(): void
+    {
+        foreach (['off', 'shadow', 'enforce'] as $mode) {
+            [$organization, $instance, $conversation] = $this->fixture();
+            $instance->update(['settings' => array_merge($instance->settings ?? [], [
+                'message_governor' => ['mode' => $mode, 'policies' => ['duplicate_suppression' => $mode]],
+            ])]);
+            $service = app(DepartmentSelectionService::class);
+            $before = count($this->provider->sent);
+            $service->handleIncomingMessage($conversation, $this->inbound($conversation, 'Ola'));
+            $this->dispatchPending($organization);
+            $invalidInbound = $this->inbound($conversation, '???');
+            $service->handleIncomingMessage($conversation->fresh(), $invalidInbound);
+            $this->dispatchPending($organization);
+            $feedback = $conversation->messages()->where('payload->event_type', 'department_selection.invalid')->firstOrFail();
+            $this->assertSame('sent', $feedback->status, $mode);
+            $this->assertNotSame('shadow_would_suppress', $feedback->governor_reason_code, $mode);
+            $service->handleIncomingMessage($conversation->fresh(), $invalidInbound);
+            $this->dispatchPending($organization);
+            $this->assertSame(2, $conversation->messages()->where('direction', 'outbound')->count(), $mode);
+            $this->assertCount($before + 2, $this->provider->sent, $mode);
+            $service->handleIncomingMessage($conversation->fresh(), $this->inbound($conversation, 'Ainda nao entendi'));
+            $this->dispatchPending($organization);
+            $this->assertCount($before + 3, $this->provider->sent, $mode);
+        }
+    }
+
     public function test_changed_options_invalidate_old_pending_menu_and_allow_the_updated_menu(): void
     {
         [$organization, $instance, $conversation] = $this->fixture();
@@ -101,6 +128,24 @@ class MessageGovernorContextualMenusTest extends TestCase
         $this->assertSame('context_obsolete', $old->fresh()->governor_reason_code);
         $this->assertCount(1, $this->provider->sent);
         $this->assertStringContainsString('Financeiro', $conversation->messages()->where('status', 'sent')->firstOrFail()->body);
+    }
+
+    public function test_replayed_invalid_feedback_does_not_retry_an_uncertain_send(): void
+    {
+        config(['event_engine.enabled' => false]);
+        [$organization, $instance, $conversation] = $this->fixture();
+        $service = app(DepartmentSelectionService::class);
+        $service->handleIncomingMessage($conversation, $this->inbound($conversation, 'Ola'));
+        $this->provider->uncertain = true;
+        $inbound = $this->inbound($conversation, '???');
+        $service->handleIncomingMessage($conversation->fresh(), $inbound);
+        $service->handleIncomingMessage($conversation->fresh(), $inbound);
+        $feedback = $conversation->messages()->where('payload->event_type', 'department_selection.invalid')->firstOrFail();
+        $this->assertSame('sending', $feedback->status);
+        $this->assertTrue((bool) data_get($feedback->payload, 'delivery_uncertain'));
+        $this->assertSame(1, $feedback->send_attempts);
+        $this->assertSame(1, $conversation->messages()->where('payload->event_type', 'department_selection.invalid')->count());
+        $this->assertCount(2, $this->provider->sent);
     }
 
     public function test_same_menu_is_legitimate_after_a_new_reopen_lifecycle(): void

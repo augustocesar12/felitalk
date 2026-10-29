@@ -135,12 +135,14 @@ class DepartmentSelectionService
                     }
                 }
             }
+            $body = "Opcao invalida.\n\n".$this->buildMenuMessage($conversation, $departments, (string) $settings['reopen_department_menu_intro']);
             $this->sendDepartmentMenu(
                 $conversation,
                 $inboundMessage,
-                "Opcao invalida.\n\n".$this->buildMenuMessage($conversation, $departments, (string) $settings['reopen_department_menu_intro']),
+                $body,
                 'department_selection.invalid',
-                'Cliente respondeu com opcao invalida no menu de departamentos.'
+                'Cliente respondeu com opcao invalida no menu de departamentos.',
+                $this->invalidSelectionKey($conversation, $inboundMessage, $body),
             );
 
             return true;
@@ -320,6 +322,36 @@ class DepartmentSelectionService
         return $metadata;
     }
 
+    private function invalidSelectionKey(Conversation $conversation, ConversationMessage $inboundMessage, string $body): ?string
+    {
+        // Only a persisted inbound after a successfully sent menu is a new
+        // feedback request. Bursts before delivery keep the original identity.
+        $inbound = $conversation->messages()->where('organization_id', $conversation->organization_id)
+            ->where('whatsapp_instance_id', $conversation->whatsapp_instance_id)
+            ->where('direction', 'inbound')->whereKey($inboundMessage->id)->first();
+        if (! $inbound) {
+            return null;
+        }
+        $identity = app(ContextualMessageIdentity::class)->capture($conversation, OutboundMessageSource::Automation,
+            ['source' => 'department_selection', 'event_type' => 'department_selection.invalid'], $body);
+        $menu = $conversation->messages()->where('organization_id', $conversation->organization_id)
+            ->where('whatsapp_instance_id', $conversation->whatsapp_instance_id)
+            ->where('direction', 'outbound')->where('id', '<', $inbound->id)
+            ->where('payload->event_type', 'department_selection.prompted')
+            ->where('payload->contextual_identity->context', $identity['context'])
+            ->where('payload->contextual_identity->options', $identity['options'])
+            ->whereIn('status', ['sent', 'delivered', 'read', 'sent_simulated'])
+            ->where('sent_at', '<=', $inbound->received_at ?? $inbound->created_at)
+            ->latest('id')->first();
+        if (! $menu || data_get($menu->payload, 'delivery_uncertain', false)
+            || data_get($menu->payload, 'requires_reconciliation', false)) {
+            return null;
+        }
+
+        return 'department-invalid:'.$conversation->organization_id.':'.$conversation->whatsapp_instance_id
+            .':'.$conversation->id.':'.$menu->id.':'.$inbound->id;
+    }
+
     private function sendDepartmentMenu(
         Conversation $conversation,
         ConversationMessage $inboundMessage,
@@ -337,11 +369,12 @@ class DepartmentSelectionService
                 'source' => 'department_selection',
                 'trigger_message_id' => $inboundMessage->id,
                 'event_type' => $eventType,
+                'menu_request_id' => $eventType === 'department_selection.invalid' ? $idempotencyKey : null,
             ],
             idempotencyKey: $idempotencyKey,
         );
 
-        // Existing initial intent belongs to its original durable dispatch.
+        // An existing initial/feedback intent belongs to its original dispatch.
         // Do not reset evaluation_failed, replay a failed event or resend an
         // uncertain transport merely because another inbound arrived.
         if ($idempotencyKey !== null && ! $message->wasRecentlyCreated) {
