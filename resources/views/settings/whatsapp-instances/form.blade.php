@@ -228,6 +228,14 @@
                                 <label class="form-label-erpro">Mensagem inicial</label>
                                 <textarea id="autoReplyMessageField" name="auto_reply_message" rows="3" class="form-control-erpro" maxlength="2000">{{ old('auto_reply_message', $automationSettings['auto_reply_message']) }}</textarea>
                             </div>
+                            <div class="col-12">
+                                <label class="form-label-erpro" for="reduceRedundantReception">Reduzir mensagens de recepção redundantes</label>
+                                <select id="reduceRedundantReception" name="reduce_redundant_reception_messages" class="form-control-erpro">
+                                    <option value="0" @selected((string) old('reduce_redundant_reception_messages', (int) $automationSettings['reduce_redundant_reception_messages']) === '0')>Desativado</option>
+                                    <option value="1" @selected((string) old('reduce_redundant_reception_messages', (int) $automationSettings['reduce_redundant_reception_messages']) === '1')>Ativado</option>
+                                </select>
+                                <small>Evita a confirmação padrão quando já há mensagem inicial do setor ou menu comercial, e uma nova saudação após a escolha do departamento. Textos personalizados e avisos de pagamento ou chamado são preservados.</small>
+                            </div>
                             <div class="col-md-6">
                                 <label class="form-label-erpro">Mensagem de encerramento</label>
                                 <select name="closing_message_enabled" class="form-control-erpro">
