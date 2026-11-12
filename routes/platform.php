@@ -3,6 +3,7 @@
 use App\Http\Controllers\PlatformAutomationController;
 use App\Http\Controllers\PlatformBillingController;
 use App\Http\Controllers\PlatformController;
+use App\Http\Controllers\PlatformConversationCleanupController;
 use App\Http\Controllers\PlatformDomainController;
 use App\Http\Controllers\PlatformMetaController;
 use App\Http\Controllers\PlatformOperationsController;
@@ -12,6 +13,10 @@ Route::prefix('platform')->name('platform.')->middleware(['auth', 'platform.admi
     Route::get('/', [PlatformController::class, 'dashboard'])->name('dashboard');
     Route::get('/organizations', [PlatformController::class, 'organizations'])->name('organizations');
     Route::get('/organizations/{organization}', [PlatformController::class, 'organization'])->name('organization');
+    Route::get('/organizations/{organization}/conversations/cleanup', [PlatformConversationCleanupController::class, 'preview'])
+        ->name('organizations.conversations.cleanup.preview');
+    Route::post('/organizations/{organization}/conversations/cleanup', [PlatformConversationCleanupController::class, 'execute'])
+        ->middleware('throttle:3,1')->name('organizations.conversations.cleanup.execute');
     Route::delete('/organizations/{organization}', [PlatformController::class, 'destroyOrganization'])
         ->middleware('throttle:3,1')->name('organizations.destroy');
     Route::post('/organizations/{organization}/view', [PlatformController::class, 'startView'])->middleware('throttle:10,1')->name('view.start');
