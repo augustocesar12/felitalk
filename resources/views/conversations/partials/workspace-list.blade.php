@@ -6,6 +6,7 @@
         'unread' => $conversations->sum('unread_count'),
         'mine' => $conversations->where('assigned_user_id', auth()->id())->count(),
         'waiting' => $conversations->where('status', 'waiting')->count(),
+        'followed' => $conversations->filter(fn ($conversation) => (bool) ($conversation->is_followed ?? false))->count(),
     ];
     $workspaceFilter = $filter ?? 'all';
     $workspaceDepartmentId = $departmentId ?? request()->integer('department_id');
@@ -13,6 +14,10 @@
     $workspaceSettingsUrl = auth()->user()?->canManageCompanySettings()
         ? route('settings.organization.edit')
         : (auth()->user()?->canManageDepartmentVariables() ? route('settings.departments.index') : null);
+    $conversationListInfinite = $conversationListInfinite ?? false;
+    $conversationListNextPage = $conversationListInfinite && method_exists($conversations, 'hasMorePages') && $conversations->hasMorePages()
+        ? $conversations->currentPage() + 1
+        : null;
 @endphp
 
 <section class="atende-inbox" aria-label="Lista de atendimentos">
@@ -56,15 +61,16 @@
         <a href="{{ route('conversations.index', $workspaceQuery + ['filter' => 'unread']) }}" data-filter-count="unread" class="{{ $workspaceFilter === 'unread' ? 'active' : '' }}">Não lidos <span>{{ $workspaceStats['unread'] }}</span></a>
         <a href="{{ route('conversations.index', $workspaceQuery + ['filter' => 'mine']) }}" class="{{ $workspaceFilter === 'mine' ? 'active' : '' }}">Meus <span>{{ $workspaceStats['mine'] }}</span></a>
         <a href="{{ route('conversations.index', $workspaceQuery + ['filter' => 'waiting']) }}" class="{{ $workspaceFilter === 'waiting' ? 'active' : '' }}">Aguardando <span>{{ $workspaceStats['waiting'] }}</span></a>
+        <a href="{{ route('conversations.index', $workspaceQuery + ['filter' => 'followed']) }}" class="{{ $workspaceFilter === 'followed' ? 'active' : '' }}"><i class="bi bi-star-fill"></i> Acompanhando <span>{{ $workspaceStats['followed'] ?? 0 }}</span></a>
     </nav>
 
-    <details class="ft-inbox-advanced" @if($workspaceDepartmentId || !in_array($workspaceFilter, ['all', 'unread', 'mine', 'waiting'], true)) open @endif>
-        <summary><i class="bi bi-sliders" aria-hidden="true"></i> Mais filtros @if($workspaceDepartmentId || !in_array($workspaceFilter, ['all', 'unread', 'mine', 'waiting'], true))<span>Aplicados</span>@endif</summary>
+    <details class="ft-inbox-advanced" @if($workspaceDepartmentId || !in_array($workspaceFilter, ['all', 'unread', 'mine', 'waiting', 'followed'], true)) open @endif>
+        <summary><i class="bi bi-sliders" aria-hidden="true"></i> Mais filtros @if($workspaceDepartmentId || !in_array($workspaceFilter, ['all', 'unread', 'mine', 'waiting', 'followed'], true))<span>Aplicados</span>@endif</summary>
         <form method="GET" action="{{ route('conversations.index') }}">
             @if(filled($search ?? ''))<input type="hidden" name="search" value="{{ $search }}">@endif
             <label for="conversationAdvancedFilter">Situação
                 <select id="conversationAdvancedFilter" name="filter" class="form-control-erpro">
-                    @foreach(['all' => 'Todos', 'open' => 'Em andamento', 'waiting' => 'Aguardando', 'unassigned' => 'Sem responsável', 'closed' => 'Encerrados', 'internal' => 'Internos', 'external' => 'WhatsApp', 'tickets' => 'Chamados', 'outside_hours' => 'Fora do horário'] as $value => $label)
+                    @foreach(['all' => 'Todos', 'open' => 'Em andamento', 'waiting' => 'Aguardando', 'followed' => 'Acompanhando', 'unassigned' => 'Sem responsável', 'closed' => 'Encerrados', 'internal' => 'Internos', 'external' => 'WhatsApp', 'tickets' => 'Chamados', 'outside_hours' => 'Fora do horário'] as $value => $label)
                         <option value="{{ $value }}" @selected($workspaceFilter === $value)>{{ $label }}</option>
                     @endforeach
                 </select>
@@ -81,7 +87,7 @@
         </form>
     </details>
 
-    <div class="atende-conversation-list" data-empty-label="Nenhum atendimento">
+    <div class="atende-conversation-list" data-empty-label="Nenhum atendimento" data-infinite="{{ $conversationListInfinite ? '1' : '0' }}" data-next-page="{{ $conversationListNextPage }}">
         @forelse($conversations as $item)
             @include('conversations.partials.conversation-item', ['toneIndex' => ($loop->index % 5) + 1])
         @empty
@@ -93,7 +99,13 @@
         @endforelse
     </div>
 
-    @if(method_exists($conversations, 'links'))
+    @if($conversationListInfinite)
+        <button type="button" class="atende-load-more-conversations" data-load-more-conversations @if(! $conversationListNextPage) hidden @endif>
+            <i class="bi bi-arrow-down-circle"></i> Carregar mais conversas
+        </button>
+    @endif
+
+    @if(! $conversationListInfinite && method_exists($conversations, 'links'))
         <div class="atende-inbox-pagination">{{ $conversations->onEachSide(0)->links() }}</div>
     @endif
 </section>

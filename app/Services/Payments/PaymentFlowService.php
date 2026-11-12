@@ -15,10 +15,11 @@ use App\Models\EventCart;
 use App\Models\User;
 use App\Services\Events\EventCartService;
 use App\Services\Events\EventPaymentLifecycleService;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\WhatsApp\ConversationAttachmentService;
-use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageService;
-use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\BrazilianMoney;
 use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\Cache;
@@ -46,8 +47,7 @@ class PaymentFlowService
     public function __construct(
         private readonly MessageService $messageService,
         private readonly ConversationAttachmentService $attachmentService,
-        private readonly EvolutionGoService $evolutionGoService,
-        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
+        private readonly OutboundIntentService $outboundIntents,
         private readonly AbacatePayService $abacatePayService,
         private readonly AsaasService $asaasService,
         private readonly PagBankService $pagBankService,
@@ -1186,11 +1186,13 @@ class PaymentFlowService
             return;
         }
 
-        $message = $this->messageService->createSystemOutboundMediaMessage(
+        $message = $this->outboundIntents->createSystemMedia(
             $conversation,
             'QR Code PIX',
             'image',
             'image/png',
+            OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Transactional,
             [
                 'source' => 'payment_qr',
                 'payment_id' => $payment->id,
@@ -1594,20 +1596,19 @@ class PaymentFlowService
 
     private function sendTextToCustomer(Conversation $conversation, string $body, string $eventType): void
     {
-        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, [
-            'source' => 'payment_flow',
-            'event_type' => $eventType,
-        ]);
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Transactional,
+            [
+                'source' => 'payment_flow',
+                'event_type' => $eventType,
+            ],
+        );
 
         try {
-            $response = $this->sendTextThroughProvider($conversation, $body);
-            if (! ($response['ok'] ?? false)) {
-                $this->messageService->markAsFailed($message, $response);
-
-                return;
-            }
-
-            $this->messageService->markAsSent($message, $response);
+            $this->outboundIntents->request($message);
         } catch (Throwable $exception) {
             Log::warning('Payment flow outbound message failed.', [
                 'conversation_id' => $conversation->id,
@@ -1616,47 +1617,10 @@ class PaymentFlowService
             ]);
 
             $this->messageService->markAsFailed($message, [
-                'message' => 'Falha inesperada ao enviar mensagem do fluxo de cobranca.',
+                'reason' => 'canonical_outbound_pipeline_failed',
+                'exception' => $exception::class,
             ]);
         }
-    }
-
-    private function sendTextThroughProvider(Conversation $conversation, string $body): array
-    {
-        $tenants = app(TenantContext::class);
-        if (! $tenants->hasTenant()) {
-            return $tenants->run((int) $conversation->organization_id,
-                fn () => $this->sendTextThroughProvider($conversation, $body));
-        }
-        $tenants->assertOrganization((int) $conversation->organization_id);
-        $instance = $conversation->whatsappInstance;
-
-        if (! $instance) {
-            throw new RuntimeException('Conversa sem instancia WhatsApp associada.');
-        }
-
-        return $instance->isCloudApiProvider()
-            ? $this->whatsAppCloudApiService->sendText($instance, (string) $conversation->contact?->phone, $body)
-            : $this->evolutionGoService->sendText($instance, (string) $conversation->contact?->phone, $body);
-    }
-
-    private function sendAttachmentThroughProvider(Conversation $conversation, ConversationAttachment $attachment, ?string $caption = null): array
-    {
-        $tenants = app(TenantContext::class);
-        if (! $tenants->hasTenant()) {
-            return $tenants->run((int) $conversation->organization_id,
-                fn () => $this->sendAttachmentThroughProvider($conversation, $attachment, $caption));
-        }
-        $tenants->assertOrganization((int) $conversation->organization_id);
-        $instance = $conversation->whatsappInstance;
-
-        if (! $instance) {
-            throw new RuntimeException('Conversa sem instancia WhatsApp associada.');
-        }
-
-        return $instance->isCloudApiProvider()
-            ? $this->whatsAppCloudApiService->sendAttachment($instance, (string) $conversation->contact?->phone, $attachment, $caption)
-            : $this->evolutionGoService->sendAttachment($instance, (string) $conversation->contact?->phone, $attachment, $caption);
     }
 
     private function flowData(Conversation $conversation): array
@@ -1715,11 +1679,13 @@ class PaymentFlowService
             return;
         }
 
-        $message = $this->messageService->createSystemOutboundMediaMessage(
+        $message = $this->outboundIntents->createSystemMedia(
             $conversation,
             'Comprovante de pagamento',
             'document',
             'application/pdf',
+            OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Transactional,
             [
                 'source' => 'payment_receipt',
                 'payment_id' => $payment->id,
@@ -1845,19 +1811,15 @@ class PaymentFlowService
 
         $this->updateInternalMediaState($message, 'stored', ['attachment_id' => $attachment->id]);
         try {
-            $response = $this->sendAttachmentThroughProvider(
-                $payment->conversation()->firstOrFail(),
-                $attachment,
-                $source === 'payment_qr' ? 'QR Code PIX' : 'Comprovante de pagamento',
-            );
+            $this->outboundIntents->request($message);
+            $message->refresh();
         } catch (Throwable $exception) {
             $this->markInternalMediaFailure($message, 'provider_failed', $exception::class);
 
             return;
         }
 
-        if (! ($response['ok'] ?? false)) {
-            $this->messageService->markAsFailed($message, $response);
+        if ($message->status === 'failed') {
             $this->updateInternalMediaState($message, 'provider_failed', [
                 'last_error_code' => 'provider_rejected',
                 'last_error_at' => now()->toISOString(),
@@ -1866,8 +1828,11 @@ class PaymentFlowService
             return;
         }
 
-        $this->messageService->markAsSent($message, $response);
-        $this->updateInternalMediaState($message, 'sent', ['sent_at' => now()->toISOString()]);
+        $this->updateInternalMediaState(
+            $message,
+            $message->status === 'sent' ? 'sent' : 'queued',
+            $message->status === 'sent' ? ['sent_at' => now()->toISOString()] : [],
+        );
     }
 
     private function markInternalMediaFailure(ConversationMessage $message, string $status, string $errorCode): void

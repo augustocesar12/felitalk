@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\CrmOpportunity;
 use App\Services\Messaging\DomainEventBus;
-use App\Services\WhatsApp\MessageService;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -68,9 +70,16 @@ class IntegrationCommandController extends Controller
             $conversation = Conversation::where('organization_id', $client->organization_id)->lockForUpdate()->findOrFail($data['conversation_id']);
             if ($data['type'] === 'message.send') {
                 abort_unless($conversation->whatsappInstance?->is_active, 422, 'Conversa sem instancia ativa.');
-                $message = app(MessageService::class)->createSystemOutboundMessage($conversation, $data['body'], ['source' => 'integration', 'integration_application_id' => $client->id]);
-                $message->update(['sent_at' => null]);
-                $event = app(DomainEventBus::class)->record($client->organization_id, $conversation->id, 'message.send_requested', ['message_id' => $message->id], 'send:'.$message->id.':0');
+                $intents = app(OutboundIntentService::class);
+                $message = $intents->createSystemText(
+                    $conversation,
+                    $data['body'],
+                    OutboundMessageSource::Integration,
+                    OutboundMessagePurpose::Conversation,
+                    ['source' => 'integration', 'integration_application_id' => $client->id],
+                    idempotencyKey: 'integration-command:'.$client->id.':'.$key,
+                );
+                $event = $intents->request($message);
                 $result = ['message_id' => $message->id, 'event_id' => $event->event_id, 'status' => 'pending'];
             } else {
                 $opportunity = CrmOpportunity::create(['organization_id' => $client->organization_id, 'conversation_id' => $conversation->id,

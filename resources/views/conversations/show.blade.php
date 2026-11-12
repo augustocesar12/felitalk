@@ -4,12 +4,6 @@
 
 @section('content')
 @php
-    $workspaceStats = [
-        'all' => $conversations->count(),
-        'unread' => $conversations->sum('unread_count'),
-        'mine' => $conversations->where('assigned_user_id', auth()->id())->count(),
-        'waiting' => $conversations->where('status', 'waiting')->count(),
-    ];
     $contactInitials = collect(preg_split('/\s+/', trim($displayName)))
         ->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->implode('');
 @endphp
@@ -36,6 +30,18 @@
                 <span id="conversationAssignmentLabel">{{ $conversation->assignedUser?->name ? 'Responsavel: ' . $conversation->assignedUser->name : 'Aguardando responsavel' }} · {{ $conversation->currentDepartment?->name }}</span>
             </div>
             <span id="conversationStatusBadge" class="atende-sla" data-status-code="{{ $conversation->status }}">{{ $conversation->status === 'waiting' ? 'Aguardando' : \App\Models\Conversation::statusLabel($conversation->status) }}</span>
+            @if($canFollow)
+            <button
+                type="button"
+                id="conversationFollowButton"
+                class="atende-icon-button {{ $conversationFollow ? 'is-active' : '' }}"
+                data-followed="{{ $conversationFollow ? '1' : '0' }}"
+                data-store-url="{{ route('conversations.follow.store', $conversation) }}"
+                data-destroy-url="{{ route('conversations.follow.destroy', $conversation) }}"
+                aria-label="{{ $conversationFollow ? 'Remover dos acompanhamentos' : 'Acompanhar conversa' }}"
+                title="{{ $conversationFollow ? 'Remover dos acompanhamentos' : 'Acompanhar conversa' }}"
+            ><i class="bi {{ $conversationFollow ? 'bi-star-fill' : 'bi-star' }}"></i></button>
+            @endif
             @unless($embeddedGrant)
             <button type="button" class="atende-icon-button" data-bs-toggle="modal" data-bs-target="#conversationAttachmentsModal" aria-label="Anexos da conversa" title="Anexos da conversa"><i class="bi bi-paperclip"></i></button>
             @endunless
@@ -48,6 +54,14 @@
             <button type="button" class="atende-icon-button" data-bs-toggle="modal" data-bs-target="#transferModal" data-transfer-tab="department" aria-label="Mais acoes" title="Mais acoes"><i class="bi bi-three-dots"></i></button>
             @endif
         </header>
+
+        @if($canFollow)
+            <div id="conversationFollowNotice" class="atende-follow-notice" @if(! $conversationFollow) hidden @endif>
+                <i class="bi bi-star-fill"></i>
+                <span>{{ $conversationFollow?->conversation_message_id ? 'Você está acompanhando uma mensagem desta conversa.' : 'Você está acompanhando esta conversa.' }}</span>
+                <a href="{{ route('conversations.index', ['filter' => 'followed']) }}">Ver acompanhamentos</a>
+            </div>
+        @endif
 
         <div class="message-thread" id="messageThread">
             @if($visibleMessages->count() >= 50)
@@ -185,7 +199,12 @@
     if (thread) {
         thread.scrollTop = thread.scrollHeight;
         const focusedMessageId = @json(request()->integer('message_id'));
-        if (focusedMessageId) thread.querySelector(`[data-message-id="${focusedMessageId}"]`)?.scrollIntoView({ block: 'center' });
+        if (focusedMessageId) {
+            const focusedMessage = thread.querySelector(`[data-message-id="${focusedMessageId}"]`);
+            focusedMessage?.scrollIntoView({ block: 'center' });
+            focusedMessage?.classList.add('is-reply-target');
+            if (focusedMessage) window.setTimeout(() => focusedMessage.classList.remove('is-reply-target'), 1800);
+        }
     }
 
     const renderedMessages = thread ? Array.from(thread.querySelectorAll('[data-message-id]')) : [];
@@ -250,6 +269,59 @@
     const mobileContextToggle = document.getElementById('mobileContextToggle');
     const mobileContextClose = document.getElementById('mobileContextClose');
     const contextPanel = document.getElementById('contactDetailsCard');
+    const conversationFollowButton = document.getElementById('conversationFollowButton');
+    const conversationFollowNotice = document.getElementById('conversationFollowNotice');
+    const followStoreUrl = conversationFollowButton?.dataset.storeUrl;
+    const followDestroyUrl = conversationFollowButton?.dataset.destroyUrl;
+
+    function applyFollowState(followed, messageId = null) {
+        if (!conversationFollowButton) return;
+        conversationFollowButton.dataset.followed = followed ? '1' : '0';
+        conversationFollowButton.classList.toggle('is-active', followed);
+        conversationFollowButton.setAttribute('aria-label', followed ? 'Remover dos acompanhamentos' : 'Acompanhar conversa');
+        conversationFollowButton.title = followed ? 'Remover dos acompanhamentos' : 'Acompanhar conversa';
+        const icon = conversationFollowButton.querySelector('i');
+        icon?.classList.toggle('bi-star-fill', followed);
+        icon?.classList.toggle('bi-star', !followed);
+        if (conversationFollowNotice) {
+            conversationFollowNotice.hidden = !followed;
+            const label = conversationFollowNotice.querySelector('span');
+            if (label) label.textContent = messageId
+                ? 'Você está acompanhando uma mensagem desta conversa.'
+                : 'Você está acompanhando esta conversa.';
+        }
+        document.querySelector(`[data-conversation-id="{{ $conversation->id }}"]`)?.classList.toggle('is-followed', followed);
+        thread?.querySelectorAll('[data-follow-message-id]').forEach((button) => {
+            button.classList.toggle('is-active', followed && Number(button.dataset.followMessageId) === Number(messageId));
+        });
+    }
+
+    async function updateFollow(messageId = null, remove = false) {
+        const url = remove ? followDestroyUrl : followStoreUrl;
+        if (!url) return;
+        try {
+            const response = await fetch(url, {
+                method: remove ? 'DELETE' : 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: remove ? null : JSON.stringify({ message_id: messageId }),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Não foi possível atualizar o acompanhamento.');
+            applyFollowState(Boolean(data.followed), data.message_id);
+            showChatFeedback('success', data.feedback);
+        } catch (error) {
+            showChatFeedback('error', error.message || 'Não foi possível atualizar o acompanhamento.');
+        }
+    }
+
+    conversationFollowButton?.addEventListener('click', () => {
+        updateFollow(null, conversationFollowButton.dataset.followed === '1');
+    });
 
     function setReplyContext(messageId, label, preview) {
         if (!replyToMessageId || !replyContextInfo || !replyContextLabel || !replyContextPreview) return;
@@ -657,6 +729,7 @@
 
     if (replyBody && replyForm) {
         const draftKey = `felitalk:conversation:${@json($conversation->id)}:draft`;
+        let activeMessageIdempotencyKey = null;
         if (!replyBody.value) {
             try { replyBody.value = sessionStorage.getItem(draftKey) || ''; } catch (_) {}
         }
@@ -734,10 +807,13 @@
 
             try {
                 let response;
+                activeMessageIdempotencyKey = activeMessageIdempotencyKey
+                    || (window.crypto?.randomUUID?.() ?? `message-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
                 if (hasAttachment) {
                     const formData = new FormData();
                     formData.append('body', originalBody);
+                    formData.append('idempotency_key', activeMessageIdempotencyKey);
                     if (originalAttachmentFiles.length === 1) {
                         formData.append('attachment', originalAttachmentFiles[0]);
                     } else {
@@ -772,12 +848,14 @@
                             body,
                             message_template_id: originalTemplateId || null,
                             reply_to_message_id: originalReplyToMessageId || null,
+                            idempotency_key: activeMessageIdempotencyKey,
                         }),
                     });
                 }
 
                 window.checkEmbeddedAccess?.(response);
                 const data = await response.json();
+                activeMessageIdempotencyKey = null;
 
                 if (Array.isArray(data.results)) {
                     data.results.forEach((result) => {
@@ -1029,6 +1107,13 @@
                 return;
             }
 
+            const followMessageButton = event.target.closest('[data-follow-message-id]');
+            if (followMessageButton) {
+                event.preventDefault();
+                updateFollow(Number(followMessageButton.dataset.followMessageId));
+                return;
+            }
+
             const reference = event.target.closest('[data-scroll-to-message]');
             if (reference) {
                 event.preventDefault();
@@ -1037,6 +1122,10 @@
                     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     target.classList.add('is-reply-target');
                     window.setTimeout(() => target.classList.remove('is-reply-target'), 1400);
+                } else {
+                    const destination = new URL(window.location.href);
+                    destination.searchParams.set('message_id', reference.dataset.scrollToMessage);
+                    window.location.assign(destination.toString());
                 }
                 return;
             }

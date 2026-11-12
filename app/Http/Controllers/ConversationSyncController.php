@@ -61,6 +61,7 @@ class ConversationSyncController extends Controller
         $conversationIds = $changes->pluck('conversation_id')->filter()->unique()->values();
         $conversations = Conversation::query()
             ->with(['contact', 'currentDepartment.businessHours', 'assignedUser'])
+            ->withExists(['follows as is_followed' => fn ($query) => $query->where('user_id', $request->user()->id)])
             ->where('organization_id', $organizationId)
             ->whereIn('id', $conversationIds)
             ->get()
@@ -141,23 +142,27 @@ class ConversationSyncController extends Controller
         $base = $this->permissionService->applyVisibility(
             Conversation::query()->where('organization_id', $organizationId), $request->user());
         $offset = ((int) ($filters['page'] ?? 1) - 1) * 20;
-        $items = (clone $base)->with(['contact', 'currentDepartment.businessHours', 'assignedUser'])
+        $page = (int) ($filters['page'] ?? 1);
+        $pageItems = (clone $base)->with(['contact', 'currentDepartment.businessHours', 'assignedUser'])
+            ->withExists(['follows as is_followed' => fn ($query) => $query->where('user_id', $request->user()->id)])
             ->orderByDesc('last_message_at')->orderByDesc('id')->lazy(100)
             ->filter(fn ($conversation) => $this->matches($conversation, $filters, $request))
-            ->skip($offset)->take(20)->map(fn ($conversation) => [
-                'id' => (int) $conversation->id,
-                'unread_count' => (int) $conversation->unread_count,
-                'html' => view('conversations.partials.conversation-item', [
-                    'item' => $conversation,
-                    'activeConversationId' => (int) ($filters['active_conversation_id'] ?? 0),
-                    'toneIndex' => (($conversation->id - 1) % 5) + 1,
-                ])->render(),
-            ])->values()->all();
+            ->skip($offset)->take(21)->values();
+        $hasMore = $pageItems->count() > 20;
+        $items = $pageItems->take(20)->map(fn ($conversation) => [
+            'id' => (int) $conversation->id,
+            'unread_count' => (int) $conversation->unread_count,
+            'html' => view('conversations.partials.conversation-item', [
+                'item' => $conversation,
+                'activeConversationId' => (int) ($filters['active_conversation_id'] ?? 0),
+                'toneIndex' => (($conversation->id - 1) % 5) + 1,
+            ])->render(),
+        ])->values()->all();
 
         return response()->json([
             'full_sync' => true, 'cursor' => $cursor, 'changes' => [],
             'conversations' => $items, 'unread_total' => (int) (clone $base)->sum('unread_count'),
-            'has_more' => false,
+            'has_more' => $hasMore, 'page' => $page,
         ]);
     }
 
@@ -186,6 +191,7 @@ class ConversationSyncController extends Controller
             'external' => $conversation->origin !== 'internal_portal',
             'tickets' => $conversation->isInternalPortal() && $conversation->internalRequestType() === 'ticket',
             'unassigned' => $conversation->status !== 'closed' && ! $conversation->assigned_user_id,
+            'followed' => (bool) ($conversation->is_followed ?? false),
             'outside_hours' => $conversation->currentDepartment
                 && ! $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment),
             default => true,

@@ -1044,6 +1044,7 @@ body:is(.conversation-workspace,.conversation-index-workspace) #main-content > .
     text-decoration: none;
 }
 .atende-icon-button:hover { color: #075e54; background: #e8efef; }
+.atende-icon-button.is-active { color: #a66a00; background: #fff0bd; }
 .atende-inbox-search { display: flex; align-items: center; gap: 6px; padding: 9px 12px 6px; }
 .atende-inbox-search label { height: 42px; display: flex; flex: 1; align-items: center; gap: 10px; padding: 0 13px; border-radius: 10px; color: #71818a; background: #f0f3f5; }
 .atende-inbox-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: #26343c; background: transparent; font-size: 13px; }
@@ -1064,6 +1065,9 @@ body:is(.conversation-workspace,.conversation-index-workspace) #main-content > .
     text-decoration: none;
 }
 .atende-conversation:hover,.atende-conversation.active { color: inherit; background: #e9eef0; }
+.atende-conversation.is-followed { box-shadow: inset 3px 0 #e3a008; }
+.atende-follow-star { margin-left: auto; color: #d28a00; font-size: 11px; }
+.atende-conversation-top .atende-follow-star + time { margin-left: 0; }
 .atende-conversation.is-realtime-updated { animation: atende-list-update 900ms ease-out; }
 .atende-avatar { width: 42px; height: 42px; display: grid; flex: 0 0 42px; place-items: center; border-radius: 50%; color: #0d594f; background: #bde4dd; font-size: 12px; font-weight: 800; }
 .atende-avatar.tone-2 { color: #8c5117; background: #ffdbb2; }
@@ -1088,9 +1092,14 @@ body:is(.conversation-workspace,.conversation-index-workspace) #main-content > .
 .atende-inbox-pagination { padding: 8px 10px; border-top: 1px solid #edf0f2; }
 .atende-inbox-pagination nav > div:first-child { display: none; }
 .atende-inbox-pagination nav > div:last-child { justify-content: center !important; }
+.atende-load-more-conversations { margin: 7px 10px; padding: 7px 10px; border: 1px solid #dfe5e8; border-radius: 8px; color: #52636c; background: #fff; font-size: 10.5px; }
+.atende-load-more-conversations:disabled { opacity: .65; }
 
 .atende-chat { display: flex; flex-direction: column; background: #efeae2; }
 .atende-chat-header { gap: 9px; padding: 0 14px 0 16px; }
+.atende-follow-notice { display: flex; align-items: center; gap: 7px; padding: 6px 12px; color: #735000; background: #fff3c4; font-size: 10px; }
+.atende-follow-notice[hidden] { display: none; }
+.atende-follow-notice a { margin-left: auto; color: #735000; font-weight: 700; }
 .atende-chat-heading { min-width: 0; flex: 1; }
 .atende-chat-heading strong,.atende-chat-heading span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .atende-chat-heading strong { color: #111820; font-size: 13px; }
@@ -1155,6 +1164,8 @@ body:is(.conversation-workspace,.conversation-index-workspace) #main-content > .
 .message-reply-reference strong { color: #08786b; font-size: 11px; }
 .message-reply-reference span { overflow: hidden; opacity: .78; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .message-quote-reply { margin-top: 5px; padding: 2px 0; border: 0; color: #52636c; background: transparent; font-size: 10px; }
+.message-follow-action { margin: 5px 0 0 10px; padding: 2px 0; border: 0; color: #52636c; background: transparent; font-size: 10px; }
+.message-follow-action.is-active { color: #a66a00; font-weight: 700; }
 .message-row.is-reply-target .message-bubble { box-shadow: 0 0 0 3px rgba(11,143,125,.22); }
 
 .atende-context { display: flex; flex-direction: column; background: #fbfcfd; }

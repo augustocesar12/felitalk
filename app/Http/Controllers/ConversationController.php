@@ -7,6 +7,7 @@ use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationChange;
 use App\Models\ConversationEvent;
+use App\Models\ConversationFollow;
 use App\Models\ConversationMessage;
 use App\Models\CrmOpportunity;
 use App\Models\CustomerCompany;
@@ -22,6 +23,10 @@ use App\Services\Conversations\TimelineService;
 use App\Services\Customers\ConversationCompanyResolver;
 use App\Services\Customers\CustomerCompanyAccess;
 use App\Services\Meetings\MeetingAccess;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\ConversationHandoffService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Notifications\DepartmentMailNotificationService;
 use App\Services\Notifications\PortalNotificationService;
 use App\Services\Onboarding\OnboardingManager;
@@ -35,12 +40,9 @@ use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\ConversationSlaService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
 use App\Services\WhatsApp\EvolutionGoProvisioningService;
-use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\MessageService;
 use App\Services\WhatsApp\MessageVariableService;
-use App\Services\WhatsApp\OutboundMessageRetryService;
 use App\Services\WhatsApp\TransferNotificationService;
-use App\Services\WhatsApp\WhatsAppCloudApiService;
 use App\Support\PhoneNumber;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -64,12 +66,10 @@ class ConversationController extends Controller
         private readonly DepartmentHierarchyService $departmentHierarchyService,
         private readonly ConversationService $conversationService,
         private readonly MessageService $messageService,
-        private readonly EvolutionGoService $evolutionGoService,
+        private readonly OutboundIntentService $outboundIntents,
         private readonly EvolutionGoProvisioningService $evolutionGoProvisioningService,
-        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly AutomationSettingsService $settingsService,
         private readonly MessageVariableService $messageVariableService,
-        private readonly OutboundMessageRetryService $outboundMessageRetryService,
         private readonly ConversationSlaService $conversationSlaService,
         private readonly TransferNotificationService $transferNotificationService,
         private readonly PortalNotificationService $portalNotificationService,
@@ -82,6 +82,7 @@ class ConversationController extends Controller
         private readonly OnboardingManager $onboardingManager,
         private readonly ConversationCompanyResolver $companyResolver,
         private readonly CustomerCompanyAccess $customerCompanyAccess,
+        private readonly ConversationHandoffService $conversationHandoff,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -189,7 +190,7 @@ class ConversationController extends Controller
 
         $renderedBody = $this->messageVariableService->render((string) $validated['body'], $conversation, $request->user());
         $outboundBody = $this->formatOutboundBodyWithAttendantName($request, $conversation, $renderedBody);
-        $message = $this->messageService->createOutboundMessage($conversation, $request->user(), $outboundBody);
+        $message = $this->outboundIntents->createHumanText($conversation, $request->user(), $outboundBody);
 
         return $this->sendStartedConversationMessage($request, $conversation, $message);
     }
@@ -259,16 +260,28 @@ class ConversationController extends Controller
             ])));
         }
 
+        $sidebarUserId = (int) $request->user()->id;
         $conversationsQuery = Conversation::query()
             ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
+            ->withExists(['follows as is_followed' => fn ($query) => $query->where('user_id', $sidebarUserId)])
             ->where('organization_id', $conversation->organization_id)
-            ->where('status', '!=', 'closed')
             ->withMax('messages', 'id')
             ->orderByDesc('messages_max_id')
-            ->orderByDesc('id')
-            ->limit(12);
+            ->orderByDesc('id');
         $this->applyVisibility($conversationsQuery, $request);
-        $conversations = $conversationsQuery->get();
+        $conversations = $conversationsQuery->paginate(20, ['*'], 'conversation_page')->withQueryString();
+        $conversationListInfinite = true;
+
+        $sidebarStatsBase = Conversation::query()
+            ->where('organization_id', $conversation->organization_id);
+        $this->applyVisibility($sidebarStatsBase, $request);
+        $workspaceStats = [
+            'all' => (clone $sidebarStatsBase)->count(),
+            'unread' => (int) (clone $sidebarStatsBase)->sum('unread_count'),
+            'mine' => (clone $sidebarStatsBase)->where('assigned_user_id', $sidebarUserId)->count(),
+            'waiting' => (clone $sidebarStatsBase)->where('status', 'waiting')->count(),
+            'followed' => (clone $sidebarStatsBase)->whereHas('follows', fn ($query) => $query->where('user_id', $sidebarUserId))->count(),
+        ];
 
         $departments = Department::query()
             ->where('organization_id', $conversation->organization_id)
@@ -299,6 +312,14 @@ class ConversationController extends Controller
         $canClose = $this->permissionService->canClose($request->user(), $conversation);
         $canReopen = $this->permissionService->canReopen($request->user(), $conversation);
         $canDelete = $this->permissionService->canDelete($request->user(), $conversation);
+        $canFollow = ! $embeddedGrant;
+        $conversationFollow = $canFollow
+            ? ConversationFollow::query()
+                ->where('organization_id', $conversation->organization_id)
+                ->where('conversation_id', $conversation->id)
+                ->where('user_id', $sidebarUserId)
+                ->first()
+            : null;
         if ($embeddedGrant) {
             $embeddedPermissions = $embeddedGrant->identity->application->permissions ?? [];
             $canReply = $canReply && in_array('reply', $embeddedPermissions, true);
@@ -400,6 +421,10 @@ class ConversationController extends Controller
             'canClose',
             'canReopen',
             'canDelete',
+            'canFollow',
+            'conversationFollow',
+            'conversationListInfinite',
+            'workspaceStats',
             'lastViewedInboundMessageId',
             'messageVariables',
             'manualMessageTemplates',
@@ -466,7 +491,7 @@ class ConversationController extends Controller
                 'status' => 'open',
             ])->save();
 
-            $lockedConversation->events()->create([
+            $assignmentEvent = $lockedConversation->events()->create([
                 'organization_id' => $lockedConversation->organization_id,
                 'department_id' => $lockedConversation->current_department_id,
                 'user_id' => $actor->id,
@@ -474,6 +499,13 @@ class ConversationController extends Controller
                 'description' => 'Atendimento assumido.',
                 'to_user_id' => $actor->id,
             ]);
+
+            $this->conversationHandoff->recordHumanTakeover(
+                $lockedConversation,
+                $actor,
+                'manual_assignment',
+                $assignmentEvent,
+            );
 
             return ['status' => 'assigned'];
         });
@@ -646,7 +678,7 @@ class ConversationController extends Controller
             'status' => 'open',
         ])->save();
 
-        $conversation->events()->create([
+        $transferEvent = $conversation->events()->create([
             'organization_id' => $conversation->organization_id,
             'department_id' => $conversation->current_department_id,
             'user_id' => $request->user()?->id,
@@ -657,6 +689,13 @@ class ConversationController extends Controller
             'from_user_id' => $fromUserId,
             'to_user_id' => $targetUser->id,
         ]);
+
+        $this->conversationHandoff->recordHumanTakeover(
+            $conversation,
+            $targetUser,
+            $fromUserId ? 'agent_transfer' : 'direct_user_assignment',
+            $transferEvent,
+        );
 
         $this->conversationAiSummaryService->refreshForConversation(
             $conversation->fresh(['contact', 'requesterUser', 'currentDepartment', 'messages.senderUser']),
@@ -801,6 +840,7 @@ class ConversationController extends Controller
 
         $query = Conversation::query()
             ->with(['contact', 'currentDepartment.businessHours', 'assignedUser', 'requesterUser'])
+            ->withExists(['follows as is_followed' => fn ($followQuery) => $followQuery->where('user_id', $request->user()->id)])
             ->where('organization_id', $organization->id)
             ->withMax('messages', 'id')
             ->orderByDesc('messages_max_id')
@@ -837,6 +877,8 @@ class ConversationController extends Controller
         } elseif ($filter === 'unassigned') {
             $query->whereNull('assigned_user_id')
                 ->where('status', '!=', 'closed');
+        } elseif ($filter === 'followed') {
+            $query->whereHas('follows', fn ($followQuery) => $followQuery->where('user_id', $request->user()->id));
         }
 
         if ($filter === 'outside_hours') {
@@ -927,6 +969,7 @@ class ConversationController extends Controller
 
         $statsBaseQuery = Conversation::query()
             ->with(['currentDepartment.businessHours'])
+            ->withExists(['follows as is_followed' => fn ($followQuery) => $followQuery->where('user_id', $request->user()->id)])
             ->where('organization_id', $organization->id);
         $this->applyVisibility($statsBaseQuery, $request);
         $statsCollection = $statsBaseQuery->get();
@@ -946,6 +989,7 @@ class ConversationController extends Controller
             'unassigned' => $statsCollection->filter(fn (Conversation $conversation) => $conversation->status !== 'closed' && ! $conversation->assigned_user_id)->count(),
             'outside_hours' => $statsCollection->filter(fn (Conversation $conversation) => $conversation->currentDepartment
                 && ! $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment))->count(),
+            'followed' => $statsCollection->filter(fn (Conversation $conversation) => (bool) $conversation->is_followed)->count(),
         ];
 
         $outsideHoursConversationIds = collect($conversations->items())
@@ -1110,19 +1154,10 @@ class ConversationController extends Controller
     ): RedirectResponse {
         if ($this->shouldSendRealMessage($conversation)) {
             try {
-                $response = $this->sendTextThroughProvider(
-                    $conversation->whatsappInstance,
-                    (string) ($conversation->contact?->phone ?? $message->contact_phone),
-                    (string) $message->body
-                );
+                $this->outboundIntents->request($message);
+                $message->refresh();
 
-                if (! $response['ok']) {
-                    $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                        'A Evolution Go retornou erro ao iniciar a conversa.',
-                        $response['status'] ?? null,
-                        $response['body'] ?? null
-                    );
-                    $this->messageService->markAsFailed($message, $errorPayload);
+                if ($message->status === 'failed') {
 
                     $conversation->events()->create([
                         'organization_id' => $conversation->organization_id,
@@ -1141,7 +1176,6 @@ class ConversationController extends Controller
                         ->with('error', 'A conversa foi criada, mas a primeira mensagem nao foi enviada pelo WhatsApp. Confira a instancia e tente novamente.');
                 }
 
-                $this->messageService->markAsSent($message, $response);
             } catch (Throwable $exception) {
                 Log::warning('Outbound conversation start failed.', [
                     'conversation_id' => $conversation->id,
@@ -1151,9 +1185,10 @@ class ConversationController extends Controller
                     'error' => $exception->getMessage(),
                 ]);
 
-                $this->messageService->markAsFailed($message, $this->evolutionGoService->sanitizedErrorPayload(
-                    'Falha inesperada ao iniciar a conversa pelo WhatsApp.'
-                ));
+                $this->messageService->markAsFailed($message, [
+                    'reason' => 'canonical_outbound_pipeline_failed',
+                    'exception' => $exception::class,
+                ]);
 
                 $conversation->events()->create([
                     'organization_id' => $conversation->organization_id,
@@ -1180,8 +1215,10 @@ class ConversationController extends Controller
             'organization_id' => $conversation->organization_id,
             'department_id' => $conversation->current_department_id,
             'user_id' => $request->user()?->id,
-            'event_type' => 'message.sent',
-            'description' => 'Primeira mensagem enviada na conversa iniciada pelo painel.',
+            'event_type' => $message->status === 'sent' ? 'message.sent' : 'message.send_requested',
+            'description' => $message->status === 'sent'
+                ? 'Primeira mensagem enviada na conversa iniciada pelo painel.'
+                : 'Envio da primeira mensagem solicitado pelo painel.',
             'metadata' => [
                 'message_id' => $message->id,
                 'source' => 'panel_outbound_start',
@@ -1290,9 +1327,16 @@ class ConversationController extends Controller
 
         $body = $this->settingsService->renderTemplate((string) $settings['closing_message'], $conversation);
 
-        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, [
-            'source' => 'conversation_closure',
-        ]);
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::System,
+            OutboundMessagePurpose::Status,
+            [
+                'source' => 'conversation_closure',
+                'human_precedence_exempt' => true,
+            ],
+        );
 
         if (! $this->shouldSendRealMessage($conversation)) {
             $this->messageService->markAsSentSimulated($message);
@@ -1311,21 +1355,9 @@ class ConversationController extends Controller
         }
 
         try {
-            $response = $this->sendTextThroughProvider(
-                $conversation->whatsappInstance,
-                (string) ($conversation->contact?->phone ?? $message->contact_phone),
-                $body
-            );
-
-            if (! $response['ok']) {
-                $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'A Evolution Go retornou erro ao enviar a mensagem de encerramento.',
-                    $response['status'] ?? null,
-                    $response['body'] ?? null
-                );
-                $this->messageService->markAsFailed($message, $errorPayload);
-                $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'conversation.closed_message.auto_retry.scheduled');
-
+            $this->outboundIntents->request($message);
+            $message->refresh();
+            if ($message->status === 'failed') {
                 $conversation->events()->create([
                     'organization_id' => $conversation->organization_id,
                     'department_id' => $message->department_id ?? $conversation->current_department_id,
@@ -1339,12 +1371,15 @@ class ConversationController extends Controller
                 return;
             }
 
-            $this->messageService->markAsSent($message, $response);
             $conversation->events()->create([
                 'organization_id' => $conversation->organization_id,
                 'department_id' => $message->department_id ?? $conversation->current_department_id,
-                'event_type' => 'conversation.closed_message.sent',
-                'description' => 'Mensagem automatica de encerramento enviada ao cliente.',
+                'event_type' => $message->status === 'sent'
+                    ? 'conversation.closed_message.sent'
+                    : 'conversation.closed_message.send_requested',
+                'description' => $message->status === 'sent'
+                    ? 'Mensagem automatica de encerramento enviada ao cliente.'
+                    : 'Envio da mensagem automatica de encerramento solicitado.',
                 'metadata' => [
                     'message_id' => $message->id,
                 ],
@@ -1358,16 +1393,10 @@ class ConversationController extends Controller
                 'error' => $exception->getMessage(),
             ]);
 
-            $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                'Falha inesperada ao enviar a mensagem de encerramento.',
-                null,
-                [
-                    'exception' => $exception::class,
-                    'error' => $exception->getMessage(),
-                ]
-            );
-            $this->messageService->markAsFailed($message, $errorPayload);
-            $this->outboundMessageRetryService->scheduleIfEligible($message->refresh(), $errorPayload, 'conversation.closed_message.auto_retry.scheduled');
+            $this->messageService->markAsFailed($message, [
+                'reason' => 'canonical_outbound_pipeline_failed',
+                'exception' => $exception::class,
+            ]);
 
             $conversation->events()->create([
                 'organization_id' => $conversation->organization_id,
@@ -1444,29 +1473,22 @@ class ConversationController extends Controller
             $body .= "\nMotivo: ".trim((string) $reason);
         }
 
-        $message = $this->messageService->createSystemOutboundMessage($conversation, $body, [
-            'source' => 'customer_department_transfer_notification',
-            'target_department_id' => $targetDepartment->id,
-        ]);
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::System,
+            OutboundMessagePurpose::Routing,
+            [
+                'source' => 'customer_department_transfer_notification',
+                'target_department_id' => $targetDepartment->id,
+            ],
+        );
 
         if ($this->shouldSendRealAutomatedMessage($conversation)) {
             try {
-                $response = $this->sendTextThroughProvider(
-                    $conversation->whatsappInstance,
-                    (string) $conversation->contact?->phone,
-                    $body
-                );
-
-                if (! ($response['ok'] ?? false)) {
-                    $this->messageService->markAsFailed(
-                        $message,
-                        $this->evolutionGoService->sanitizedErrorPayload(
-                            'A Evolution Go retornou erro ao enviar o aviso de transferencia ao cliente.',
-                            $response['status'] ?? null,
-                            $response['body'] ?? null
-                        )
-                    );
-
+                $this->outboundIntents->request($message);
+                $message->refresh();
+                if ($message->status === 'failed') {
                     $this->registerCustomerTransferNotificationEvent(
                         $conversation,
                         'conversation.customer_transfer_notification_failed',
@@ -1477,12 +1499,15 @@ class ConversationController extends Controller
                     return;
                 }
 
-                $this->messageService->markAsSent($message, $response);
                 $this->updateConversationAfterAutomatedOutboundMessage($conversation, $message);
                 $this->registerCustomerTransferNotificationEvent(
                     $conversation,
-                    'conversation.customer_transfer_notified',
-                    'Aviso de transferencia de departamento enviado ao cliente.',
+                    $message->status === 'sent'
+                        ? 'conversation.customer_transfer_notified'
+                        : 'conversation.customer_transfer_notification_requested',
+                    $message->status === 'sent'
+                        ? 'Aviso de transferencia de departamento enviado ao cliente.'
+                        : 'Envio do aviso de transferencia de departamento solicitado.',
                     $message->id
                 );
 
@@ -1498,14 +1523,10 @@ class ConversationController extends Controller
 
                 $this->messageService->markAsFailed(
                     $message,
-                    $this->evolutionGoService->sanitizedErrorPayload(
-                        'Falha inesperada ao enviar o aviso de transferencia ao cliente.',
-                        null,
-                        [
-                            'exception' => $exception::class,
-                            'error' => $exception->getMessage(),
-                        ]
-                    )
+                    [
+                        'reason' => 'canonical_outbound_pipeline_failed',
+                        'exception' => $exception::class,
+                    ]
                 );
 
                 $this->registerCustomerTransferNotificationEvent(
@@ -1548,9 +1569,11 @@ class ConversationController extends Controller
         $lines[] = '';
         $lines[] = 'Mensagem interna do sistema. Nao enviada ao cliente.';
 
-        $message = $this->messageService->createSystemOutboundMessage(
+        $message = $this->outboundIntents->createSystemText(
             $conversation,
             implode("\n", $lines),
+            OutboundMessageSource::System,
+            OutboundMessagePurpose::Notification,
             [
                 'source' => 'ai_transfer_summary',
                 'transfer_scope' => $scope,
@@ -1570,17 +1593,6 @@ class ConversationController extends Controller
         }
 
         return $instance->canSendOutboundMessages();
-    }
-
-    private function sendTextThroughProvider(?WhatsappInstance $instance, string $phone, string $body): array
-    {
-        if (! $instance) {
-            throw new \RuntimeException('Instancia WhatsApp nao encontrada.');
-        }
-
-        return $instance->isCloudApiProvider()
-            ? $this->whatsAppCloudApiService->sendText($instance, $phone, $body)
-            : $this->evolutionGoService->sendText($instance, $phone, $body);
     }
 
     private function updateConversationAfterAutomatedOutboundMessage(Conversation $conversation, ConversationMessage $message): void

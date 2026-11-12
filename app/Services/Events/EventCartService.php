@@ -8,9 +8,10 @@ use App\Models\EventCart;
 use App\Models\EventCartItem;
 use App\Models\EventTableLock;
 use App\Models\User;
-use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\WhatsApp\MessageService;
-use App\Services\WhatsApp\WhatsAppCloudApiService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -23,8 +24,7 @@ class EventCartService
     public function __construct(
         private readonly EventAuditService $audit,
         private readonly MessageService $messages,
-        private readonly EvolutionGoService $evolution,
-        private readonly WhatsAppCloudApiService $cloudApi,
+        private readonly OutboundIntentService $outboundIntents,
     ) {}
 
     public function findOrCreate(Conversation $conversation, Event $event, ?User $actor = null): EventCart
@@ -223,11 +223,17 @@ class EventCartService
     private function sendExpirationMessage(Conversation $conversation, EventCart $cart): void
     {
         $body = self::EXPIRATION_MESSAGE;
-        $message = $this->messages->createSystemOutboundMessage($conversation, $body, [
-            'source' => 'event_cart_expiration',
-            'event_type' => 'event.cart.expiration_notified',
-            'event_cart_id' => $cart->id,
-        ]);
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::System,
+            OutboundMessagePurpose::Notification,
+            [
+                'source' => 'event_cart_expiration',
+                'event_type' => 'event.cart.expiration_notified',
+                'event_cart_id' => $cart->id,
+            ],
+        );
 
         try {
             $instance = $conversation->whatsappInstance;
@@ -238,15 +244,7 @@ class EventCartService
                 return;
             }
 
-            $response = $instance->isCloudApiProvider()
-                ? $this->cloudApi->sendText($instance, (string) $conversation->contact?->phone, $body)
-                : $this->evolution->sendText($instance, (string) $conversation->contact?->phone, $body);
-
-            if ($response['ok'] ?? false) {
-                $this->messages->markAsSent($message, $response);
-            } else {
-                $this->messages->markAsFailed($message, $response);
-            }
+            $this->outboundIntents->request($message);
         } catch (Throwable $exception) {
             Log::warning('Event cart expiration notification failed.', [
                 'event_cart_id' => $cart->id,
@@ -302,11 +300,17 @@ class EventCartService
             'last_message' => $body,
             'last_message_at' => now(),
         ])->save();
-        $message = $this->messages->createSystemOutboundMessage($conversation, $body, [
-            'source' => 'event_cart_administrative_cancel',
-            'event_type' => 'event.cart.administrative_cancel_notified',
-            'event_cart_id' => $cart->id,
-        ]);
+        $message = $this->outboundIntents->createSystemText(
+            $conversation,
+            $body,
+            OutboundMessageSource::System,
+            OutboundMessagePurpose::Status,
+            [
+                'source' => 'event_cart_administrative_cancel',
+                'event_type' => 'event.cart.administrative_cancel_notified',
+                'event_cart_id' => $cart->id,
+            ],
+        );
 
         try {
             $instance = $conversation->whatsappInstance;
@@ -317,12 +321,7 @@ class EventCartService
                 return;
             }
 
-            $response = $instance->isCloudApiProvider()
-                ? $this->cloudApi->sendText($instance, (string) $conversation->contact?->phone, $body)
-                : $this->evolution->sendText($instance, (string) $conversation->contact?->phone, $body);
-            ($response['ok'] ?? false)
-                ? $this->messages->markAsSent($message, $response)
-                : $this->messages->markAsFailed($message, $response);
+            $this->outboundIntents->request($message);
         } catch (Throwable $exception) {
             Log::warning('Administrative event cart cancellation notification failed.', [
                 'event_cart_id' => $cart->id,

@@ -138,6 +138,11 @@ class Conversation extends Model
         return $this->origin === 'internal_portal';
     }
 
+    public function follows(): HasMany
+    {
+        return $this->hasMany(ConversationFollow::class);
+    }
+
     public function internalRequestType(): string
     {
         return (string) ($this->metadata['internal_request_type'] ?? 'request');

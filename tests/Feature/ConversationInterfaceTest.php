@@ -3807,7 +3807,7 @@ class ConversationInterfaceTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_evolution_failure_marks_message_as_failed(): void
+    public function test_evolution_server_failure_marks_message_as_delivery_uncertain(): void
     {
         $conversation = $this->createConversation();
         $user = User::factory()->create([
@@ -3826,19 +3826,18 @@ class ConversationInterfaceTest extends TestCase
                 'body' => 'Tentativa com falha.',
             ])
             ->assertRedirect("/conversations/{$conversation->id}")
-            ->assertSessionHas('error');
+            ->assertSessionMissing('error');
 
         $this->assertDatabaseHas('conversation_messages', [
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
             'body' => '*'.$user->name.' - Secretaria* - Tentativa com falha.',
-            'status' => 'failed',
+            'status' => 'sending',
         ]);
 
-        $this->assertDatabaseHas('conversation_events', [
-            'conversation_id' => $conversation->id,
-            'event_type' => 'message.failed',
-        ]);
+        $message = ConversationMessage::query()->where('conversation_id', $conversation->id)->sole();
+        $this->assertTrue($message->payload['delivery_uncertain']);
+        $this->assertTrue($message->payload['requires_reconciliation']);
     }
 
     public function test_gateway_timeout_requires_reconciliation_without_automatic_retry(): void
@@ -3870,7 +3869,7 @@ class ConversationInterfaceTest extends TestCase
             ->latest('id')
             ->firstOrFail();
 
-        $this->assertSame('failed', $message->status);
+        $this->assertSame('sending', $message->status);
         $this->assertSame(0, $message->payload['auto_retry']['attempts'] ?? 0);
         $this->assertTrue((bool) ($message->payload['delivery_uncertain'] ?? false));
         $this->assertTrue((bool) ($message->payload['requires_reconciliation'] ?? false));

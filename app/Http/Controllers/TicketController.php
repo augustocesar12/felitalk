@@ -8,9 +8,10 @@ use App\Models\Department;
 use App\Models\InventoryItem;
 use App\Models\InventoryMovement;
 use App\Models\Organization;
-use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\WhatsApp\MessageService;
-use App\Services\WhatsApp\WhatsAppCloudApiService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,9 +24,8 @@ use Throwable;
 class TicketController extends Controller
 {
     public function __construct(
-        private readonly EvolutionGoService $evolutionGoService,
-        private readonly WhatsAppCloudApiService $whatsAppCloudApiService,
         private readonly MessageService $messageService,
+        private readonly OutboundIntentService $outboundIntents,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -397,39 +397,31 @@ class TicketController extends Controller
     private function notifyCustomerAboutStatusChange(Conversation $ticket, string $newStatus, ?string $note): void
     {
         $body = $this->buildStatusNotificationBody($ticket, $newStatus, $note);
-        $message = $this->messageService->createSystemOutboundMessage($ticket, $body, [
-            'source' => 'ticket_status_update',
-        ]);
+        $message = $this->outboundIntents->createSystemText(
+            $ticket,
+            $body,
+            OutboundMessageSource::System,
+            OutboundMessagePurpose::Status,
+            ['source' => 'ticket_status_update'],
+        );
 
         if ($this->shouldSendRealMessage($ticket)) {
             try {
-                $response = $ticket->whatsappInstance?->isCloudApiProvider()
-                    ? $this->whatsAppCloudApiService->sendText(
-                        $ticket->whatsappInstance,
-                        (string) $ticket->contact?->phone,
-                        $body
-                    )
-                    : $this->evolutionGoService->sendText(
-                        $ticket->whatsappInstance,
-                        (string) $ticket->contact?->phone,
-                        $body
-                    );
-
-                if (! $response['ok']) {
-                    $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                        'A Evolution Go retornou erro ao enviar a atualizacao de status do chamado.',
-                        $response['status'] ?? null,
-                        $response['body'] ?? null
-                    );
-                    $this->messageService->markAsFailed($message, $errorPayload);
+                $this->outboundIntents->request($message);
+                $message->refresh();
+                if ($message->status === 'failed') {
                     $this->registerTicketNotificationEvent($ticket, 'ticket.status_customer_notification_failed', 'Falha ao enviar atualizacao de status para o cliente.', $message->id);
 
                     return;
                 }
 
-                $this->messageService->markAsSent($message, $response);
                 $this->updateConversationAfterOutboundMessage($ticket, $message);
-                $this->registerTicketNotificationEvent($ticket, 'ticket.status_customer_notified', 'Atualizacao de status enviada ao cliente.', $message->id);
+                $this->registerTicketNotificationEvent(
+                    $ticket,
+                    $message->status === 'sent' ? 'ticket.status_customer_notified' : 'ticket.status_customer_notification_requested',
+                    $message->status === 'sent' ? 'Atualizacao de status enviada ao cliente.' : 'Envio da atualizacao de status solicitado.',
+                    $message->id,
+                );
 
                 return;
             } catch (Throwable $exception) {
@@ -441,15 +433,10 @@ class TicketController extends Controller
                     'error' => $exception->getMessage(),
                 ]);
 
-                $errorPayload = $this->evolutionGoService->sanitizedErrorPayload(
-                    'Falha inesperada ao enviar a atualizacao de status do chamado.',
-                    null,
-                    [
-                        'exception' => $exception::class,
-                        'error' => $exception->getMessage(),
-                    ]
-                );
-                $this->messageService->markAsFailed($message, $errorPayload);
+                $this->messageService->markAsFailed($message, [
+                    'reason' => 'canonical_outbound_pipeline_failed',
+                    'exception' => $exception::class,
+                ]);
                 $this->registerTicketNotificationEvent($ticket, 'ticket.status_customer_notification_failed', 'Falha inesperada ao enviar atualizacao de status para o cliente.', $message->id);
 
                 return;

@@ -16,6 +16,122 @@ class DepartmentPaymentSettingsTest extends TestCase
 
     private const TEST_ABACATEPAY_API_KEY = 'abc_dev_WmFwDFLcZzguQy202N2h22fH';
 
+    public function test_admin_can_create_department_with_payments_disabled_when_form_submits_default_payment_url(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'ETEC',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('settings.departments.store'), [
+                'name' => 'Contabilidade',
+                'slug' => 'contabilidade',
+                'sort_order' => 1,
+                'is_active' => 1,
+                'is_public_entry' => 1,
+                'payment_enabled' => 0,
+                'payment_provider' => 'asaas',
+                'payment_base_url' => 'https://api.asaas.com/v3',
+            ])
+            ->assertRedirect(route('settings.departments.index'))
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('departments', [
+            'organization_id' => $organization->id,
+            'slug' => 'contabilidade',
+            'is_public_entry' => true,
+            'payment_enabled' => false,
+            'payment_provider' => null,
+        ]);
+    }
+
+    public function test_admin_can_change_menu_visibility_with_payments_disabled_when_form_submits_default_payment_url(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'ETEC',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Contabilidade',
+            'slug' => 'contabilidade',
+            'is_active' => true,
+            'is_public_entry' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->put(route('settings.departments.update', $department), [
+                'name' => 'Contabilidade',
+                'slug' => 'contabilidade',
+                'sort_order' => 1,
+                'is_active' => 1,
+                'is_public_entry' => 0,
+                'payment_enabled' => 0,
+                'payment_provider' => 'asaas',
+                'payment_base_url' => 'https://api.asaas.com/v3',
+            ])
+            ->assertRedirect(route('settings.departments.index'))
+            ->assertSessionHasNoErrors();
+
+        $department->refresh();
+
+        $this->assertFalse($department->is_public_entry);
+        $this->assertFalse($department->payment_enabled);
+        $this->assertNull($department->payment_provider);
+    }
+
+    public function test_payment_base_url_remains_restricted_when_payments_are_enabled(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'ETEC',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+        ]);
+
+        $department = Department::query()->create([
+            'organization_id' => $organization->id,
+            'name' => 'Financeiro',
+            'slug' => 'financeiro',
+            'is_active' => true,
+        ]);
+
+        $admin = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->put(route('settings.departments.update', $department), [
+                'name' => 'Financeiro',
+                'slug' => 'financeiro',
+                'is_active' => 1,
+                'is_public_entry' => 1,
+                'payment_enabled' => 1,
+                'payment_provider' => 'asaas',
+                'payment_base_url' => 'https://evil.example/api',
+            ])
+            ->assertSessionHasErrors('payment_base_url');
+
+        $department->refresh();
+
+        $this->assertFalse($department->payment_enabled);
+        $this->assertNull($department->payment_provider);
+    }
+
     public function test_admin_can_update_department_payment_settings(): void
     {
         $organization = Organization::query()->create([

@@ -10,7 +10,7 @@ use App\Models\EventDelivery;
 use App\Models\PlatformSetting;
 use App\Services\Messaging\IncomingMessageProcessor;
 use App\Services\Messaging\MessagingAccessPolicy;
-use App\Services\Messaging\OutboundMessageSender;
+use App\Services\Messaging\OutboundDispatchService;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -98,6 +98,7 @@ class ProcessDomainEvent implements ShouldQueue
                     // A license may be revoked after receipt but before this queued event runs.
                     // Do not run auto-replies, payment/menu flows or automation delivery.
                     $event->update(['status' => 'completed', 'error' => 'entitlement_denied']);
+
                     return;
                 }
             }
@@ -105,7 +106,7 @@ class ProcessDomainEvent implements ShouldQueue
                 app(IncomingMessageProcessor::class)->process($message, $event->payload['message_data'] ?? []);
             }
             if ($event->type === 'message.send_requested' && $message) {
-                app(OutboundMessageSender::class)->send($message);
+                app(OutboundDispatchService::class)->dispatch($message);
             }
             $deliveries = collect();
             if ($event->type !== 'message.send_requested' && ! str_starts_with($event->type, 'internal.')) {
