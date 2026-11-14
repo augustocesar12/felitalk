@@ -3,8 +3,9 @@
 use App\Http\Middleware\AddRequestCorrelation;
 use App\Http\Middleware\AuthenticateEmbeddedSession;
 use App\Http\Middleware\AuthenticateIntegration;
-use App\Http\Middleware\EnsureFeatureEnabled;
 use App\Http\Middleware\EnsureCanonicalTechnicalHost;
+use App\Http\Middleware\EnsureFeatureEnabled;
+use App\Http\Middleware\EnsureMobilePilotAccess;
 use App\Http\Middleware\EnsureOrganizationTenant;
 use App\Http\Middleware\EnsurePlatformAdmin;
 use App\Http\Middleware\MeasureConversationSync;
@@ -46,6 +47,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'integration' => AuthenticateIntegration::class,
             'embedded' => AuthenticateEmbeddedSession::class,
             'canonical.technical' => EnsureCanonicalTechnicalHost::class,
+            'mobile.pilot' => EnsureMobilePilotAccess::class,
         ]);
 
         $middleware->validateCsrfTokens(except: [

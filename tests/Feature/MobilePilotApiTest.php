@@ -1,0 +1,107 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationMessage;
+use App\Models\Department;
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class MobilePilotApiTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_pilot_login_lists_only_own_tenant_and_rejects_foreign_history(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $user = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $own = $this->conversation($pilot, 'Cliente piloto');
+        $foreign = $this->conversation($other, 'Cliente estrangeiro');
+
+        $token = $this->postJson('/api/v1/mobile/login', [
+            'email' => $user->email, 'password' => 'password', 'device_name' => 'Teste',
+        ])->assertOk()->json('token');
+        $headers = ['Authorization' => 'Bearer '.$token];
+
+        $this->getJson('/api/v1/mobile/conversations', $headers)
+            ->assertOk()->assertJsonPath('data.0.id', $own->id)->assertJsonMissing(['id' => $foreign->id]);
+        $this->getJson("/api/v1/mobile/conversations/{$foreign->id}/messages", $headers)->assertForbidden();
+        $this->getJson("/api/v1/mobile/conversations/{$own->id}/messages", $headers)
+            ->assertOk()->assertJsonPath('data.0.body', 'Mensagem piloto');
+
+        $this->postJson('/api/v1/mobile/logout', [], $headers)->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/mobile/conversations', $headers)->assertUnauthorized();
+    }
+
+    public function test_non_pilot_and_inactive_user_cannot_login(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $outside = User::factory()->create(['organization_id' => $other->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $inactive = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => false]);
+
+        foreach ([$outside, $inactive] as $user) {
+            $this->postJson('/api/v1/mobile/login', [
+                'email' => $user->email, 'password' => 'password', 'device_name' => 'Teste',
+            ])->assertUnprocessable();
+        }
+    }
+
+    public function test_viewer_cannot_send_message_and_token_without_mobile_ability_is_blocked(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $viewer = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_VIEWER, 'is_active' => true]);
+        $conversation = $this->conversation($pilot, 'Cliente piloto');
+
+        $wrongAbility = $viewer->createToken('wrong', ['other'])->plainTextToken;
+        $this->getJson('/api/v1/mobile/conversations', ['Authorization' => 'Bearer '.$wrongAbility])->assertForbidden();
+        $this->app['auth']->forgetGuards();
+
+        $mobileToken = $viewer->createToken('mobile', ['mobile'])->plainTextToken;
+        $this->postJson("/api/v1/mobile/conversations/{$conversation->id}/messages", ['body' => 'Nao enviar'], [
+            'Authorization' => 'Bearer '.$mobileToken,
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('conversation_messages', ['body' => 'Nao enviar']);
+    }
+
+    private function conversation(Organization $organization, string $name): Conversation
+    {
+        $department = Department::create([
+            'organization_id' => $organization->id, 'name' => 'Atendimento',
+            'slug' => 'atendimento-'.$organization->id, 'is_default' => true, 'is_active' => true,
+        ]);
+        $instance = WhatsappInstance::create([
+            'organization_id' => $organization->id, 'name' => 'Canal', 'provider' => 'evolution_go',
+            'instance_key' => 'mobile-'.$organization->id, 'base_url' => 'https://example.test',
+            'api_key' => 'test', 'status' => 'connected', 'is_active' => true,
+        ]);
+        $contact = Contact::create([
+            'organization_id' => $organization->id, 'name' => $name,
+            'phone' => '551199999'.str_pad((string) $organization->id, 4, '0', STR_PAD_LEFT),
+        ]);
+        $conversation = Conversation::create([
+            'organization_id' => $organization->id, 'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id, 'current_department_id' => $department->id,
+            'status' => 'waiting', 'origin' => 'whatsapp',
+            'last_message' => 'Mensagem piloto', 'last_message_at' => now(),
+        ]);
+        ConversationMessage::create([
+            'organization_id' => $organization->id, 'conversation_id' => $conversation->id,
+            'department_id' => $department->id,
+            'whatsapp_instance_id' => $instance->id, 'direction' => 'inbound',
+            'sender_type' => 'contact', 'body' => 'Mensagem piloto', 'status' => 'received',
+        ]);
+
+        return $conversation;
+    }
+}
