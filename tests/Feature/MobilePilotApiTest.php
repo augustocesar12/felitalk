@@ -10,6 +10,8 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class MobilePilotApiTest extends TestCase
@@ -72,6 +74,31 @@ class MobilePilotApiTest extends TestCase
             'Authorization' => 'Bearer '.$mobileToken,
         ])->assertForbidden();
         $this->assertDatabaseMissing('conversation_messages', ['body' => 'Nao enviar']);
+    }
+
+    public function test_scheduling_uses_existing_server_side_erpro_client_and_tenant_guard(): void
+    {
+        $pilot = Organization::create([
+            'name' => 'Piloto', 'is_active' => true, 'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]],
+        ]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $user = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $own = $this->conversation($pilot, 'Cliente piloto');
+        $foreign = $this->conversation($other, 'Cliente estrangeiro');
+        Http::fake(['*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]])]);
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson("/api/v1/mobile/conversations/{$own->id}/scheduling/services", $headers)
+            ->assertOk()->assertJsonPath('data.0.name', 'Corte');
+        $this->getJson("/api/v1/mobile/conversations/{$foreign->id}/scheduling/services", $headers)->assertForbidden();
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->hasHeader('X-ERPRO-TENANT-ID', $pilot->licensing_external_id)
+            && $request->hasHeader('X-ERPRO-SIGNATURE'));
     }
 
     private function conversation(Organization $organization, string $name): Conversation
