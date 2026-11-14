@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Mobile\MobileAuthController;
 use App\Http\Controllers\Api\Mobile\MobileConversationController;
 use App\Http\Controllers\Api\PlatformProvisioningController;
 use App\Http\Controllers\ConversationMessageController;
+use App\Http\Controllers\ConversationSchedulingController;
 use App\Http\Controllers\EmbeddedSessionController;
 use App\Http\Controllers\IntegrationCommandController;
 use Illuminate\Support\Facades\Route;
@@ -32,5 +33,16 @@ Route::prefix('v1/mobile')->group(function () {
         Route::get('/conversations', [MobileConversationController::class, 'index']);
         Route::get('/conversations/{conversation}/messages', [MobileConversationController::class, 'messages']);
         Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store']);
+        Route::prefix('/conversations/{conversation}/scheduling')->group(function () {
+            Route::get('/state', [ConversationSchedulingController::class, 'state']);
+            Route::get('/services', [ConversationSchedulingController::class, 'services']);
+            Route::get('/professionals', [ConversationSchedulingController::class, 'professionals']);
+            Route::get('/availability', [ConversationSchedulingController::class, 'availability']);
+            Route::get('/customers/search', [ConversationSchedulingController::class, 'searchCustomers']);
+            Route::post('/customers', [ConversationSchedulingController::class, 'createCustomer']);
+            Route::post('/customer-link', [ConversationSchedulingController::class, 'linkCustomer']);
+            Route::post('/appointments', [ConversationSchedulingController::class, 'createAppointment']);
+            Route::patch('/appointments/{appointment}', [ConversationSchedulingController::class, 'updateAppointment']);
+        });
     });
 });
