@@ -41,6 +41,7 @@ Route::prefix('v1/mobile')->group(function () {
         Route::patch('/scheduling/appointments/{appointment}/status', [MobileSchedulingController::class, 'updateStatus'])->whereNumber('appointment');
         Route::get('/conversations/{conversation}/messages', [MobileConversationController::class, 'messages']);
         Route::get('/conversations/{conversation}/attachments/{attachment}', [ConversationAttachmentController::class, 'show']);
+        Route::post('/conversations/{conversation}/attachments/{attachment}/transcription', [MobileConversationController::class, 'transcribe']);
         Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store']);
         Route::prefix('/conversations/{conversation}/scheduling')->group(function () {
             Route::get('/state', [ConversationSchedulingController::class, 'state']);
