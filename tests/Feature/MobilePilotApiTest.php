@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ProcessConversationAudioTranscription;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
@@ -13,6 +14,7 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -20,6 +22,40 @@ use Tests\TestCase;
 class MobilePilotApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_mobile_audio_transcription_is_queued_once_and_requires_licensed_visible_audio(): void
+    {
+        Queue::fake();
+        config()->set('services.openai.transcription_enabled', true);
+        config()->set('services.openai.api_key', 'test-key');
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true,
+            'plan' => Organization::PLAN_PRO]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $user = User::factory()->create(['organization_id' => $pilot->id,
+            'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $own = $this->conversation($pilot, 'Cliente piloto');
+        $foreign = $this->conversation($other, 'Outro cliente');
+        $message = ConversationMessage::where('conversation_id', $own->id)->firstOrFail();
+        $attachment = ConversationAttachment::create([
+            'organization_id' => $pilot->id, 'conversation_id' => $own->id,
+            'conversation_message_id' => $message->id, 'department_id' => $message->department_id,
+            'whatsapp_instance_id' => $own->whatsapp_instance_id, 'direction' => 'inbound',
+            'media_type' => 'audio', 'mime_type' => 'audio/ogg', 'file_size' => 10,
+            'storage_disk' => 'local', 'storage_path' => 'mobile/media/teste.ogg',
+            'stored_name' => 'teste.ogg', 'display_name' => 'teste.ogg',
+        ]);
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson("/api/v1/mobile/conversations/{$own->id}/messages", $headers)
+            ->assertOk()->assertJsonPath('data.0.attachments.0.can_transcribe', true);
+        $path = "/api/v1/mobile/conversations/{$own->id}/attachments/{$attachment->id}/transcription";
+        $this->postJson($path, [], $headers)->assertOk()->assertJsonPath('status', 'pending');
+        $this->postJson($path, [], $headers)->assertOk()->assertJsonPath('status', 'pending');
+        Queue::assertPushed(ProcessConversationAudioTranscription::class, 1);
+        $this->postJson("/api/v1/mobile/conversations/{$foreign->id}/attachments/{$attachment->id}/transcription", [], $headers)
+            ->assertForbidden();
+    }
 
     public function test_mobile_messages_expose_licensed_media_and_transcript_with_tenant_guard(): void
     {

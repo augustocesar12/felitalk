@@ -4440,6 +4440,7 @@ class ConversationInterfaceTest extends TestCase
             'display_name' => 'Audio do responsavel.ogg',
         ]);
 
+        config()->set('mobile.pilot_organization_ids', [$conversation->organization_id]);
         app(ConversationAttachmentService::class)->captureInboundAttachment($message);
 
         Queue::assertNotPushed(ProcessConversationAudioTranscription::class);
@@ -4453,6 +4454,7 @@ class ConversationInterfaceTest extends TestCase
             'snapshot' => ['valid' => true, 'entitlements' => ['conversations' => true, 'audio_transcription' => true],
                 'modules' => ['conversations', 'audio_transcription']],
         ])->save();
+        config()->set('services.openai.transcription_automatic', false);
         app(ConversationAttachmentService::class)->captureInboundAttachment($message);
 
         Queue::assertPushed(

@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Api\Mobile;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\ProcessConversationAudioTranscription;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
+use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
+use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
@@ -18,6 +21,7 @@ class MobileConversationController extends Controller
         private readonly ConversationPermissionService $permissions,
         private readonly DepartmentHierarchyService $hierarchy,
         private readonly ConversationAttachmentService $attachments,
+        private readonly ConversationAudioTranscriptionService $transcriptions,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -84,13 +88,60 @@ class MobileConversationController extends Controller
                             'mime_type' => $attachment->mime_type,
                             'file_size' => $attachment->file_size,
                             'url' => url("/api/v1/mobile/conversations/{$attachment->conversation_id}/attachments/{$attachment->id}"),
+                            'transcription_url' => url("/api/v1/mobile/conversations/{$attachment->conversation_id}/attachments/{$attachment->id}/transcription"),
                             'transcript' => $user->hasFeature('audio_transcription')
                                 && $attachment->transcription?->status === 'completed'
                                 ? $attachment->transcription->transcript : null,
+                            'transcription_status' => $user->hasFeature('audio_transcription')
+                                ? $attachment->transcription?->status : 'unlicensed',
+                            'can_transcribe' => $attachment->direction === 'inbound'
+                                && ! $user->isViewer()
+                                && $user->hasFeature('audio_transcription')
+                                && $this->transcriptions->isConfigured()
+                                && $this->transcriptions->isEligible($attachment),
                         ])->values()
                     : [],
             ])->values(),
             'next_before_id' => $messages->first()?->id,
         ]);
+    }
+
+    public function transcribe(Request $request, Conversation $conversation, ConversationAttachment $attachment): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($this->permissions->canView($user, $conversation), 403);
+        abort_unless($attachment->conversation_id === $conversation->id, 404);
+        abort_unless($attachment->organization_id === $user->organization_id, 403);
+        abort_unless($this->attachments->canUserViewAttachment($user, $attachment, $this->hierarchy), 403);
+        abort_unless(! $user->isViewer() && $user->hasFeature('audio_transcription'), 403);
+        abort_unless($this->transcriptions->isConfigured() && $this->transcriptions->isEligible($attachment)
+            && $attachment->direction === 'inbound', 422);
+
+        $retry = $request->boolean('retry');
+        $transcription = ConversationAttachmentTranscription::query()->firstOrCreate(
+            ['conversation_attachment_id' => $attachment->id],
+            [
+                'organization_id' => $attachment->organization_id,
+                'conversation_id' => $attachment->conversation_id,
+                'conversation_message_id' => $attachment->conversation_message_id,
+                'provider' => 'openai',
+                'status' => ConversationAttachmentTranscription::STATUS_PENDING,
+            ],
+        );
+        if ($transcription->wasRecentlyCreated || ($retry && in_array($transcription->status, [
+            ConversationAttachmentTranscription::STATUS_FAILED,
+            ConversationAttachmentTranscription::STATUS_SKIPPED,
+        ], true))) {
+            $force = ! $transcription->wasRecentlyCreated;
+            if ($force) {
+                $transcription->forceFill(['status' => ConversationAttachmentTranscription::STATUS_PENDING,
+                    'error_message' => null, 'processed_at' => null])->save();
+            }
+            ProcessConversationAudioTranscription::dispatch($attachment->id, $force);
+        }
+
+        return response()->json(['status' => $transcription->status,
+            'transcript' => $transcription->status === ConversationAttachmentTranscription::STATUS_COMPLETED
+                ? $transcription->transcript : null]);
     }
 }

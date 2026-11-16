@@ -752,7 +752,8 @@ class ConversationAttachmentService
             return;
         }
 
-        if (! (bool) config('services.openai.transcription_automatic', false)) {
+        $pilotAutomatic = in_array((int) $attachment->organization_id, config('mobile.pilot_organization_ids', []), true);
+        if (! (bool) config('services.openai.transcription_automatic', false) && ! $pilotAutomatic) {
             Log::channel('transcriptions')->debug('Inbound audio transcription not queued: automatic transcription disabled.', [
                 'attachment_id' => $attachment->id,
                 'conversation_id' => $attachment->conversation_id,
