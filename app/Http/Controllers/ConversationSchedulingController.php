@@ -6,6 +6,9 @@ use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationEvent;
 use App\Models\ExternalReference;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
@@ -13,13 +16,16 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use Throwable;
 
 final class ConversationSchedulingController extends Controller
 {
     public function __construct(
         private readonly SchedulingAccess $access,
         private readonly ErproSchedulingClient $erpro,
+        private readonly OutboundIntentService $outboundIntents,
     ) {}
 
     public function state(Request $request, Conversation $conversation): JsonResponse
@@ -136,6 +142,31 @@ final class ConversationSchedulingController extends Controller
             'metadata' => ['appointment_id' => $appointment['id'] ?? null, 'source' => 'felitalk'],
         ]);
         $remote['data']['confirmation_message'] = $this->confirmationMessage($conversation, $appointment, $data['starts_at']);
+        if (in_array((int) $conversation->organization_id, config('mobile.pilot_organization_ids', []), true)
+            && $conversation->whatsappInstance?->is_active) {
+            $message = $this->outboundIntents->createSystemText(
+                $conversation,
+                $remote['data']['confirmation_message'],
+                OutboundMessageSource::Automation,
+                OutboundMessagePurpose::Transactional,
+                ['source' => 'erpro_appointment', 'appointment_id' => $appointment['id']],
+                idempotencyKey: 'erpro-appointment-confirmation:'.$conversation->organization_id.':'.$appointment['id'],
+            );
+            try {
+                if ($message->status === 'pending') {
+                    $this->outboundIntents->request($message);
+                }
+                $remote['data']['confirmation_delivery'] = $message->fresh()->status;
+            } catch (Throwable $exception) {
+                Log::error('scheduling.confirmation_send_failed', [
+                    'organization_id' => $conversation->organization_id,
+                    'appointment_id' => $appointment['id'],
+                    'message_id' => $message->id,
+                    'exception' => $exception::class,
+                ]);
+                $remote['data']['confirmation_delivery'] = 'failed';
+            }
+        }
 
         return response()->json($remote, ($remote['meta']['idempotent_replay'] ?? false) ? 200 : 201);
     }
@@ -284,8 +315,13 @@ final class ConversationSchedulingController extends Controller
         // It validates the exact instant, so preserve the selected wall time in the reply.
         $when = Carbon::parse($requestedStartsAt);
 
+        $price = data_get($appointment, 'price');
+        $priceText = is_numeric($price) ? ' Valor: R$ '.number_format((float) $price, 2, ',', '.').'.' : '';
+        $address = trim((string) data_get($appointment, 'establishment_address'));
+        $addressText = $address !== '' ? ' Endereço: '.$address.'.' : '';
+
         return "Olá, {$name}. Seu agendamento de ".data_get($appointment, 'service.name')
             .' foi confirmado para '.$when->format('d/m/Y').' às '.$when->format('H:i')
-            .' com '.data_get($appointment, 'professional.name').'.';
+            .' com '.data_get($appointment, 'professional.name').'.'.$priceText.$addressText;
     }
 }
