@@ -28,7 +28,12 @@ final class ErproSchedulingClient
         return $this->send($organization, $user, 'patch', $path, $payload);
     }
 
-    private function send(Organization $organization, User $user, string $method, string $path, array $data, ?string $idempotencyKey = null): array
+    public function redeemMobileTicket(Organization $organization, string $ticket): array
+    {
+        return $this->send($organization, null, 'post', 'mobile/exchange', ['ticket' => $ticket]);
+    }
+
+    private function send(Organization $organization, ?User $user, string $method, string $path, array $data, ?string $idempotencyKey = null): array
     {
         $base = rtrim((string) config('scheduling.base_url'), '/');
         if (! str_starts_with($base, 'https://') && ! (app()->environment('local', 'testing') && str_starts_with($base, 'http://'))) {
@@ -51,7 +56,7 @@ final class ErproSchedulingClient
             'X-Correlation-ID' => $requestId,
             'X-ERPRO-TIMESTAMP' => $timestamp,
             'X-ERPRO-SIGNATURE' => $signature,
-            'X-FeliTalk-User-ID' => (string) $user->id,
+            ...($user ? ['X-FeliTalk-User-ID' => (string) $user->id] : []),
         ];
         if ($idempotencyKey) {
             $headers['Idempotency-Key'] = $idempotencyKey;

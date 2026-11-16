@@ -155,6 +155,41 @@ class MobilePilotApiTest extends TestCase
             && $request->hasHeader('X-ERPRO-TENANT-ID', $pilot->licensing_external_id));
     }
 
+    public function test_erpro_ticket_exchange_creates_separate_mobile_identity_without_erpro_password(): void
+    {
+        $externalId = (string) Str::uuid();
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true,
+            'licensing_external_id' => $externalId,
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $existing = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN,
+            'email' => 'owner@example.test', 'is_active' => true]);
+        Http::fake(['*/mobile/exchange' => Http::response([
+            'tenant_external_id' => $externalId,
+            'user' => ['id' => '78', 'name' => 'Proprietário', 'email' => $existing->email, 'role' => 'admin'],
+        ])]);
+
+        $response = $this->postJson('/api/v1/mobile/erpro-exchange', [
+            'ticket' => str_repeat('a', 80), 'tenant_external_id' => $externalId, 'device_name' => 'SM G780G',
+        ])->assertOk();
+        $this->assertNotSame($existing->id, $response->json('user.id'));
+        $this->getJson('/api/v1/mobile/me', ['Authorization' => 'Bearer '.$response->json('token')])
+            ->assertOk()->assertJsonPath('user.organization.id', $pilot->id);
+        $this->assertDatabaseHas('external_references', ['organization_id' => $pilot->id,
+            'entity_type' => User::class, 'entity_id' => $response->json('user.id'), 'system' => 'erpro',
+            'resource_type' => 'user', 'external_id' => '78']);
+        $second = $this->postJson('/api/v1/mobile/erpro-exchange', [
+            'ticket' => str_repeat('b', 80), 'tenant_external_id' => $externalId, 'device_name' => 'SM G780G',
+        ])->assertOk();
+        $this->assertSame($response->json('user.id'), $second->json('user.id'));
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request) => $request['ticket'] === str_repeat('a', 80)
+            && $request->hasHeader('X-ERPRO-TENANT-ID', $externalId));
+    }
+
     private function conversation(Organization $organization, string $name): Conversation
     {
         $department = Department::create([

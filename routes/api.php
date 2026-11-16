@@ -28,6 +28,7 @@ Route::post('/v1/embed/sessions', [EmbeddedSessionController::class, 'store'])
 
 Route::prefix('v1/mobile')->group(function () {
     Route::post('/login', [MobileAuthController::class, 'login'])->middleware('throttle:10,1');
+    Route::post('/erpro-exchange', [MobileAuthController::class, 'erproExchange'])->middleware('throttle:10,1');
     Route::middleware(['auth:sanctum', 'mobile.pilot', 'throttle:120,1'])->group(function () {
         Route::get('/me', [MobileAuthController::class, 'me']);
         Route::post('/logout', [MobileAuthController::class, 'logout']);
