@@ -135,7 +135,7 @@ final class ConversationSchedulingController extends Controller
             'user_id' => $request->user()->id,
             'metadata' => ['appointment_id' => $appointment['id'] ?? null, 'source' => 'felitalk'],
         ]);
-        $remote['data']['confirmation_message'] = $this->confirmationMessage($conversation, $appointment);
+        $remote['data']['confirmation_message'] = $this->confirmationMessage($conversation, $appointment, $data['starts_at']);
 
         return response()->json($remote, ($remote['meta']['idempotent_replay'] ?? false) ? 200 : 201);
     }
@@ -277,11 +277,12 @@ final class ConversationSchedulingController extends Controller
         }
     }
 
-    private function confirmationMessage(Conversation $conversation, array $appointment): string
+    private function confirmationMessage(Conversation $conversation, array $appointment, string $requestedStartsAt): string
     {
         $name = $conversation->contact?->name ?: 'cliente';
-        $when = Carbon::parse((string) ($appointment['starts_at'] ?? 'now'))
-            ->timezone($conversation->organization->timezone ?: config('app.timezone'));
+        // ERPRO persists UTC while the selected slot carries the business-local offset.
+        // It validates the exact instant, so preserve the selected wall time in the reply.
+        $when = Carbon::parse($requestedStartsAt);
 
         return "Olá, {$name}. Seu agendamento de ".data_get($appointment, 'service.name')
             .' foi confirmado para '.$when->format('d/m/Y').' às '.$when->format('H:i')

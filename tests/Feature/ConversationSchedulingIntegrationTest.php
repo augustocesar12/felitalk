@@ -48,7 +48,7 @@ class ConversationSchedulingIntegrationTest extends TestCase
                 ]]),
                 str_ends_with($path, '/appointments') && $request->method() === 'POST' => Http::response(['data' => [
                     'id' => '900', 'status' => 'confirmado', 'status_label' => 'Confirmado',
-                    'starts_at' => '2026-10-08T14:30:00-03:00', 'ends_at' => '2026-10-08T15:00:00-03:00',
+                    'starts_at' => '2026-10-08T17:30:00+00:00', 'ends_at' => '2026-10-08T18:00:00+00:00',
                     'service' => ['id' => '10', 'name' => 'Avaliação ortodôntica'],
                     'professional' => ['id' => '20', 'name' => 'Dra. Ana'],
                 ], 'meta' => ['idempotent_replay' => false]], 201),
