@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Mobile\MobileAuthController;
 use App\Http\Controllers\Api\Mobile\MobileConversationController;
 use App\Http\Controllers\Api\Mobile\MobileSchedulingController;
 use App\Http\Controllers\Api\PlatformProvisioningController;
+use App\Http\Controllers\ConversationAttachmentController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSchedulingController;
 use App\Http\Controllers\EmbeddedSessionController;
@@ -39,6 +40,7 @@ Route::prefix('v1/mobile')->group(function () {
         Route::patch('/scheduling/appointments/{appointment}', [MobileSchedulingController::class, 'reschedule'])->whereNumber('appointment');
         Route::patch('/scheduling/appointments/{appointment}/status', [MobileSchedulingController::class, 'updateStatus'])->whereNumber('appointment');
         Route::get('/conversations/{conversation}/messages', [MobileConversationController::class, 'messages']);
+        Route::get('/conversations/{conversation}/attachments/{attachment}', [ConversationAttachmentController::class, 'show']);
         Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store']);
         Route::prefix('/conversations/{conversation}/scheduling')->group(function () {
             Route::get('/state', [ConversationSchedulingController::class, 'state']);

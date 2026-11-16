@@ -157,6 +157,7 @@ class ConversationAttachmentController extends Controller
     public function show(Request $request, Conversation $conversation, ConversationAttachment $attachment): Response
     {
         abort_unless($request->user(), 403);
+        abort_unless($request->user()->hasFeature('attachments'), 403);
         abort_unless($attachment->conversation_id === $conversation->id, 404);
         abort_unless(
             $request->user()->organization_id === $attachment->organization_id,

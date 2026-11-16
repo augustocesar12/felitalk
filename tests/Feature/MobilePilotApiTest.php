@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Contact;
 use App\Models\Conversation;
+use App\Models\ConversationAttachment;
+use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
@@ -11,12 +13,51 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class MobilePilotApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_mobile_messages_expose_licensed_media_and_transcript_with_tenant_guard(): void
+    {
+        Storage::fake('local');
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true,
+            'plan' => Organization::PLAN_PRO]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $user = User::factory()->create(['organization_id' => $pilot->id,
+            'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $own = $this->conversation($pilot, 'Cliente piloto');
+        $foreign = $this->conversation($other, 'Outro cliente');
+        $message = ConversationMessage::where('conversation_id', $own->id)->firstOrFail();
+        Storage::disk('local')->put('mobile/media/teste.ogg', 'audio-test');
+        $attachment = ConversationAttachment::create([
+            'organization_id' => $pilot->id, 'conversation_id' => $own->id,
+            'conversation_message_id' => $message->id, 'department_id' => $message->department_id,
+            'whatsapp_instance_id' => $own->whatsapp_instance_id, 'direction' => 'inbound',
+            'media_type' => 'audio', 'mime_type' => 'audio/ogg', 'file_size' => 10,
+            'storage_disk' => 'local', 'storage_path' => 'mobile/media/teste.ogg',
+            'stored_name' => 'teste.ogg', 'display_name' => 'teste.ogg',
+        ]);
+        ConversationAttachmentTranscription::create([
+            'organization_id' => $pilot->id, 'conversation_id' => $own->id,
+            'conversation_message_id' => $message->id, 'conversation_attachment_id' => $attachment->id,
+            'provider' => 'test', 'model' => 'test', 'status' => 'completed',
+            'transcript' => 'Quero agendar amanhã.',
+        ]);
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson("/api/v1/mobile/conversations/{$own->id}/messages", $headers)
+            ->assertOk()->assertJsonPath('data.0.attachments.0.name', 'teste.ogg')
+            ->assertJsonPath('data.0.attachments.0.transcript', 'Quero agendar amanhã.');
+        $this->get("/api/v1/mobile/conversations/{$own->id}/attachments/{$attachment->id}", $headers)
+            ->assertOk()->assertHeader('Content-Type', 'audio/ogg');
+        $this->get("/api/v1/mobile/conversations/{$foreign->id}/attachments/{$attachment->id}", $headers)
+            ->assertNotFound();
+    }
 
     public function test_pilot_login_lists_only_own_tenant_and_rejects_foreign_history(): void
     {
