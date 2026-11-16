@@ -63,8 +63,12 @@ class MobileConversationController extends Controller
         abort_unless($this->permissions->canView($request->user(), $conversation), 403);
         $input = $request->validate(['before_id' => ['nullable', 'integer', 'min:1']]);
         $messages = isset($input['before_id'])
-            ? $this->hierarchy->visibleMessagesBeforeId($conversation, $request->user(), (int) $input['before_id'], 50)
-            : $this->hierarchy->visibleMessagesForConversation($conversation, $request->user(), 50);
+            ? $this->hierarchy->visibleMessagesBeforeId($conversation, $request->user(), (int) $input['before_id'], 51)
+            : $this->hierarchy->visibleMessagesForConversation($conversation, $request->user(), 51);
+        $hasMore = $messages->count() > 50;
+        if ($hasMore) {
+            $messages = $messages->slice(1)->values();
+        }
         $messages->loadMissing('attachments.transcription');
         $user = $request->user();
 
@@ -102,7 +106,8 @@ class MobileConversationController extends Controller
                         ])->values()
                     : [],
             ])->values(),
-            'next_before_id' => $messages->first()?->id,
+            'has_more' => $hasMore,
+            'next_before_id' => $hasMore ? $messages->first()?->id : null,
         ]);
     }
 
