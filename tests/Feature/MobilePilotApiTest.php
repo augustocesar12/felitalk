@@ -235,6 +235,42 @@ class MobilePilotApiTest extends TestCase
             && str_contains($request->url(), 'date=2026-11-17'));
     }
 
+    public function test_standalone_booking_searches_customers_and_forwards_idempotency_and_server_actor(): void
+    {
+        $pilot = Organization::create([
+            'name' => 'Piloto', 'is_active' => true, 'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]],
+        ]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $admin = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $viewer = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_VIEWER, 'is_active' => true]);
+        Http::fake([
+            '*/services' => Http::response(['data' => [['id' => '1', 'name' => 'Corte']]]),
+            '*/customers/search*' => Http::response(['data' => [['id' => '2', 'name' => 'Maria']]]),
+            '*/appointments' => Http::response(['data' => ['id' => '3', 'customer_id' => null]], 201),
+        ]);
+        $adminHeaders = ['Authorization' => 'Bearer '.$admin->createToken('mobile', ['mobile'])->plainTextToken];
+        $viewerHeaders = ['Authorization' => 'Bearer '.$viewer->createToken('mobile', ['mobile'])->plainTextToken];
+        $this->getJson('/api/v1/mobile/scheduling/services', $adminHeaders)->assertOk()->assertJsonPath('data.0.name', 'Corte');
+        $this->getJson('/api/v1/mobile/scheduling/customers/search?q=Maria', $adminHeaders)
+            ->assertOk()->assertJsonPath('data.0.name', 'Maria');
+        $payload = ['service_id' => 1, 'professional_id' => 4, 'starts_at' => '2026-11-17T09:30:00-03:00',
+            'idempotency_key' => 'booking-test-123'];
+        $this->postJson('/api/v1/mobile/scheduling/appointments', $payload, $adminHeaders)
+            ->assertOk()->assertJsonPath('data.customer_id', null);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/appointments')
+            && $request->hasHeader('Idempotency-Key', 'booking-test-123')
+            && $request['actor']['id'] === (string) $admin->id
+            && ! isset($request['customer_id']));
+        $this->postJson('/api/v1/mobile/scheduling/appointments', array_diff_key($payload, ['idempotency_key' => true]), $adminHeaders)
+            ->assertUnprocessable();
+        $this->app['auth']->forgetGuards();
+        $this->postJson('/api/v1/mobile/scheduling/appointments', $payload, $viewerHeaders)->assertForbidden();
+    }
+
     public function test_mobile_agenda_status_uses_server_actor_and_rejects_viewer(): void
     {
         $pilot = Organization::create([

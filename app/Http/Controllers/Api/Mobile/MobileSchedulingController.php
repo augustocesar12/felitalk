@@ -41,6 +41,42 @@ final class MobileSchedulingController extends Controller
         return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user, 'professionals')));
     }
 
+    public function services(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user, 'services')));
+    }
+
+    public function searchCustomers(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+        $data = $request->validate(['q' => ['required', 'string', 'min:3', 'max:150']]);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user, 'customers/search', $data)));
+    }
+
+    public function createAppointment(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+        $data = $request->validate([
+            'customer_id' => ['nullable', 'integer'],
+            'client_name' => ['nullable', 'string', 'max:150'],
+            'service_id' => ['required', 'integer'],
+            'professional_id' => ['required', 'integer'],
+            'starts_at' => ['required', 'date'],
+            'idempotency_key' => ['required', 'string', 'regex:/^[A-Za-z0-9._:-]{8,100}$/'],
+        ]);
+        $key = $data['idempotency_key'];
+        unset($data['idempotency_key']);
+        $data['actor'] = $this->actor($user);
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user, 'appointments', $data, $key)));
+    }
+
     public function availability(Request $request): JsonResponse
     {
         $user = $request->user();

@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -49,6 +50,7 @@ class ConversationSchedulingIntegrationTest extends TestCase
                 str_ends_with($path, '/appointments') && $request->method() === 'POST' => Http::response(['data' => [
                     'id' => '900', 'status' => 'confirmado', 'status_label' => 'Confirmado',
                     'starts_at' => '2026-10-08T17:30:00+00:00', 'ends_at' => '2026-10-08T18:00:00+00:00',
+                    'price' => '75.50', 'establishment_address' => 'Rua Central, 10 - São Paulo/SP',
                     'service' => ['id' => '10', 'name' => 'Avaliação ortodôntica'],
                     'professional' => ['id' => '20', 'name' => 'Dra. Ana'],
                 ], 'meta' => ['idempotent_replay' => false]], 201),
@@ -82,7 +84,7 @@ class ConversationSchedulingIntegrationTest extends TestCase
             'service_id' => 10, 'professional_id' => 20, 'starts_at' => '2026-10-08T14:30:00-03:00',
             'idempotency_key' => (string) Str::uuid(),
         ])->assertCreated()->assertJsonPath('data.id', '900')
-            ->assertJsonPath('data.confirmation_message', 'Olá, Cliente. Seu agendamento de Avaliação ortodôntica foi confirmado para 08/10/2026 às 14:30 com Dra. Ana.');
+            ->assertJsonPath('data.confirmation_message', 'Olá, Cliente. Seu agendamento de Avaliação ortodôntica foi confirmado para 08/10/2026 às 14:30 com Dra. Ana. Valor: R$ 75,50. Endereço: Rua Central, 10 - São Paulo/SP.');
         $this->assertDatabaseHas('conversation_events', ['conversation_id' => $conversation->id, 'event_type' => 'appointment.created', 'user_id' => $user->id]);
         $this->assertDatabaseCount('conversation_messages', 0);
         $this->actingAs($user)->getJson(route('conversations.scheduling.state', $conversation))
@@ -117,6 +119,32 @@ class ConversationSchedulingIntegrationTest extends TestCase
         Http::fake(fn () => Http::failedConnection());
         $this->actingAs($user)->getJson(route('conversations.scheduling.services', $conversation))
             ->assertStatus(503)->assertJsonPath('message', 'O ERPRO está indisponível no momento. Tente novamente em instantes.');
+    }
+
+    public function test_pilot_confirmation_is_queued_only_once_for_replayed_booking(): void
+    {
+        [$conversation, $user] = $this->conversation();
+        $this->link($conversation, '501');
+        config()->set('mobile.pilot_organization_ids', [$conversation->organization_id]);
+        config()->set('event_engine.enabled', true);
+        Queue::fake();
+        Http::fake(['*/appointments' => Http::response(['data' => [
+            'id' => '901', 'price' => '75.50', 'establishment_address' => 'Rua Central, 10',
+            'service' => ['name' => 'Corte'], 'professional' => ['name' => 'Ana'],
+        ], 'meta' => ['idempotent_replay' => false]], 201)]);
+
+        $payload = ['service_id' => 10, 'professional_id' => 20,
+            'starts_at' => '2026-10-08T14:30:00-03:00', 'idempotency_key' => (string) Str::uuid()];
+        $this->actingAs($user)->postJson(route('conversations.scheduling.appointments.store', $conversation), $payload)
+            ->assertCreated()->assertJsonPath('data.confirmation_delivery', 'pending');
+        $this->actingAs($user)->postJson(route('conversations.scheduling.appointments.store', $conversation), $payload)
+            ->assertCreated();
+
+        $this->assertDatabaseCount('conversation_messages', 1);
+        $this->assertDatabaseHas('conversation_messages', ['conversation_id' => $conversation->id,
+            'outbound_source' => 'automation', 'outbound_purpose' => 'transactional']);
+        $this->assertStringContainsString('Valor: R$ 75,50. Endereço: Rua Central, 10.',
+            (string) $conversation->messages()->firstOrFail()->body);
     }
 
     public function test_customer_creation_links_the_remote_customer_without_duplicate_references(): void
