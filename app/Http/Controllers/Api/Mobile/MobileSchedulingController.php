@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api\Mobile;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 final class MobileSchedulingController extends Controller
 {
@@ -29,5 +31,69 @@ final class MobileSchedulingController extends Controller
         }
 
         return response()->json($remote);
+    }
+
+    public function professionals(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user, 'professionals')));
+    }
+
+    public function availability(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+        $data = $request->validate([
+            'service_id' => ['required', 'integer'],
+            'professional_id' => ['required', 'integer'],
+            'date' => ['required', 'date_format:Y-m-d'],
+            'appointment_id' => ['nullable', 'integer'],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user, 'availability', $data)));
+    }
+
+    public function reschedule(Request $request, string $appointment): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+        $data = $request->validate([
+            'customer_id' => ['nullable', 'integer'],
+            'service_id' => ['required', 'integer'],
+            'professional_id' => ['required', 'integer'],
+            'starts_at' => ['required', 'date'],
+        ]);
+        $data['actor'] = $this->actor($user);
+
+        return response()->json($this->call(fn () => $this->erpro->patch($user->organization, $user, 'appointments/'.rawurlencode($appointment), $data)));
+    }
+
+    public function updateStatus(Request $request, string $appointment): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+        $data = $request->validate([
+            'status' => ['required', Rule::in(['confirmado', 'atendido', 'faltou', 'cancelado'])],
+            'cancel_reason' => ['nullable', 'string', 'max:255'],
+        ]);
+        $data['actor'] = $this->actor($user);
+
+        return response()->json($this->call(fn () => $this->erpro->patch($user->organization, $user, 'appointments/'.rawurlencode($appointment).'/status', $data)));
+    }
+
+    private function actor(User $user): array
+    {
+        return ['id' => (string) $user->id, 'name' => $user->name, 'role' => $user->role];
+    }
+
+    private function call(callable $operation): array
+    {
+        try {
+            return $operation();
+        } catch (SchedulingIntegrationException $exception) {
+            abort($exception->status, $exception->getMessage(), ['X-Scheduling-Error' => $exception->errorCode]);
+        }
     }
 }

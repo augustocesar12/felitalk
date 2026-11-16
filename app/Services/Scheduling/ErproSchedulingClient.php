@@ -84,7 +84,9 @@ final class ErproSchedulingClient
             409 => 'slot_conflict', 403 => 'forbidden', 422 => 'validation_error', default => 'erpro_error'
         });
         $message = match ($response->status()) {
-            409 => 'Esse horário acabou de ficar indisponível. Atualizamos os horários para você escolher outro.',
+            409 => filled(data_get($json, 'message'))
+                ? (string) data_get($json, 'message')
+                : 'Esse horário acabou de ficar indisponível. Atualizamos os horários para você escolher outro.',
             403 => 'Agenda Integrada não está disponível para esta organização ou usuário.',
             404 => 'O registro solicitado não foi encontrado no ERPRO.',
             422 => 'Revise os dados informados e tente novamente.',
