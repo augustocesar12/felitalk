@@ -23,6 +23,35 @@ class MobilePilotApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_mobile_history_starts_with_latest_page_and_loads_older_without_overlap(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $user = User::factory()->create(['organization_id' => $pilot->id,
+            'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $conversation = $this->conversation($pilot, 'Cliente piloto');
+        $original = ConversationMessage::where('conversation_id', $conversation->id)->firstOrFail();
+        for ($i = 2; $i <= 65; $i++) {
+            ConversationMessage::create([
+                'organization_id' => $pilot->id, 'conversation_id' => $conversation->id,
+                'department_id' => $original->department_id,
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'direction' => 'inbound', 'sender_type' => 'contact',
+                'body' => "Mensagem {$i}", 'status' => 'received',
+            ]);
+        }
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+        $path = "/api/v1/mobile/conversations/{$conversation->id}/messages";
+        $latest = $this->getJson($path, $headers)->assertOk()
+            ->assertJsonCount(50, 'data')->assertJsonPath('has_more', true)
+            ->assertJsonPath('data.49.body', 'Mensagem 65');
+        $before = $latest->json('next_before_id');
+        $older = $this->getJson("{$path}?before_id={$before}", $headers)->assertOk()
+            ->assertJsonCount(15, 'data')->assertJsonPath('has_more', false)
+            ->assertJsonPath('next_before_id', null);
+        $this->assertLessThan($before, $older->json('data.14.id'));
+    }
+
     public function test_mobile_audio_transcription_is_queued_once_and_requires_licensed_visible_audio(): void
     {
         Queue::fake();
