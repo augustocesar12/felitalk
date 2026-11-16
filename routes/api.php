@@ -33,6 +33,10 @@ Route::prefix('v1/mobile')->group(function () {
         Route::post('/logout', [MobileAuthController::class, 'logout']);
         Route::get('/conversations', [MobileConversationController::class, 'index']);
         Route::get('/scheduling/appointments', [MobileSchedulingController::class, 'appointments']);
+        Route::get('/scheduling/professionals', [MobileSchedulingController::class, 'professionals']);
+        Route::get('/scheduling/availability', [MobileSchedulingController::class, 'availability']);
+        Route::patch('/scheduling/appointments/{appointment}', [MobileSchedulingController::class, 'reschedule'])->whereNumber('appointment');
+        Route::patch('/scheduling/appointments/{appointment}/status', [MobileSchedulingController::class, 'updateStatus'])->whereNumber('appointment');
         Route::get('/conversations/{conversation}/messages', [MobileConversationController::class, 'messages']);
         Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store']);
         Route::prefix('/conversations/{conversation}/scheduling')->group(function () {
