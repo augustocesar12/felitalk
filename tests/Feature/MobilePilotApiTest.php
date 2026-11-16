@@ -129,6 +129,32 @@ class MobilePilotApiTest extends TestCase
             && str_contains($request->url(), 'date=2026-11-17'));
     }
 
+    public function test_mobile_agenda_status_uses_server_actor_and_rejects_viewer(): void
+    {
+        $pilot = Organization::create([
+            'name' => 'Piloto', 'is_active' => true, 'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]],
+        ]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $user = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $viewer = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_VIEWER, 'is_active' => true]);
+        Http::fake(['*/appointments/900/status' => Http::response(['data' => ['id' => '900', 'status' => 'atendido']])]);
+        $adminHeaders = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+        $viewerHeaders = ['Authorization' => 'Bearer '.$viewer->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->patchJson('/api/v1/mobile/scheduling/appointments/900/status', ['status' => 'atendido', 'actor' => ['id' => 'forged']], $adminHeaders)
+            ->assertOk()->assertJsonPath('data.status', 'atendido');
+        $this->patchJson('/api/v1/mobile/scheduling/appointments/900/status', ['status' => 'invalid'], $adminHeaders)->assertUnprocessable();
+        $this->app['auth']->forgetGuards();
+        $this->patchJson('/api/v1/mobile/scheduling/appointments/900/status', ['status' => 'confirmado'], $viewerHeaders)->assertForbidden();
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request['actor']['id'] === (string) $user->id
+            && $request->hasHeader('X-ERPRO-TENANT-ID', $pilot->licensing_external_id));
+    }
+
     private function conversation(Organization $organization, string $name): Conversation
     {
         $department = Department::create([
