@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Mobile\MobileAuthController;
 use App\Http\Controllers\Api\Mobile\MobileConversationController;
+use App\Http\Controllers\Api\Mobile\MobileSchedulingController;
 use App\Http\Controllers\Api\PlatformProvisioningController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSchedulingController;
@@ -31,6 +32,7 @@ Route::prefix('v1/mobile')->group(function () {
         Route::get('/me', [MobileAuthController::class, 'me']);
         Route::post('/logout', [MobileAuthController::class, 'logout']);
         Route::get('/conversations', [MobileConversationController::class, 'index']);
+        Route::get('/scheduling/appointments', [MobileSchedulingController::class, 'appointments']);
         Route::get('/conversations/{conversation}/messages', [MobileConversationController::class, 'messages']);
         Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store']);
         Route::prefix('/conversations/{conversation}/scheduling')->group(function () {

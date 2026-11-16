@@ -16,12 +16,17 @@ final readonly class SchedulingAccess
 
     public function enabled(User $user, Conversation $conversation): bool
     {
-        return $user->is_active
-            && ! $user->isViewer()
+        return $this->enabledForOrganization($user)
             && $user->organization_id === $conversation->organization_id
             && $conversation->contact_id !== null
             && $conversation->origin !== 'internal_portal'
-            && $this->conversations->canView($user, $conversation)
+            && $this->conversations->canView($user, $conversation);
+    }
+
+    public function enabledForOrganization(User $user): bool
+    {
+        return $user->is_active
+            && ! $user->isViewer()
             && $this->entitlements->allows($user->organization, 'scheduling.enabled');
     }
 }
