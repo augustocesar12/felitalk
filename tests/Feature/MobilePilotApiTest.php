@@ -101,6 +101,34 @@ class MobilePilotApiTest extends TestCase
             && $request->hasHeader('X-ERPRO-SIGNATURE'));
     }
 
+    public function test_daily_agenda_is_tenant_scoped_and_requires_scheduling_access(): void
+    {
+        $pilot = Organization::create([
+            'name' => 'Piloto', 'is_active' => true, 'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]],
+        ]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $user = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $viewer = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_VIEWER, 'is_active' => true]);
+        Http::fake(['*/appointments?date=*' => Http::response(['data' => [[
+            'id' => '900', 'client_name' => 'Maria', 'starts_at_local' => '2026-11-17 09:30',
+        ]], 'date' => '2026-11-17', 'timezone' => 'America/Sao_Paulo'])]);
+
+        $adminHeaders = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+        $viewerHeaders = ['Authorization' => 'Bearer '.$viewer->createToken('mobile', ['mobile'])->plainTextToken];
+        $this->getJson('/api/v1/mobile/scheduling/appointments?date=2026-11-17', $adminHeaders)
+            ->assertOk()->assertJsonPath('data.0.client_name', 'Maria');
+        $this->getJson('/api/v1/mobile/scheduling/appointments?date=invalid', $adminHeaders)->assertUnprocessable();
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/mobile/scheduling/appointments?date=2026-11-17', $viewerHeaders)->assertForbidden();
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->hasHeader('X-ERPRO-TENANT-ID', $pilot->licensing_external_id)
+            && str_contains($request->url(), 'date=2026-11-17'));
+    }
+
     private function conversation(Organization $organization, string $name): Conversation
     {
         $department = Department::create([
