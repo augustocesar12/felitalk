@@ -44,6 +44,9 @@ class CustomerAreaTest extends TestCase
             ->assertSee($invoice->number)->assertDontSee($otherInvoice->number);
         $this->actingAs($admin)->get(route('dashboard'))
             ->assertOk()->assertSee('1 cobrança disponível');
+        $this->actingAs($admin)->get(route('conversations.index'))
+            ->assertOk()->assertSee('sidebar-customer-area-link', false)
+            ->assertSee('data-billing-count="1"', false);
         $this->actingAs($otherAdmin)->get(route('customer-area.index'))
             ->assertOk()->assertSee($otherInvoice->number)->assertDontSee($invoice->number);
     }
@@ -73,9 +76,28 @@ class CustomerAreaTest extends TestCase
             ->assertSee('1 cobrança disponível')->assertDontSee('Agendamentos');
         $this->actingAs($admin)->get(route('dashboard'))
             ->assertOk()->assertSee('1 cobrança disponível');
+        $this->actingAs($admin)->get(route('conversations.index'))
+            ->assertOk()->assertSee('conversation-index-workspace', false)
+            ->assertSee('sidebar-customer-area-link', false)
+            ->assertSee('data-billing-count="1"', false);
+        $this->actingAs($otherAdmin)->get(route('conversations.index'))
+            ->assertOk()->assertSee('sidebar-customer-area-link', false)
+            ->assertDontSee('data-billing-count=', false);
+        $attendant = User::factory()->create([
+            'organization_id' => $organization->id, 'role' => User::ROLE_ATTENDANT, 'is_active' => true,
+        ]);
+        $this->actingAs($attendant)->get(route('conversations.index'))
+            ->assertOk()->assertDontSee('sidebar-customer-area-link', false)
+            ->assertDontSee('data-billing-count=', false);
         $this->actingAs($otherAdmin)->get(route('customer-area.index'))
             ->assertOk()->assertDontSee('ERPRO-42')
             ->assertSee('Cobranças ainda não sincronizadas com o ERPRO.');
+
+        $snapshot['billing']['pending_count'] = 0;
+        $license->update(['snapshot' => $snapshot]);
+        $admin->unsetRelation('organization');
+        $this->actingAs($admin)->get(route('conversations.index'))
+            ->assertOk()->assertDontSee('data-billing-count=', false);
     }
 
     private function invoice(OrganizationSubscription $subscription, string $number): SubscriptionInvoice
