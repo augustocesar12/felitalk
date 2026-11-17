@@ -1,6 +1,12 @@
 @php
     $user = auth()->user();
     $organization = $user?->organization;
+    $customerBillingCount = $user?->isAdmin() && $organization
+        ? app(\App\Services\CustomerBillingSnapshotService::class)->pendingCountFor($organization)
+        : 0;
+    $customerBillingLabel = $customerBillingCount > 0
+        ? 'Área do Cliente: '.$customerBillingCount.' '.($customerBillingCount === 1 ? 'cobrança em aberto' : 'cobranças em aberto')
+        : 'Área do Cliente';
     $canManageDepartmentVariables = $user?->canManageDepartmentVariables() ?? false;
     $canManageStudents = ($user?->canManageStudents() ?? false) && $organization
         && app(\App\Services\Features\FeatureManager::class)->enabled($organization, 'school');
@@ -38,7 +44,12 @@
             <a href="{{ route('dashboard') }}" class="sidebar-link {{ request()->routeIs('dashboard') ? 'active' : '' }}"><i class="bi bi-grid"></i><span>Dashboard</span></a>
         @endif
         @if($user?->isAdmin())
-            <a href="{{ route('customer-area.index') }}" class="sidebar-link {{ request()->routeIs('customer-area.*') ? 'active' : '' }}"><i class="bi bi-person-badge"></i><span>Área do Cliente</span></a>
+            <a href="{{ route('customer-area.index') }}" class="sidebar-link sidebar-customer-area-link {{ request()->routeIs('customer-area.*') ? 'active' : '' }}" title="{{ $customerBillingLabel }}" aria-label="{{ $customerBillingLabel }}">
+                <i class="bi bi-person-badge" aria-hidden="true"></i><span>Área do Cliente</span>
+                @if($customerBillingCount > 0)
+                    <span class="sidebar-customer-billing-badge" data-billing-count="{{ $customerBillingCount }}" aria-hidden="true">{{ $customerBillingCount > 99 ? '99+' : $customerBillingCount }}</span>
+                @endif
+            </a>
         @endif
         <a href="{{ route('conversations.index') }}" title="Atendimentos" class="sidebar-link {{ request()->routeIs('conversations.*') && ! request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
             <i class="bi bi-chat-dots"></i><span>Atendimento</span>
