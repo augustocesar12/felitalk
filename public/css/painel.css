@@ -37,6 +37,8 @@ body.sidebar-hidden #sidebar { transform: translateX(-100%); }
 .sidebar-link i { font-size: 15px; width: 18px; text-align: center; }
 .sidebar-link:hover { color: #e5e7eb; background: rgba(255,255,255,.04); }
 .sidebar-link.active { color: var(--sidebar-active-text); background: var(--sidebar-active-bg); border-left-color: var(--brand-accent); }
+.sidebar-customer-area-link { position: relative; }
+.sidebar-customer-billing-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: #dc2626; color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
 .disabled-link { pointer-events: none; opacity: .72; }
 .badge-soon { margin-left: auto; font-size: 9px; font-weight: 600; background: rgba(99,102,241,.2); color: #818cf8; padding: 2px 6px; border-radius: 20px; }
 .sidebar-footer { padding: 14px 20px; border-top: 1px solid var(--brand-border); }
@@ -960,10 +962,12 @@ body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-group-su
 }
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link[href*="/conversations"]:not([href*="/attachments"]),
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-attachments-link,
+body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-customer-area-link,
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link[href$="/crm"],
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link[href*="/reports"],
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link[href*="/settings/contacts"],
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-settings-group .sidebar-group-summary { display: flex; }
+body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-customer-area-link .sidebar-customer-billing-badge { display: inline-flex !important; position: absolute; top: 1px; right: 1px; min-width: 17px; height: 17px; margin: 0; padding: 0 3px; border: 2px solid #f4f7f7; font-size: 9px; }
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link i { width: auto; font-size: 18px; }
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link:hover,
 body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-link.active { color: #08786b; background: #deebe9; }
