@@ -251,6 +251,7 @@ class MobilePilotApiTest extends TestCase
             '*/services' => Http::response(['data' => [['id' => '1', 'name' => 'Corte']]]),
             '*/customers/search*' => Http::response(['data' => [['id' => '2', 'name' => 'Maria']]]),
             '*/appointments' => Http::response(['data' => ['id' => '3', 'customer_id' => null]], 201),
+            '*/appointments/3/customer' => Http::response(['data' => ['id' => '3', 'customer_id' => '2', 'client_name' => 'Maria']]),
         ]);
         $adminHeaders = ['Authorization' => 'Bearer '.$admin->createToken('mobile', ['mobile'])->plainTextToken];
         $viewerHeaders = ['Authorization' => 'Bearer '.$viewer->createToken('mobile', ['mobile'])->plainTextToken];
@@ -265,10 +266,23 @@ class MobilePilotApiTest extends TestCase
             && $request->hasHeader('Idempotency-Key', 'booking-test-123')
             && $request['actor']['id'] === (string) $admin->id
             && ! isset($request['customer_id']));
+        $selected = array_replace($payload, ['customer_id' => 2, 'client_name' => 'Maria',
+            'idempotency_key' => 'booking-test-456']);
+        $this->postJson('/api/v1/mobile/scheduling/appointments', $selected, $adminHeaders)
+            ->assertOk()->assertJsonPath('meta.customer_mismatch', true);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/appointments')
+            && $request->hasHeader('Idempotency-Key', 'booking-test-456')
+            && $request['customer_id'] === 2
+            && $request['client_name'] === 'Maria');
+        $this->patchJson('/api/v1/mobile/scheduling/appointments/3/customer', ['customer_id' => 2], $adminHeaders)
+            ->assertOk()->assertJsonPath('data.client_name', 'Maria');
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/appointments/3/customer')
+            && $request['customer_id'] === 2 && $request['actor']['id'] === (string) $admin->id);
         $this->postJson('/api/v1/mobile/scheduling/appointments', array_diff_key($payload, ['idempotency_key' => true]), $adminHeaders)
             ->assertUnprocessable();
         $this->app['auth']->forgetGuards();
         $this->postJson('/api/v1/mobile/scheduling/appointments', $payload, $viewerHeaders)->assertForbidden();
+        $this->patchJson('/api/v1/mobile/scheduling/appointments/3/customer', ['customer_id' => 2], $viewerHeaders)->assertForbidden();
     }
 
     public function test_mobile_agenda_status_uses_server_actor_and_rejects_viewer(): void

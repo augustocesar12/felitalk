@@ -9,6 +9,7 @@ use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
 final class MobileSchedulingController extends Controller
@@ -74,7 +75,19 @@ final class MobileSchedulingController extends Controller
         unset($data['idempotency_key']);
         $data['actor'] = $this->actor($user);
 
-        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user, 'appointments', $data, $key)));
+        $remote = $this->call(fn () => $this->erpro->post($user->organization, $user, 'appointments', $data, $key));
+        if (isset($data['customer_id'])
+            && (string) data_get($remote, 'data.customer_id') !== (string) $data['customer_id']) {
+            Log::error('scheduling.mobile_booking_customer_mismatch', [
+                'organization_id' => $user->organization_id,
+                'appointment_id' => data_get($remote, 'data.id'),
+                'expected_customer_id' => $data['customer_id'],
+                'returned_customer_id' => data_get($remote, 'data.customer_id'),
+            ]);
+            $remote['meta']['customer_mismatch'] = true;
+        }
+
+        return response()->json($remote);
     }
 
     public function availability(Request $request): JsonResponse
@@ -89,6 +102,18 @@ final class MobileSchedulingController extends Controller
         ]);
 
         return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user, 'availability', $data)));
+    }
+
+    public function linkCustomer(Request $request, string $appointment): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+        $data = $request->validate(['customer_id' => ['required', 'integer']]);
+        $data['actor'] = $this->actor($user);
+
+        return response()->json($this->call(fn () => $this->erpro->patch(
+            $user->organization, $user, 'appointments/'.rawurlencode($appointment).'/customer', $data
+        )));
     }
 
     public function reschedule(Request $request, string $appointment): JsonResponse
