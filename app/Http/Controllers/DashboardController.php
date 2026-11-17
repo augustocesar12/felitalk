@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\MetaEmbeddedSignupSetting;
-use App\Models\SubscriptionInvoice;
+use App\Services\CustomerBillingSnapshotService;
 use App\Models\WhatsappInstance;
 use App\Services\CustomerUsageMetricsService;
 use App\Services\Onboarding\OnboardingManager;
@@ -15,7 +15,7 @@ use Throwable;
 
 class DashboardController extends Controller
 {
-    public function __invoke(Request $request, OnboardingManager $onboarding, CustomerUsageMetricsService $usageMetrics): View
+    public function __invoke(Request $request, OnboardingManager $onboarding, CustomerUsageMetricsService $usageMetrics, CustomerBillingSnapshotService $billingService): View
     {
         abort_unless($request->user()?->isAdmin(), 403);
 
@@ -64,10 +64,7 @@ class DashboardController extends Controller
             'sevenDayMessages' => $this->safely(fn () => $usageMetrics->messages((int) $organizationId, $sevenDayPeriod)),
             'monthlyAiUsage' => $this->safely(fn () => $usageMetrics->aiSummary((int) $organizationId, $currentMonthPeriod)),
             'storageUsage' => $this->safely(fn () => $usageMetrics->storage((int) $organizationId)),
-            'openInvoiceCount' => SubscriptionInvoice::query()
-                ->whereHas('subscription', fn ($query) => $query->where('organization_id', $organizationId))
-                ->where('status', 'pending')
-                ->count(),
+            'openInvoiceCount' => $billingService->for($organization)['pending_count'],
         ]);
     }
 

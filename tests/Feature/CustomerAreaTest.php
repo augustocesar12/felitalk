@@ -25,6 +25,8 @@ class CustomerAreaTest extends TestCase
     {
         [$organization, $admin] = $this->tenant();
         [$otherOrganization, $otherAdmin] = $this->tenant();
+        $organization->update(['licensing_status' => 'legacy_local']);
+        $otherOrganization->update(['licensing_status' => 'legacy_local']);
         $this->grant($organization, ['conversations' => true, 'attendance' => true]);
         $this->grant($otherOrganization, ['conversations' => true, 'attendance' => true]);
         $plan = BillingPlan::query()->firstOrFail();
@@ -44,6 +46,36 @@ class CustomerAreaTest extends TestCase
             ->assertOk()->assertSee('1 cobrança disponível');
         $this->actingAs($otherAdmin)->get(route('customer-area.index'))
             ->assertOk()->assertSee($otherInvoice->number)->assertDontSee($invoice->number);
+    }
+
+    public function test_erpro_billing_snapshot_is_visible_only_to_its_organization(): void
+    {
+        [$organization, $admin] = $this->tenant();
+        [$otherOrganization, $otherAdmin] = $this->tenant();
+        $this->grant($organization, ['conversations' => true]);
+        $this->grant($otherOrganization, ['conversations' => true]);
+
+        $license = $organization->license;
+        $snapshot = $license->snapshot;
+        $snapshot['billing'] = [
+            'charges' => [[
+                'id' => 42, 'description' => 'Licenca FeliTalk - Pro - 11/2026',
+                'status' => 'PENDING', 'amount_cents' => 12990,
+                'due_date' => '2026-11-25', 'payment_url' => 'https://www.asaas.com/i/example',
+            ]],
+            'pending_count' => 1, 'synced_at' => now()->toIso8601String(),
+        ];
+        $license->update(['snapshot' => $snapshot]);
+
+        $this->actingAs($admin)->get(route('customer-area.index'))
+            ->assertOk()->assertSee('ERPRO-42')->assertSee('R$ 129,90')
+            ->assertSee('https://www.asaas.com/i/example')
+            ->assertSee('1 cobrança disponível')->assertDontSee('Agendamentos');
+        $this->actingAs($admin)->get(route('dashboard'))
+            ->assertOk()->assertSee('1 cobrança disponível');
+        $this->actingAs($otherAdmin)->get(route('customer-area.index'))
+            ->assertOk()->assertDontSee('ERPRO-42')
+            ->assertSee('Cobranças ainda não sincronizadas com o ERPRO.');
     }
 
     private function invoice(OrganizationSubscription $subscription, string $number): SubscriptionInvoice
