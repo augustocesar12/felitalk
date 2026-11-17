@@ -38,6 +38,7 @@ Route::prefix('v1/mobile')->group(function () {
         Route::get('/scheduling/services', [MobileSchedulingController::class, 'services']);
         Route::get('/scheduling/customers/search', [MobileSchedulingController::class, 'searchCustomers']);
         Route::post('/scheduling/appointments', [MobileSchedulingController::class, 'createAppointment']);
+        Route::patch('/scheduling/appointments/{appointment}/customer', [MobileSchedulingController::class, 'linkCustomer'])->whereNumber('appointment');
         Route::get('/scheduling/professionals', [MobileSchedulingController::class, 'professionals']);
         Route::get('/scheduling/availability', [MobileSchedulingController::class, 'availability']);
         Route::patch('/scheduling/appointments/{appointment}', [MobileSchedulingController::class, 'reschedule'])->whereNumber('appointment');

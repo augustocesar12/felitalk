@@ -60,6 +60,7 @@ final readonly class OutboundMessageIntent
                 'legacy_source' => data_get($message->payload, 'source'),
                 'event_type' => data_get($message->payload, 'event_type'),
                 'payment_id' => data_get($message->payload, 'payment_id'),
+                'appointment_id' => data_get($message->payload, 'appointment_id'),
                 'contextual_identity' => data_get($message->payload, 'contextual_identity'),
                 'has_media' => $message->message_type !== 'text',
                 // Only the internal closing-message producer may request this
@@ -81,6 +82,11 @@ final readonly class OutboundMessageIntent
         }
 
         $origin = $this->payload['legacy_source'] ?? null;
+        if ($origin === 'erpro_appointment') {
+            return ($this->payload['event_type'] ?? null) === 'appointment.confirmed'
+                && filter_var($this->payload['appointment_id'] ?? null, FILTER_VALIDATE_INT) !== false
+                && (int) $this->payload['appointment_id'] > 0;
+        }
         if ($origin === 'payment_flow') {
             $eventType = $this->payload['event_type'] ?? null;
 
