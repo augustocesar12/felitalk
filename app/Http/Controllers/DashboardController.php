@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\MetaEmbeddedSignupSetting;
+use App\Models\SubscriptionInvoice;
 use App\Models\WhatsappInstance;
 use App\Services\CustomerUsageMetricsService;
 use App\Services\Onboarding\OnboardingManager;
@@ -63,6 +64,10 @@ class DashboardController extends Controller
             'sevenDayMessages' => $this->safely(fn () => $usageMetrics->messages((int) $organizationId, $sevenDayPeriod)),
             'monthlyAiUsage' => $this->safely(fn () => $usageMetrics->aiSummary((int) $organizationId, $currentMonthPeriod)),
             'storageUsage' => $this->safely(fn () => $usageMetrics->storage((int) $organizationId)),
+            'openInvoiceCount' => SubscriptionInvoice::query()
+                ->whereHas('subscription', fn ($query) => $query->where('organization_id', $organizationId))
+                ->where('status', 'pending')
+                ->count(),
         ]);
     }
 
