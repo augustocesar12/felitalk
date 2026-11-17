@@ -28,6 +28,16 @@ final class ErproSchedulingClient
         return $this->send($organization, $user, 'patch', $path, $payload);
     }
 
+    public function getForAutomation(Organization $organization, string $path, array $query = []): array
+    {
+        return $this->send($organization, null, 'get', $path, $query);
+    }
+
+    public function postForAutomation(Organization $organization, string $path, array $payload, string $idempotencyKey): array
+    {
+        return $this->send($organization, null, 'post', $path, $payload, $idempotencyKey);
+    }
+
     public function redeemMobileTicket(Organization $organization, string $ticket): array
     {
         return $this->send($organization, null, 'post', 'mobile/exchange', ['ticket' => $ticket]);
