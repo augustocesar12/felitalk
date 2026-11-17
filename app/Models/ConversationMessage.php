@@ -93,7 +93,7 @@ class ConversationMessage extends Model
             'read' => 'Lida',
             'failed' => 'Falhou',
             'sent_simulated' => 'Enviada em simulacao',
-            'suppressed' => 'Suprimida pelo controle de duplicidade',
+            'suppressed' => 'Mensagem não enviada pelo controle de automação',
         ];
     }
 
@@ -104,6 +104,15 @@ class ConversationMessage extends Model
 
     public function displayStatusLabel(): string
     {
+        if ($this->status === 'suppressed') {
+            return match ($this->governor_reason_code) {
+                'duplicate_within_window' => 'Não enviada: mensagem repetida',
+                'human_precedence' => 'Não enviada: atendimento humano ativo',
+                'conversation_closed' => 'Não enviada: conversa encerrada',
+                'cooldown_active' => 'Não enviada: intervalo entre mensagens',
+                default => 'Mensagem não enviada pelo controle de automação',
+            };
+        }
         if ($this->payload['delivery_uncertain'] ?? false) {
             return 'Envio aguardando verificacao';
         }

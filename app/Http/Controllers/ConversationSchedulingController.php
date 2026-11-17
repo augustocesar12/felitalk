@@ -149,7 +149,7 @@ final class ConversationSchedulingController extends Controller
                 $remote['data']['confirmation_message'],
                 OutboundMessageSource::Automation,
                 OutboundMessagePurpose::Transactional,
-                ['source' => 'erpro_appointment', 'appointment_id' => $appointment['id']],
+                ['source' => 'erpro_appointment', 'event_type' => 'appointment.confirmed', 'appointment_id' => $appointment['id']],
                 idempotencyKey: 'erpro-appointment-confirmation:'.$conversation->organization_id.':'.$appointment['id'],
             );
             try {
