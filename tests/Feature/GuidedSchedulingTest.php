@@ -9,7 +9,10 @@ use App\Models\Department;
 use App\Models\ExternalReference;
 use App\Models\IntegrationApplication;
 use App\Models\Organization;
+use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Messaging\ConversationAutomationState;
+use App\Services\Messaging\ConversationAutomationStateResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -93,6 +96,42 @@ final class GuidedSchedulingTest extends TestCase
             'conversation_id' => $conversation->id, 'message_id' => $message->id,
         ], $this->headers($app))->assertJsonPath('status', 'outside_pilot');
         Http::assertNothingSent();
+    }
+
+    public function test_guided_request_can_take_over_queue_after_human_department_transfer(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $human = User::factory()->create(['organization_id' => $organization->id]);
+        $conversation->events()->create([
+            'organization_id' => $organization->id,
+            'department_id' => $conversation->current_department_id,
+            'user_id' => $human->id,
+            'event_type' => 'conversation.transferred_department',
+            'description' => 'Transferido para a fila.',
+            'from_user_id' => $human->id,
+        ]);
+        $resolver = app(ConversationAutomationStateResolver::class);
+        $this->assertSame(ConversationAutomationState::HumanPending, $resolver->resolve($conversation->fresh()));
+
+        Http::fake([
+            '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+            'https://example.test/message/sendText/*' => Http::response(['key' => ['id' => 'provider-1']]),
+        ]);
+        $replyId = $this->step($conversation, $app, 'agendar')->assertJsonPath('stage', 'service')
+            ->json('reply_message_id');
+        $this->assertSame([true, false, true], [
+            (bool) $conversation->fresh()->bot_enabled,
+            (bool) $conversation->fresh()->requires_human,
+            (int) data_get($conversation->fresh()->metadata, 'guided_scheduling.last_message_id') > 0,
+        ]);
+        $this->assertNull($conversation->fresh()->assigned_user_id);
+        $this->assertSame('waiting', $conversation->fresh()->status);
+        $this->assertSame(ConversationAutomationState::AutomationActive, $resolver->resolve($conversation->fresh()));
+        $this->assertStringContainsString("1. Corte\nDigite", ConversationMessage::findOrFail($replyId)->body);
+        $this->assertNotSame('suppressed', ConversationMessage::findOrFail($replyId)->status);
+
+        $conversation->fresh()->forceFill(['bot_enabled' => false, 'requires_human' => true])->save();
+        $this->assertSame(ConversationAutomationState::HumanPending, $resolver->resolve($conversation->fresh()));
     }
 
     private function step(Conversation $conversation, IntegrationApplication $app, string $body)
