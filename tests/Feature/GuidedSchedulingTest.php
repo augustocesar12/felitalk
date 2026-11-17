@@ -98,6 +98,36 @@ final class GuidedSchedulingTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_natural_request_keeps_tomorrow_afternoon_through_service_and_professional(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $date = now('America/Sao_Paulo')->addDay()->format('Y-m-d');
+        Http::fake(function ($request) use ($date) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+
+            return match (true) {
+                str_ends_with($path, '/services') => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+                str_ends_with($path, '/professionals') => Http::response(['data' => [['id' => '20', 'name' => 'Marinelle']]]),
+                str_ends_with($path, '/availability') => Http::response(['data' => [
+                    ['time' => '09:30', 'starts_at' => $date.'T09:30:00-03:00'],
+                    ['time' => '15:30', 'starts_at' => $date.'T15:30:00-03:00'],
+                ]]),
+                default => Http::response([], 404),
+            };
+        });
+
+        $this->step($conversation, $app, 'Tem horário disponível pra amanhã de tarde?')
+            ->assertJsonPath('stage', 'service');
+        $this->step($conversation, $app, 'Corte')->assertJsonPath('stage', 'professional');
+        $reply = $this->step($conversation, $app, '1')->assertJsonPath('stage', 'slot');
+        $text = ConversationMessage::findOrFail($reply->json('reply_message_id'))->body;
+        $this->assertStringContainsString('15:30', $text);
+        $this->assertStringNotContainsString('09:30', $text);
+        Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/availability')
+            && $request['date'] === $date);
+        Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
+    }
+
     public function test_guided_request_can_take_over_queue_after_human_department_transfer(): void
     {
         [$organization, $conversation, $app] = $this->fixture();
