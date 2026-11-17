@@ -213,7 +213,7 @@ final class GuidedSchedulingController extends Controller
         }
         $lines = array_map(fn (int $index, array $item) => ($index + 1).'. '.$item['name'], array_keys($options), $options);
 
-        return $title."\n".implode("\n", $lines).'\nDigite o número ou ATENDENTE.';
+        return $title."\n".implode("\n", $lines)."\nDigite o número ou ATENDENTE.";
     }
 
     private function parseDate(string $value): ?string
