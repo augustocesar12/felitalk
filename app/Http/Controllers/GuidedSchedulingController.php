@@ -10,8 +10,10 @@ use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
+use App\Services\Scheduling\GuidedMessageInterpreter;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +25,7 @@ final class GuidedSchedulingController extends Controller
     public function __construct(
         private readonly ErproSchedulingClient $erpro,
         private readonly OutboundIntentService $outbound,
+        private readonly GuidedMessageInterpreter $interpreter,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -62,7 +65,7 @@ final class GuidedSchedulingController extends Controller
 
             $body = Str::lower(trim((string) $message->body));
             $body = preg_replace('/\s+/', ' ', $body);
-            if ($stage === 'idle' && ! preg_match('/\b(agendar|agendamento|marcar horario|marcar horário|reservar)\b/u', $body)) {
+            if ($stage === 'idle' && ! $this->interpreter->isSchedulingRequest($body)) {
                 return ['status' => 'not_scheduling'];
             }
             if (in_array($body, ['atendente', 'humano', 'falar com atendente'], true)) {
@@ -80,6 +83,13 @@ final class GuidedSchedulingController extends Controller
                 $conversation->requires_human = false;
                 $conversation->bot_enabled = true;
                 $state = ['stage' => 'service', 'services' => $services];
+                $receivedAt = CarbonImmutable::parse($message->created_at)->setTimezone($conversation->organization->timezone ?: 'America/Sao_Paulo');
+                if ($date = $this->interpreter->date($body, $receivedAt)) {
+                    $state['requested_date'] = $date;
+                }
+                if ($period = $this->interpreter->period($body)) {
+                    $state['requested_period'] = $period;
+                }
                 $reply = $this->menu('Qual serviço você deseja agendar?', $services);
             } elseif ($stage === 'service') {
                 $selected = $this->choose($body, $state['services'] ?? []);
@@ -87,7 +97,8 @@ final class GuidedSchedulingController extends Controller
                     $reply = $this->menu('Escolha o número de um serviço:', $state['services'] ?? []);
                 } else {
                     $professionals = $this->options($conversation, 'professionals', ['service_id' => $selected['id']]);
-                    $state = ['stage' => 'professional', 'service' => $selected, 'professionals' => $professionals];
+                    $state = array_merge(array_intersect_key($state, array_flip(['requested_date', 'requested_period'])),
+                        ['stage' => 'professional', 'service' => $selected, 'professionals' => $professionals]);
                     $reply = $this->menu('Com qual profissional?', $professionals);
                 }
             } elseif ($stage === 'professional') {
@@ -95,28 +106,20 @@ final class GuidedSchedulingController extends Controller
                 if (! $selected) {
                     $reply = $this->menu('Escolha o número de um profissional:', $state['professionals'] ?? []);
                 } else {
-                    $state = ['stage' => 'date', 'service' => $state['service'], 'professional' => $selected];
-                    $reply = 'Qual data você prefere? Envie no formato DD/MM/AAAA.';
+                    $state = array_merge(array_intersect_key($state, array_flip(['requested_date', 'requested_period'])),
+                        ['stage' => 'date', 'service' => $state['service'], 'professional' => $selected]);
+                    $reply = isset($state['requested_date'])
+                        ? $this->offerSlots($conversation, $state, $state['requested_date'], $state['requested_period'] ?? null)
+                        : 'Qual data você prefere? Pode responder hoje, amanhã, dia 20 ou DD/MM/AAAA.';
                 }
             } elseif ($stage === 'date') {
-                $date = $this->parseDate($body);
+                $receivedAt = CarbonImmutable::parse($message->created_at)->setTimezone($conversation->organization->timezone ?: 'America/Sao_Paulo');
+                $date = $this->interpreter->date($body, $receivedAt);
                 if (! $date) {
-                    $reply = 'Envie uma data futura no formato DD/MM/AAAA.';
+                    $reply = 'Informe uma data futura: hoje, amanhã, dia 20 ou DD/MM/AAAA.';
                 } else {
-                    $slots = $this->options($conversation, 'availability', [
-                        'service_id' => $state['service']['id'],
-                        'professional_id' => $state['professional']['id'], 'date' => $date,
-                    ]);
-                    if ($slots === []) {
-                        $reply = 'Não há horários livres nessa data. Envie outra data no formato DD/MM/AAAA.';
-                    } else {
-                        $state['stage'] = 'slot';
-                        $state['date'] = $date;
-                        $state['slots'] = array_map(fn (array $slot) => [
-                            'id' => (string) $slot['starts_at'], 'name' => (string) $slot['time'],
-                        ], $slots);
-                        $reply = $this->menu('Escolha um horário:', $state['slots']);
-                    }
+                    $period = $this->interpreter->period($body) ?? $state['requested_period'] ?? null;
+                    $reply = $this->offerSlots($conversation, $state, $date, $period);
                 }
             } elseif ($stage === 'slot') {
                 $selected = $this->choose($body, $state['slots'] ?? []);
@@ -164,7 +167,7 @@ final class GuidedSchedulingController extends Controller
                         }
                         $state['stage'] = 'date';
                         unset($state['slot'], $state['slots']);
-                        $reply = 'Esse horário não está mais disponível. Envie outra data no formato DD/MM/AAAA para consultar novamente.';
+                        $reply = 'Esse horário não está mais disponível. Envie outra data, como amanhã ou dia 20, para consultar novamente.';
                     }
                 }
             } else {
@@ -203,7 +206,17 @@ final class GuidedSchedulingController extends Controller
     {
         $index = filter_var($answer, FILTER_VALIDATE_INT);
 
-        return $index !== false && $index >= 1 && $index <= count($options) ? $options[$index - 1] : null;
+        if ($index !== false && $index >= 1 && $index <= count($options)) {
+            return $options[$index - 1];
+        }
+
+        foreach ($options as $option) {
+            if (Str::lower((string) ($option['name'] ?? '')) === $answer) {
+                return $option;
+            }
+        }
+
+        return null;
     }
 
     private function menu(string $title, array $options): string
@@ -216,15 +229,28 @@ final class GuidedSchedulingController extends Controller
         return $title."\n".implode("\n", $lines)."\nDigite o número ou ATENDENTE.";
     }
 
-    private function parseDate(string $value): ?string
+    private function offerSlots(Conversation $conversation, array &$state, string $date, ?string $period): string
     {
-        try {
-            $date = Carbon::createFromFormat('!d/m/Y', $value);
+        $slots = $this->options($conversation, 'availability', [
+            'service_id' => $state['service']['id'],
+            'professional_id' => $state['professional']['id'], 'date' => $date,
+        ]);
+        $slots = $this->interpreter->slotsForPeriod($slots, $period);
+        if ($slots === []) {
+            $state['stage'] = 'date';
+            unset($state['requested_date']);
+            $state['requested_period'] = $period;
 
-            return $date && $date->format('d/m/Y') === $value && $date->gte(now()->startOfDay()) && $date->lte(now()->addMonths(3))
-                ? $date->format('Y-m-d') : null;
-        } catch (\Throwable) {
-            return null;
+            return 'Não há horários livres nessa data'.($period ? ' no período solicitado' : '').'. Informe outra data ou outro período.';
         }
+
+        $state['stage'] = 'slot';
+        $state['date'] = $date;
+        $state['requested_period'] = $period;
+        $state['slots'] = array_map(fn (array $slot) => [
+            'id' => (string) $slot['starts_at'], 'name' => (string) $slot['time'],
+        ], $slots);
+
+        return $this->menu('Horários disponíveis em '.Carbon::parse($date)->format('d/m/Y').':', $state['slots']);
     }
 }
