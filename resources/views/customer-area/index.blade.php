@@ -42,6 +42,27 @@
         </form>
     </header>
 
+    @if($openInvoiceCount > 0)
+        <div class="ft-customer-billing-alert" role="status">
+            <i class="bi bi-receipt" aria-hidden="true"></i>
+            <div><strong>{{ $openInvoiceCount }} {{ $openInvoiceCount === 1 ? 'cobrança disponível' : 'cobranças disponíveis' }}</strong><span>Confira os valores e vencimentos das cobranças geradas para sua organização.</span></div>
+            <a href="#cobrancas">Ver cobranças</a>
+        </div>
+    @endif
+
+    <section id="cobrancas" class="ft-customer-panel ft-customer-billing" aria-labelledby="customer-billing-title">
+        <div class="ft-customer-panel-heading"><div><span>FINANCEIRO</span><h2 id="customer-billing-title">Cobranças geradas</h2><p>Somente cobranças já emitidas para sua organização.</p></div><i class="bi bi-receipt" aria-hidden="true"></i></div>
+        @forelse($invoices as $invoice)
+            <div class="ft-customer-invoice">
+                <div><strong>{{ $invoice->number }}</strong><small>Vencimento {{ $invoice->due_at->format('d/m/Y') }} · {{ $invoice->status === 'paid' ? 'Paga' : ($invoice->status === 'pending' ? 'Aguardando pagamento' : ($invoice->status === 'expired' ? 'Vencida' : 'Cancelada')) }}</small></div>
+                <strong>R$ {{ number_format($invoice->amount / 100, 2, ',', '.') }}</strong>
+                <a href="{{ $invoicePaymentUrls[$invoice->id] }}" target="_blank" rel="noopener">{{ $invoice->status === 'paid' ? 'Ver pagamento' : 'Ver cobrança' }}</a>
+            </div>
+        @empty
+            <p class="ft-customer-empty is-compact">Nenhuma cobrança gerada até o momento.</p>
+        @endforelse
+    </section>
+
     <section class="ft-customer-summary" aria-label="Resumo de uso da conta">
         <article class="ft-customer-summary-card is-plan">
             <div class="ft-customer-card-label"><span>Plano atual</span><i class="bi bi-stars" aria-hidden="true"></i></div>
@@ -164,16 +185,5 @@
         @endif
     </section>
 
-    <section class="ft-customer-bottom-grid">
-        <article class="ft-customer-panel ft-customer-portal">
-            <span class="ft-customer-portal-icon"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></span>
-            <div><span>ERPRO</span><h2>Portal do Cliente</h2><p>Integração comercial ainda não disponível nesta fase.</p></div>
-            <button type="button" class="btn-primary-erpro" disabled title="Disponível em uma próxima fase"><i class="bi bi-lock" aria-hidden="true"></i> Indisponível</button>
-        </article>
-        <article class="ft-customer-panel ft-customer-activities">
-            <div class="ft-customer-panel-heading"><div><span>INDICAÇÃO VISUAL</span><h2>Próximos recursos</h2></div><i class="bi bi-activity" aria-hidden="true"></i></div>
-            <div class="ft-customer-activity"><i class="bi bi-camera-video is-soon" aria-hidden="true"></i><div><strong>FeliMeet disponível em breve</strong><small>Sem consulta externa ou metering nesta fase</small></div><span>Em breve</span></div>
-        </article>
-    </section>
 </div>
 @endsection

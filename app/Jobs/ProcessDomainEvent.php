@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\AutomationWebhook;
+use App\Models\Conversation;
 use App\Models\ConversationChange;
 use App\Models\ConversationMessage;
 use App\Models\DomainEvent;
@@ -82,8 +83,22 @@ class ProcessDomainEvent implements ShouldQueue
         }
         try {
             // Preserve order for conversation effects. A failed event requires operator review.
+            $reopenEventFloorId = (int) data_get(
+                Conversation::query()
+                    ->where('organization_id', $event->organization_id)
+                    ->find($event->conversation_id)?->metadata,
+                'reopen_domain_event_floor_id',
+                0
+            );
+            if ($reopenEventFloorId > 0 && $event->id <= $reopenEventFloorId) {
+                $event->update(['status' => 'completed', 'error' => 'superseded_by_reopen']);
+
+                return;
+            }
             if (DomainEvent::where('organization_id', $event->organization_id)->where('conversation_id', $event->conversation_id)
-                ->where('id', '<', $event->id)->whereIn('status', ['pending', 'processing', 'failed'])->exists()) {
+                ->where('id', '<', $event->id)
+                ->when($reopenEventFloorId > 0, fn ($query) => $query->where('id', '>', $reopenEventFloorId))
+                ->whereIn('status', ['pending', 'processing', 'failed'])->exists()) {
                 return;
             }
             $event->refresh();
