@@ -6,6 +6,7 @@ use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Models\DomainEvent;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
@@ -71,6 +72,10 @@ class ConversationService
         if ($recentClosedConversation) {
             $defaultDepartment = $this->getDefaultDepartment($instance->organization);
             $previousDepartmentId = $recentClosedConversation->current_department_id;
+            $previousEventId = (int) DomainEvent::query()
+                ->where('organization_id', $instance->organization_id)
+                ->where('conversation_id', $recentClosedConversation->id)
+                ->max('id');
             $baseMetadata = $this->sanitizeMetadataForExternalReopen($recentClosedConversation->metadata ?? []);
             $metadata = array_merge(
                 $baseMetadata,
@@ -80,6 +85,7 @@ class ConversationService
                     'service_audience' => 'external',
                     'reopened_after_close_at' => now()->toISOString(),
                     'previous_closed_department_id' => $previousDepartmentId,
+                    'reopen_domain_event_floor_id' => $previousEventId,
                 ]
             );
 

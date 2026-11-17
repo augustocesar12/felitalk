@@ -12,6 +12,14 @@
         <a class="btn-primary-erpro" href="{{ route('conversations.index') }}"><i class="bi bi-chat-dots" aria-hidden="true"></i> Abrir atendimentos</a>
     </header>
 
+    @if($openInvoiceCount > 0)
+        <div class="ft-billing-notice" role="status">
+            <i class="bi bi-receipt" aria-hidden="true"></i>
+            <span><strong>{{ $openInvoiceCount }} {{ $openInvoiceCount === 1 ? 'cobrança disponível' : 'cobranças disponíveis' }}</strong> para sua organização.</span>
+            <a href="{{ route('customer-area.index') }}#cobrancas">Ver cobranças</a>
+        </div>
+    @endif
+
     <div class="ft-dashboard-section-heading"><div><span>AGORA</span><h2>Fila de atendimento</h2></div><p>Priorize as conversas que precisam de ação.</p></div>
     <div class="ft-dashboard-grid">
         @foreach([

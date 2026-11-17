@@ -4,9 +4,12 @@ namespace Tests\Feature;
 
 use App\Contracts\StorageQuotaResolver;
 use App\Models\ApiUsageLog;
+use App\Models\BillingPlan;
 use App\Models\Department;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
+use App\Models\OrganizationSubscription;
+use App\Models\SubscriptionInvoice;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Storage\StorageQuotaService;
@@ -17,6 +20,41 @@ use Tests\TestCase;
 class CustomerAreaTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_billing_is_visible_only_to_the_owning_tenant_and_only_after_issue(): void
+    {
+        [$organization, $admin] = $this->tenant();
+        [$otherOrganization, $otherAdmin] = $this->tenant();
+        $this->grant($organization, ['conversations' => true, 'attendance' => true]);
+        $this->grant($otherOrganization, ['conversations' => true, 'attendance' => true]);
+        $plan = BillingPlan::query()->firstOrFail();
+        $ownSubscription = OrganizationSubscription::query()->create(['organization_id' => $organization->id, 'billing_plan_id' => $plan->id, 'status' => 'pending']);
+        $otherSubscription = OrganizationSubscription::query()->create(['organization_id' => $otherOrganization->id, 'billing_plan_id' => $plan->id, 'status' => 'pending']);
+        $otherInvoice = $this->invoice($otherSubscription, 'OTHER-001');
+
+        $this->actingAs($admin)->get(route('customer-area.index'))
+            ->assertOk()->assertSee('Nenhuma cobrança gerada até o momento.')
+            ->assertDontSee($otherInvoice->number);
+
+        $invoice = $this->invoice($ownSubscription, 'OWN-001');
+        $this->actingAs($admin)->get(route('customer-area.index'))
+            ->assertOk()->assertSee('1 cobrança disponível')
+            ->assertSee($invoice->number)->assertDontSee($otherInvoice->number);
+        $this->actingAs($admin)->get(route('dashboard'))
+            ->assertOk()->assertSee('1 cobrança disponível');
+        $this->actingAs($otherAdmin)->get(route('customer-area.index'))
+            ->assertOk()->assertSee($otherInvoice->number)->assertDontSee($invoice->number);
+    }
+
+    private function invoice(OrganizationSubscription $subscription, string $number): SubscriptionInvoice
+    {
+        return $subscription->invoices()->create([
+            'number' => $number, 'status' => 'pending', 'amount' => 10000, 'currency' => 'BRL',
+            'period_start' => now()->startOfMonth(), 'period_end' => now()->endOfMonth(),
+            'due_at' => now()->addDays(5), 'provider' => 'asaas',
+            'external_reference' => $number, 'payment_token_hash' => hash('sha256', $number),
+        ]);
+    }
 
     public function test_admin_can_open_customer_area_from_sidebar_without_replacing_dashboard(): void
     {

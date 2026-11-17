@@ -1500,6 +1500,7 @@ body.settings-workspace .plan-feature-pill { font-size: 11px; }
 .ft-meeting-error { padding: 8px 14px; color: var(--ft-error); background: #fff3f3; }
 .ft-meeting-actions button.is-loading, .ft-meeting-card button.is-loading { min-width: max-content; opacity: .7; }
 .ft-admin-dashboard { padding-bottom: 32px; }
+.ft-billing-notice{display:flex;align-items:center;gap:12px;margin:16px 0;padding:15px 18px;border:1px solid #e7c985;border-radius:14px;background:#fff7df;color:#694511}.ft-billing-notice a{margin-left:auto;font-weight:750;color:#684508}@media(max-width:700px){.ft-billing-notice{flex-wrap:wrap}}
 .ft-dashboard-hero { display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: 28px 30px; border-radius: 20px; color: #fff; background: linear-gradient(115deg, #123d39, #087f6d 72%, #09a28a); box-shadow: 0 16px 36px rgba(15, 71, 64, .15); }
 .ft-dashboard-hero h1 { margin: 5px 0 6px; font-size: clamp(26px, 3vw, 36px); font-weight: 800; }
 .ft-dashboard-hero p { margin: 0; color: #e2f5f1; }

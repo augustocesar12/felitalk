@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\CaptureInboundConversationAttachment;
+use App\Jobs\ProcessDomainEvent;
 use App\Jobs\RetryWhatsappOutboundMessage;
 use App\Models\Contact;
 use App\Models\Conversation;
@@ -28,6 +29,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class EvolutionGoWebhookTest extends TestCase
@@ -517,6 +519,25 @@ class EvolutionGoWebhookTest extends TestCase
             'closed_at' => now()->subHours(2),
         ]);
 
+        DomainEvent::query()->create([
+            'event_id' => (string) Str::uuid(),
+            'organization_id' => $instance->organization_id,
+            'conversation_id' => $conversation->id,
+            'type' => 'message.received',
+            'deduplication_key' => 'old-failed-event:'.$conversation->id,
+            'status' => 'failed',
+            'payload' => [],
+        ]);
+        $oldPendingEvent = DomainEvent::query()->create([
+            'event_id' => (string) Str::uuid(),
+            'organization_id' => $instance->organization_id,
+            'conversation_id' => $conversation->id,
+            'type' => 'message.received',
+            'deduplication_key' => 'old-pending-event:'.$conversation->id,
+            'status' => 'pending',
+            'payload' => [],
+        ]);
+
         $this->postJson('/webhooks/evolution-go', $this->payload([
             'instance' => $instance->instance_key,
             'messageId' => 'MSG-REOPEN',
@@ -539,6 +560,9 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertTrue(ConversationEvent::query()->where('event_type', 'department_selection.prompted')->exists());
         $this->assertSame(true, $conversation->metadata['awaiting_department_selection'] ?? false);
         $this->assertSame($financeiro->id, $conversation->metadata['previous_closed_department_id'] ?? null);
+        $this->assertGreaterThan(0, $conversation->metadata['reopen_domain_event_floor_id'] ?? 0);
+        (new ProcessDomainEvent($oldPendingEvent->id, $instance->organization_id))->handle();
+        $this->assertSame('superseded_by_reopen', $oldPendingEvent->fresh()->error);
 
         $this->assertDatabaseHas('conversation_messages', [
             'organization_id' => $instance->organization_id,

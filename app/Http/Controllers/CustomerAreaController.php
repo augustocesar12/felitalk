@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\SubscriptionInvoice;
 use App\Services\CustomerEntitlementUsageService;
 use App\Services\CustomerUsageMetricsService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\URL;
 use Illuminate\View\View;
 use Throwable;
 
@@ -27,6 +29,17 @@ class CustomerAreaController extends Controller
             ? (string) $request->query('period')
             : '30d';
         $organization = $request->user()->organization;
+        $invoices = SubscriptionInvoice::query()
+            ->whereHas('subscription', fn ($query) => $query->where('organization_id', $organization->id))
+            ->whereIn('status', ['pending', 'paid', 'expired', 'canceled'])
+            ->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
+            ->latest('id')
+            ->limit(12)
+            ->get();
+        $openInvoiceCount = SubscriptionInvoice::query()
+            ->whereHas('subscription', fn ($query) => $query->where('organization_id', $organization->id))
+            ->where('status', 'pending')
+            ->count();
         $period = $metrics->period($selectedPeriod);
         $commercial = $this->safely(fn () => $entitlementUsage->for($organization), [
             'plan' => null, 'schema_version' => null, 'stale' => false, 'entitlements' => [], 'limits' => [],
@@ -39,6 +52,11 @@ class CustomerAreaController extends Controller
             'hasMetaEntitlement' => ($commercial['entitlements']['whatsapp_meta'] ?? false) === true
                 && data_get($organization->settings, 'feature_entitlements.whatsapp_meta') !== false,
             'commercial' => $commercial,
+            'invoices' => $invoices,
+            'openInvoiceCount' => $openInvoiceCount,
+            'invoicePaymentUrls' => $invoices->mapWithKeys(fn (SubscriptionInvoice $invoice) => [
+                $invoice->id => URL::temporarySignedRoute('billing.pay', now()->addDays(10), ['invoice' => $invoice]),
+            ]),
             'messageMetrics' => $this->safely(fn () => $metrics->messages((int) $organization->id, $period), [
                 'sent' => 0, 'received' => 0, 'total' => 0, 'points' => [], 'max' => 1,
             ]),
