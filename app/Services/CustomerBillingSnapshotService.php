@@ -34,10 +34,24 @@ final class CustomerBillingSnapshotService
 
         return [
             'charges' => $charges,
-            'pending_count' => max(0, (int) ($billing['pending_count'] ?? 0)),
+            'pending_count' => $this->pendingCountFor($organization),
             'synced_at' => $billing['synced_at'] ?? null,
             'available' => true,
         ];
+    }
+
+    public function pendingCountFor(Organization $organization): int
+    {
+        if ($organization->usesLegacyLocalLicensing()) {
+            return SubscriptionInvoice::query()
+                ->whereHas('subscription', fn ($query) => $query->where('organization_id', $organization->id))
+                ->where('status', 'pending')
+                ->count();
+        }
+
+        $organization->loadMissing('license');
+
+        return max(0, (int) data_get($organization->license?->snapshot, 'billing.pending_count', 0));
     }
 
     private function localInvoices(Organization $organization): array
@@ -60,7 +74,7 @@ final class CustomerBillingSnapshotService
 
         return [
             'charges' => $charges,
-            'pending_count' => (clone $query)->where('status', 'pending')->count(),
+            'pending_count' => $this->pendingCountFor($organization),
             'synced_at' => null,
             'available' => true,
         ];
