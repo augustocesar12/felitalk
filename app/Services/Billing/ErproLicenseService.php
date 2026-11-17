@@ -126,6 +126,9 @@ class ErproLicenseService
                     'commercial_contract' => $valid && is_array($data['commercial_contract'] ?? null)
                         ? $data['commercial_contract']
                         : [],
+                    'billing' => $valid && is_array($data['billing'] ?? null)
+                        ? $data['billing']
+                        : null,
                     'validated_at' => $data['validated_at'] ?? $attemptedAt->toIso8601String(),
                 ],
             ]);
