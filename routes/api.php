@@ -8,6 +8,7 @@ use App\Http\Controllers\ConversationAttachmentController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSchedulingController;
 use App\Http\Controllers\EmbeddedSessionController;
+use App\Http\Controllers\GuidedSchedulingController;
 use App\Http\Controllers\IntegrationCommandController;
 use Illuminate\Support\Facades\Route;
 
@@ -22,6 +23,7 @@ Route::prefix('v1/integrations')->middleware(['throttle:60,1', 'integration'])->
     Route::get('/conversations/{conversation}', [IntegrationCommandController::class, 'conversation']);
     Route::get('/conversations/{conversation}/messages', [IntegrationCommandController::class, 'messages']);
     Route::post('/commands', [IntegrationCommandController::class, 'store']);
+    Route::post('/guided-scheduling/events', [GuidedSchedulingController::class, 'store']);
 });
 
 Route::post('/v1/embed/sessions', [EmbeddedSessionController::class, 'store'])

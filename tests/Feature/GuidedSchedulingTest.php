@@ -1,0 +1,142 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationMessage;
+use App\Models\Department;
+use App\Models\ExternalReference;
+use App\Models\IntegrationApplication;
+use App\Models\Organization;
+use App\Models\WhatsappInstance;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+final class GuidedSchedulingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Queue::fake();
+        Http::preventStrayRequests();
+        config(['scheduling.base_url' => 'https://erpro.example.test',
+            'event_engine.erpro_saas_client_id' => 'client-test',
+            'event_engine.erpro_saas_client_secret' => 'secret-test',
+            'guided_scheduling.pilot_phone' => '5517997461609']);
+    }
+
+    public function test_full_flow_requires_confirmation_and_replay_does_not_duplicate_booking(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        ExternalReference::create(['organization_id' => $organization->id, 'entity_type' => Contact::class,
+            'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
+            'external_id' => '501']);
+        $date = now()->addDays(2)->format('Y-m-d');
+        Http::fake(function ($request) use ($date) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+
+            return match (true) {
+                str_ends_with($path, '/services') => Http::response(['data' => [['id' => '10', 'name' => 'Corte', 'price' => '45.00']]]),
+                str_ends_with($path, '/professionals') => Http::response(['data' => [['id' => '20', 'name' => 'Marinelle']]]),
+                str_ends_with($path, '/availability') => Http::response(['data' => [[
+                    'time' => '09:30', 'starts_at' => $date.'T09:30:00-03:00',
+                ]]]),
+                str_ends_with($path, '/appointments') => Http::response(['data' => [
+                    'id' => '900', 'service' => ['name' => 'Corte'], 'professional' => ['name' => 'Marinelle'],
+                    'starts_at_local' => $date.' 09:30', 'price' => '45.00',
+                    'establishment_address' => 'Rua Teste, 10',
+                ]], 201),
+                default => Http::response([], 404),
+            };
+        });
+
+        $this->step($conversation, $app, 'Quero agendar')->assertJsonPath('status', 'processed')->assertJsonPath('stage', 'service');
+        $this->step($conversation, $app, '1')->assertJsonPath('stage', 'professional');
+        $this->step($conversation, $app, '1')->assertJsonPath('stage', 'date');
+        $this->step($conversation, $app, now()->addDays(2)->format('d/m/Y'))->assertJsonPath('stage', 'slot');
+        $this->step($conversation, $app, '1')->assertJsonPath('stage', 'confirm');
+        Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
+        $confirm = $this->step($conversation, $app, 'CONFIRMAR')->assertJsonPath('stage', 'idle');
+        $messageId = $confirm->json('reply_message_id');
+        $this->assertStringContainsString('09:30', ConversationMessage::findOrFail($messageId)->body);
+        $this->assertStringContainsString('R$ 45,00', ConversationMessage::findOrFail($messageId)->body);
+        $this->postJson('/api/v1/integrations/guided-scheduling/events', [
+            'conversation_id' => $conversation->id,
+            'message_id' => (int) data_get($conversation->fresh()->metadata, 'guided_scheduling.last_message_id'),
+        ], $this->headers($app))->assertJsonPath('status', 'replayed');
+        $this->assertSame(1, Http::recorded(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'))->count());
+        $this->assertSame(1, ConversationMessage::where('body', 'like', 'Agendamento confirmado:%')->count());
+        Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments')
+            && $request->hasHeader('Idempotency-Key') && $request['customer_id'] === 501);
+    }
+
+    public function test_other_tenant_and_other_sender_are_ignored(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        config(['guided_scheduling.pilot_organization_id' => $organization->id]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true, 'plan' => 'pro']);
+        $foreign = IntegrationApplication::create(['organization_id' => $other->id, 'name' => 'n8n',
+            'client_id' => 'other', 'secret_hash' => hash('sha256', 'test-secret'),
+            'allowed_origins' => [],
+            'permissions' => ['messages:send'], 'is_active' => true]);
+        $message = $this->incoming($conversation, 'agendar');
+        $this->postJson('/api/v1/integrations/guided-scheduling/events', [
+            'conversation_id' => $conversation->id, 'message_id' => $message->id,
+        ], $this->headers($foreign))->assertNotFound();
+        config(['guided_scheduling.pilot_phone' => '5511000000000']);
+        $this->postJson('/api/v1/integrations/guided-scheduling/events', [
+            'conversation_id' => $conversation->id, 'message_id' => $message->id,
+        ], $this->headers($app))->assertJsonPath('status', 'outside_pilot');
+        Http::assertNothingSent();
+    }
+
+    private function step(Conversation $conversation, IntegrationApplication $app, string $body)
+    {
+        $message = $this->incoming($conversation, $body);
+
+        return $this->postJson('/api/v1/integrations/guided-scheduling/events', [
+            'conversation_id' => $conversation->id, 'message_id' => $message->id,
+        ], $this->headers($app))->assertOk();
+    }
+
+    private function incoming(Conversation $conversation, string $body): ConversationMessage
+    {
+        return ConversationMessage::create(['organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id, 'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'department_id' => $conversation->current_department_id, 'direction' => 'inbound',
+            'sender_type' => 'contact', 'message_type' => 'text', 'status' => 'received',
+            'contact_phone' => '5517997461609', 'body' => $body]);
+    }
+
+    private function fixture(): array
+    {
+        $organization = Organization::create(['name' => 'Piloto', 'is_active' => true, 'plan' => 'pro']);
+        config(['guided_scheduling.pilot_organization_id' => $organization->id]);
+        $department = Department::create(['organization_id' => $organization->id, 'name' => 'Atendimento',
+            'slug' => 'atendimento', 'is_default' => true, 'is_active' => true]);
+        $instance = WhatsappInstance::create(['organization_id' => $organization->id, 'name' => 'Canal',
+            'provider' => 'evolution_go', 'instance_key' => 'pilot', 'base_url' => 'https://example.test',
+            'api_key' => 'test', 'status' => 'connected', 'is_active' => true]);
+        $contact = Contact::create(['organization_id' => $organization->id, 'name' => 'Cliente',
+            'phone' => '5517997461609', 'is_active' => true]);
+        $conversation = Conversation::create(['organization_id' => $organization->id,
+            'whatsapp_instance_id' => $instance->id, 'contact_id' => $contact->id,
+            'current_department_id' => $department->id, 'status' => 'waiting', 'origin' => 'whatsapp']);
+        $app = IntegrationApplication::create(['organization_id' => $organization->id, 'name' => 'n8n',
+            'client_id' => 'pilot', 'secret_hash' => hash('sha256', 'test-secret'),
+            'allowed_origins' => [],
+            'permissions' => ['messages:send'], 'is_active' => true]);
+
+        return [$organization, $conversation, $app];
+    }
+
+    private function headers(IntegrationApplication $app): array
+    {
+        return ['X-Client-Id' => $app->client_id, 'Authorization' => 'Bearer test-secret'];
+    }
+}
