@@ -40,6 +40,7 @@ class ErproSaasLicensingTest extends TestCase
         $this->assertTrue($result->snapshot['valid']);
         $this->assertSame(2, $result->snapshot['schema_version']);
         $this->assertSame(10, data_get($result->snapshot, 'commercial_contract.limits.agents.effective'));
+        $this->assertSame(1, data_get($result->snapshot, 'billing.pending_count'));
         $this->assertTrue($result->snapshot['entitlements']['crm']);
         $this->assertFalse($result->snapshot['entitlements']['meetings']);
         $this->assertSame(25, $result->snapshot['limits']['crm']);
@@ -324,6 +325,7 @@ class ErproSaasLicensingTest extends TestCase
                     'agents' => ['unit' => 'users', 'base' => 8, 'addon' => 2, 'effective' => 10, 'unlimited' => false],
                 ],
             ],
+            'billing' => ['charges' => [['id' => 42, 'status' => 'PENDING', 'amount_cents' => 12990]], 'pending_count' => 1, 'synced_at' => now()->toIso8601String()],
             'license' => ['id' => 77, 'modules' => ['crm'], 'expires_at' => now()->addMonth()->toDateString(), 'grace_until' => null],
             'expires_at' => now()->addMonth()->toDateString(),
             'validated_at' => now()->toIso8601String(),

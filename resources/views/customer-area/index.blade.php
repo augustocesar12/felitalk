@@ -52,14 +52,14 @@
 
     <section id="cobrancas" class="ft-customer-panel ft-customer-billing" aria-labelledby="customer-billing-title">
         <div class="ft-customer-panel-heading"><div><span>FINANCEIRO</span><h2 id="customer-billing-title">Cobranças geradas</h2><p>Somente cobranças já emitidas para sua organização.</p></div><i class="bi bi-receipt" aria-hidden="true"></i></div>
-        @forelse($invoices as $invoice)
+        @forelse($billing['charges'] as $charge)
             <div class="ft-customer-invoice">
-                <div><strong>{{ $invoice->number }}</strong><small>Vencimento {{ $invoice->due_at->format('d/m/Y') }} · {{ $invoice->status === 'paid' ? 'Paga' : ($invoice->status === 'pending' ? 'Aguardando pagamento' : ($invoice->status === 'expired' ? 'Vencida' : 'Cancelada')) }}</small></div>
-                <strong>R$ {{ number_format($invoice->amount / 100, 2, ',', '.') }}</strong>
-                <a href="{{ $invoicePaymentUrls[$invoice->id] }}" target="_blank" rel="noopener">{{ $invoice->status === 'paid' ? 'Ver pagamento' : 'Ver cobrança' }}</a>
+                <div><strong>{{ $charge['number'] }}</strong><small>{{ $charge['description'] }} · Vencimento {{ $charge['due_date'] ? \Illuminate\Support\Carbon::parse($charge['due_date'])->format('d/m/Y') : 'não informado' }} · {{ match($charge['status']) { 'paid' => 'Paga', 'pending' => 'Aguardando pagamento', 'overdue' => 'Vencida', 'canceled' => 'Cancelada', 'refunded' => 'Estornada', default => 'Status não informado' } }}</small></div>
+                <strong>R$ {{ number_format($charge['amount_cents'] / 100, 2, ',', '.') }}</strong>
+                @if($charge['payment_url'])<a href="{{ $charge['payment_url'] }}" target="_blank" rel="noopener noreferrer">{{ $charge['status'] === 'paid' ? 'Ver pagamento' : 'Ver cobrança' }}</a>@endif
             </div>
         @empty
-            <p class="ft-customer-empty is-compact">Nenhuma cobrança gerada até o momento.</p>
+            <p class="ft-customer-empty is-compact">{{ $billing['available'] ? 'Nenhuma cobrança gerada até o momento.' : 'Cobranças ainda não sincronizadas com o ERPRO.' }}</p>
         @endforelse
     </section>
 
