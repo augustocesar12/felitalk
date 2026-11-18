@@ -203,6 +203,21 @@ final class MobileSchedulingController extends Controller
         return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user, 'customers/search', $data)));
     }
 
+    public function createCustomer(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user), 403);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'email' => ['nullable', 'email', 'max:150'],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->post(
+            $user->organization, $user, 'customers', $data
+        )), 201);
+    }
+
     public function createAppointment(Request $request): JsonResponse
     {
         $user = $request->user();
