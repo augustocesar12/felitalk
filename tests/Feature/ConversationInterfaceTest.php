@@ -2573,6 +2573,10 @@ class ConversationInterfaceTest extends TestCase
     public function test_first_reply_automatically_assigns_department_queue_conversation(): void
     {
         $conversation = $this->createConversation();
+        $conversation->forceFill(['metadata' => [
+            'awaiting_department_selection' => true,
+            'department_selection_prompted_at' => now()->toISOString(),
+        ]])->save();
         $attendant = User::factory()->create([
             'organization_id' => $conversation->organization_id,
             'role' => User::ROLE_ATTENDANT,
@@ -2604,6 +2608,7 @@ class ConversationInterfaceTest extends TestCase
         $this->assertSame($attendant->id, $conversation->assigned_user_id);
         $this->assertNotNull($conversation->assigned_at);
         $this->assertSame('open', $conversation->status);
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
         $this->assertDatabaseHas('conversation_events', [
             'conversation_id' => $conversation->id,
             'event_type' => 'conversation.assigned',

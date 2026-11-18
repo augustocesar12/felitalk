@@ -34,6 +34,7 @@ class IncomingMessageProcessor
         private readonly PaymentFlowService $paymentFlowService,
         private readonly SalesMenuService $salesMenuService,
         private readonly EventSalesFlowService $eventSalesFlowService,
+        private readonly ConversationAutomationStateResolver $automationStates,
     ) {}
 
     public function process(ConversationMessage $message, array $messageData): void
@@ -45,6 +46,10 @@ class IncomingMessageProcessor
 
             return;
         }
+        if ($this->automationStates->resolve($message->conversation, refresh: true) === ConversationAutomationState::HumanActive) {
+            return;
+        }
+
         $result = ['message' => $message, 'conversation' => $message->conversation, 'contact' => $message->conversation->contact];
         if ($this->internalServiceFlowService->handleIncomingMessage($result['conversation'], $result['message'])) {
             return;
