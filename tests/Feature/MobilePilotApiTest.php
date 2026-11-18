@@ -9,6 +9,7 @@ use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Models\ExternalReference;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
@@ -344,6 +345,34 @@ class MobilePilotApiTest extends TestCase
             && $request['actor_id'] === (string) $manager->id);
         $this->app['auth']->forgetGuards();
         $this->getJson('/api/v1/mobile/scheduling/management/services', $attendantHeaders)->assertForbidden();
+    }
+
+    public function test_manual_payment_requires_erpro_identity_and_forwards_server_user_id(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $manager = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_MANAGER, 'is_active' => true]);
+        $headers = ['Authorization' => 'Bearer '.$manager->createToken('mobile', ['mobile'])->plainTextToken];
+        Http::fake([
+            '*/management/accounts*' => Http::response(['data' => [['id' => '2', 'name' => 'Caixa']]]),
+            '*/appointments/42/manual-payment' => Http::response(['data' => ['status' => 'RECEIVED']], 201),
+        ]);
+
+        $this->getJson('/api/v1/mobile/scheduling/management/accounts', $headers)->assertOk();
+        $this->postJson('/api/v1/mobile/scheduling/appointments/42/manual-payment',
+            ['method' => 'cash', 'account_id' => 2], $headers)->assertForbidden();
+        ExternalReference::create(['organization_id' => $pilot->id, 'entity_type' => User::class,
+            'entity_id' => $manager->id, 'system' => 'erpro', 'resource_type' => 'user', 'external_id' => '501']);
+        $this->postJson('/api/v1/mobile/scheduling/appointments/42/manual-payment',
+            ['method' => 'cash', 'account_id' => 2, 'erpro_user_id' => 999], $headers)
+            ->assertCreated()->assertJsonPath('data.status', 'RECEIVED');
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/appointments/42/manual-payment')
+            && $request['erpro_user_id'] === 501 && $request['actor_role'] === 'manager');
     }
 
     public function test_erpro_ticket_exchange_creates_separate_mobile_identity_without_erpro_password(): void
