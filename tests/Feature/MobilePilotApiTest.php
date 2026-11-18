@@ -311,6 +311,41 @@ class MobilePilotApiTest extends TestCase
             && $request->hasHeader('X-ERPRO-TENANT-ID', $pilot->licensing_external_id));
     }
 
+    public function test_service_management_and_financial_summary_require_manager_role_and_forward_actor(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $manager = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_MANAGER, 'is_active' => true]);
+        $attendant = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ATTENDANT, 'is_active' => true]);
+        Http::fake([
+            '*/management/services*' => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+            '*/management/financial-summary*' => Http::response(['data' => ['attended' => 1]]),
+        ]);
+        $headers = ['Authorization' => 'Bearer '.$manager->createToken('mobile', ['mobile'])->plainTextToken];
+        $attendantHeaders = ['Authorization' => 'Bearer '.$attendant->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson('/api/v1/mobile/scheduling/management/services', $headers)->assertOk();
+        $this->postJson('/api/v1/mobile/scheduling/management/services', [
+            'name' => 'Corte', 'duration_min' => 30, 'price' => 45,
+            'actor_role' => 'admin',
+        ], $headers)->assertCreated();
+        $this->getJson('/api/v1/mobile/scheduling/management/financial-summary?start=2026-11-18&end=2026-11-18', $headers)
+            ->assertOk()->assertJsonPath('data.attended', 1);
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/management/financial-summary')
+            && str_contains($request->url(), 'actor_role=manager')
+            && str_contains($request->url(), 'actor_id='.$manager->id));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/management/services')
+            && $request->method() === 'POST' && $request['actor_role'] === 'manager'
+            && $request['actor_id'] === (string) $manager->id);
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/mobile/scheduling/management/services', $attendantHeaders)->assertForbidden();
+    }
+
     public function test_erpro_ticket_exchange_creates_separate_mobile_identity_without_erpro_password(): void
     {
         $externalId = (string) Str::uuid();
