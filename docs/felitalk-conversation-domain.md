@@ -8,3 +8,5 @@ Allowed transitions are exactly: new → waiting agent; waiting agent → in ser
 
 Contexts and topics are tenant-owned, time-bounded records. Context types and topic names are text, never vertical enums. The generic timeline projects messages, assignment/transfer, status/audit, SLA, opportunity and automation records.
 
+When an attendant assumes a WhatsApp conversation before the customer selects a department, the takeover clears the pending selection. Inbound events processed after the takeover skip automated flows, and pending department menu prompts are suppressed before dispatch. A later explicit close and reopen can start a new selection cycle.
+

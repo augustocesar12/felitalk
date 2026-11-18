@@ -16,6 +16,21 @@ final readonly class PendingAutomationCancellationService
 
     public function cancelForHumanTakeover(Conversation $conversation): int
     {
+        $cancelledMenus = ConversationMessage::query()
+            ->where('organization_id', $conversation->organization_id)
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->where('status', 'pending')
+            ->where('payload->source', 'department_selection')
+            ->whereIn('payload->event_type', ['department_selection.prompted', 'department_selection.invalid'])
+            ->update([
+                'status' => 'suppressed',
+                'governor_status' => GovernorStatus::Suppressed->value,
+                'governor_reason_code' => GovernorReasonCode::HumanPrecedence->value,
+                'governor_policy_version' => GovernorPolicyVersion::CURRENT,
+                'governed_at' => now(),
+            ]);
+
         $context = new GovernorEvaluationContext(
             $conversation->fresh(),
             ConversationAutomationState::HumanActive,
@@ -71,11 +86,11 @@ final readonly class PendingAutomationCancellationService
             'event' => 'message_governor.pending_automation_cancelled',
             'organization_id' => $conversation->organization_id,
             'conversation_id' => $conversation->id,
-            'cancelled_count' => $cancelled,
+            'cancelled_count' => $cancelled + $cancelledMenus,
             'reason' => GovernorReasonCode::HumanPrecedence->value,
             'policy_version' => GovernorPolicyVersion::CURRENT,
         ]);
 
-        return $cancelled;
+        return $cancelled + $cancelledMenus;
     }
 }
