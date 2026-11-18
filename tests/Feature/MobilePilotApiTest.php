@@ -24,6 +24,28 @@ class MobilePilotApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_mobile_finds_only_visible_conversations_by_customer_phone(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $admin = User::factory()->create(['organization_id' => $pilot->id,
+            'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $own = $this->conversation($pilot, 'Cliente correto');
+        $foreign = $this->conversation($other, 'Outro tenant');
+        $headers = ['Authorization' => 'Bearer '.$admin->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson('/api/v1/mobile/conversations?phone=5511999990001', $headers)
+            ->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $own->id)
+            ->assertJsonPath('data.0.phone', $own->contact->phone)
+            ->assertJsonPath('data.0.can_reply', true);
+        $this->getJson('/api/v1/mobile/conversations?phone='.$foreign->contact->phone, $headers)
+            ->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/v1/mobile/conversations?phone=123', $headers)
+            ->assertStatus(422);
+    }
+
     public function test_mobile_can_close_only_a_visible_conversation_with_web_closure_rules(): void
     {
         $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
