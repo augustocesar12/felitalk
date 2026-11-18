@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\Mobile\MobileConversationController;
 use App\Http\Controllers\Api\Mobile\MobileSchedulingController;
 use App\Http\Controllers\Api\PlatformProvisioningController;
 use App\Http\Controllers\ConversationAttachmentController;
+use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSchedulingController;
 use App\Http\Controllers\EmbeddedSessionController;
@@ -36,6 +37,7 @@ Route::prefix('v1/mobile')->group(function () {
         Route::get('/me', [MobileAuthController::class, 'me']);
         Route::post('/logout', [MobileAuthController::class, 'logout']);
         Route::get('/conversations', [MobileConversationController::class, 'index']);
+        Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close']);
         Route::get('/scheduling/appointments', [MobileSchedulingController::class, 'appointments']);
         Route::get('/scheduling/services', [MobileSchedulingController::class, 'services']);
         Route::get('/scheduling/management/services', [MobileSchedulingController::class, 'managedServices']);
