@@ -50,6 +50,72 @@ final class MobileSchedulingController extends Controller
         return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user, 'services')));
     }
 
+    public function managedServices(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user,
+            'management/services', $this->managementActor($user))));
+    }
+
+    public function createManagedService(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+        $data = $this->servicePayload($request);
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
+            'management/services', [...$data, ...$this->managementActor($user)])), 201);
+    }
+
+    public function updateManagedService(Request $request, string $service): JsonResponse
+    {
+        $user = $this->manager($request);
+        $data = $this->servicePayload($request);
+
+        return response()->json($this->call(fn () => $this->erpro->patch($user->organization, $user,
+            'management/services/'.rawurlencode($service), [...$data, ...$this->managementActor($user)])));
+    }
+
+    public function financialSummary(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+        $data = $request->validate([
+            'start' => ['required', 'date_format:Y-m-d'],
+            'end' => ['required', 'date_format:Y-m-d', 'after_or_equal:start'],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user,
+            'management/financial-summary', [...$data, ...$this->managementActor($user)])));
+    }
+
+    private function manager(Request $request): User
+    {
+        $user = $request->user();
+        abort_unless($user && $this->access->enabledForOrganization($user)
+            && in_array($user->role, [User::ROLE_ADMIN, User::ROLE_MANAGER], true), 403);
+
+        return $user;
+    }
+
+    private function managementActor(User $user): array
+    {
+        return ['actor_id' => (string) $user->id, 'actor_role' => $user->role];
+    }
+
+    private function servicePayload(Request $request): array
+    {
+        return $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'description' => ['nullable', 'string', 'max:2000'],
+            'duration_min' => ['required', 'integer', 'min:5', 'max:480'],
+            'price' => ['required', 'numeric', 'min:0'],
+            'is_active' => ['sometimes', 'boolean'],
+            'sort_order' => ['sometimes', 'integer'],
+            'professional_ids' => ['sometimes', 'array'],
+            'professional_ids.*' => ['integer', 'distinct'],
+        ]);
+    }
+
     public function searchCustomers(Request $request): JsonResponse
     {
         $user = $request->user();
