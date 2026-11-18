@@ -52,6 +52,7 @@ class MobileConversationController extends Controller
                 'status' => $conversation->status,
                 'department' => $conversation->currentDepartment?->name,
                 'can_reply' => $this->permissions->canReply($request->user(), $conversation),
+                'can_close' => $this->permissions->canClose($request->user(), $conversation),
             ])->values(),
             'current_page' => $page->currentPage(),
             'last_page' => $page->lastPage(),
@@ -73,7 +74,9 @@ class MobileConversationController extends Controller
         $user = $request->user();
 
         return response()->json([
-            'conversation' => ['id' => $conversation->id, 'can_reply' => $this->permissions->canReply($request->user(), $conversation)],
+            'conversation' => ['id' => $conversation->id,
+                'can_reply' => $this->permissions->canReply($request->user(), $conversation),
+                'can_close' => $this->permissions->canClose($request->user(), $conversation)],
             'data' => $messages->map(fn (ConversationMessage $message) => [
                 'id' => $message->id,
                 'body' => $message->body,

@@ -24,6 +24,32 @@ class MobilePilotApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_mobile_can_close_only_a_visible_conversation_with_web_closure_rules(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $admin = User::factory()->create(['organization_id' => $pilot->id,
+            'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $own = $this->conversation($pilot, 'Cliente piloto');
+        $foreign = $this->conversation($other, 'Cliente estrangeiro');
+        $headers = ['Authorization' => 'Bearer '.$admin->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson('/api/v1/mobile/conversations', $headers)
+            ->assertOk()->assertJsonPath('data.0.can_close', true);
+        $this->postJson("/api/v1/mobile/conversations/{$foreign->id}/close", [], $headers)
+            ->assertForbidden();
+        $this->postJson("/api/v1/mobile/conversations/{$own->id}/close", [], $headers)
+            ->assertOk()->assertJsonPath('data.status', 'closed');
+        $this->assertSame('closed', $own->fresh()->status);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $own->id, 'event_type' => 'conversation.closed',
+        ]);
+        $this->getJson('/api/v1/mobile/conversations', $headers)->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson("/api/v1/mobile/conversations/{$own->id}/close", [], $headers)
+            ->assertForbidden();
+    }
+
     public function test_mobile_history_starts_with_latest_page_and_loads_older_without_overlap(): void
     {
         $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
@@ -228,12 +254,14 @@ class MobilePilotApiTest extends TestCase
         $viewerHeaders = ['Authorization' => 'Bearer '.$viewer->createToken('mobile', ['mobile'])->plainTextToken];
         $this->getJson('/api/v1/mobile/scheduling/appointments?date=2026-11-17', $adminHeaders)
             ->assertOk()->assertJsonPath('data.0.client_name', 'Maria');
+        $this->getJson('/api/v1/mobile/scheduling/appointments?date=2026-11-17&include_cancelled=1', $adminHeaders)
+            ->assertOk()->assertJsonPath('data.0.client_name', 'Maria');
         $this->getJson('/api/v1/mobile/scheduling/appointments?date=invalid', $adminHeaders)->assertUnprocessable();
         $this->app['auth']->forgetGuards();
         $this->getJson('/api/v1/mobile/scheduling/appointments?date=2026-11-17', $viewerHeaders)->assertForbidden();
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
         Http::assertSent(fn ($request) => $request->hasHeader('X-ERPRO-TENANT-ID', $pilot->licensing_external_id)
-            && str_contains($request->url(), 'date=2026-11-17'));
+            && str_contains($request->url(), 'include_cancelled=1'));
     }
 
     public function test_standalone_booking_searches_customers_and_forwards_idempotency_and_server_actor(): void
