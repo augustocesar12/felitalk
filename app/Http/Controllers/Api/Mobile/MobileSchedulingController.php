@@ -127,6 +127,17 @@ final class MobileSchedulingController extends Controller
             [...$data, ...$this->managementActor($user), 'erpro_user_id' => $this->erproUserId($user)])), 201);
     }
 
+    public function startInfiniteCheckoutPoc(Request $request, string $appointment): JsonResponse
+    {
+        $this->infiniteTapPocOrganization($request);
+        $user = $this->manager($request);
+        $data = $request->validate(['account_id' => ['required', 'integer']]);
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
+            'appointments/'.rawurlencode($appointment).'/infinite-checkout/attempts',
+            [...$data, ...$this->managementActor($user), 'erpro_user_id' => $this->erproUserId($user)])), 201);
+    }
+
     public function returnInfiniteTapPoc(Request $request, string $orderId): JsonResponse
     {
         $this->infiniteTapPocOrganization($request);
