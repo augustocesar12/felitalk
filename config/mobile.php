@@ -5,4 +5,5 @@ return [
         'intval',
         explode(',', (string) env('MOBILE_PILOT_ORGANIZATION_IDS', '6')),
     ))),
+    'infinite_tap_poc_organization_id' => (int) env('INFINITETAP_POC_ORGANIZATION_ID', 6),
 ];
