@@ -29,6 +29,7 @@ class MobileConversationController extends Controller
         $input = $request->validate([
             'status' => ['nullable', 'in:open,closed,all'],
             'page' => ['nullable', 'integer', 'min:1'],
+            'phone' => ['nullable', 'string', 'max:30'],
         ]);
         $query = $this->permissions->applyVisibility(
             Conversation::query()->with(['contact:id,name,phone', 'currentDepartment:id,name']),
@@ -39,6 +40,15 @@ class MobileConversationController extends Controller
         } elseif ($input['status'] === 'closed') {
             $query->where('status', 'closed');
         }
+        if (filled($input['phone'] ?? null)) {
+            $digits = preg_replace('/\D+/', '', $input['phone']);
+            abort_unless(strlen($digits) >= 10, 422, 'Informe um telefone válido.');
+            $suffix = substr($digits, -(strlen($digits) >= 11 ? 11 : 10));
+            $query->whereHas('contact', fn ($contact) => $contact->whereRaw(
+                "SUBSTR(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), '(', ''), ')', ''), '-', ''), ' ', ''), ?) = ?",
+                [-strlen($suffix), $suffix],
+            ));
+        }
 
         $page = $query->orderByDesc('last_message_at')->orderByDesc('id')->paginate(30);
 
@@ -46,6 +56,7 @@ class MobileConversationController extends Controller
             'data' => $page->getCollection()->map(fn (Conversation $conversation) => [
                 'id' => $conversation->id,
                 'name' => $conversation->contact?->name ?: $conversation->contact?->phone ?: 'Contato',
+                'phone' => $conversation->contact?->phone,
                 'preview' => $conversation->last_message,
                 'last_message_at' => $conversation->last_message_at?->toISOString(),
                 'unread_count' => $conversation->unread_count,
