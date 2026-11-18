@@ -107,17 +107,63 @@ final class MobileSchedulingController extends Controller
             'method' => ['required', Rule::in(['cash', 'card'])],
             'account_id' => ['required', 'integer'],
         ]);
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
+            'appointments/'.rawurlencode($appointment).'/manual-payment',
+            [...$data, ...$this->managementActor($user), 'erpro_user_id' => $this->erproUserId($user)])), 201);
+    }
+
+    public function startInfiniteTapPoc(Request $request, string $appointment): JsonResponse
+    {
+        $this->infiniteTapPocOrganization($request);
+        $user = $this->manager($request);
+        $data = $request->validate([
+            'payment_method' => ['required', Rule::in(['credit', 'debit'])],
+            'installments' => ['required', 'integer', 'between:1,12'],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
+            'appointments/'.rawurlencode($appointment).'/infinite-tap/attempts',
+            [...$data, ...$this->managementActor($user), 'erpro_user_id' => $this->erproUserId($user)])), 201);
+    }
+
+    public function returnInfiniteTapPoc(Request $request, string $orderId): JsonResponse
+    {
+        $this->infiniteTapPocOrganization($request);
+        $user = $this->manager($request);
+        $data = $request->validate([
+            'order_id' => ['required', 'uuid'],
+            'handle' => ['required', 'string', 'max:100'],
+            'merchant_document' => ['required', 'string', 'max:30'],
+            'nsu' => ['nullable', 'string', 'max:100'],
+            'aut' => ['nullable', 'string', 'max:100'],
+            'card_brand' => ['nullable', 'string', 'max:50'],
+            'warning' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', Rule::in(['cancelled', 'error'])],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
+            'infinite-tap/attempts/'.rawurlencode($orderId).'/return',
+            [...$data, ...$this->managementActor($user), 'erpro_user_id' => $this->erproUserId($user)])));
+    }
+
+    private function erproUserId(User $user): int
+    {
         $reference = ExternalReference::query()->where([
             'organization_id' => $user->organization_id,
             'entity_type' => User::class, 'entity_id' => $user->id,
             'system' => 'erpro', 'resource_type' => 'user',
         ])->first();
         abort_unless($reference && filter_var($reference->external_id, FILTER_VALIDATE_INT), 403,
-            'Entre com a conta ERPRO para registrar recebimentos.');
+            'Entre com a conta ERPRO para usar este recurso.');
 
-        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
-            'appointments/'.rawurlencode($appointment).'/manual-payment',
-            [...$data, ...$this->managementActor($user), 'erpro_user_id' => (int) $reference->external_id])), 201);
+        return (int) $reference->external_id;
+    }
+
+    private function infiniteTapPocOrganization(Request $request): void
+    {
+        $organizationId = (int) config('mobile.infinite_tap_poc_organization_id', 0);
+        abort_unless($organizationId > 0 && (int) $request->user()?->organization_id === $organizationId, 404);
     }
 
     private function manager(Request $request): User

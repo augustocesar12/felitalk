@@ -403,6 +403,44 @@ class MobilePilotApiTest extends TestCase
             && $request['erpro_user_id'] === 501 && $request['actor_role'] === 'manager');
     }
 
+    public function test_infinite_tap_poc_forwards_only_linked_manager_and_server_identity(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        config()->set('mobile.infinite_tap_poc_organization_id', $pilot->id);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $manager = User::factory()->create(['organization_id' => $pilot->id,
+            'role' => User::ROLE_MANAGER, 'is_active' => true]);
+        $headers = ['Authorization' => 'Bearer '.$manager->createToken('mobile', ['mobile'])->plainTextToken];
+        $orderId = (string) Str::uuid();
+        Http::fake([
+            '*/appointments/42/infinite-tap/attempts' => Http::response(['data' => ['order_id' => $orderId]], 201),
+            "*/infinite-tap/attempts/{$orderId}/return" => Http::response(['data' => ['status' => 'RETURNED_UNVERIFIED']]),
+        ]);
+
+        $this->postJson('/api/v1/mobile/scheduling/appointments/42/infinite-tap/attempts',
+            ['payment_method' => 'debit', 'installments' => 1], $headers)->assertForbidden();
+        Http::assertSentCount(0);
+        config()->set('mobile.infinite_tap_poc_organization_id', $pilot->id + 1);
+        $this->postJson('/api/v1/mobile/scheduling/appointments/42/infinite-tap/attempts',
+            ['payment_method' => 'debit', 'installments' => 1], $headers)->assertNotFound();
+        config()->set('mobile.infinite_tap_poc_organization_id', $pilot->id);
+        ExternalReference::create(['organization_id' => $pilot->id, 'entity_type' => User::class,
+            'entity_id' => $manager->id, 'system' => 'erpro', 'resource_type' => 'user', 'external_id' => '501']);
+        $this->postJson('/api/v1/mobile/scheduling/appointments/42/infinite-tap/attempts',
+            ['payment_method' => 'debit', 'installments' => 1, 'erpro_user_id' => 999], $headers)
+            ->assertCreated()->assertJsonPath('data.order_id', $orderId);
+        $this->postJson("/api/v1/mobile/scheduling/infinite-tap/attempts/{$orderId}/return",
+            ['order_id' => $orderId, 'handle' => 'test', 'merchant_document' => '12345678901', 'nsu' => '123'],
+            $headers)->assertOk()->assertJsonPath('data.status', 'RETURNED_UNVERIFIED');
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/appointments/42/infinite-tap/attempts')
+            && $request['erpro_user_id'] === 501 && $request['actor_role'] === 'manager');
+    }
+
     public function test_erpro_ticket_exchange_creates_separate_mobile_identity_without_erpro_password(): void
     {
         $externalId = (string) Str::uuid();
