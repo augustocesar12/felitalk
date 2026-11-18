@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Mobile;
 
 use App\Http\Controllers\Controller;
+use App\Models\ExternalReference;
 use App\Models\User;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\SchedulingAccess;
@@ -86,6 +87,34 @@ final class MobileSchedulingController extends Controller
 
         return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user,
             'management/financial-summary', [...$data, ...$this->managementActor($user)])));
+    }
+
+    public function financialAccounts(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user,
+            'management/accounts', $this->managementActor($user))));
+    }
+
+    public function recordManualPayment(Request $request, string $appointment): JsonResponse
+    {
+        $user = $this->manager($request);
+        $data = $request->validate([
+            'method' => ['required', Rule::in(['cash', 'card'])],
+            'account_id' => ['required', 'integer'],
+        ]);
+        $reference = ExternalReference::query()->where([
+            'organization_id' => $user->organization_id,
+            'entity_type' => User::class, 'entity_id' => $user->id,
+            'system' => 'erpro', 'resource_type' => 'user',
+        ])->first();
+        abort_unless($reference && filter_var($reference->external_id, FILTER_VALIDATE_INT), 403,
+            'Entre com a conta ERPRO para registrar recebimentos.');
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
+            'appointments/'.rawurlencode($appointment).'/manual-payment',
+            [...$data, ...$this->managementActor($user), 'erpro_user_id' => (int) $reference->external_id])), 201);
     }
 
     private function manager(Request $request): User
