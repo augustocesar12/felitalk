@@ -47,6 +47,7 @@ Route::prefix('v1/mobile')->group(function () {
         Route::get('/scheduling/management/accounts', [MobileSchedulingController::class, 'financialAccounts']);
         Route::post('/scheduling/appointments/{appointment}/manual-payment', [MobileSchedulingController::class, 'recordManualPayment'])->whereNumber('appointment');
         Route::post('/scheduling/appointments/{appointment}/infinite-tap/attempts', [MobileSchedulingController::class, 'startInfiniteTapPoc'])->whereNumber('appointment');
+        Route::post('/scheduling/appointments/{appointment}/infinite-checkout/attempts', [MobileSchedulingController::class, 'startInfiniteCheckoutPoc'])->whereNumber('appointment');
         Route::post('/scheduling/infinite-tap/attempts/{orderId}/return', [MobileSchedulingController::class, 'returnInfiniteTapPoc'])->whereUuid('orderId');
         Route::get('/scheduling/customers/search', [MobileSchedulingController::class, 'searchCustomers']);
         Route::post('/scheduling/customers', [MobileSchedulingController::class, 'createCustomer']);
