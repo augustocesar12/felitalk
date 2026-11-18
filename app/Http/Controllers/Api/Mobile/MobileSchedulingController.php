@@ -24,7 +24,10 @@ final class MobileSchedulingController extends Controller
     {
         $user = $request->user();
         abort_unless($user && $this->access->enabledForOrganization($user), 403);
-        $data = $request->validate(['date' => ['required', 'date_format:Y-m-d']]);
+        $data = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+            'include_cancelled' => ['sometimes', 'boolean'],
+        ]);
 
         try {
             $remote = $this->erpro->get($user->organization, $user, 'appointments', $data);

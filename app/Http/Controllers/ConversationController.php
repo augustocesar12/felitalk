@@ -717,7 +717,7 @@ class ConversationController extends Controller
             );
     }
 
-    public function close(Request $request, Conversation $conversation): RedirectResponse
+    public function close(Request $request, Conversation $conversation): RedirectResponse|JsonResponse
     {
         abort_unless($this->permissionService->canClose($request->user(), $conversation), 403);
 
@@ -744,6 +744,14 @@ class ConversationController extends Controller
         ]);
 
         $this->sendClosingMessage($conversation);
+
+        if ($request->expectsJson()) {
+            return response()->json(['data' => [
+                'id' => $conversation->id,
+                'status' => 'closed',
+                'closed_at' => $conversation->closed_at?->toISOString(),
+            ]]);
+        }
 
         return redirect()
             ->route('conversations.show', $conversation)
