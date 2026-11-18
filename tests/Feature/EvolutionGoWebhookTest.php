@@ -19,6 +19,9 @@ use App\Models\StaffMember;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Notifications\PortalAlertNotification;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoService;
@@ -123,6 +126,68 @@ class EvolutionGoWebhookTest extends TestCase
             'organization_id' => $instance->organization_id,
             'event_type' => 'department_selection.prompted',
         ]);
+    }
+
+    public function test_first_attendant_reply_stops_department_menu_before_customer_selects(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        Http::fake([
+            'https://evolution.example.test/message/sendText/school-main' => Http::sequence()
+                ->push(['key' => ['id' => 'MENU-INITIAL']])
+                ->push(['key' => ['id' => 'ATTENDANT-REPLY']]),
+        ]);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-TAKEOVER-1',
+            'phone' => '5511999999999',
+            'body' => 'Olá',
+        ]), $this->headers())->assertOk();
+
+        $conversation = Conversation::query()->where('organization_id', $instance->organization_id)->sole();
+        $this->assertTrue((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+
+        $queuedMenu = app(OutboundIntentService::class)->createSystemText(
+            $conversation,
+            'Menu ainda pendente',
+            OutboundMessageSource::Automation,
+            OutboundMessagePurpose::Routing,
+            ['source' => 'department_selection', 'event_type' => 'department_selection.invalid'],
+        );
+        $attendant = User::factory()->create([
+            'organization_id' => $instance->organization_id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($attendant)
+            ->postJson("/conversations/{$conversation->id}/messages", ['body' => 'Vou atender por aqui.'])
+            ->assertOk();
+
+        $conversation->refresh();
+        $this->assertSame('open', $conversation->status);
+        $this->assertSame($attendant->id, $conversation->assigned_user_id);
+        $this->assertFalse((bool) ($conversation->metadata['awaiting_department_selection'] ?? false));
+        $this->assertSame('suppressed', $queuedMenu->fresh()->status);
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'instance' => $instance->instance_key,
+            'messageId' => 'MSG-TAKEOVER-2',
+            'phone' => '5511999999999',
+            'body' => '2',
+        ]), $this->headers())->assertOk();
+
+        $this->assertSame($attendant->id, $conversation->fresh()->assigned_user_id);
+        $this->assertDatabaseMissing('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.department_selected',
+        ]);
+        $this->assertSame(2, ConversationMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->where('status', 'sent')
+            ->count());
+        Http::assertSentCount(2);
     }
 
     public function test_suspended_attendance_acknowledges_authenticated_webhook_without_domain_effects(): void

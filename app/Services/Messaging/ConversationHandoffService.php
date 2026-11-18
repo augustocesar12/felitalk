@@ -31,6 +31,10 @@ final readonly class ConversationHandoffService
             throw new LogicException('A tenant-scoped human takeover transition is required.');
         }
 
+        $metadata = $conversation->metadata ?? [];
+        unset($metadata['awaiting_department_selection'], $metadata['department_selection_prompted_at'], $metadata['department_selection_reception_cycle']);
+        $conversation->forceFill(['metadata' => $metadata])->save();
+
         $this->events->record(
             (int) $conversation->organization_id,
             (int) $conversation->id,
