@@ -7,6 +7,12 @@ use Illuminate\Support\Str;
 
 final class GuidedMessageInterpreter
 {
+    public function isGreeting(string $message): bool
+    {
+        return (bool) preg_match('/^(?:(?:oi|ola|bom dia|boa tarde|boa noite)[!,?. ]*)?(?:tudo bem[!?,. ]*)?$/u', $this->normalize($message))
+            && trim($message) !== '';
+    }
+
     public function isSchedulingRequest(string $message): bool
     {
         $text = $this->normalize($message);

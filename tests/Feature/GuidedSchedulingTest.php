@@ -16,6 +16,7 @@ use App\Services\Messaging\ConversationAutomationStateResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 final class GuidedSchedulingTest extends TestCase
@@ -91,7 +92,7 @@ final class GuidedSchedulingTest extends TestCase
         $this->postJson('/api/v1/integrations/guided-scheduling/events', [
             'conversation_id' => $conversation->id, 'message_id' => $message->id,
         ], $this->headers($foreign))->assertNotFound();
-        config(['guided_scheduling.pilot_phone' => '5511000000000']);
+        config(['guided_scheduling.pilot_phone' => '5511000000000', 'guided_scheduling.restrict_pilot_phone' => true]);
         $this->postJson('/api/v1/integrations/guided-scheduling/events', [
             'conversation_id' => $conversation->id, 'message_id' => $message->id,
         ], $this->headers($app))->assertJsonPath('status', 'outside_pilot');
@@ -195,6 +196,59 @@ final class GuidedSchedulingTest extends TestCase
 
         $conversation->fresh()->forceFill(['bot_enabled' => false, 'requires_human' => true])->save();
         $this->assertSame(ConversationAutomationState::HumanPending, $resolver->resolve($conversation->fresh()));
+    }
+
+    public function test_greeting_shows_verified_future_booking_and_menu(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        ExternalReference::create(['organization_id' => $organization->id, 'entity_type' => Contact::class,
+            'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
+            'external_id' => '501', 'metadata' => ['phone' => '5517997461609']]);
+        Http::fake(['*/customers/501/appointments' => Http::response(['data' => [[
+            'id' => '900', 'status' => 'confirmado', 'service' => ['name' => 'Corte'],
+            'professional' => ['name' => 'Lucas'], 'starts_at_local' => now('America/Sao_Paulo')->addDay()->format('Y-m-d').' 14:00',
+        ]]]), 'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]])]);
+        $reply = $this->step($conversation, $app, 'Bom dia!')->assertJsonPath('stage', 'home');
+        $text = ConversationMessage::findOrFail($reply->json('reply_message_id'))->body;
+        $this->assertStringContainsString('Corte', $text);
+        $this->assertStringContainsString('14:00', $text);
+        $this->assertStringContainsString('Meus agendamentos', $text);
+        $this->step($conversation, $app, '2')->assertJsonPath('stage', 'home');
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'erpro.example.test') && $request->method() !== 'GET');
+    }
+
+    public function test_company_pilot_can_receive_other_numbers_when_phone_restriction_is_disabled(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        config(['guided_scheduling.pilot_phone' => '5511000000000', 'guided_scheduling.restrict_pilot_phone' => false]);
+        Http::fake(['https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]])]);
+        $this->step($conversation, $app, 'Bom dia')->assertJsonPath('status', 'processed')->assertJsonPath('stage', 'home');
+    }
+
+    public function test_unverified_contact_receives_menu_without_disclosing_bookings_and_handoff_stays_paused(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        Http::fake(['https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]])]);
+        $reply = $this->step($conversation, $app, 'Olá')->assertJsonPath('stage', 'home');
+        $this->assertStringContainsString('Agendar horário', ConversationMessage::findOrFail($reply->json('reply_message_id'))->body);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'erpro.example.test'));
+        $this->step($conversation, $app, '4')->assertJsonPath('stage', 'idle');
+        $this->assertTrue((bool) $conversation->fresh()->requires_human);
+        $this->step($conversation, $app, 'Bom dia')->assertJsonPath('status', 'human_or_channel_unavailable');
+    }
+
+    public function test_greeting_keeps_unfinished_session_and_does_not_create_booking(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        Http::fake(['https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]])]);
+        $conversation->forceFill(['requires_human' => false, 'bot_enabled' => true, 'metadata' => ['guided_scheduling' => [
+            'stage' => 'date', 'service' => ['id' => 10, 'name' => 'Corte'],
+            'professional' => ['id' => 20, 'name' => 'Lucas'], 'updated_at' => now()->toISOString(),
+        ]]])->save();
+        $this->step($conversation, $app, 'Boa tarde')->assertJsonPath('stage', 'resume');
+        $this->assertSame('date', data_get($conversation->fresh()->metadata, 'guided_scheduling.resume_state.stage'));
+        $this->step($conversation, $app, '1')->assertJsonPath('stage', 'date');
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'erpro.example.test'));
     }
 
     private function step(Conversation $conversation, IntegrationApplication $app, string $body)
