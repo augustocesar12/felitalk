@@ -48,7 +48,7 @@ final class GuidedSchedulingController extends Controller
         $pilotPhone = preg_replace('/\D+/', '', (string) config('guided_scheduling.pilot_phone'));
         $sender = preg_replace('/\D+/', '', (string) ($message->contact_phone ?: $conversation->contact?->phone));
         if ((int) $conversation->organization_id !== (int) config('guided_scheduling.pilot_organization_id')
-            || $pilotPhone === '' || $sender !== $pilotPhone) {
+            || (config('guided_scheduling.restrict_pilot_phone') && ($pilotPhone === '' || $sender !== $pilotPhone))) {
             return response()->json(['status' => 'outside_pilot']);
         }
 

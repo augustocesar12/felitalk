@@ -92,7 +92,7 @@ final class GuidedSchedulingTest extends TestCase
         $this->postJson('/api/v1/integrations/guided-scheduling/events', [
             'conversation_id' => $conversation->id, 'message_id' => $message->id,
         ], $this->headers($foreign))->assertNotFound();
-        config(['guided_scheduling.pilot_phone' => '5511000000000']);
+        config(['guided_scheduling.pilot_phone' => '5511000000000', 'guided_scheduling.restrict_pilot_phone' => true]);
         $this->postJson('/api/v1/integrations/guided-scheduling/events', [
             'conversation_id' => $conversation->id, 'message_id' => $message->id,
         ], $this->headers($app))->assertJsonPath('status', 'outside_pilot');
@@ -215,6 +215,14 @@ final class GuidedSchedulingTest extends TestCase
         $this->assertStringContainsString('Meus agendamentos', $text);
         $this->step($conversation, $app, '2')->assertJsonPath('stage', 'home');
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'erpro.example.test') && $request->method() !== 'GET');
+    }
+
+    public function test_company_pilot_can_receive_other_numbers_when_phone_restriction_is_disabled(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        config(['guided_scheduling.pilot_phone' => '5511000000000', 'guided_scheduling.restrict_pilot_phone' => false]);
+        Http::fake(['https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]])]);
+        $this->step($conversation, $app, 'Bom dia')->assertJsonPath('status', 'processed')->assertJsonPath('stage', 'home');
     }
 
     public function test_unverified_contact_receives_menu_without_disclosing_bookings_and_handoff_stays_paused(): void
