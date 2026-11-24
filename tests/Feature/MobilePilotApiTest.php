@@ -24,6 +24,28 @@ class MobilePilotApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_mobile_searches_visible_conversations_and_filters_closed_status(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $admin = User::factory()->create(['organization_id' => $pilot->id,
+            'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $mariana = $this->conversation($pilot, 'Mariana Souza');
+        $foreign = $this->conversation($other, 'Mariana de outro tenant');
+        $headers = ['Authorization' => 'Bearer '.$admin->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson('/api/v1/mobile/conversations?q=Mariana', $headers)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $mariana->id);
+        $this->getJson('/api/v1/mobile/conversations?q='.$foreign->contact->phone, $headers)
+            ->assertOk()->assertJsonCount(0, 'data');
+        $mariana->forceFill(['status' => 'closed'])->save();
+        $this->getJson('/api/v1/mobile/conversations?status=open&q=Mariana', $headers)
+            ->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/v1/mobile/conversations?status=closed&q=Mariana', $headers)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $mariana->id);
+    }
+
     public function test_mobile_finds_only_visible_conversations_by_customer_phone(): void
     {
         $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
