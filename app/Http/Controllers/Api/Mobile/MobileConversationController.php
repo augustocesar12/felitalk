@@ -30,6 +30,7 @@ class MobileConversationController extends Controller
             'status' => ['nullable', 'in:open,closed,all'],
             'page' => ['nullable', 'integer', 'min:1'],
             'phone' => ['nullable', 'string', 'max:30'],
+            'q' => ['nullable', 'string', 'max:100'],
         ]);
         $query = $this->permissions->applyVisibility(
             Conversation::query()->with(['contact:id,name,phone', 'currentDepartment:id,name']),
@@ -48,6 +49,15 @@ class MobileConversationController extends Controller
                 "SUBSTR(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), '(', ''), ')', ''), '-', ''), ' ', ''), ?) = ?",
                 [-strlen($suffix), $suffix],
             ));
+        }
+        if (filled($input['q'] ?? null)) {
+            $term = trim($input['q']);
+            $query->where(function ($search) use ($term): void {
+                $search->whereHas('contact', fn ($contact) => $contact
+                    ->where('name', 'like', '%'.$term.'%')
+                    ->orWhere('phone', 'like', '%'.$term.'%'))
+                    ->orWhere('last_message', 'like', '%'.$term.'%');
+            });
         }
 
         $page = $query->orderByDesc('last_message_at')->orderByDesc('id')->paginate(30);
