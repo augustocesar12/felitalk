@@ -90,9 +90,20 @@ final class GuidedSchedulingController extends Controller
                 if ($period = $this->interpreter->period($body)) {
                     $state['requested_period'] = $period;
                 }
-                $reply = $this->menu('Qual serviço você deseja agendar?', $services);
+                $selected = $this->interpreter->service($body, $services);
+                if ($selected) {
+                    $professionals = $this->options($conversation, 'professionals', ['service_id' => $selected['id']]);
+                    $state['stage'] = 'professional';
+                    $state['service'] = $selected;
+                    $state['professionals'] = $professionals;
+                    unset($state['services']);
+                    $reply = $this->menu('Entendi: '.$selected['name'].'. Com qual profissional?', $professionals);
+                } else {
+                    $reply = $this->menu('Qual serviço você deseja agendar?', $services);
+                }
             } elseif ($stage === 'service') {
-                $selected = $this->choose($body, $state['services'] ?? []);
+                $selected = $this->choose($body, $state['services'] ?? [])
+                    ?? $this->interpreter->service($body, $state['services'] ?? []);
                 if (! $selected) {
                     $reply = $this->menu('Escolha o número de um serviço:', $state['services'] ?? []);
                 } else {
