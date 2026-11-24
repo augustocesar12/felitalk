@@ -40,4 +40,25 @@ final class GuidedMessageInterpreterTest extends TestCase
 
         $this->assertSame([['time' => '15:30']], $interpreter->slotsForPeriod($slots, 'afternoon'));
     }
+
+    public function test_identifies_the_most_specific_catalog_service_without_guessing(): void
+    {
+        $interpreter = new GuidedMessageInterpreter;
+        $services = [
+            ['id' => 1, 'name' => 'Corte'],
+            ['id' => 2, 'name' => 'Barba'],
+            ['id' => 3, 'name' => 'Corte + barba'],
+            ['id' => 4, 'name' => 'Corte feminino'],
+        ];
+
+        $this->assertSame($services[2], $interpreter->service(
+            'Boa tarde! Queria cortar o cabelo e fazer a barba amanhã de tarde.', $services,
+        ));
+        $this->assertSame($services[0], $interpreter->service('Quero cortar o cabelo amanhã', $services));
+        $this->assertNull($interpreter->service('Tem horário amanhã?', $services));
+        $this->assertNull($interpreter->service('Quero corte feminino ou corte masculino', [
+            ['id' => 4, 'name' => 'Corte feminino'], ['id' => 5, 'name' => 'Corte masculino'],
+        ]));
+        $this->assertNull($interpreter->service('Quero fazer corte e barba', array_slice($services, 0, 2)));
+    }
 }
