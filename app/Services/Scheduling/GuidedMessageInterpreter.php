@@ -66,6 +66,37 @@ final class GuidedMessageInterpreter
         };
     }
 
+    /** Return a catalog service only when the customer's words identify one clearly. */
+    public function service(string $message, array $services): ?array
+    {
+        $text = $this->normalize($message);
+        // "Quero cortar o cabelo" is a common way to request a service named "Corte".
+        $text = preg_replace('/\bcortar\b/u', 'corte', $text);
+        $matches = [];
+
+        foreach ($services as $service) {
+            $name = $this->normalize((string) ($service['name'] ?? ''));
+            $words = array_values(array_filter(
+                preg_split('/[^a-z0-9]+/u', $name) ?: [],
+                fn (string $word) => ! in_array($word, ['de', 'do', 'da', 'dos', 'das', 'e', 'com'], true),
+            ));
+            if ($words === [] || count(array_unique($words)) !== count($words)) {
+                continue;
+            }
+            if (collect($words)->every(fn (string $word) => (bool) preg_match('/\b'.preg_quote($word, '/').'\b/u', $text))) {
+                $matches[] = ['service' => $service, 'specificity' => count($words)];
+            }
+        }
+
+        if ($matches === []) {
+            return null;
+        }
+        $specificity = max(array_column($matches, 'specificity'));
+        $best = array_values(array_filter($matches, fn (array $match) => $match['specificity'] === $specificity));
+
+        return count($best) === 1 ? $best[0]['service'] : null;
+    }
+
     public function slotsForPeriod(array $slots, ?string $period): array
     {
         if ($period === null) {
