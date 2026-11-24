@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** One tenant-scoped n8n event advances one conversation turn. */
 final class GuidedSchedulingController extends Controller
@@ -59,20 +60,69 @@ final class GuidedSchedulingController extends Controller
             }
             $stage = (string) ($state['stage'] ?? 'idle');
             if (! $conversation->whatsappInstance?->is_active || $conversation->assigned_user_id
-                || ($conversation->requires_human && $stage !== 'idle')) {
+                || ($conversation->requires_human && ($stage !== 'idle' || ($state['handoff'] ?? false)))) {
                 return ['status' => 'human_or_channel_unavailable'];
             }
 
             $body = Str::lower(trim((string) $message->body));
             $body = preg_replace('/\s+/', ' ', $body);
-            if ($stage === 'idle' && ! $this->interpreter->isSchedulingRequest($body)) {
+            $greeting = $this->interpreter->isGreeting($body);
+            $human = in_array($body, ['atendente', 'humano', 'falar com atendente', 'falar com a equipe'], true);
+            if (isset($state['updated_at']) && Carbon::parse($state['updated_at'])->addMinutes(30)->lt($message->created_at)) {
+                $state = ['stage' => 'idle'];
+                $stage = 'idle';
+            }
+            if ($stage === 'home') {
+                $body = match ($body) {
+                    '1' => 'agendar', '2' => 'meus agendamentos', '3' => 'servicos e valores', '4' => 'atendente',
+                    default => $body,
+                };
+                $human = $human || $body === 'atendente';
+                if ($this->interpreter->isSchedulingRequest($body) && $body !== 'meus agendamentos') {
+                    $stage = 'idle';
+                }
+            }
+            if ($stage === 'resume') {
+                if (in_array($body, ['1', 'continuar'], true)) {
+                    $state = (array) ($state['resume_state'] ?? ['stage' => 'idle']);
+                    $stage = $state['stage'] ?? 'idle';
+                    $body = '__resume__';
+                } elseif (in_array($body, ['2', 'comecar novamente', 'começar novamente'], true)) {
+                    $state = ['stage' => 'idle'];
+                    $stage = 'idle';
+                    $body = 'agendar';
+                } elseif ($body === '3') {
+                    $human = true;
+                }
+            }
+            $consult = in_array($body, ['meus agendamentos', 'ver agendamento', 'ver meus agendamentos'], true);
+            $catalog = in_array($body, ['servicos e valores', 'serviços e valores'], true);
+            if ($stage === 'idle' && ! $greeting && ! $human && ! $consult && ! $catalog
+                && ! $this->interpreter->isSchedulingRequest($body)) {
                 return ['status' => 'not_scheduling'];
             }
-            if (in_array($body, ['atendente', 'humano', 'falar com atendente'], true)) {
-                $conversation->requires_human = true;
-                $conversation->bot_enabled = false;
-                $state = ['stage' => 'idle'];
+            $handoffAfterReply = false;
+            if ($human) {
+                $state = ['stage' => 'idle', 'handoff' => true];
+                $handoffAfterReply = true;
                 $reply = 'Vou chamar um atendente para continuar seu atendimento.';
+            } elseif ($greeting && ! in_array($stage, ['idle', 'home'], true)) {
+                if ($stage !== 'resume') {
+                    $state = ['stage' => 'resume', 'resume_state' => $state];
+                }
+                $reply = "Olá! Quer continuar seu agendamento?\n1. Continuar\n2. Começar novamente\n3. Falar com a equipe";
+            } elseif ($greeting || $consult || $catalog || $stage === 'home') {
+                $conversation->requires_human = false;
+                $conversation->bot_enabled = true;
+                $state = ['stage' => 'home'];
+                if ($catalog) {
+                    $lines = array_map(fn (array $service) => $service['name'].(isset($service['price'])
+                        ? ' · R$ '.number_format((float) $service['price'], 2, ',', '.') : ' · valor a consultar'), $this->options($conversation, 'services'));
+                    $reply = $lines ? implode("\n", $lines) : 'Não encontrei serviços disponíveis. A equipe pode ajudar.';
+                } else {
+                    $reply = $this->reception($conversation, $consult);
+                }
+                $reply .= "\n1. Agendar horário\n2. Meus agendamentos\n3. Serviços e valores\n4. Falar com a equipe";
             } elseif (in_array($body, ['cancelar', 'sair'], true) && $stage !== 'idle') {
                 $conversation->bot_enabled = false;
                 $conversation->requires_human = true;
@@ -186,6 +236,7 @@ final class GuidedSchedulingController extends Controller
             }
 
             $state['last_message_id'] = $message->id;
+            $state['updated_at'] = $message->created_at->toISOString();
             $metadata = $conversation->metadata ?? [];
             $metadata['guided_scheduling'] = $state;
             $conversation->metadata = $metadata;
@@ -197,11 +248,51 @@ final class GuidedSchedulingController extends Controller
             if ($outbound->status === 'pending') {
                 $this->outbound->request($outbound);
             }
+            if ($handoffAfterReply) {
+                $conversation->forceFill(['requires_human' => true, 'bot_enabled' => false])->save();
+            }
 
             return ['status' => 'processed', 'stage' => $state['stage'], 'reply_message_id' => $outbound->id];
         }, 3);
 
         return response()->json($result);
+    }
+
+    private function reception(Conversation $conversation, bool $consult): string
+    {
+        $links = ExternalReference::query()->where([
+            'organization_id' => $conversation->organization_id, 'entity_type' => Contact::class,
+            'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
+        ])->get();
+        $reply = 'Olá! Como posso ajudar?';
+        if ($links->count() !== 1) {
+            return $consult ? 'A equipe precisa validar seu cadastro antes de consultar seus agendamentos.' : $reply;
+        }
+        $link = $links->first();
+        $phone = preg_replace('/\D+/', '', (string) $conversation->contact?->phone);
+        $linkedPhone = preg_replace('/\D+/', '', (string) data_get($link->metadata, 'phone'));
+        if (strlen($phone) < 10 || strlen($linkedPhone) < 10 || $phone !== $linkedPhone) {
+            return $consult ? 'A equipe precisa validar o telefone do seu cadastro antes de consultar a agenda.' : $reply;
+        }
+        try {
+            $appointments = $this->options($conversation, 'customers/'.rawurlencode($link->external_id).'/appointments');
+            $now = now($conversation->organization->timezone ?: 'America/Sao_Paulo');
+            $appointments = array_values(array_filter($appointments, fn (array $appointment) => in_array($appointment['status'] ?? '', ['agendado', 'confirmado'], true)
+                && filled($appointment['starts_at_local'] ?? null)
+                && Carbon::parse($appointment['starts_at_local'], $now->timezone)->gte($now)));
+            if ($appointments === []) {
+                return $consult ? 'Você não tem agendamentos futuros.' : $reply;
+            }
+            $lines = array_map(fn (array $appointment) => sprintf('%s em %s com %s (%s)',
+                data_get($appointment, 'service.name', 'Serviço'),
+                Carbon::parse($appointment['starts_at_local'])->format('d/m/Y \à\s H:i'),
+                data_get($appointment, 'professional.name', 'Profissional'),
+                $appointment['status_label'] ?? $appointment['status']), array_slice($appointments, 0, $consult ? 10 : 1));
+
+            return ($consult ? 'Seus próximos agendamentos:' : 'Olá! Seu próximo agendamento:')."\n".implode("\n", $lines);
+        } catch (HttpException $exception) {
+            return 'Não consegui consultar seus agendamentos agora. Tente novamente ou fale com a equipe.';
+        }
     }
 
     private function options(Conversation $conversation, string $path, array $query = []): array
