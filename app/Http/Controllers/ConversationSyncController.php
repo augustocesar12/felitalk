@@ -23,6 +23,8 @@ class ConversationSyncController extends Controller
             'cursor' => ['nullable', 'integer', 'min:0'],
             'full_sync' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
+            'before_id' => ['nullable', 'integer', 'min:1'],
+            'before_at' => ['nullable', 'date'],
             'filter' => ['nullable', 'string', 'max:40'],
             'search' => ['nullable', 'string', 'max:120'],
             'department_id' => ['nullable', 'integer', 'min:1'],
@@ -61,6 +63,7 @@ class ConversationSyncController extends Controller
         $conversationIds = $changes->pluck('conversation_id')->filter()->unique()->values();
         $conversations = Conversation::query()
             ->with(['contact', 'currentDepartment.businessHours', 'assignedUser'])
+            ->withExists(['follows as is_followed' => fn ($query) => $query->where('user_id', $request->user()->id)])
             ->where('organization_id', $organizationId)
             ->whereIn('id', $conversationIds)
             ->get()
@@ -140,24 +143,46 @@ class ConversationSyncController extends Controller
         $cursor = max($floor, (int) ConversationChange::query()->where('organization_id', $organizationId)->max('id'));
         $base = $this->permissionService->applyVisibility(
             Conversation::query()->where('organization_id', $organizationId), $request->user());
-        $offset = ((int) ($filters['page'] ?? 1) - 1) * 20;
-        $items = (clone $base)->with(['contact', 'currentDepartment.businessHours', 'assignedUser'])
-            ->orderByDesc('last_message_at')->orderByDesc('id')->lazy(100)
+        $page = (int) ($filters['page'] ?? 1);
+        $query = (clone $base)->with(['contact', 'currentDepartment.businessHours', 'assignedUser'])
+            ->withExists(['follows as is_followed' => fn ($query) => $query->where('user_id', $request->user()->id)])
+            ->orderByDesc('last_message_at')->orderByDesc('id');
+        if (isset($filters['before_id'])) {
+            $beforeId = (int) $filters['before_id'];
+            $beforeAt = $filters['before_at'] ?? null;
+            $query->where(function ($query) use ($beforeId, $beforeAt) {
+                if ($beforeAt) {
+                    $query->where('last_message_at', '<', $beforeAt)
+                        ->orWhere(function ($query) use ($beforeId, $beforeAt) {
+                            $query->where('last_message_at', $beforeAt)->where('id', '<', $beforeId);
+                        })->orWhereNull('last_message_at');
+                } else {
+                    $query->whereNull('last_message_at')->where('id', '<', $beforeId);
+                }
+            });
+        }
+        $pageItems = $query->lazy(100)
             ->filter(fn ($conversation) => $this->matches($conversation, $filters, $request))
-            ->skip($offset)->take(20)->map(fn ($conversation) => [
-                'id' => (int) $conversation->id,
-                'unread_count' => (int) $conversation->unread_count,
-                'html' => view('conversations.partials.conversation-item', [
-                    'item' => $conversation,
-                    'activeConversationId' => (int) ($filters['active_conversation_id'] ?? 0),
-                    'toneIndex' => (($conversation->id - 1) % 5) + 1,
-                ])->render(),
-            ])->values()->all();
+            ->skip(isset($filters['before_id']) ? 0 : ($page - 1) * 20)->take(21)->values();
+        $hasMore = $pageItems->count() > 20;
+        $visiblePage = $pageItems->take(20);
+        $last = $visiblePage->last();
+        $items = $visiblePage->map(fn ($conversation) => [
+            'id' => (int) $conversation->id,
+            'unread_count' => (int) $conversation->unread_count,
+            'html' => view('conversations.partials.conversation-item', [
+                'item' => $conversation,
+                'activeConversationId' => (int) ($filters['active_conversation_id'] ?? 0),
+                'toneIndex' => (($conversation->id - 1) % 5) + 1,
+            ])->render(),
+        ])->values()->all();
 
         return response()->json([
             'full_sync' => true, 'cursor' => $cursor, 'changes' => [],
             'conversations' => $items, 'unread_total' => (int) (clone $base)->sum('unread_count'),
-            'has_more' => false,
+            'has_more' => $hasMore, 'page' => $page,
+            'next_before_id' => $hasMore ? $last?->id : null,
+            'next_before_at' => $hasMore ? $last?->last_message_at?->format('Y-m-d H:i:s') : null,
         ]);
     }
 
@@ -186,6 +211,7 @@ class ConversationSyncController extends Controller
             'external' => $conversation->origin !== 'internal_portal',
             'tickets' => $conversation->isInternalPortal() && $conversation->internalRequestType() === 'ticket',
             'unassigned' => $conversation->status !== 'closed' && ! $conversation->assigned_user_id,
+            'followed' => (bool) ($conversation->is_followed ?? false),
             'outside_hours' => $conversation->currentDepartment
                 && ! $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment),
             default => true,
