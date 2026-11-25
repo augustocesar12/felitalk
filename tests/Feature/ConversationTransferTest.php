@@ -700,8 +700,13 @@ class ConversationTransferTest extends TestCase
         $request = $recorded->first()[0];
 
         $this->assertSame($conversation->contact->phone, $request['number']);
-        $this->assertStringContainsString('Seu atendimento foi encaminhado para Coordenacao.', $request['text']);
-        $this->assertStringContainsString('Motivo: Encaminhado para o setor correto.', $request['text']);
+        $this->assertSame('Seu atendimento foi encaminhado para Coordenacao.', $request['text']);
+
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transferred_department',
+            'description' => 'Encaminhado para o setor correto.',
+        ]);
 
         $this->assertDatabaseHas('conversation_events', [
             'conversation_id' => $conversation->id,

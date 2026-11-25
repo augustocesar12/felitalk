@@ -1,0 +1,10 @@
+{
+  "info": {"name": "ETEC P0 Pagar.me V5 - somente mock", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json", "description": "Base intencionalmente nao roteavel. Nao usar chaves ou executar contra Pagar.me nesta P0. Exemplos sinteticos em docs/architecture/pagarme-v5-p0.md."},
+  "variable": [{"key": "mock_base_url", "value": "https://pagarme-mock.invalid/core/v5"}, {"key": "mock_order_id", "value": "or_mock_42"}, {"key": "mock_link_id", "value": "pl_mock_42"}],
+  "item": [
+    {"name": "Pix - criar pedido (mock)", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "url": "{{mock_base_url}}/orders", "body": {"mode": "raw", "raw": "{\"code\":\"org1-sale42\",\"items\":[{\"description\":\"Servico sintetico\",\"amount\":2500,\"quantity\":2}],\"customer\":{\"name\":\"Cliente Teste\",\"email\":\"cliente@example.test\",\"type\":\"individual\",\"document\":\"00000000000\",\"phones\":{\"mobile_phone\":{\"country_code\":\"55\",\"area_code\":\"11\",\"number\":\"999999999\"}}},\"payments\":[{\"payment_method\":\"pix\",\"pix\":{\"expires_in\":1800}}]}"}}},
+    {"name": "Cartao - criar link (mock)", "request": {"method": "POST", "header": [{"key": "Content-Type", "value": "application/json"}], "url": "{{mock_base_url}}/paymentlinks", "body": {"mode": "raw", "raw": "{\"name\":\"org1-sale42\",\"type\":\"order\",\"order_code\":\"org1-sale42\",\"expires_in\":60,\"max_paid_sessions\":1,\"payment_settings\":{\"accepted_payment_methods\":[\"credit_card\"],\"credit_card_settings\":{\"operation_type\":\"auth_and_capture\",\"installments\":[{\"number\":1,\"total\":5000},{\"number\":2,\"total\":5000}]}},\"cart_settings\":{\"items\":[{\"name\":\"Servico sintetico\",\"amount\":2500,\"default_quantity\":2}]}}"}}},
+    {"name": "Pix - consultar pedido (mock)", "request": {"method": "GET", "url": "{{mock_base_url}}/orders/{{mock_order_id}}"}},
+    {"name": "Cartao - consultar link (mock)", "request": {"method": "GET", "url": "{{mock_base_url}}/paymentlinks/{{mock_link_id}}"}}
+  ]
+}

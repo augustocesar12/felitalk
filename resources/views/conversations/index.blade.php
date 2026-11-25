@@ -4,6 +4,9 @@
 @section('body-class', 'conversation-index-workspace')
 
 @section('content')
+@if(auth()->user()?->hasGlobalManagementAccess() && ! request()->attributes->has('platform_view'))
+    <a href="{{ route('conversations.deleted') }}" class="btn-outline-erpro" style="display:inline-flex;margin:8px;">Atendimentos excluídos</a>
+@endif
 @php
     $workspaceStats = [
         'all' => $conversations->total(),
