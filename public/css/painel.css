@@ -1057,6 +1057,12 @@ body:is(.conversation-workspace,.conversation-index-workspace) #main-content > .
 .atende-filter-row a.active { border-color: #d3eee9; color: #075e54; background: #dff5f0; font-weight: 700; }
 .atende-filter-row span { font-variant-numeric: tabular-nums; }
 .atende-conversation-list { flex: 1; min-height: 0; overflow-y: auto; }
+.atende-deleted-search-results { flex: 0 0 auto; max-height: 210px; overflow-y: auto; border-block: 1px solid #dfe5e8; }
+.atende-deleted-search-heading { display: flex; justify-content: space-between; gap: 8px; padding: 10px 13px; color: #586a72; background: #f3f6f7; font-size: 11px; font-weight: 700; }
+.atende-deleted-search-heading a { color: #08786b; text-decoration: none; }
+.atende-deleted-search-item { display: grid; gap: 3px; padding: 10px 13px; border-bottom: 1px solid #edf0f2; color: #52636c; text-decoration: none; font-size: 11px; }
+.atende-deleted-search-item:hover { color: #075e54; background: #f3f8f7; }
+.atende-deleted-search-item strong { color: #111820; font-size: 12.5px; }
 .atende-conversation {
     min-height: 88px;
     display: flex;

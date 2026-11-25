@@ -136,11 +136,14 @@ class ConversationDeletionTest extends TestCase
         $this->assertDatabaseHas('conversation_events', ['conversation_id' => $conversation->id, 'event_type' => 'conversation.restored']);
     }
 
-    public function test_restore_is_limited_to_admin_of_same_organization(): void
+    public function test_attendant_can_find_deleted_contact_but_cannot_restore_it(): void
     {
+        $this->withoutVite();
         [$conversation, $admin] = $this->conversationAndUser(User::ROLE_ADMIN);
+        $conversation->contact->update(['name' => 'Contato recuperável']);
         $conversation->delete();
-        [$otherConversation, $otherAdmin] = $this->conversationAndUser(User::ROLE_ADMIN);
+        [$otherConversation] = $this->conversationAndUser(User::ROLE_ADMIN);
+        $otherConversation->contact->update(['name' => 'Contato de outro tenant']);
         $otherConversation->delete();
 
         $this->actingAs($admin)->post(route('conversations.restore', $otherConversation->id))->assertNotFound();
@@ -150,8 +153,34 @@ class ConversationDeletionTest extends TestCase
             'role' => User::ROLE_ATTENDANT,
             'is_active' => true,
         ]);
-        $this->actingAs($attendant)->get(route('conversations.deleted'))->assertForbidden();
+        $this->actingAs($attendant)->get(route('conversations.index', ['search' => 'recuperável']))
+            ->assertOk()
+            ->assertSee('Contato recuperável')
+            ->assertSee('Atendimentos excluídos')
+            ->assertSee(route('conversations.deleted', ['search' => 'recuperável']), false)
+            ->assertDontSee('Contato de outro tenant');
+        $this->actingAs($attendant)->get(route('conversations.deleted', ['search' => 'recuperável']))
+            ->assertOk()
+            ->assertSee('Contato recuperável')
+            ->assertDontSee('Contato de outro tenant')
+            ->assertDontSee(route('conversations.restore', $conversation->id), false);
+        $this->actingAs($attendant)->get(route('conversations.deleted', ['search' => 'outro tenant']))
+            ->assertOk()->assertDontSee('Contato de outro tenant');
         $this->actingAs($attendant)->post(route('conversations.restore', $conversation->id))->assertForbidden();
+    }
+
+    public function test_viewer_cannot_access_deleted_conversations(): void
+    {
+        [$conversation] = $this->conversationAndUser(User::ROLE_ADMIN);
+        $conversation->delete();
+        $viewer = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_VIEWER,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($viewer)->get(route('conversations.deleted'))->assertForbidden();
+        $this->actingAs($viewer)->post(route('conversations.restore', $conversation->id))->assertForbidden();
     }
 
     public function test_active_department_below_inactive_parent_appears_in_transfer(): void

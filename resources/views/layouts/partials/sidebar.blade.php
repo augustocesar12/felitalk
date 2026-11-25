@@ -54,9 +54,14 @@
                 @endif
             </a>
         @endif
-        <a href="{{ route('conversations.index') }}" title="Atendimentos" class="sidebar-link {{ request()->routeIs('conversations.*') && ! request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
+        <a href="{{ route('conversations.index') }}" title="Atendimentos" class="sidebar-link {{ request()->routeIs('conversations.*') && ! request()->routeIs('conversations.attachments.*', 'conversations.deleted', 'conversations.restore') ? 'active' : '' }}">
             <i class="bi bi-chat-dots"></i><span>Atendimento</span>
         </a>
+        @if($user && ! $user->isViewer() && ! request()->attributes->has('platform_view'))
+            <a href="{{ route('conversations.deleted') }}" title="Atendimentos excluídos" aria-label="Atendimentos excluídos" class="sidebar-link {{ request()->routeIs('conversations.deleted') ? 'active' : '' }}">
+                <i class="bi bi-trash3" aria-hidden="true"></i><span>Excluídos</span>
+            </a>
+        @endif
         @if($canAccessAttachments)
             <a href="{{ route('conversations.attachments.index') }}" title="Anexos dos meus departamentos" class="sidebar-link sidebar-attachments-link {{ request()->routeIs('conversations.attachments.*') ? 'active' : '' }}">
                 <i class="bi bi-paperclip"></i><span>Anexos</span>

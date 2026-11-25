@@ -105,16 +105,22 @@ class ConversationController extends Controller
     public function deleted(Request $request): View
     {
         $organization = $this->resolveOrganization($request);
-        abort_unless($organization && $request->user()?->hasGlobalManagementAccess()
+        abort_unless($organization && $request->user()?->organization_id === $organization->id
+            && ! $request->user()->isViewer()
             && ! $request->attributes->has('platform_view'), 403);
 
-        $conversations = Conversation::onlyTrashed()
+        $validated = $request->validate(['search' => ['nullable', 'string', 'max:120']]);
+        $search = trim($validated['search'] ?? '');
+        $query = Conversation::onlyTrashed()
             ->with(['contact', 'currentDepartment', 'deletedBy'])
-            ->where('organization_id', $organization->id)
+            ->where('organization_id', $organization->id);
+        $this->applyDeletedContactSearch($query, $search);
+        $conversations = $query
             ->orderByDesc('deleted_at')
-            ->paginate(20);
+            ->paginate(20)->withQueryString();
+        $canRestore = $request->user()->hasGlobalManagementAccess();
 
-        return view('conversations.deleted', compact('conversations'));
+        return view('conversations.deleted', compact('conversations', 'search', 'canRestore'));
     }
 
     public function restore(Request $request, int $conversation): RedirectResponse
@@ -892,6 +898,16 @@ class ConversationController extends Controller
             });
         }
 
+        $deletedSearchResults = collect();
+        if ($search !== '' && $request->user() && ! $request->user()->isViewer()
+            && ! $request->attributes->has('platform_view')) {
+            $deletedQuery = Conversation::onlyTrashed()
+                ->with('contact')
+                ->where('organization_id', $organization->id);
+            $this->applyDeletedContactSearch($deletedQuery, $search);
+            $deletedSearchResults = $deletedQuery->orderByDesc('deleted_at')->limit(5)->get();
+        }
+
         if ($filter === 'mine') {
             $query->where('assigned_user_id', $currentAttendant?->id ?? 0);
         } elseif ($filter === 'unread') {
@@ -1042,6 +1058,7 @@ class ConversationController extends Controller
             'canSelectCompanyContext',
             'filter',
             'search',
+            'deletedSearchResults',
             'departmentId',
             'stats',
             'currentAttendant',
@@ -1049,6 +1066,21 @@ class ConversationController extends Controller
             'realtimeOrganizationId',
             'realtimeCursor'
         );
+    }
+
+    private function applyDeletedContactSearch(Builder $query, string $search): void
+    {
+        if ($search === '') {
+            return;
+        }
+
+        $query->where(function (Builder $matches) use ($search): void {
+            $matches->where('subject', 'like', "%{$search}%")
+                ->orWhereHas('contact', function (Builder $contact) use ($search): void {
+                    $contact->where('name', 'like', "%{$search}%")
+                        ->orWhere('phone', 'like', "%{$search}%");
+                });
+        });
     }
 
     private function synchronizeWhatsappOnboardingStatus(
