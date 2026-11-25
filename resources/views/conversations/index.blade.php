@@ -6,10 +6,11 @@
 @section('content')
 @php
     $workspaceStats = [
-        'all' => $conversations->total(),
+        'all' => $stats['all'],
         'unread' => $stats['unread'],
         'mine' => $stats['mine'],
         'waiting' => $stats['waiting'],
+        'followed' => $stats['followed'],
     ];
 @endphp
 <div class="atende-workspace is-empty">

@@ -3,6 +3,7 @@
     const syncUrl = new URL(@json(route('conversations.sync')), window.location.origin);
     const currentParams = new URLSearchParams(window.location.search);
     const conversationList = document.querySelector('.atende-conversation-list');
+    const loadMoreButton = document.querySelector('[data-load-more-conversations]');
     const realtimeStatus = document.getElementById('realtimeStatus');
     let realtimeCursor = Number(@json($realtimeCursor ?? 0));
     let requiresFullSync = true;
@@ -11,6 +12,7 @@
     let syncQueued = false;
     let reconciliationTimer = null;
     let consecutiveSyncFailures = 0;
+    let loadingMoreConversations = false;
     const activePollingDelay = 2000;
     const maximumPollingDelay = 15000;
 
@@ -47,7 +49,9 @@
 
         const replacementSort = Number(replacement.dataset.sortKey || 0);
         const before = Array.from(conversationList.querySelectorAll('[data-conversation-id]'))
-            .find((element) => Number(element.dataset.sortKey || 0) < replacementSort);
+            .find((element) => Number(element.dataset.sortKey || 0) < replacementSort
+                || (Number(element.dataset.sortKey || 0) === replacementSort
+                    && Number(element.dataset.conversationId) < Number(item.id)));
         conversationList.insertBefore(replacement, before || null);
         replacement.classList.add('is-realtime-updated');
         replacement.addEventListener('animationend', () => replacement.classList.remove('is-realtime-updated'), { once: true });
@@ -60,6 +64,51 @@
         globalUnreadTotal = Math.max(0, globalUnreadTotal - Number(current.dataset.unreadCount || 0));
         current.remove();
         updateDocumentUnread();
+    }
+
+    function updateLoadMoreState(page, hasMore, beforeId, beforeAt) {
+        if (!conversationList || conversationList.dataset.infinite !== '1' || !loadMoreButton) return;
+        const nextPage = hasMore ? Number(page || 1) + 1 : 0;
+        conversationList.dataset.nextPage = nextPage ? String(nextPage) : '';
+        conversationList.dataset.nextBeforeId = nextPage ? String(beforeId || '') : '';
+        conversationList.dataset.nextBeforeAt = nextPage ? String(beforeAt || '') : '';
+        loadMoreButton.hidden = !nextPage;
+        loadMoreButton.disabled = false;
+        loadMoreButton.innerHTML = '<i class="bi bi-arrow-down-circle"></i> Carregar mais conversas';
+    }
+
+    function loadMoreConversations() {
+        const page = Number(conversationList?.dataset.nextPage || 0);
+        if (!page || loadingMoreConversations || !loadMoreButton) return;
+        loadingMoreConversations = true;
+        loadMoreButton.disabled = true;
+        loadMoreButton.textContent = 'Carregando…';
+        const url = new URL(syncUrl);
+        url.searchParams.set('full_sync', '1');
+        url.searchParams.set('page', String(page));
+        if (conversationList.dataset.nextBeforeId) {
+            url.searchParams.set('before_id', conversationList.dataset.nextBeforeId);
+            if (conversationList.dataset.nextBeforeAt) url.searchParams.set('before_at', conversationList.dataset.nextBeforeAt);
+        }
+
+        window.FeliTalkSync.ajax({
+            url: url.toString(),
+            method: 'GET',
+            dataType: 'json',
+            cache: false,
+            timeout: 10000,
+            headers: { 'Accept': 'application/json' },
+        }).then((data) => {
+            data.conversations?.forEach(placeConversation);
+            globalUnreadTotal = Number(data.unread_total ?? globalUnreadTotal);
+            updateDocumentUnread();
+            updateLoadMoreState(Number(data.page || page), Boolean(data.has_more), data.next_before_id, data.next_before_at);
+        }).catch(() => {
+            loadMoreButton.disabled = false;
+            loadMoreButton.textContent = 'Tentar carregar novamente';
+        }).always(() => {
+            loadingMoreConversations = false;
+        });
     }
 
     function pollingDelay() {
@@ -86,7 +135,12 @@
 
         const url = new URL(syncUrl);
         url.searchParams.set('cursor', realtimeCursor);
-        if (requiresFullSync) url.searchParams.set('full_sync', '1');
+        if (requiresFullSync) {
+            url.searchParams.set('full_sync', '1');
+            if (conversationList?.dataset.infinite === '1') url.searchParams.set('page', '1');
+            url.searchParams.delete('before_id');
+            url.searchParams.delete('before_at');
+        }
         const knownIds = Array.from(conversationList?.querySelectorAll('[data-conversation-id]') || [])
             .map((element) => element.dataset.conversationId)
             .filter(Boolean)
@@ -109,6 +163,7 @@
             if (data.full_sync) {
                 conversationList?.replaceChildren();
                 requiresFullSync = false;
+                updateLoadMoreState(Number(data.page || 1), Boolean(data.has_more), data.next_before_id, data.next_before_at);
                 window.dispatchEvent(new Event('felitalk:full-sync'));
             }
             data.removed?.forEach(removeConversation);
@@ -120,7 +175,7 @@
             realtimeCursor = data.full_sync ? Number(data.cursor || 0) : Math.max(realtimeCursor, Number(data.cursor || 0));
             consecutiveSyncFailures = 0;
             setRealtimeState('connected');
-            hasMore = Boolean(data.has_more);
+            hasMore = !data.full_sync && Boolean(data.has_more);
         }).catch((xhr, status, error) => {
             failed = true;
             consecutiveSyncFailures = Math.min(4, consecutiveSyncFailures + 1);
@@ -153,6 +208,12 @@
         consecutiveSyncFailures = 0;
         scheduleReconciliation(0);
     });
+    loadMoreButton?.addEventListener('click', loadMoreConversations);
+    conversationList?.addEventListener('scroll', () => {
+        if (conversationList.scrollHeight - conversationList.scrollTop - conversationList.clientHeight < 120) {
+            loadMoreConversations();
+        }
+    }, { passive: true });
 
 })();
 </script>
