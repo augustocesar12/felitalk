@@ -243,6 +243,14 @@
                 data-reply-preview="{{ \Illuminate\Support\Str::limit($displayBody, 180) }}"
             ><i class="bi bi-reply"></i> Responder</button>
         @endif
+        @if(($canFollow ?? false) && ! $message->isDeletedFromPanel())
+            <button
+                type="button"
+                class="message-follow-action {{ (int) ($conversationFollow?->conversation_message_id ?? 0) === (int) $message->id ? 'is-active' : '' }}"
+                data-follow-message-id="{{ $message->id }}"
+                title="Acompanhar esta mensagem"
+            ><i class="bi bi-star"></i> Acompanhar</button>
+        @endif
         @if($canEditMessage || $canDeleteMessage)
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
                 @if($canDeleteMessage)

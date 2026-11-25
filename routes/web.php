@@ -12,6 +12,7 @@ use App\Http\Controllers\ConversationCompanyController;
 use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationContextSearchController;
 use App\Http\Controllers\ConversationController;
+use App\Http\Controllers\ConversationFollowController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSchedulingController;
 use App\Http\Controllers\ConversationSyncController;
@@ -337,6 +338,8 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/conversations/{conversation}/attachments', [ConversationAttachmentController::class, 'gallery'])->name('conversations.attachments.gallery');
     Route::post('/conversations/{conversation}/attachments/{attachment}/transcription', [ConversationAttachmentController::class, 'queueTranscription'])->name('conversations.attachments.transcription.store');
     Route::post('/conversations/{conversation}/assign', [ConversationController::class, 'assign'])->name('conversations.assign');
+    Route::post('/conversations/{conversation}/follow', [ConversationFollowController::class, 'store'])->name('conversations.follow.store');
+    Route::delete('/conversations/{conversation}/follow', [ConversationFollowController::class, 'destroy'])->name('conversations.follow.destroy');
     Route::post('/conversations/{conversation}/transfer-department', [ConversationController::class, 'transferDepartment'])->name('conversations.transfer-department');
     Route::post('/conversations/{conversation}/transfer-user', [ConversationController::class, 'transferUser'])->name('conversations.transfer-user');
     Route::patch('/conversations/{conversation}/customer-company', [ConversationCompanyController::class, 'update'])->name('conversations.customer-company.update');

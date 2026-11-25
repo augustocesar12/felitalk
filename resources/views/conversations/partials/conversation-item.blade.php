@@ -10,7 +10,7 @@
         : ($item->last_message_at?->isYesterday() ? 'Ontem' : $item->last_message_at?->format('d/m'));
 @endphp
 <a href="{{ route('conversations.show', $item) }}"
-   class="atende-conversation {{ (int) ($activeConversationId ?? 0) === $item->id ? 'active' : '' }} {{ $item->unread_count ? 'is-unread' : '' }}"
+   class="atende-conversation {{ (int) ($activeConversationId ?? 0) === $item->id ? 'active' : '' }} {{ $item->unread_count ? 'is-unread' : '' }} {{ ($item->is_followed ?? false) ? 'is-followed' : '' }}"
    @if((int) ($activeConversationId ?? 0) === $item->id) aria-current="page" @endif
    data-conversation-id="{{ $item->id }}"
    data-unread-count="{{ (int) $item->unread_count }}"
@@ -19,6 +19,7 @@
     <span class="atende-conversation-content">
         <span class="atende-conversation-top">
             <strong>{{ $itemName }}</strong>
+            @if($item->is_followed ?? false)<i class="bi bi-star-fill atende-follow-star" aria-label="Em acompanhamento" title="Em acompanhamento"></i>@endif
             <time class="{{ $item->unread_count ? 'new' : '' }}">{{ $timeLabel ?: '-' }}</time>
         </span>
         <span class="atende-conversation-preview">
