@@ -2,7 +2,7 @@
 
 ## Escopo
 
-Implementação no worktree isolado `C:\laragon\www\etec-pro-manual-sales`, branch `codex/manual-event-table-sales`, base `ea32f51d0692dee1cd6e7aaf3a19aed32334f934`. A integração Pagar.me P1.1 está em outro worktree e não foi misturada. Nenhum commit, deploy, cobrança, estorno ou mensagem real foi executado.
+Implementação originada no worktree isolado `C:\laragon\www\etec-pro-manual-sales` e aplicada à revisão atual da `main` para publicação. A integração Pagar.me P1.1 está em outro worktree e não foi misturada. A validação local não executou cobrança, estorno ou mensagem real.
 
 O gestor marca, no cadastro do atendente e **por departamento**, quem pode acessar **Vendas de mesas**. O novo campo `department_user.can_manual_sell_event_tables` começa falso; atendente sem autorização não acessa a página nem registra venda, mesmo conhecendo a URL. Administradores globais continuam autorizados. A permissão do usuário, a habilitação de vendas do departamento, o evento e a organização são conferidos no servidor.
 
@@ -32,4 +32,4 @@ Antes de disponibilizar para uso, revisar regras comerciais: meios aceitos fora 
 
 ## Rollback
 
-Enquanto não houver dados, a migration pode ser revertida em banco descartável após retirar as rotas da página. Com vendas registradas, não remover a migration nem apagar `event_manual_sales` ou `event_table_activities`; retirar o acesso pela permissão por departamento e preservar os registros financeiros e a trilha. Nenhuma alteração foi aplicada em produção.
+Enquanto não houver dados, a migration pode ser revertida em banco descartável após retirar as rotas da página. Com vendas registradas, não remover a migration nem apagar `event_manual_sales` ou `event_table_activities`; retirar o acesso pela permissão por departamento e preservar os registros financeiros e a trilha. O rollback da release troca somente o código; a migration permanece aplicada.
