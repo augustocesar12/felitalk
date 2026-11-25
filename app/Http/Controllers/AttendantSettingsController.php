@@ -210,18 +210,33 @@ class AttendantSettingsController extends Controller
     {
         $payload = [];
         $memberships = $request->input('memberships', []);
+        if (! is_array($memberships)) {
+            throw ValidationException::withMessages(['memberships' => 'Vínculos de departamento inválidos.']);
+        }
+        $allowed = Department::query()->where('organization_id', $organizationId)
+            ->whereIn('id', array_keys($memberships))->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         foreach ($memberships as $departmentId => $membership) {
+            if (! is_array($membership) || ! in_array((int) $departmentId, $allowed, true)) {
+                throw ValidationException::withMessages(['memberships' => 'Departamento inválido para esta organização.']);
+            }
             if (! filter_var($membership['enabled'] ?? false, FILTER_VALIDATE_BOOL)) {
                 continue;
             }
 
+            $departmentRole = (string) ($membership['role'] ?? 'attendant');
+            if (! in_array($departmentRole, ['manager', 'responsible', 'attendant', 'viewer'], true)) {
+                throw ValidationException::withMessages(['memberships' => 'Perfil de departamento inválido.']);
+            }
+
             $payload[(int) $departmentId] = [
                 'organization_id' => $organizationId,
-                'role' => (string) ($membership['role'] ?? 'attendant'),
+                'role' => $departmentRole,
                 'job_title' => filled($membership['job_title'] ?? null) ? (string) $membership['job_title'] : null,
                 'hierarchy_level' => max(1, (int) ($membership['hierarchy_level'] ?? 100)),
                 'can_view_descendant_histories' => filter_var($membership['can_view_descendant_histories'] ?? false, FILTER_VALIDATE_BOOL),
+                'can_manual_sell_event_tables' => $departmentRole !== 'viewer'
+                    && filter_var($membership['can_manual_sell_event_tables'] ?? false, FILTER_VALIDATE_BOOL),
                 'is_active' => true,
             ];
         }

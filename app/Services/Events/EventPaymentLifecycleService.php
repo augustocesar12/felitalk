@@ -5,6 +5,7 @@ namespace App\Services\Events;
 use App\Models\ConversationPayment;
 use App\Models\EventCart;
 use App\Models\EventTable;
+use App\Models\EventTableActivity;
 use App\Models\EventTableLock;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -85,10 +86,21 @@ class EventPaymentLifecycleService
             $cart = $cartState;
             $tableIds = $cart->items()->where('status', 'active')->with('tables:id')->get()->flatMap->tables->pluck('id')->unique()->values();
             $tables = EventTable::query()->whereIn('id', $tableIds)->lockForUpdate()->get();
-            if ($tables->contains(fn (EventTable $table) => $table->sold_payment_id !== null && $table->sold_payment_id !== $payment->id)) {
+            if ($tables->contains(fn (EventTable $table) => $table->manual_sale_id !== null
+                || ($table->sold_payment_id !== null && $table->sold_payment_id !== $payment->id))) {
                 throw new RuntimeException('Conflito ao confirmar mesas ja vendidas.');
             }
             EventTable::query()->whereIn('id', $tableIds)->update(['sold_payment_id' => $payment->id, 'sold_at' => now()]);
+            foreach ($tableIds as $tableId) {
+                EventTableActivity::query()->create([
+                    'organization_id' => $cart->organization_id, 'event_id' => $cart->event_id,
+                    'event_table_id' => $tableId, 'user_id' => $cart->user_id,
+                    'action' => 'gateway_sale_confirmed',
+                    'before_state' => ['status' => 'awaiting_payment', 'event_cart_id' => $cart->id],
+                    'after_state' => ['status' => 'sold', 'payment_id' => $payment->id],
+                    'created_at' => now(),
+                ]);
+            }
             $cart->update(['status' => EventCart::STATUS_COMPLETED, 'completed_at' => now()]);
             $cart->locks()->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->update(['status' => EventTableLock::STATUS_CONVERTED]);
             $this->audit->record($cart, 'event.sale.confirmed', 'Pagamento aprovado e mesas vendidas.', ['payment_id' => $payment->id, 'table_ids' => $tableIds->all()]);

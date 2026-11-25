@@ -63,13 +63,14 @@
 <div style="position:relative;min-height:360px;margin-top:18px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;overflow:auto;">
 @php $colors=['available'=>'#dcfce7','locked'=>'#fef3c7','awaiting_payment'=>'#dbeafe','sold'=>'#e5e7eb','blocked'=>'#fecaca']; @endphp
 @foreach($sector->tables as $index=>$table)
-@php $lock=$table->locks->first(); $status=$table->sold_payment_id?'sold':($table->is_blocked?'blocked':($lock?->status==='awaiting_payment'?'awaiting_payment':($lock?'locked':'available'))); @endphp
+@php $lock=$table->locks->first(); $status=($table->sold_payment_id || $table->manual_sale_id)?'sold':($table->is_blocked?'blocked':($lock?->status==='awaiting_payment'?'awaiting_payment':($lock?'locked':'available'))); @endphp
 <button type="button" data-bs-toggle="modal" data-bs-target="#tableModal{{ $table->id }}" title="{{ $status }}" style="position:absolute;left:{{ $table->x ?? (($index%10)*82+14) }}px;top:{{ $table->y ?? (intdiv($index,10)*72+14) }}px;width:{{ $table->width ?? 62 }}px;height:{{ $table->height ?? 48 }}px;transform:rotate({{ $table->rotation }}deg);border:1px solid #94a3b8;border-radius:{{ $table->shape==='circle'?'50%':'8px' }};background:{{ $colors[$status] }};font-size:11px;font-weight:700;">{{ $table->number }}</button>
 @php
     $soldPayment = $table->soldPayment;
+    $manualSale = $table->manualSale;
     $payer = $soldPayment?->payer_snapshot ?? [];
-    $buyerName = $payer['payer_name'] ?? $soldPayment?->contact?->name ?? $soldPayment?->conversation?->contact?->name;
-    $buyerPhone = $payer['phone'] ?? $soldPayment?->contact?->phone ?? $soldPayment?->conversation?->contact?->phone;
+    $buyerName = $manualSale?->buyer_name ?? $payer['payer_name'] ?? $soldPayment?->contact?->name ?? $soldPayment?->conversation?->contact?->name;
+    $buyerPhone = $manualSale?->buyer_phone ?? $payer['phone'] ?? $soldPayment?->contact?->phone ?? $soldPayment?->conversation?->contact?->phone;
     $soldAt = $table->sold_at ?? $soldPayment?->paid_at;
     $soldHomologation = $soldPayment?->provider === 'pagbank' ? ($soldPayment->provider_payload['local_homologation'] ?? []) : [];
 @endphp
@@ -84,6 +85,15 @@
                     <button class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
+                    @if($manualSale)
+                        <section style="padding:14px;margin-bottom:16px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;">
+                            <strong>Venda manual</strong>
+                            <div>Comprador: {{ $buyerName }} · {{ $buyerPhone ?: 'Sem telefone' }}</div>
+                            <div>Valor: {{ \App\Support\BrazilianMoney::format($manualSale->amount) }} · {{ $manualSale->payment_method }}</div>
+                            <div>Registrada por {{ $manualSale->seller?->name ?? 'Usuário removido' }} em {{ $manualSale->sold_at->format('d/m/Y H:i') }}</div>
+                            @if($manualSale->payment_reference)<div>Referência: {{ $manualSale->payment_reference }}</div>@endif
+                        </section>
+                    @endif
                     @if($soldPayment)
                         <section style="padding:14px;margin-bottom:16px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;">
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
@@ -128,6 +138,13 @@
                         <div class="col-4"><label>Ativa</label><select name="is_active" class="form-control-erpro"><option value="1" @selected($table->is_active)>Sim</option><option value="0" @selected(!$table->is_active)>Não</option></select></div>
                         <div class="col-4"><label>Bloqueada</label><select name="is_blocked" class="form-control-erpro"><option value="1" @selected($table->is_blocked)>Sim</option><option value="0" @selected(!$table->is_blocked)>Não</option></select></div>
                     </div>
+                    @if(($activity[$table->id] ?? collect())->isNotEmpty())
+                        <div style="margin-top:16px;font-size:12px;color:#64748b;"><strong>Últimas ações nesta mesa</strong>
+                            @foreach(($activity[$table->id] ?? collect())->take(5) as $entry)
+                                <div>{{ $entry->created_at->format('d/m/Y H:i') }} · {{ $entry->actor?->name ?? 'Usuário removido' }} · {{ $entry->action }}</div>
+                            @endforeach
+                        </div>
+                    @endif
                 </div>
                 <div class="modal-footer"><button class="btn-primary-erpro">Salvar</button></div>
             </form>

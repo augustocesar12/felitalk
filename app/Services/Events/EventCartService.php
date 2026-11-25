@@ -6,6 +6,7 @@ use App\Models\Conversation;
 use App\Models\Event;
 use App\Models\EventCart;
 use App\Models\EventCartItem;
+use App\Models\EventTableActivity;
 use App\Models\EventTableLock;
 use App\Models\User;
 use App\Services\Messaging\OutboundIntentService;
@@ -82,16 +83,16 @@ class EventCartService
         });
     }
 
-    public function cancel(EventCart $cart, string $reason = 'canceled', bool $notifyConversation = false): void
+    public function cancel(EventCart $cart, string $reason = 'canceled', bool $notifyConversation = false, ?User $actor = null): void
     {
-        $canceled = DB::transaction(function () use ($cart, $reason) {
+        $canceled = DB::transaction(function () use ($cart, $reason, $actor) {
             $cart = EventCart::query()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
             if (in_array($cart->status, [EventCart::STATUS_COMPLETED, EventCart::STATUS_CANCELED, EventCart::STATUS_EXPIRED], true)) {
                 return false;
             }
             $cart->update(['status' => EventCart::STATUS_CANCELED, 'canceled_at' => now()]);
             $cart->payments()->where('status', 'pending')->update(['status' => 'canceled']);
-            $this->releaseLocks($cart, $reason);
+            $this->releaseLocks($cart, $reason, $actor?->id);
             $this->audit->record($cart, 'event.cart.canceled', 'Carrinho cancelado e locks liberados.', ['reason' => $reason]);
 
             return true;
@@ -153,9 +154,22 @@ class EventCartService
         EventCart::query()->where('conversation_id', $conversationId)->whereIn('status', [EventCart::STATUS_OPEN, EventCart::STATUS_CHECKOUT, EventCart::STATUS_AWAITING_PAYMENT])->where('expires_at', '<=', now())->get()->each(fn (EventCart $cart) => $this->expire($cart));
     }
 
-    private function releaseLocks(EventCart $cart, string $reason): void
+    private function releaseLocks(EventCart $cart, string $reason, ?int $actorId = null): void
     {
-        $cart->locks()->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->update(['status' => EventTableLock::STATUS_RELEASED, 'released_at' => now(), 'release_reason' => $reason]);
+        $locks = $cart->locks()->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])
+            ->lockForUpdate()->get();
+        $cart->locks()->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])
+            ->update(['status' => EventTableLock::STATUS_RELEASED, 'released_at' => now(), 'release_reason' => $reason]);
+        foreach ($locks as $lock) {
+            EventTableActivity::query()->create([
+                'organization_id' => $cart->organization_id, 'event_id' => $cart->event_id,
+                'event_table_id' => $lock->event_table_id, 'user_id' => $actorId,
+                'action' => 'table_released',
+                'before_state' => ['status' => $lock->status, 'event_cart_id' => $cart->id],
+                'after_state' => ['status' => 'available', 'reason' => $reason],
+                'created_at' => now(),
+            ]);
+        }
     }
 
     private function closeConversationAfterExpiration(EventCart $cart): void
