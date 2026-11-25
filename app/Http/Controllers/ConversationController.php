@@ -7,6 +7,7 @@ use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationChange;
 use App\Models\ConversationEvent;
+use App\Models\ConversationFollow;
 use App\Models\ConversationMessage;
 use App\Models\CrmOpportunity;
 use App\Models\CustomerCompany;
@@ -307,16 +308,25 @@ class ConversationController extends Controller
             ])));
         }
 
+        $sidebarUserId = (int) $request->user()->id;
         $conversationsQuery = Conversation::query()
             ->with(['contact', 'currentDepartment', 'assignedUser', 'requesterUser'])
+            ->withExists(['follows as is_followed' => fn ($query) => $query->where('user_id', $sidebarUserId)])
             ->where('organization_id', $conversation->organization_id)
-            ->where('status', '!=', 'closed')
-            ->withMax('messages', 'id')
-            ->orderByDesc('messages_max_id')
-            ->orderByDesc('id')
-            ->limit(12);
+            ->orderByDesc('last_message_at')
+            ->orderByDesc('id');
         $this->applyVisibility($conversationsQuery, $request);
-        $conversations = $conversationsQuery->get();
+        $conversations = $conversationsQuery->paginate(20, ['*'], 'conversation_page')->withQueryString();
+        $conversationListInfinite = true;
+        $sidebarStatsBase = Conversation::query()->where('organization_id', $conversation->organization_id);
+        $this->applyVisibility($sidebarStatsBase, $request);
+        $workspaceStats = [
+            'all' => (clone $sidebarStatsBase)->count(),
+            'unread' => (int) (clone $sidebarStatsBase)->sum('unread_count'),
+            'mine' => (clone $sidebarStatsBase)->where('assigned_user_id', $sidebarUserId)->count(),
+            'waiting' => (clone $sidebarStatsBase)->where('status', 'waiting')->count(),
+            'followed' => (clone $sidebarStatsBase)->whereHas('follows', fn ($query) => $query->where('user_id', $sidebarUserId))->count(),
+        ];
 
         $departments = Department::query()
             ->where('organization_id', $conversation->organization_id)
@@ -349,6 +359,14 @@ class ConversationController extends Controller
         $canClose = $this->permissionService->canClose($request->user(), $conversation);
         $canReopen = $this->permissionService->canReopen($request->user(), $conversation);
         $canDelete = $this->permissionService->canDelete($request->user(), $conversation);
+        $canFollow = ! $embeddedGrant;
+        $conversationFollow = $canFollow
+            ? ConversationFollow::query()
+                ->where('organization_id', $conversation->organization_id)
+                ->where('conversation_id', $conversation->id)
+                ->where('user_id', $sidebarUserId)
+                ->first()
+            : null;
         if ($embeddedGrant) {
             $embeddedPermissions = $embeddedGrant->identity->application->permissions ?? [];
             $canReply = $canReply && in_array('reply', $embeddedPermissions, true);
@@ -450,6 +468,10 @@ class ConversationController extends Controller
             'canClose',
             'canReopen',
             'canDelete',
+            'canFollow',
+            'conversationFollow',
+            'conversationListInfinite',
+            'workspaceStats',
             'lastViewedInboundMessageId',
             'messageVariables',
             'manualMessageTemplates',
@@ -877,6 +899,7 @@ class ConversationController extends Controller
 
         $query = Conversation::query()
             ->with(['contact', 'currentDepartment.businessHours', 'assignedUser', 'requesterUser'])
+            ->withExists(['follows as is_followed' => fn ($followQuery) => $followQuery->where('user_id', $request->user()->id)])
             ->where('organization_id', $organization->id)
             ->withMax('messages', 'id')
             ->orderByDesc('messages_max_id')
@@ -923,6 +946,8 @@ class ConversationController extends Controller
         } elseif ($filter === 'unassigned') {
             $query->whereNull('assigned_user_id')
                 ->where('status', '!=', 'closed');
+        } elseif ($filter === 'followed') {
+            $query->whereHas('follows', fn ($followQuery) => $followQuery->where('user_id', $request->user()->id));
         }
 
         if ($filter === 'outside_hours') {
@@ -1013,11 +1038,13 @@ class ConversationController extends Controller
 
         $statsBaseQuery = Conversation::query()
             ->with(['currentDepartment.businessHours'])
+            ->withExists(['follows as is_followed' => fn ($followQuery) => $followQuery->where('user_id', $request->user()->id)])
             ->where('organization_id', $organization->id);
         $this->applyVisibility($statsBaseQuery, $request);
         $statsCollection = $statsBaseQuery->get();
 
         $stats = [
+            'all' => $statsCollection->count(),
             'waiting' => $statsCollection->where('status', 'waiting')->count(),
             'open' => $statsCollection->where('status', 'open')->count(),
             'closed' => $statsCollection->where('status', 'closed')->count(),
@@ -1030,6 +1057,7 @@ class ConversationController extends Controller
             'internal' => $statsCollection->where('origin', 'internal_portal')->count(),
             'tickets' => $statsCollection->filter(fn (Conversation $conversation) => $conversation->isInternalPortal() && $conversation->internalRequestType() === 'ticket')->count(),
             'unassigned' => $statsCollection->filter(fn (Conversation $conversation) => $conversation->status !== 'closed' && ! $conversation->assigned_user_id)->count(),
+            'followed' => $statsCollection->filter(fn (Conversation $conversation) => (bool) $conversation->is_followed)->count(),
             'outside_hours' => $statsCollection->filter(fn (Conversation $conversation) => $conversation->currentDepartment
                 && ! $this->businessHoursService->isDepartmentOpen($conversation->currentDepartment))->count(),
         ];
