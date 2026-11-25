@@ -81,6 +81,20 @@
         </form>
     </details>
 
+    @if(($deletedSearchResults ?? collect())->isNotEmpty())
+        <div class="atende-deleted-search-results">
+            <div class="atende-deleted-search-heading">
+                <span><i class="bi bi-trash3" aria-hidden="true"></i> Atendimentos excluídos</span>
+                <a href="{{ route('conversations.deleted', ['search' => $search]) }}">Ver todos</a>
+            </div>
+            @foreach($deletedSearchResults as $deletedItem)
+                <a href="{{ route('conversations.deleted', ['search' => $search]) }}" class="atende-deleted-search-item">
+                    <strong>{{ $deletedItem->contact?->name ?: ($deletedItem->subject ?: $deletedItem->contact?->phone ?: 'Contato') }}</strong>
+                    <span>{{ $deletedItem->contact?->phone ?: 'Atendimento interno' }} · Excluído em {{ $deletedItem->deleted_at?->format('d/m/Y H:i') }}</span>
+                </a>
+            @endforeach
+        </div>
+    @endif
     <div class="atende-conversation-list" data-empty-label="Nenhum atendimento">
         @forelse($conversations as $item)
             @include('conversations.partials.conversation-item', ['toneIndex' => ($loop->index % 5) + 1])
