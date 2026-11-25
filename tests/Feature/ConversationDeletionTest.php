@@ -118,6 +118,71 @@ class ConversationDeletionTest extends TestCase
         $this->assertSoftDeleted('conversations', ['id' => $conversation->id]);
     }
 
+    public function test_admin_can_find_and_restore_deleted_conversation(): void
+    {
+        $this->withoutVite();
+        [$conversation, $admin] = $this->conversationAndUser(User::ROLE_ADMIN);
+        $conversation->forceFill(['deleted_by' => $admin->id])->save();
+        $conversation->delete();
+
+        $this->actingAs($admin)->get(route('conversations.deleted'))
+            ->assertOk()->assertSee($conversation->contact->name)
+            ->assertSee(route('conversations.restore', $conversation->id), false);
+
+        $this->actingAs($admin)->post(route('conversations.restore', $conversation->id))
+            ->assertRedirect(route('conversations.show', $conversation->id));
+
+        $this->assertDatabaseHas('conversations', ['id' => $conversation->id, 'deleted_at' => null, 'deleted_by' => null]);
+        $this->assertDatabaseHas('conversation_events', ['conversation_id' => $conversation->id, 'event_type' => 'conversation.restored']);
+    }
+
+    public function test_restore_is_limited_to_admin_of_same_organization(): void
+    {
+        [$conversation, $admin] = $this->conversationAndUser(User::ROLE_ADMIN);
+        $conversation->delete();
+        [$otherConversation, $otherAdmin] = $this->conversationAndUser(User::ROLE_ADMIN);
+        $otherConversation->delete();
+
+        $this->actingAs($admin)->post(route('conversations.restore', $otherConversation->id))->assertNotFound();
+
+        $attendant = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ATTENDANT,
+            'is_active' => true,
+        ]);
+        $this->actingAs($attendant)->get(route('conversations.deleted'))->assertForbidden();
+        $this->actingAs($attendant)->post(route('conversations.restore', $conversation->id))->assertForbidden();
+    }
+
+    public function test_active_department_below_inactive_parent_appears_in_transfer(): void
+    {
+        $this->withoutVite();
+        [$conversation, $admin] = $this->conversationAndUser(User::ROLE_ADMIN);
+        $parent = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'name' => 'Pai inativo',
+            'slug' => 'pai-inativo',
+            'is_active' => false,
+        ]);
+        $child = Department::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'parent_department_id' => $parent->id,
+            'name' => 'Destino ativo',
+            'slug' => 'destino-ativo',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($admin)->get(route('conversations.show', $conversation))
+            ->assertOk()
+            ->assertSee('value="'.$child->id.'"', false)
+            ->assertDontSee('Pai inativo');
+
+        $this->actingAs($admin)->post(route('conversations.transfer-department', $conversation), [
+            'department_id' => $parent->id,
+        ])->assertSessionHasErrors('department_id');
+        $this->assertSame($conversation->current_department_id, $conversation->fresh()->current_department_id);
+    }
+
     /** @return array{Conversation, User} */
     private function conversationAndUser(string $role): array
     {
