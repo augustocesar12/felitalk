@@ -24,6 +24,7 @@ use App\Http\Controllers\DepartmentSettingsController;
 use App\Http\Controllers\EmailVerificationController;
 use App\Http\Controllers\ErproLicenseWebhookController;
 use App\Http\Controllers\EventController;
+use App\Http\Controllers\EventManualSaleController;
 use App\Http\Controllers\EvolutionGoWebhookController;
 use App\Http\Controllers\FeliMeetWebhookController;
 use App\Http\Controllers\HelpController;
@@ -206,9 +207,9 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/settings/pagbank-connect/callback', [PagBankConnectController::class, 'callback'])
         ->name('settings.pagbank-connect.callback');
     Route::prefix('events')->name('events.')->group(function () {
-        Route::get('/sales', [\App\Http\Controllers\EventManualSaleController::class, 'index'])->name('sales.index');
-        Route::get('/sales/{event}', [\App\Http\Controllers\EventManualSaleController::class, 'show'])->name('sales.show');
-        Route::post('/sales/{event}/tables/{table}', [\App\Http\Controllers\EventManualSaleController::class, 'store'])
+        Route::get('/sales', [EventManualSaleController::class, 'index'])->name('sales.index');
+        Route::get('/sales/{event}', [EventManualSaleController::class, 'show'])->name('sales.show');
+        Route::post('/sales/{event}/tables/{table}', [EventManualSaleController::class, 'store'])
             ->middleware('throttle:10,1')->name('sales.store');
         Route::get('/', [EventController::class, 'index'])->name('index');
         Route::get('/create', [EventController::class, 'create'])->name('create');
