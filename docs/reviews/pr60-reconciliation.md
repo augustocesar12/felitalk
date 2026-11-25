@@ -80,7 +80,8 @@ tests/Feature/MessageGovernorPhaseTwoATest.php
 - Tenant, pagamentos, eventos e agendamentos: 107 testes, 633 assertivas, passaram.
 - JavaScript `conversation-sync.test.js`: 8 testes passaram. `npm run build`: passou. Migrations aplicadas em SQLite local sintético; `migrate:status` confirma `conversation_follows` executada.
 - Inspeção funcional/visual em `127.0.0.1:18060` com 46 conversas sintéticas: login local, botão de acompanhar, aviso, estrela e filtro pessoal exibindo um único atendimento. Captura visual móvel observada sem sobreposição. No Chrome desktop, as três páginas da lista foram carregadas; o DOM exibiu 46 IDs únicos, de 1 a 46, em ordem, sem perda de registros. A chegada concorrente foi exercitada por teste de integração.
+- Após a publicação da branch do PR, os checks `test` e `validate` concluíram com sucesso no GitHub Actions. `validate` executou regressão completa e testes em MySQL descartável e MariaDB compatível com produção; o job `deploy` foi ignorado.
 
 ## Riscos residuais e veredito
 
-**GO para publicar a branch candidata no PR para revisão; NO-GO para merge ou deploy neste momento.** Falta prova de concorrência em MySQL; os testes locais usaram SQLite. Não houve teste real de provedor, cobrança ou envio, conforme restrição. Revisar o diff e executar a validação MySQL antes de decidir pelo merge.
+**GO técnico para revisão do merge; deploy fora do escopo.** O PR está sem conflitos e os checks remotos passaram, inclusive MySQL/MariaDB. Não houve teste real de provedor, cobrança ou envio, conforme restrição. A revisão humana do diff e a decisão de merge permanecem pendentes.
