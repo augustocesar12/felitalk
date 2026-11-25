@@ -326,6 +326,8 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/tickets/{ticket}/inventory-consumption', [TicketController::class, 'consumeInventory'])->name('tickets.inventory-consumption');
     Route::get('/conversations/attachments', [ConversationAttachmentController::class, 'index'])->name('conversations.attachments.index');
     Route::get('/conversations/attachments/data', [ConversationAttachmentController::class, 'data'])->name('conversations.attachments.data');
+    Route::get('/conversations/deleted', [ConversationController::class, 'deleted'])->name('conversations.deleted');
+    Route::post('/conversations/deleted/{conversation}/restore', [ConversationController::class, 'restore'])->name('conversations.restore');
     Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
     Route::post('/conversations/{conversation}/ai/{feature}', ConversationAIController::class)
         ->where('feature', 'summary|intent|topic|reply|opportunity')->middleware(['feature:ai', 'throttle:20,1'])->name('conversations.ai');

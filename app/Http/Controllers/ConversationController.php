@@ -102,6 +102,47 @@ class ConversationController extends Controller
         return view('conversations.index', $data);
     }
 
+    public function deleted(Request $request): View
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization && $request->user()?->hasGlobalManagementAccess()
+            && ! $request->attributes->has('platform_view'), 403);
+
+        $conversations = Conversation::onlyTrashed()
+            ->with(['contact', 'currentDepartment', 'deletedBy'])
+            ->where('organization_id', $organization->id)
+            ->orderByDesc('deleted_at')
+            ->paginate(20);
+
+        return view('conversations.deleted', compact('conversations'));
+    }
+
+    public function restore(Request $request, int $conversation): RedirectResponse
+    {
+        $organization = $this->resolveOrganization($request);
+        abort_unless($organization && $request->user()?->hasGlobalManagementAccess()
+            && ! $request->attributes->has('platform_view'), 403);
+
+        $trashed = Conversation::onlyTrashed()
+            ->where('organization_id', $organization->id)
+            ->findOrFail($conversation);
+
+        DB::transaction(function () use ($request, $trashed): void {
+            $trashed->restore();
+            $trashed->forceFill(['deleted_by' => null])->save();
+            $trashed->events()->create([
+                'organization_id' => $trashed->organization_id,
+                'department_id' => $trashed->current_department_id,
+                'user_id' => $request->user()->id,
+                'event_type' => 'conversation.restored',
+                'description' => 'Atendimento restaurado na central.',
+            ]);
+        });
+
+        return redirect()->route('conversations.show', $trashed)
+            ->with('success', 'Atendimento restaurado com sucesso.');
+    }
+
     public function refresh(Request $request): JsonResponse
     {
         $organization = $this->resolveOrganization($request);
@@ -525,13 +566,16 @@ class ConversationController extends Controller
         $validated = $request->validate([
             'department_id' => [
                 'required',
-                Rule::exists('departments', 'id')->where('organization_id', $conversation->organization_id),
+                Rule::exists('departments', 'id')
+                    ->where('organization_id', $conversation->organization_id)
+                    ->where('is_active', true),
             ],
             'reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $targetDepartment = Department::query()
             ->where('organization_id', $conversation->organization_id)
+            ->where('is_active', true)
             ->findOrFail($validated['department_id']);
 
         $fromDepartmentId = $conversation->current_department_id;
@@ -1616,9 +1660,14 @@ class ConversationController extends Controller
             ])
             ->groupBy('parent_department_id');
 
-        $walk = function ($parentId, int $depth) use (&$walk, $byParent, $conversation): Collection {
+        $visited = [];
+        $walk = function ($parentId, int $depth) use (&$walk, $byParent, $conversation, &$visited): Collection {
             return collect($byParent->get($parentId, []))
-                ->flatMap(function (Department $department) use (&$walk, $depth, $conversation) {
+                ->flatMap(function (Department $department) use (&$walk, $depth, $conversation, &$visited) {
+                    if (isset($visited[$department->id])) {
+                        return collect();
+                    }
+                    $visited[$department->id] = true;
                     $prefix = $depth > 0 ? str_repeat('— ', $depth) : '';
                     $descriptionParts = array_filter([
                         $department->hierarchy_name,
@@ -1634,7 +1683,14 @@ class ConversationController extends Controller
                 });
         };
 
-        return $walk(null, 0);
+        $options = $walk(null, 0);
+        foreach ($departments as $department) {
+            if (! isset($visited[$department->id])) {
+                $options = $options->merge($walk($department->parent_department_id, 0));
+            }
+        }
+
+        return $options;
     }
 
     /**
