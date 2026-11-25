@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Department;
 use App\Models\Event;
 use App\Models\EventCart;
+use App\Models\EventManualSale;
 use App\Models\EventSector;
 use App\Models\EventTable;
+use App\Models\EventTableActivity;
 use App\Models\EventTableLock;
 use App\Services\Events\EventAuthorizationService;
 use App\Services\Events\EventCartService;
@@ -62,6 +64,7 @@ class EventController extends Controller
             'sectors.tables.locks' => fn ($query) => $query->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->where('expires_at', '>', now()),
             'sectors.tables.soldPayment.contact',
             'sectors.tables.soldPayment.conversation.contact',
+            'sectors.tables.manualSale.seller',
             'carts.payment',
         ]);
         $tables = $event->sectors->flatMap->tables;
@@ -70,14 +73,17 @@ class EventController extends Controller
             'available' => $tables->filter(fn ($table) => $this->tableStatus($table) === 'available')->count(),
             'locked' => $tables->filter(fn ($table) => $this->tableStatus($table) === 'locked')->count(),
             'awaiting_payment' => $tables->filter(fn ($table) => $this->tableStatus($table) === 'awaiting_payment')->count(),
-            'sold' => $tables->whereNotNull('sold_payment_id')->count(),
+            'sold' => $tables->filter(fn ($table) => $table->sold_payment_id || $table->manual_sale_id)->count(),
             'blocked' => $tables->where('is_blocked', true)->count(),
             'potential' => $tables->sum(fn ($table) => $table->price()),
-            'sold_amount' => $event->carts->where('status', 'completed')->sum('total_amount'),
+            'sold_amount' => $event->carts->where('status', 'completed')->sum('total_amount')
+                + EventManualSale::query()->where('event_id', $event->id)->where('organization_id', $event->organization_id)->sum('amount'),
             'awaiting_amount' => $event->carts->where('status', 'awaiting_payment')->sum('total_amount'),
         ];
+        $activity = EventTableActivity::query()->where('organization_id', $event->organization_id)
+            ->where('event_id', $event->id)->with('actor')->latest('id')->limit(100)->get()->groupBy('event_table_id');
 
-        return view('events.show', compact('event', 'stats'));
+        return view('events.show', compact('event', 'stats', 'activity'));
     }
 
     public function edit(Request $request, Event $event): View
@@ -118,9 +124,31 @@ class EventController extends Controller
         abort_unless($sector->event_id === $event->id, 404);
         $data = $request->validate(['prefix' => ['required', 'string', 'max:20'], 'start' => ['required', 'integer', 'min:1', 'max:99999'], 'end' => ['required', 'integer', 'gte:start', 'max:99999']]);
         abort_if(($data['end'] - $data['start']) > 1000, 422, 'Gere no maximo 1000 mesas por vez.');
-        DB::transaction(function () use ($event, $sector, $data) {
+        DB::transaction(function () use ($event, $sector, $data, $request) {
             for ($sequence = $data['start']; $sequence <= $data['end']; $sequence++) {
-                EventTable::query()->updateOrCreate(['event_id' => $event->id, 'sector_id' => $sector->id, 'sequence' => $sequence], ['organization_id' => $event->organization_id, 'number' => Str::upper($data['prefix']).'-'.str_pad((string) $sequence, 3, '0', STR_PAD_LEFT), 'capacity' => $sector->capacity_per_table, 'is_active' => true]);
+                $table = EventTable::query()->where('event_id', $event->id)->where('sector_id', $sector->id)
+                    ->where('sequence', $sequence)->lockForUpdate()->first();
+                $before = $table?->only(['number', 'capacity', 'is_active']);
+                $attributes = ['organization_id' => $event->organization_id, 'event_id' => $event->id,
+                    'sector_id' => $sector->id, 'sequence' => $sequence,
+                    'number' => Str::upper($data['prefix']).'-'.str_pad((string) $sequence, 3, '0', STR_PAD_LEFT),
+                    'capacity' => $sector->capacity_per_table, 'is_active' => true];
+                if ($table) {
+                    if (! $table->sold_payment_id && ! $table->manual_sale_id) {
+                        $table->update($attributes);
+                    }
+                } else {
+                    $table = EventTable::query()->create($attributes);
+                }
+                EventTableActivity::query()->create([
+                    'organization_id' => $event->organization_id, 'event_id' => $event->id,
+                    'event_table_id' => $table->id, 'user_id' => $request->user()->id,
+                    'action' => $before ? (($table->sold_payment_id || $table->manual_sale_id)
+                        ? 'table_regeneration_skipped' : 'table_regenerated') : 'table_created',
+                    'before_state' => $before,
+                    'after_state' => $table->only(['number', 'capacity', 'is_active']),
+                    'created_at' => now(),
+                ]);
             }
         });
 
@@ -132,9 +160,22 @@ class EventController extends Controller
         $this->authorizeEvent($request, $event);
         abort_unless($table->event_id === $event->id, 404);
         $data = $request->validate(['number' => ['required', 'string', 'max:80'], 'capacity' => ['required', 'integer', 'min:1', 'max:100'], 'is_active' => ['nullable', 'boolean'], 'is_blocked' => ['nullable', 'boolean'], 'x' => ['nullable', 'numeric'], 'y' => ['nullable', 'numeric'], 'width' => ['nullable', 'numeric', 'min:20'], 'height' => ['nullable', 'numeric', 'min:20'], 'rotation' => ['nullable', 'numeric'], 'shape' => ['nullable', Rule::in(['rectangle', 'circle'])]]);
-        $protectedSaleAttributes = $table->only(['number', 'capacity', 'is_active', 'is_blocked']);
         $attributes = array_merge($data, ['is_active' => $request->boolean('is_active'), 'is_blocked' => $request->boolean('is_blocked')]);
-        $table->update($table->sold_payment_id ? array_merge($attributes, $protectedSaleAttributes) : $attributes);
+        DB::transaction(function () use ($event, $table, $attributes, $request) {
+            $table = EventTable::query()->whereKey($table->id)->where('event_id', $event->id)
+                ->where('organization_id', $event->organization_id)->lockForUpdate()->firstOrFail();
+            $fields = ['number', 'capacity', 'is_active', 'is_blocked', 'x', 'y', 'width', 'height', 'rotation', 'shape'];
+            $before = $table->only($fields);
+            $protected = $table->only(['number', 'capacity', 'is_active', 'is_blocked']);
+            $table->update(($table->sold_payment_id || $table->manual_sale_id)
+                ? array_merge($attributes, $protected) : $attributes);
+            EventTableActivity::query()->create([
+                'organization_id' => $event->organization_id, 'event_id' => $event->id,
+                'event_table_id' => $table->id, 'user_id' => $request->user()->id,
+                'action' => 'table_updated', 'before_state' => $before,
+                'after_state' => $table->only($fields), 'created_at' => now(),
+            ]);
+        });
 
         return back()->with('success', 'Mesa atualizada.');
     }
@@ -143,7 +184,7 @@ class EventController extends Controller
     {
         $this->authorizeEvent($request, $event);
         abort_unless($cart->event_id === $event->id, 404);
-        $this->carts->cancel($cart, 'administrative_cancel', true);
+        $this->carts->cancel($cart, 'administrative_cancel', true, $request->user());
 
         return back()->with('success', 'Carrinho cancelado e mesas liberadas.');
     }
@@ -179,7 +220,7 @@ class EventController extends Controller
 
     private function tableStatus(EventTable $table): string
     {
-        if ($table->sold_payment_id) {
+        if ($table->sold_payment_id || $table->manual_sale_id) {
             return 'sold';
         } if ($table->is_blocked) {
             return 'blocked';

@@ -149,6 +149,10 @@
                                     "memberships.{$department->id}.can_view_descendant_histories",
                                     $existingMembership?->pivot?->can_view_descendant_histories ? '1' : '0'
                                 ) === '1';
+                                $canManualSell = old(
+                                    "memberships.{$department->id}.can_manual_sell_event_tables",
+                                    $existingMembership?->pivot?->can_manual_sell_event_tables ? '1' : '0'
+                                ) === '1';
                                 unset($oldMembership);
                             @endphp
                             <tr>
@@ -191,6 +195,13 @@
                                         <input type="checkbox" name="memberships[{{ $department->id }}][can_view_descendant_histories]" value="1" @checked($canViewDescendants)>
                                         <span>Sim, pode acompanhar historicos dos departamentos abaixo.</span>
                                     </label>
+                                    @if($department->event_table_sales_enabled)
+                                        <input type="hidden" name="memberships[{{ $department->id }}][can_manual_sell_event_tables]" value="0">
+                                        <label style="display:flex;align-items:center;gap:8px;font-size:14px;margin-top:8px;">
+                                            <input type="checkbox" name="memberships[{{ $department->id }}][can_manual_sell_event_tables]" value="1" @checked($canManualSell)>
+                                            <span>Pode acessar a página de venda manual de mesas.</span>
+                                        </label>
+                                    @endif
                                 </td>
                             </tr>
                         @empty

@@ -78,7 +78,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
     public function departments(): BelongsToMany
     {
         return $this->belongsToMany(Department::class)
-            ->withPivot(['organization_id', 'role', 'job_title', 'hierarchy_level', 'can_view_descendant_histories', 'is_active'])
+            ->withPivot(['organization_id', 'role', 'job_title', 'hierarchy_level', 'can_view_descendant_histories', 'can_manual_sell_event_tables', 'is_active'])
             ->withTimestamps();
     }
 
@@ -366,6 +366,24 @@ class User extends Authenticatable implements MustVerifyEmailContract
     public function canSellEventTables(int $departmentId): bool
     {
         return ! $this->isViewer() && ($this->hasGlobalManagementAccess() || $this->belongsToDepartment($departmentId));
+    }
+
+    public function canAccessManualEventSales(?int $departmentId = null): bool
+    {
+        if ($this->isViewer()) {
+            return false;
+        }
+        if ($this->hasGlobalManagementAccess()) {
+            return true;
+        }
+
+        return $this->departments()
+            ->wherePivot('is_active', true)
+            ->wherePivot('can_manual_sell_event_tables', true)
+            ->wherePivot('role', '!=', 'viewer')
+            ->where('departments.event_table_sales_enabled', true)
+            ->when($departmentId !== null, fn ($query) => $query->where('departments.id', $departmentId))
+            ->exists();
     }
 
     public function belongsToDepartment(int $departmentId): bool

@@ -6,6 +6,7 @@ use App\Models\EventCart;
 use App\Models\EventCartItem;
 use App\Models\EventSector;
 use App\Models\EventTable;
+use App\Models\EventTableActivity;
 use App\Models\EventTableLock;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +35,7 @@ class EventTableAllocator
                 throw new RuntimeException('Setor invalido ou inativo.');
             }
 
-            $tables = EventTable::query()->where('sector_id', $sector->id)->where('is_active', true)->where('is_blocked', false)->whereNull('sold_payment_id')->orderBy('sequence')->lockForUpdate()->get();
+            $tables = EventTable::query()->where('sector_id', $sector->id)->where('is_active', true)->where('is_blocked', false)->whereNull('sold_payment_id')->whereNull('manual_sale_id')->orderBy('sequence')->lockForUpdate()->get();
             EventTableLock::query()->whereIn('event_table_id', $tables->pluck('id'))->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->where('expires_at', '<=', now())->update(['status' => EventTableLock::STATUS_RELEASED, 'released_at' => now(), 'release_reason' => 'expired_lazy']);
             $lockedIds = EventTableLock::query()->whereIn('event_table_id', $tables->pluck('id'))->whereIn('status', [EventTableLock::STATUS_ACTIVE, EventTableLock::STATUS_AWAITING_PAYMENT])->where('expires_at', '>', now())->pluck('event_table_id')->all();
             $available = $tables->reject(fn (EventTable $table) => in_array($table->id, $lockedIds, true))->values();
@@ -52,6 +53,13 @@ class EventTableAllocator
             $item->tables()->attach($selected->pluck('id')->all());
             foreach ($selected as $table) {
                 EventTableLock::query()->create(['organization_id' => $cart->organization_id, 'event_id' => $cart->event_id, 'event_table_id' => $table->id, 'event_cart_id' => $cart->id, 'event_cart_item_id' => $item->id, 'contact_id' => $cart->contact_id, 'conversation_id' => $cart->conversation_id, 'department_id' => $cart->department_id, 'status' => EventTableLock::STATUS_ACTIVE, 'locked_at' => now(), 'expires_at' => $cart->expires_at]);
+                EventTableActivity::query()->create([
+                    'organization_id' => $cart->organization_id, 'event_id' => $cart->event_id,
+                    'event_table_id' => $table->id, 'user_id' => $cart->user_id,
+                    'action' => 'table_reserved', 'before_state' => ['status' => 'available'],
+                    'after_state' => ['status' => 'reserved', 'event_cart_id' => $cart->id],
+                    'created_at' => now(),
+                ]);
             }
             $this->carts->recalculate($cart);
             $this->audit->record($cart, 'event.tables.locked', 'Mesas adicionadas ao carrinho e bloqueadas.', ['sector_id' => $sector->id, 'table_ids' => $selected->pluck('id')->all(), 'numbers' => $selected->pluck('number')->all()]);

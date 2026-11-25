@@ -28,6 +28,9 @@
     $canAccessEventSales = ($user?->hasFeature('events') ?? false)
         && ($user?->canManageEventSales() ?? false)
         && \App\Models\Department::query()->where('organization_id', $user?->organization_id)->where('event_table_sales_enabled', true)->exists();
+    $canAccessManualEventSales = ($user?->hasFeature('events') ?? false)
+        && ($user?->canAccessManualEventSales() ?? false)
+        && \App\Models\Department::query()->where('organization_id', $user?->organization_id)->where('event_table_sales_enabled', true)->exists();
     $settingsActive = request()->routeIs('settings.organization.*', 'settings.departments.*', 'settings.students.*', 'settings.staff-members.*', 'settings.privacy-requests.*');
     $hasSettingsLinks = $canManageCompany || $canManageDepartmentVariables || $canManageStudents || $canManageStaffMembers;
 @endphp
@@ -89,7 +92,7 @@
             @endif
         @endif
 
-        @if($canAccessTickets || $canAccessInventory || $canAccessEventSales)
+        @if($canAccessTickets || $canAccessInventory || $canAccessEventSales || $canAccessManualEventSales)
             <div class="nav-section-label">Aplicativos</div>
             @if($canAccessTickets)
                 <a href="{{ route('tickets.index') }}" title="Chamados" class="sidebar-link {{ request()->routeIs('tickets.*') ? 'active' : '' }}">
@@ -102,8 +105,13 @@
                 </a>
             @endif
             @if($canAccessEventSales)
-                <a href="{{ route('events.index') }}" title="Eventos" class="sidebar-link {{ request()->routeIs('events.*') ? 'active' : '' }}">
+                <a href="{{ route('events.index') }}" title="Eventos" class="sidebar-link {{ request()->routeIs('events.*') && ! request()->routeIs('events.sales.*') ? 'active' : '' }}">
                     <i class="bi bi-grid-3x3-gap"></i><span>Eventos</span>
+                </a>
+            @endif
+            @if($canAccessManualEventSales)
+                <a href="{{ route('events.sales.index') }}" title="Venda manual de mesas" class="sidebar-link {{ request()->routeIs('events.sales.*') ? 'active' : '' }}">
+                    <i class="bi bi-cash-coin"></i><span>Vendas de mesas</span>
                 </a>
             @endif
         @endif

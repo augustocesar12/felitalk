@@ -206,6 +206,10 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/settings/pagbank-connect/callback', [PagBankConnectController::class, 'callback'])
         ->name('settings.pagbank-connect.callback');
     Route::prefix('events')->name('events.')->group(function () {
+        Route::get('/sales', [\App\Http\Controllers\EventManualSaleController::class, 'index'])->name('sales.index');
+        Route::get('/sales/{event}', [\App\Http\Controllers\EventManualSaleController::class, 'show'])->name('sales.show');
+        Route::post('/sales/{event}/tables/{table}', [\App\Http\Controllers\EventManualSaleController::class, 'store'])
+            ->middleware('throttle:10,1')->name('sales.store');
         Route::get('/', [EventController::class, 'index'])->name('index');
         Route::get('/create', [EventController::class, 'create'])->name('create');
         Route::post('/', [EventController::class, 'store'])->name('store');
