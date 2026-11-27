@@ -12,6 +12,7 @@ use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\GuidedMessageInterpreter;
 use App\Services\Scheduling\SchedulingIntegrationException;
+use App\Services\Scheduling\ServicesAutomationPolicy;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -27,6 +28,7 @@ final class GuidedSchedulingController extends Controller
         private readonly ErproSchedulingClient $erpro,
         private readonly OutboundIntentService $outbound,
         private readonly GuidedMessageInterpreter $interpreter,
+        private readonly ServicesAutomationPolicy $automation,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -37,7 +39,13 @@ final class GuidedSchedulingController extends Controller
         $data = $request->validate([
             'conversation_id' => ['required', 'integer'],
             'message_id' => ['required', 'integer'],
+            'event_id' => ['nullable', 'string', 'max:100'],
+            'organization_id' => ['nullable', 'integer'],
+            'execution_id' => ['nullable', 'string', 'max:100'],
         ]);
+        abort_if(isset($data['organization_id']) && (int) $data['organization_id'] !== (int) $app->organization_id, 403);
+        abort_if(filled($data['event_id'] ?? null) && filled($request->header('Idempotency-Key'))
+            && ! hash_equals((string) $data['event_id'], (string) $request->header('Idempotency-Key')), 422, 'idempotency_key_mismatch');
         $conversation = Conversation::query()->where('organization_id', $app->organization_id)
             ->findOrFail($data['conversation_id']);
         $message = ConversationMessage::query()->where('organization_id', $app->organization_id)
@@ -45,23 +53,21 @@ final class GuidedSchedulingController extends Controller
         abort_unless($message->direction === 'inbound' && $message->message_type === 'text', 422);
         abort_unless($conversation->contact_id !== null && $conversation->origin !== 'internal_portal', 422);
 
-        $pilotPhone = preg_replace('/\D+/', '', (string) config('guided_scheduling.pilot_phone'));
-        $sender = preg_replace('/\D+/', '', (string) ($message->contact_phone ?: $conversation->contact?->phone));
-        if ((int) $conversation->organization_id !== (int) config('guided_scheduling.pilot_organization_id')
-            || (config('guided_scheduling.restrict_pilot_phone') && ($pilotPhone === '' || $sender !== $pilotPhone))) {
-            return response()->json(['status' => 'outside_pilot']);
-        }
-
-        $result = DB::transaction(function () use ($conversation, $message) {
+        $result = DB::transaction(function () use ($conversation, $message, $app, $data) {
             $conversation = Conversation::query()->lockForUpdate()->findOrFail($conversation->id);
             $state = (array) data_get($conversation->metadata, 'guided_scheduling', []);
             if ($message->id <= (int) ($state['last_message_id'] ?? 0)) {
-                return ['status' => 'replayed', 'stage' => $state['stage'] ?? 'idle'];
+                return ['status' => 'duplicate_event', 'processed' => false, 'block_reason' => 'duplicate_event',
+                    'stage' => $state['stage'] ?? 'idle', 'event_id' => $data['event_id'] ?? null];
             }
             $stage = (string) ($state['stage'] ?? 'idle');
-            if (! $conversation->whatsappInstance?->is_active || $conversation->assigned_user_id
-                || ($conversation->requires_human && ($stage !== 'idle' || ($state['handoff'] ?? false)))) {
-                return ['status' => 'human_or_channel_unavailable'];
+            if ($this->automation->engine($conversation) !== ServicesAutomationPolicy::ENGINE_TRADITIONAL) {
+                return ['status' => 'blocked', 'processed' => false, 'block_reason' => 'automation_engine_mismatch',
+                    'event_id' => $data['event_id'] ?? null];
+            }
+            if ($reason = $this->automation->blockReason($conversation, $app)) {
+                return ['status' => 'blocked', 'processed' => false, 'block_reason' => $reason,
+                    'event_id' => $data['event_id'] ?? null];
             }
 
             $body = Str::lower(trim((string) $message->body));
@@ -99,7 +105,8 @@ final class GuidedSchedulingController extends Controller
             $catalog = in_array($body, ['servicos e valores', 'serviços e valores'], true);
             if ($stage === 'idle' && ! $greeting && ! $human && ! $consult && ! $catalog
                 && ! $this->interpreter->isSchedulingRequest($body)) {
-                return ['status' => 'not_scheduling'];
+                return ['status' => 'ignored', 'processed' => false, 'block_reason' => 'not_scheduling',
+                    'event_id' => $data['event_id'] ?? null];
             }
             $handoffAfterReply = false;
             if ($human) {
@@ -252,7 +259,8 @@ final class GuidedSchedulingController extends Controller
                 $conversation->forceFill(['requires_human' => true, 'bot_enabled' => false])->save();
             }
 
-            return ['status' => 'processed', 'stage' => $state['stage'], 'reply_message_id' => $outbound->id];
+            return ['status' => 'processed', 'processed' => true, 'stage' => $state['stage'],
+                'reply_message_id' => $outbound->id, 'event_id' => $data['event_id'] ?? null];
         }, 3);
 
         return response()->json($result);

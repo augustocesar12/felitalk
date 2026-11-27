@@ -108,6 +108,7 @@ class ConversationService
                 ->where('conversation_id', $recentClosedConversation->id)
                 ->max('id');
             $baseMetadata = $this->sanitizeMetadataForExternalReopen($recentClosedConversation->metadata ?? []);
+            $baseMetadata = $this->resumeAutomationMetadata($baseMetadata, 'inbound_reopen');
             $metadata = array_merge(
                 $baseMetadata,
                 // A reopened inbound cycle gets its own initial identity too:
@@ -130,6 +131,8 @@ class ConversationService
                 'assigned_at' => null,
                 'closed_by' => null,
                 'closed_at' => null,
+                'requires_human' => false,
+                'bot_enabled' => true,
                 'metadata' => $metadata,
             ])->save();
 
@@ -232,6 +235,7 @@ class ConversationService
         if ($recentClosedConversation) {
             $previousDepartmentId = $recentClosedConversation->current_department_id;
             $baseMetadata = $this->sanitizeMetadataForExternalReopen($recentClosedConversation->metadata ?? []);
+            $baseMetadata = $this->resumeAutomationMetadata($baseMetadata, 'panel_outbound_reopen');
 
             $recentClosedConversation->forceFill([
                 'whatsapp_instance_id' => $instance->id,
@@ -241,6 +245,8 @@ class ConversationService
                 'assigned_at' => null,
                 'closed_by' => null,
                 'closed_at' => null,
+                'requires_human' => false,
+                'bot_enabled' => true,
                 'metadata' => array_merge($baseMetadata, $this->channelMetadata($instance), [
                     'reopened_after_outbound_at' => now()->toISOString(),
                     'previous_closed_department_id' => $previousDepartmentId,
@@ -441,6 +447,53 @@ class ConversationService
             $metadata['payment_flow_department_id'],
             $metadata['payment_flow_data']
         );
+
+        return $metadata;
+    }
+
+    /**
+     * A reopened conversation starts a new automation generation. Preserve
+     * durable customer/appointment references, but never carry a human
+     * handoff or a stale offer into the new lifecycle.
+     *
+     * @param  array<string, mixed>  $metadata
+     * @return array<string, mixed>
+     */
+    private function resumeAutomationMetadata(array $metadata, string $reason): array
+    {
+        $guided = (array) ($metadata['guided_scheduling'] ?? []);
+        if ($guided !== []) {
+            $metadata['guided_scheduling'] = array_filter([
+                'stage' => 'idle',
+                'version' => (int) ($guided['version'] ?? 0) + 1,
+                'generation' => (int) ($guided['generation'] ?? 0) + 1,
+                'last_message_id' => $guided['last_message_id'] ?? null,
+                'appointment_id' => $guided['appointment_id'] ?? null,
+                'handoff' => false,
+                'resumed_at' => now()->toISOString(),
+                'resume_reason' => $reason,
+            ], fn ($value) => $value !== null);
+        }
+
+        $services = (array) ($metadata['services_context'] ?? []);
+        if ($services !== []) {
+            $metadata['services_context'] = array_filter([
+                'schema_version' => (int) ($services['schema_version'] ?? 1),
+                'version' => (int) ($services['version'] ?? 0) + 1,
+                'generation' => (int) ($services['generation'] ?? 0) + 1,
+                'workflow_id' => $services['workflow_id'] ?? null,
+                'workflow_version' => $services['workflow_version'] ?? null,
+                'instance_id' => $services['instance_id'] ?? null,
+                'integration_application_id' => $services['integration_application_id'] ?? null,
+                'customer' => $services['customer'] ?? null,
+                'appointment' => $services['appointment'] ?? null,
+                'stage' => 'home',
+                'handoff' => false,
+                'resumed_at' => now()->toISOString(),
+                'resume_reason' => $reason,
+                'expires_at' => now()->addMinutes(30)->toISOString(),
+            ], fn ($value) => $value !== null);
+        }
 
         return $metadata;
     }

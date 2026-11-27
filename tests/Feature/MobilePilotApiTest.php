@@ -312,6 +312,191 @@ class MobilePilotApiTest extends TestCase
         ]);
     }
 
+    public function test_mobile_user_can_continue_or_restart_automation_and_reopen_closed_conversation(): void
+    {
+        $organization = Organization::create([
+            'name' => 'Comercial automatizada',
+            'is_active' => true,
+            'plan' => 'pro',
+            'settings' => [
+                'automation_engine' => 'external',
+                'feature_entitlements' => [
+                    'attendance' => true,
+                    'scheduling.enabled' => true,
+                    'automation' => true,
+                ],
+            ],
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+        $conversation = $this->conversation($organization, 'Cliente automação');
+        $conversation->forceFill([
+            'assigned_user_id' => $user->id,
+            'assigned_at' => now(),
+            'status' => 'open',
+            'requires_human' => true,
+            'bot_enabled' => false,
+            'metadata' => ['guided_scheduling' => [
+                'stage' => 'date',
+                'version' => 3,
+                'generation' => 1,
+                'handoff' => false,
+                'updated_at' => now()->toISOString(),
+            ]],
+        ])->save();
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $resume = $this->postJson("/api/v1/mobile/conversations/{$conversation->id}/automation/resume", [
+            'expected_version' => 3,
+            'mode' => 'continue',
+        ], $headers);
+        $this->assertSame(200, $resume->status(), json_encode($resume->json()));
+        $resume
+            ->assertJsonPath('status', 'automation_resumed')
+            ->assertJsonPath('mode', 'continue')
+            ->assertJsonPath('automation.version', 4)
+            ->assertJsonPath('automation.paused', false)
+            ->assertJsonPath('automation.enabled', true);
+        $this->assertSame('date', data_get($conversation->fresh()->metadata, 'guided_scheduling.stage'));
+
+        $this->postJson("/api/v1/mobile/conversations/{$conversation->id}/automation/resume", [
+            'expected_version' => 3,
+            'mode' => 'continue',
+        ], $headers)->assertConflict();
+
+        $conversation->forceFill(['status' => 'closed', 'closed_at' => now(), 'closed_by' => $user->id])->save();
+        $automatic = $this->postJson("/api/v1/mobile/conversations/{$conversation->id}/reopen", [
+            'mode' => 'automatic',
+            'expected_version' => 4,
+        ], $headers);
+        $this->assertSame(200, $automatic->status(), 'automatic: '.json_encode($automatic->json()));
+        $automatic
+            ->assertJsonPath('status', 'reopened')
+            ->assertJsonPath('mode', 'automatic')
+            ->assertJsonPath('automation.version', 5)
+            ->assertJsonPath('automation.paused', false);
+        $this->assertSame('idle', data_get($conversation->fresh()->metadata, 'guided_scheduling.stage'));
+
+        $humanContact = Contact::create([
+            'organization_id' => $organization->id,
+            'name' => 'Cliente humano',
+            'phone' => '551188880001',
+        ]);
+        $humanConversation = Conversation::create([
+            'organization_id' => $organization->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'contact_id' => $humanContact->id,
+            'current_department_id' => $conversation->current_department_id,
+            'status' => 'closed',
+            'closed_at' => now(),
+            'closed_by' => $user->id,
+            'assigned_user_id' => $user->id,
+            'assigned_at' => now(),
+            'origin' => 'whatsapp',
+            'metadata' => ['guided_scheduling' => [
+                'stage' => 'idle',
+                'version' => 5,
+                'generation' => 2,
+                'handoff' => false,
+            ]],
+        ]);
+        $this->app['auth']->forgetGuards();
+        $human = $this->postJson("/api/v1/mobile/conversations/{$humanConversation->id}/reopen", [
+            'mode' => 'human',
+            'expected_version' => 5,
+        ], $headers);
+        $this->assertSame(200, $human->status(), 'human: '.json_encode($human->json()));
+        $human
+            ->assertJsonPath('mode', 'human')
+            ->assertJsonPath('assigned_user_id', $user->id)
+            ->assertJsonPath('automation.paused', true)
+            ->assertJsonPath('automation.enabled', false);
+    }
+
+    public function test_web_user_can_resume_and_reopen_automation_using_the_canonical_operations(): void
+    {
+        $organization = Organization::create([
+            'name' => 'Comercial web automatizada',
+            'is_active' => true,
+            'plan' => 'pro',
+            'settings' => [
+                'automation_engine' => 'external',
+                'feature_entitlements' => [
+                    'attendance' => true,
+                    'scheduling.enabled' => true,
+                    'automation' => true,
+                ],
+            ],
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id,
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+        $conversation = $this->conversation($organization, 'Cliente web');
+        $conversation->forceFill([
+            'assigned_user_id' => $user->id,
+            'assigned_at' => now(),
+            'status' => 'open',
+            'requires_human' => true,
+            'bot_enabled' => false,
+            'metadata' => ['guided_scheduling' => [
+                'stage' => 'date',
+                'version' => 8,
+                'generation' => 3,
+                'handoff' => false,
+                'updated_at' => now()->toISOString(),
+            ]],
+        ])->save();
+
+        $this->actingAs($user)
+            ->get(route('conversations.show', $conversation))
+            ->assertOk()
+            ->assertSee('Continuar automacao')
+            ->assertSee('Reiniciar automacao');
+
+        $this->actingAs($user)
+            ->post(route('conversations.automation.resume', $conversation), [
+                'expected_version' => 8,
+                'mode' => 'continue',
+            ])
+            ->assertRedirect(route('conversations.show', $conversation))
+            ->assertSessionHas('success');
+
+        $conversation->refresh();
+        $this->assertFalse($conversation->requires_human);
+        $this->assertTrue($conversation->bot_enabled);
+        $this->assertSame(9, data_get($conversation->metadata, 'guided_scheduling.version'));
+
+        $conversation->forceFill([
+            'status' => 'closed',
+            'closed_at' => now(),
+            'closed_by' => $user->id,
+        ])->save();
+
+        $this->actingAs($user)
+            ->get(route('conversations.show', $conversation))
+            ->assertOk()
+            ->assertSee('Reabrir com automacao');
+
+        $this->actingAs($user)
+            ->post(route('conversations.automation.reopen', $conversation), [
+                'mode' => 'automatic',
+                'expected_version' => 9,
+            ])
+            ->assertRedirect(route('conversations.show', $conversation))
+            ->assertSessionHas('success');
+
+        $conversation->refresh();
+        $this->assertSame('waiting', $conversation->status);
+        $this->assertNull($conversation->assigned_user_id);
+        $this->assertSame('idle', data_get($conversation->metadata, 'guided_scheduling.stage'));
+        $this->assertSame(10, data_get($conversation->metadata, 'guided_scheduling.version'));
+    }
+
     public function test_mobile_home_and_channel_inventory_are_tenant_scoped_and_do_not_expose_credentials(): void
     {
         $organization = Organization::create(['name' => 'Comercial', 'is_active' => true]);
