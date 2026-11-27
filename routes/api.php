@@ -2,15 +2,19 @@
 
 use App\Http\Controllers\Api\Mobile\MobileAuthController;
 use App\Http\Controllers\Api\Mobile\MobileConversationController;
+use App\Http\Controllers\Api\Mobile\MobileOperationsController;
 use App\Http\Controllers\Api\Mobile\MobileSchedulingController;
 use App\Http\Controllers\Api\PlatformProvisioningController;
 use App\Http\Controllers\ConversationAttachmentController;
+use App\Http\Controllers\ConversationAutomationController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSchedulingController;
 use App\Http\Controllers\EmbeddedSessionController;
 use App\Http\Controllers\GuidedSchedulingController;
 use App\Http\Controllers\IntegrationCommandController;
+use App\Http\Controllers\MetaWhatsAppOnboardingController;
+use App\Http\Controllers\WhatsAppOnboardingController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('platform/v1/provision')->middleware(['throttle:60,1', 'canonical.technical'])->group(function () {
@@ -36,6 +40,22 @@ Route::prefix('v1/mobile')->group(function () {
     Route::middleware(['auth:sanctum', 'mobile.pilot', 'throttle:120,1'])->group(function () {
         Route::get('/me', [MobileAuthController::class, 'me']);
         Route::post('/logout', [MobileAuthController::class, 'logout']);
+        Route::get('/home', [MobileOperationsController::class, 'home']);
+        Route::get('/onboarding', [MobileOperationsController::class, 'onboarding']);
+        Route::post('/onboarding/start', [MobileOperationsController::class, 'startOnboarding'])->middleware('throttle:10,1');
+        Route::post('/onboarding/steps/{step}', [MobileOperationsController::class, 'completeOnboardingStep'])
+            ->where('step', 'organization|channel|departments|team|operations');
+        Route::post('/onboarding/steps/{step}/revisit', [MobileOperationsController::class, 'revisitOnboardingStep'])
+            ->where('step', 'organization|channel|departments|team|operations|review');
+        Route::get('/channels', [MobileOperationsController::class, 'channels']);
+        Route::post('/channels/{instance}/disconnect', [MobileOperationsController::class, 'disconnectChannel'])
+            ->whereNumber('instance')->middleware('throttle:5,1');
+        Route::post('/channels/evolution/connect', [WhatsAppOnboardingController::class, 'connect'])->middleware('throttle:10,1');
+        Route::get('/channels/evolution/status', [WhatsAppOnboardingController::class, 'status'])->middleware('throttle:30,1');
+        Route::get('/channels/meta/configuration', [MetaWhatsAppOnboardingController::class, 'configuration'])->middleware('throttle:10,1');
+        Route::post('/channels/meta/connect', [MetaWhatsAppOnboardingController::class, 'connect'])->middleware('throttle:5,1');
+        Route::post('/conversations/{conversation}/automation/resume', [ConversationAutomationController::class, 'resume']);
+        Route::post('/conversations/{conversation}/claim', [ConversationAutomationController::class, 'claim']);
         Route::get('/conversations', [MobileConversationController::class, 'index']);
         Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close']);
         Route::get('/scheduling/appointments', [MobileSchedulingController::class, 'appointments']);
@@ -44,6 +64,16 @@ Route::prefix('v1/mobile')->group(function () {
         Route::post('/scheduling/management/services', [MobileSchedulingController::class, 'createManagedService']);
         Route::patch('/scheduling/management/services/{service}', [MobileSchedulingController::class, 'updateManagedService'])->whereNumber('service');
         Route::get('/scheduling/management/financial-summary', [MobileSchedulingController::class, 'financialSummary']);
+        Route::get('/scheduling/management/receipts', [MobileSchedulingController::class, 'receipts']);
+        Route::get('/scheduling/management/professionals', [MobileSchedulingController::class, 'managedProfessionals']);
+        Route::post('/scheduling/management/professionals', [MobileSchedulingController::class, 'createManagedProfessional']);
+        Route::patch('/scheduling/management/professionals/{professional}', [MobileSchedulingController::class, 'updateManagedProfessional'])->whereNumber('professional');
+        Route::put('/scheduling/management/professionals/{professional}/schedules/{weekday}', [MobileSchedulingController::class, 'putProfessionalSchedule'])->whereNumber(['professional', 'weekday']);
+        Route::delete('/scheduling/management/professionals/{professional}/schedules/{weekday}', [MobileSchedulingController::class, 'deleteProfessionalSchedule'])->whereNumber(['professional', 'weekday']);
+        Route::post('/scheduling/management/professionals/{professional}/blocks', [MobileSchedulingController::class, 'createProfessionalBlock'])->whereNumber('professional');
+        Route::delete('/scheduling/management/professionals/{professional}/blocks/{block}', [MobileSchedulingController::class, 'deleteProfessionalBlock'])->whereNumber(['professional', 'block']);
+        Route::get('/scheduling/management/reminder-settings', [MobileSchedulingController::class, 'reminderSettings']);
+        Route::patch('/scheduling/management/reminder-settings', [MobileSchedulingController::class, 'updateReminderSettings']);
         Route::get('/scheduling/management/accounts', [MobileSchedulingController::class, 'financialAccounts']);
         Route::post('/scheduling/appointments/{appointment}/manual-payment', [MobileSchedulingController::class, 'recordManualPayment'])->whereNumber('appointment');
         Route::post('/scheduling/appointments/{appointment}/infinite-tap/attempts', [MobileSchedulingController::class, 'startInfiniteTapPoc'])->whereNumber('appointment');

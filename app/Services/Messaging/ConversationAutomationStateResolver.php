@@ -24,12 +24,16 @@ final class ConversationAutomationStateResolver
             return ConversationAutomationState::HumanActive;
         }
 
+        if (data_get($conversation->metadata, 'services_context.handoff') === true) {
+            return ConversationAutomationState::HumanPending;
+        }
+
         if ($conversation->assigned_user_id === null
             && in_array($conversation->status, ['waiting', 'pending_agent', 'transferred'], true)) {
             // A fresh guided request explicitly gives the bot control of an unassigned
             // conversation, even if a prior human transferred it to the queue.
             if ($conversation->bot_enabled && ! $conversation->requires_human
-                && (int) data_get($conversation->metadata, 'guided_scheduling.last_message_id', 0) > 0) {
+                && ((int) data_get($conversation->metadata, 'guided_scheduling.last_message_id', 0) > 0 || (data_get($conversation->metadata, 'services_context.schema_version') === 1 && data_get($conversation->metadata, 'services_context.handoff') !== true))) {
                 return ConversationAutomationState::AutomationActive;
             }
 

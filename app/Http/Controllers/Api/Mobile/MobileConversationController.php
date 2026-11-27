@@ -9,6 +9,7 @@ use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
 use App\Services\AI\ConversationAudioTranscriptionService;
+use App\Services\Scheduling\ServicesAutomationPolicy;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
@@ -22,6 +23,7 @@ class MobileConversationController extends Controller
         private readonly DepartmentHierarchyService $hierarchy,
         private readonly ConversationAttachmentService $attachments,
         private readonly ConversationAudioTranscriptionService $transcriptions,
+        private readonly ServicesAutomationPolicy $automation,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -70,9 +72,19 @@ class MobileConversationController extends Controller
                 'preview' => $conversation->last_message,
                 'last_message_at' => $conversation->last_message_at?->toISOString(),
                 'unread_count' => $conversation->unread_count,
+                'automation' => [
+                    'version' => (int) data_get($conversation->metadata, 'services_context.version', 0),
+                    'generation' => (int) data_get($conversation->metadata, 'services_context.generation', 0),
+                    'paused' => (bool) $conversation->requires_human || $conversation->assigned_user_id !== null,
+                    'enabled' => (bool) $conversation->bot_enabled,
+                    'can_resume' => ($conversation->requires_human || $conversation->assigned_user_id !== null)
+                        && $this->permissions->canReply($request->user(), $conversation)
+                        && $this->automation->enabled($conversation),
+                ],
                 'status' => $conversation->status,
                 'department' => $conversation->currentDepartment?->name,
                 'can_reply' => $this->permissions->canReply($request->user(), $conversation),
+                'can_claim' => $this->permissions->canAssign($request->user(), $conversation),
                 'can_close' => $this->permissions->canClose($request->user(), $conversation),
             ])->values(),
             'current_page' => $page->currentPage(),
