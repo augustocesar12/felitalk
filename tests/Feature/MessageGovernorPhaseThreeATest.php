@@ -192,6 +192,18 @@ class MessageGovernorPhaseThreeATest extends TestCase
             'status' => 'closed',
             'closed_at' => now(),
             'closed_by' => $user->id,
+            'requires_human' => true,
+            'bot_enabled' => false,
+            'metadata' => array_merge($conversation->metadata ?? [], [
+                'guided_scheduling' => [
+                    'stage' => 'confirm',
+                    'handoff' => true,
+                    'version' => 4,
+                    'generation' => 2,
+                    'last_message_id' => 91,
+                    'appointment_id' => 44,
+                ],
+            ]),
         ])->save();
 
         $reopened = app(ConversationService::class)->findOrCreateForIncomingMessage(
@@ -202,6 +214,15 @@ class MessageGovernorPhaseThreeATest extends TestCase
 
         $this->assertSame($conversation->id, $reopened->id);
         $this->assertSame(ConversationAutomationState::AutomationActive, app(ConversationAutomationStateResolver::class)->resolve($reopened));
+        $this->assertFalse((bool) $reopened->requires_human);
+        $this->assertTrue((bool) $reopened->bot_enabled);
+        $this->assertNull($reopened->assigned_user_id);
+        $this->assertSame('idle', data_get($reopened->metadata, 'guided_scheduling.stage'));
+        $this->assertFalse((bool) data_get($reopened->metadata, 'guided_scheduling.handoff'));
+        $this->assertSame(5, data_get($reopened->metadata, 'guided_scheduling.version'));
+        $this->assertSame(3, data_get($reopened->metadata, 'guided_scheduling.generation'));
+        $this->assertSame(91, data_get($reopened->metadata, 'guided_scheduling.last_message_id'));
+        $this->assertSame(44, data_get($reopened->metadata, 'guided_scheduling.appointment_id'));
         $event = DomainEvent::query()->where('type', 'conversation.automation_resumed')->sole();
         $this->assertSame('inbound_reopen', $event->payload['reason']);
         $this->assertNotEmpty($event->payload['conversation_event_id']);

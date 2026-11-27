@@ -9,6 +9,10 @@ use Illuminate\Support\Str;
 
 final class ServicesAutomationPolicy
 {
+    public const ENGINE_TRADITIONAL = 'guided_scheduling';
+
+    public const ENGINE_V2 = 'services_v2';
+
     public function configuration(Conversation $conversation): array
     {
         return (array) data_get($conversation->organization->settings, 'services_automation', []);
@@ -47,12 +51,82 @@ final class ServicesAutomationPolicy
         return true;
     }
 
-    public function accepts(Conversation $conversation, IntegrationApplication $app): bool
+    public function accepts(Conversation $conversation, ?IntegrationApplication $app = null): bool
     {
-        if ($this->configuration($conversation) !== []) {
+        if ($this->engine($conversation) === self::ENGINE_V2) {
             return $this->enabled($conversation, $app);
         }
 
-        return (int) $conversation->organization_id === (int) config('guided_scheduling.pilot_organization_id');
+        return $this->traditionalEnabled($conversation, $app);
+    }
+
+    public function engine(Conversation $conversation): string
+    {
+        $config = $this->configuration($conversation);
+
+        return ($config['engine'] ?? null) === 'n8n_v2'
+            ? self::ENGINE_V2
+            : self::ENGINE_TRADITIONAL;
+    }
+
+    public function traditionalEnabled(Conversation $conversation, ?IntegrationApplication $application = null): bool
+    {
+        $organization = $conversation->organization;
+        $instance = $conversation->whatsappInstance;
+        if (data_get($organization->settings, 'automation_engine') !== 'external'
+            || ! $organization->is_active
+            || ! $organization->isCommerciallyAuthorized()
+            || ! $instance
+            || ! $instance->is_active
+            || (int) $instance->organization_id !== (int) $organization->id
+            || ! in_array($instance->status, ['connected', 'online'], true)) {
+            return false;
+        }
+        if ($application && ((int) $application->organization_id !== (int) $organization->id
+            || ! $application->is_active
+            || ($application->expires_at && $application->expires_at->isPast())
+            || ! in_array('messages:send', $application->permissions ?? [], true))) {
+            return false;
+        }
+        foreach (['attendance', 'scheduling.enabled', 'automation'] as $feature) {
+            if (! app(EntitlementService::class)->allows($organization, $feature)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public function enabledForConversation(Conversation $conversation): bool
+    {
+        return $this->engine($conversation) === self::ENGINE_V2
+            ? $this->enabled($conversation)
+            : $this->traditionalEnabled($conversation);
+    }
+
+    public function blockReason(Conversation $conversation, ?IntegrationApplication $application = null): ?string
+    {
+        if (! $conversation->whatsappInstance?->is_active
+            || ! in_array($conversation->whatsappInstance?->status, ['connected', 'online'], true)) {
+            return 'channel_inactive';
+        }
+        if ($conversation->assigned_user_id !== null) {
+            return 'assigned_to_human';
+        }
+        if (data_get($conversation->metadata, 'guided_scheduling.handoff') === true
+            || data_get($conversation->metadata, 'services_context.handoff') === true) {
+            return 'human_handoff_active';
+        }
+        if (! $this->accepts($conversation, $application)) {
+            foreach (['attendance', 'scheduling.enabled', 'automation'] as $feature) {
+                if (! app(EntitlementService::class)->allows($conversation->organization, $feature)) {
+                    return 'entitlement_denied';
+                }
+            }
+
+            return 'automation_disabled';
+        }
+
+        return null;
     }
 }

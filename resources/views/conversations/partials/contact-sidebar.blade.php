@@ -151,11 +151,41 @@
 
         <section class="atende-context-section">
             <div class="atende-section-title"><strong>Acoes</strong></div>
+            @php
+                $servicesAutomation = app(\App\Services\Scheduling\ServicesAutomationPolicy::class);
+                $servicesAutomationEngine = $servicesAutomation->engine($conversation);
+                $servicesContextKey = $servicesAutomationEngine === \App\Services\Scheduling\ServicesAutomationPolicy::ENGINE_V2
+                    ? 'services_context'
+                    : 'guided_scheduling';
+                $servicesContext = (array) data_get($conversation->metadata, $servicesContextKey, []);
+                $servicesContextVersion = (int) ($servicesContext['version'] ?? 0);
+                $servicesCanContinue = ($servicesContext['stage'] ?? 'idle') !== 'idle'
+                    && ! ($servicesContext['handoff'] ?? false);
+                $servicesAutomationPaused = $conversation->status !== 'closed'
+                    && ($conversation->requires_human || $conversation->assigned_user_id || ! $conversation->bot_enabled);
+                $servicesAutomationAvailable = $servicesAutomation->enabledForConversation($conversation);
+            @endphp
             <div class="atende-action-grid">
                 @if($canAssign)
                     <form method="POST" action="{{ route('conversations.assign', $conversation) }}" data-swal-confirm="true" data-swal-icon="question" data-swal-title="Assumir atendimento?" data-swal-text="Voce passara a ser o atendente responsavel por esta conversa." data-swal-confirm-button="Sim, assumir">
                         @csrf
                         <button type="submit" class="primary">Assumir</button>
+                    </form>
+                @endif
+                @if($canReply && $servicesAutomationPaused && $servicesAutomationAvailable)
+                    @if($servicesCanContinue)
+                        <form method="POST" action="{{ route('conversations.automation.resume', $conversation) }}" data-swal-confirm="true" data-swal-icon="question" data-swal-title="Continuar atendimento guiado?" data-swal-text="A conversa voltara para a automacao preservando o contexto ainda valido." data-swal-confirm-button="Sim, continuar">
+                            @csrf
+                            <input type="hidden" name="expected_version" value="{{ $servicesContextVersion }}">
+                            <input type="hidden" name="mode" value="continue">
+                            <button type="submit">Continuar automacao</button>
+                        </form>
+                    @endif
+                    <form method="POST" action="{{ route('conversations.automation.resume', $conversation) }}" data-swal-confirm="true" data-swal-icon="warning" data-swal-title="Reiniciar atendimento guiado?" data-swal-text="O contexto atual sera invalidado e a automacao recomecara pelo inicio." data-swal-confirm-button="Sim, reiniciar">
+                        @csrf
+                        <input type="hidden" name="expected_version" value="{{ $servicesContextVersion }}">
+                        <input type="hidden" name="mode" value="restart">
+                        <button type="submit">Reiniciar automacao</button>
                     </form>
                 @endif
                 <button type="button" data-bs-toggle="modal" data-bs-target="#transferModal" data-transfer-tab="user" @disabled(! $canTransfer)>Transferir</button>
@@ -164,6 +194,14 @@
                         @csrf
                         <button type="submit" @disabled(! $canReopen)>Reabrir</button>
                     </form>
+                @if($canReopen && $servicesAutomationAvailable)
+                    <form method="POST" action="{{ route('conversations.automation.reopen', $conversation) }}" data-swal-confirm="true" data-swal-icon="question" data-swal-title="Reabrir com automacao?" data-swal-text="O atendimento sera reaberto sem responsavel humano e o fluxo guiado recomecara." data-swal-confirm-button="Sim, reabrir">
+                        @csrf
+                        <input type="hidden" name="mode" value="automatic">
+                        <input type="hidden" name="expected_version" value="{{ $servicesContextVersion }}">
+                        <button type="submit">Reabrir com automacao</button>
+                    </form>
+                @endif
                 <details class="ft-more-actions" data-conversation-more-actions data-can-delete="{{ $canDelete ? 'true' : 'false' }}" @if(! $canClose && ! $canDelete) hidden @endif>
                     <summary>Mais ações</summary>
                     <div>
