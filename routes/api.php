@@ -55,6 +55,7 @@ Route::prefix('v1/mobile')->group(function () {
         Route::get('/channels/meta/configuration', [MetaWhatsAppOnboardingController::class, 'configuration'])->middleware('throttle:10,1');
         Route::post('/channels/meta/connect', [MetaWhatsAppOnboardingController::class, 'connect'])->middleware('throttle:5,1');
         Route::post('/conversations/{conversation}/automation/resume', [ConversationAutomationController::class, 'resume']);
+        Route::post('/conversations/{conversation}/reopen', [ConversationAutomationController::class, 'reopen']);
         Route::post('/conversations/{conversation}/claim', [ConversationAutomationController::class, 'claim']);
         Route::get('/conversations', [MobileConversationController::class, 'index']);
         Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close']);

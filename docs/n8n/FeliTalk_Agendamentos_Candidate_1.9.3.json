@@ -1,0 +1,927 @@
+{
+  "name": "FeliTalk | Agendamentos | Candidate 1.9.3",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "felitalk-guided-scheduling-1-9-3-candidate",
+        "options": {
+          "rawBody": true
+        },
+        "responseMode": "lastNode"
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -208,
+        -112
+      ],
+      "id": "6f1ff4bf-a936-4f32-a36e-5f29d366e0a0",
+      "name": "Webhook",
+      "webhookId": "44053207-43e4-401e-bdd1-a3a9b171ee32"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $json;\nconst binary = $input.item.binary;\n\nconst headers = input.headers ?? {};\nconst body = input.body ?? {};\n\nreturn [\n  {\n    json: {\n      ...input,\n\n      felitalk: {\n        eventId: headers['x-felitalk-event-id'] ?? null,\n        timestamp: headers['x-felitalk-timestamp'] ?? null,\n        signature: headers['x-felitalk-signature'] ?? null,\n        signatureVersion: headers['x-felitalk-signature-version'] ?? null,\n        isTest: headers['x-felitalk-test'] === 'true',\n\n        schemaVersion: body.schema_version ?? null,\n        eventType: body.event ?? body.type ?? null,\n        organizationId: body.tenant_id ?? body.organization_id ?? null,\n        conversationId: body.data?.conversation_id ?? body.conversation_id ?? null,\n      }\n    },\n\n    binary\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -48,
+        -112
+      ],
+      "id": "f6657301-230e-48e1-a890-9c5cceb83deb",
+      "name": "Code in JavaScript",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const timestamp = Number($json.felitalk.timestamp);\n\nif (!Number.isFinite(timestamp)) {\n  throw new Error('Invalid FeliTalk timestamp');\n}\n\nconst now = Math.floor(Date.now() / 1000);\nconst maxSkew = 300;\n\nif (Math.abs(now - timestamp) > maxSkew) {\n  throw new Error('FeliTalk timestamp outside allowed window');\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        112,
+        -112
+      ],
+      "id": "b78dc6da-c30b-4b0e-93d8-037a27e94209",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const headerEventId = $json.felitalk.eventId;\nconst bodyEventId = $json.body?.id ?? $json.body?.event_id;\n\nif (!headerEventId || !bodyEventId || headerEventId !== bodyEventId) {\n  throw new Error('FeliTalk event ID mismatch');\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        -112
+      ],
+      "id": "2596ead1-8fa0-4cde-8c6c-b742beca085f",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "jsCode": "const binary = $input.item.binary ?? {};\nconst binaryKeys = Object.keys(binary);\n\nif (binaryKeys.length === 0) {\n  throw new Error('Raw body binary not available');\n}\n\nconst propertyName = binaryKeys[0];\n\nconst buffer = await this.helpers.getBinaryDataBuffer(\n  0,\n  propertyName\n);\n\nconst rawBody = buffer.toString('utf8');\n\nconst timestamp = $json.felitalk?.timestamp;\n\nif (!timestamp) {\n  throw new Error('Missing FeliTalk timestamp');\n}\n\nreturn [\n  {\n    json: {\n      ...$json,\n\n      felitalk: {\n        ...$json.felitalk,\n\n        // Texto EXATO que será assinado\n        signingPayload: `${timestamp}.${rawBody}`\n      }\n    },\n\n    binary\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        -112
+      ],
+      "id": "da1ef7aa-413f-4512-95d0-488aff0556a8",
+      "name": "Code in JavaScript3"
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "value": "={{$json.felitalk.signingPayload}}",
+        "dataPropertyName": "calculatedSignature"
+      },
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        608,
+        -112
+      ],
+      "id": "2a514f03-fe3e-42c1-ba81-e2886d4ced43",
+      "name": "Crypto",
+      "credentials": {
+        "crypto": {
+          "id": "JYtaw6jhThl8JrpG",
+          "name": "Crypto account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const received = String(\n  $json.felitalk?.signature ?? ''\n)\n  .replace(/^sha256=/i, '')\n  .trim()\n  .toLowerCase();\n\nconst calculated = String(\n  $json.calculatedSignature ?? ''\n)\n  .trim()\n  .toLowerCase();\n\nif (!received || !calculated || received.length !== calculated.length) {\n  throw new Error('Invalid FeliTalk HMAC signature');\n}\n\nlet difference = 0;\nfor (let index = 0; index < received.length; index += 1) {\n  difference |= received.charCodeAt(index) ^ calculated.charCodeAt(index);\n}\n\nif (difference !== 0) {\n  throw new Error('Invalid FeliTalk HMAC signature');\n}\n\nreturn [\n  {\n    json: {\n      ...$json,\n      felitalk: {\n        ...$json.felitalk,\n        hmacValid: true\n      }\n    },\n    binary: $input.item.binary\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        96
+      ],
+      "id": "05dfd859-d953-4a7e-b326-7ee89de2ea57",
+      "name": "Code in JavaScript4"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.felitalk.eventType}}",
+                    "rightValue": "message.received",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "83f28181-3958-4212-a5e8-2ec7ceaffbe4"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "message.received"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "a5c519dc-6850-4a54-a9a8-e853b3d9777e",
+                    "leftValue": "={{$json.felitalk.eventType}}",
+                    "rightValue": "automation.test",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "automation.test"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -48,
+        96
+      ],
+      "id": "4d9a9206-2e8e-4cfc-ac26-55f5d0c25772",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e40250ed-1a54-408f-94a8-f8cd97de2d5d",
+              "leftValue": "={{ $json.eligible }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        272,
+        96
+      ],
+      "id": "690a9281-7ac0-4ac7-9279-b0d67796f87e",
+      "name": "Elegible Message?"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const text = $json.normalized_text ?? '';\nconst containsAny = (words) => words.some((word) => text.includes(word));\nconst greetings = ['oi', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'hey', 'e ai'];\nconst pureGreeting = /^(?:oi|ola|bom dia|boa tarde|boa noite|hey|e ai)(?:[!,. ]+(?:tudo bem|como vai|beleza)\\??)?[!,. ]*$/.test(text);\nconst humanWords = ['falar com um atendente', 'falar com atendente', 'quero falar com um atendente', 'preciso de um atendente', 'atendimento humano', 'falar com uma pessoa', 'falar com alguem', 'me passa para um atendente', 'me transfere para um atendente'];\nconst schedulingWords = ['agendar', 'agendamento', 'marcar horario', 'marcar um horario', 'tem horario', 'horario disponivel', 'reagendar', 'remarcar', 'cancelar agendamento', 'meus agendamentos', 'confirmar presenca', 'cortar o cabelo', 'corte de cabelo', 'fazer a barba'];\nconst continuationWords = ['hoje', 'amanha', 'depois de amanha', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo', 'de manha', 'a tarde', 'de tarde', 'a noite', 'pode sim', 'fechado', 'isso mesmo', 'pode agendar', 'confirmar', 'o primeiro', 'o segundo', 'o terceiro', 'prefiro outro', 'outra pessoa'];\nconst commercialWords = ['preco', 'precos', 'valor', 'valores', 'plano', 'planos', 'contratar', 'orcamento', 'proposta', 'comprar'];\nconst billingWords = ['boleto', 'pagamento', 'fatura', 'cobranca', 'pix', 'segunda via', 'vencimento'];\nconst supportWords = ['erro', 'problema', 'falha', 'nao funciona', 'nao consigo', 'suporte', 'acesso', 'senha'];\nconst generalWords = ['como funciona', 'quero saber mais', 'mais informacoes', 'pode me explicar', 'tenho uma duvida'];\nconst temporalReference = /(?:^|\\s)(?:dia\\s+)?\\d{1,2}(?:[\\/-]\\d{1,2}(?:[\\/-]\\d{2,4})?)?(?:\\s|$)/.test(text);\n\nlet intent = 'unknown';\nlet department = null;\nlet confidence = 0;\nlet requiresAi = true;\nlet action = 'classify';\n\nif (containsAny(humanWords)) {\n  intent = 'human'; confidence = 1; requiresAi = false; action = 'handoff';\n} else if (containsAny(billingWords)) {\n  intent = 'billing'; department = 'financeiro'; confidence = 1; requiresAi = false; action = 'automation';\n} else if (containsAny(schedulingWords) || containsAny(continuationWords) || temporalReference || /^(?:opcao\\s*)?[1-9]$/.test(text) || /^(?:sim|nao|ok|pode|confirmo|cancelar)$/.test(text)) {\n  intent = 'scheduling'; department = 'agendamentos'; confidence = 1; requiresAi = false; action = 'guided_scheduling';\n} else if (containsAny(commercialWords)) {\n  intent = 'commercial'; department = 'comercial'; confidence = 1; requiresAi = false; action = 'automation';\n} else if (containsAny(supportWords)) {\n  intent = 'support'; department = 'suporte'; confidence = 1; requiresAi = false; action = 'automation';\n} else if (containsAny(generalWords)) {\n  intent = 'general'; confidence = 1; requiresAi = false; action = 'automation';\n} else if (pureGreeting || greetings.includes(text)) {\n  intent = 'scheduling'; department = 'agendamentos'; confidence = 0.9; requiresAi = false; action = 'guided_scheduling';\n}\n\nreturn { json: { ...$json, classification_source: 'rule', classification: { intent, department, confidence, requires_ai: requiresAi, action } } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        96
+      ],
+      "id": "3b696942-3078-4beb-8493-3946ad2face8",
+      "name": "Rule Classifier"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.classification.intent }}",
+                    "rightValue": "native_flow",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "06b590c0-15a5-4b8b-b98c-0bd2abc6a006"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "native_flow"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "c233ab9f-cc5a-49ed-8b96-355e686786a8",
+                    "leftValue": "={{ $json.classification.intent }}",
+                    "rightValue": "human",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Human"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f6a28718-de47-4cd8-89fd-54673327826d",
+                    "leftValue": "={{ $json.classification.intent }}",
+                    "rightValue": "commercial",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "commercial"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "fd156186-a4b5-4bc1-85cf-88f393bdcfea",
+                    "leftValue": "={{ $json.classification.intent }}",
+                    "rightValue": "billing",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "billing"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "9fe55daf-905d-499e-bc04-6dbe64e93d73",
+                    "leftValue": "={{ $json.classification.intent }}",
+                    "rightValue": "support",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "support"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "3cff9122-f5dc-4a5c-be88-29c242671a16",
+                    "leftValue": "={{ $json.classification.intent }}",
+                    "rightValue": "general",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "General"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ce1e7200-cf29-4942-8340-587242bfb4b3",
+                    "leftValue": "={{ $json.classification.intent }}",
+                    "rightValue": "unknown",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Desconhecido"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f5c0c737-2b73-481a-bd44-794a752cc356",
+                    "leftValue": "={{ $json.classification.intent }}",
+                    "rightValue": "scheduling",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Agendamento"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": 4
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        848,
+        -64
+      ],
+      "id": "5ccb1368-56dd-412c-a224-2762ee148dc6",
+      "name": "Intent Router"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5.6-luna",
+          "mode": "list",
+          "cachedResultName": "GPT-5.6-LUNA"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "Classifique a intenção principal da mensagem do cliente.\n\nUse EXATAMENTE uma destas categorias:\nscheduling - agendar, consultar, confirmar, reagendar ou cancelar horário; informar serviço, profissional, data, período ou escolher uma opção de uma oferta de agenda\ncommercial - preço, planos, proposta ou contratação que não seja preço de serviço para agendamento\nbilling - cobrança, boleto, pagamento, fatura, Pix ou vencimento\nsupport - erro, problema técnico, acesso ou senha\nhuman - pedido explícito para falar com pessoa ou atendente\ngeneral - informação geral sem relação com agenda\nunknown - intenção insuficiente ou ambígua\n\nNão transforme a palavra \"segundo\" isolada em escolha sem referência inequívoca. Mensagens sobre serviço, profissional, data ou período podem ser continuação de agendamento.\n\nMensagem:\n{{ $json.text }}"
+            },
+            {
+              "content": "=Classifique esta mensagem do cliente:\n{{ $json.text }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "textFormat": {
+            "textOptions": {
+              "type": "json_schema",
+              "schema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"intent\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"scheduling\",\n        \"commercial\",\n        \"billing\",\n        \"support\",\n        \"human\",\n        \"general\",\n        \"unknown\"\n      ]\n    },\n    \"confidence\": {\n      \"type\": \"number\",\n      \"minimum\": 0,\n      \"maximum\": 1\n    },\n    \"needs_human\": {\n      \"type\": \"boolean\"\n    }\n  },\n  \"required\": [\n    \"intent\",\n    \"confidence\",\n    \"needs_human\"\n  ],\n  \"additionalProperties\": false\n}"
+            }
+          }
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1088,
+        368
+      ],
+      "id": "8520fc4f-aea5-4718-9bf6-d559d9155294",
+      "name": "AI Classifier",
+      "credentials": {
+        "openAiApi": {
+          "id": "g1VxK0Rqn1jHSYzD",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const original = $('Normalize Message').item.json;\nconst aiNode = $('AI Classifier').item.json;\nconst raw = aiNode.output?.[0]?.content?.[0]?.text ?? aiNode.output ?? {};\nlet result = raw;\nif (typeof raw === 'string') {\n  try { result = JSON.parse(raw); } catch { result = {}; }\n}\nconst allowed = new Set(['scheduling', 'commercial', 'billing', 'support', 'human', 'general', 'unknown']);\nconst intent = allowed.has(result.intent) ? result.intent : 'unknown';\nconst confidence = typeof result.confidence === 'number' ? result.confidence : 0;\nconst confident = confidence >= 0.80;\nconst resolvedIntent = confident ? intent : 'unknown';\nreturn { json: { ...original, classification_source: 'ai', classification: { intent: resolvedIntent, confidence, needs_human: result.needs_human === true, requires_ai: false, action: resolvedIntent === 'scheduling' ? 'guided_scheduling' : (resolvedIntent === 'human' ? 'handoff' : 'automation') } } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        320
+      ],
+      "id": "32d0882b-4075-4885-9516-049868a8a9bb",
+      "name": "Code in JavaScript5"
+    },
+    {
+      "parameters": {
+        "jsCode": "const root = $json;\nconst payload = root.body ?? root;\nconst data = payload.data ?? {};\nconst text = typeof data.body === 'string' ? data.body.trim() : '';\nconst normalizedText = text.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/\\s+/g, ' ').trim();\nconst organizationId = payload.tenant_id ?? payload.organization_id ?? null;\nconst hmacValid = root.felitalk?.hmacValid === true;\nconst eligible = hmacValid\n  && Number.isInteger(Number(organizationId))\n  && Number(organizationId) > 0\n  && (payload.event ?? payload.type) === 'message.received'\n  && data.direction === 'inbound'\n  && data.message_type === 'text'\n  && text.length > 0\n  && data.status === 'received';\n\nreturn {\n  json: {\n    schema_version: payload.version ?? payload.schema_version ?? null,\n    event_id: payload.id ?? payload.event_id ?? null,\n    event_type: payload.event ?? payload.type ?? null,\n    occurred_at: payload.occurred_at ?? null,\n    organization_id: organizationId,\n    conversation_id: data.conversation_id ?? payload.conversation_id ?? null,\n    message_id: data.id ?? null,\n    message_type: data.message_type ?? null,\n    direction: data.direction ?? null,\n    status: data.status ?? null,\n    contact_phone: data.contact_phone ?? null,\n    text,\n    normalized_text: normalizedText,\n    hmac_valid: hmacValid,\n    eligible,\n    execution_id: $execution.id,\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        112,
+        80
+      ],
+      "id": "c8635040-f0c2-4a1a-ad6b-086c8a34f327",
+      "name": "Normalize Message"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "01df72da-5b8c-4936-bf54-67bd4547a71f",
+              "leftValue": "={{ $json.classification_source }}",
+              "rightValue": "ai",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1104,
+        112
+      ],
+      "id": "d2730b37-eb82-4427-a357-e973f67ba336",
+      "name": "Already AI Classified?"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "=CTN12WPuLDcdm42B"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1072,
+        -288
+      ],
+      "id": "cd9e30b8-0b15-41df-bf16-4b8c9f67e468",
+      "name": "Call 'Felitalk | Intent | Handoff'"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://atendimento.felitalk.com.br/api/v1/integrations/guided-scheduling/events",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Client-Id",
+              "value": "435eae89-4fba-4eae-9112-134ae07f4841"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.event_id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $json.event_id }}"
+            },
+            {
+              "name": "organization_id",
+              "value": "={{ $json.organization_id }}"
+            },
+            {
+              "name": "conversation_id",
+              "value": "={{ $json.conversation_id }}"
+            },
+            {
+              "name": "message_id",
+              "value": "={{ $json.message_id }}"
+            },
+            {
+              "name": "execution_id",
+              "value": "={{ $json.execution_id }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1408,
+        144
+      ],
+      "id": "b4227cc7-5604-43a8-9d02-8bbf674d2712",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "KtwdkG3et4Tfy7VE",
+          "name": "Bearer Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: { accepted: true, processed: false, outcome: 'ignored', reason: $json.eligible === false ? 'ineligible_event' : 'unsupported_intent', event_id: $json.event_id ?? null, execution_id: $json.execution_id ?? $execution.id } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        560
+      ],
+      "id": "4adf1105-2010-4bf5-b3c1-cd3b62dc2d6b",
+      "name": "Ignored Event Result"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const response = $json;\nconst statusCode = Number(response.statusCode ?? 200);\nconst body = response.body && typeof response.body === 'object' ? response.body : response;\nconst reason = body.block_reason ?? body.reason ?? body.code ?? null;\nconst outcome = body.outcome ?? body.status ?? (body.processed === true ? 'processed' : 'unknown');\nif (statusCode === 429 || statusCode >= 500) {\n  throw new Error('Retryable guided scheduling failure: HTTP ' + statusCode);\n}\nreturn { json: { accepted: statusCode >= 200 && statusCode < 500, processed: body.processed === true || outcome === 'processed' || outcome === 'sent', outcome, reason, http_status: statusCode, event_id: body.event_id ?? $('Normalize Message').item.json.event_id, organization_id: $('Normalize Message').item.json.organization_id, conversation_id: $('Normalize Message').item.json.conversation_id, message_id: $('Normalize Message').item.json.message_id, execution_id: $('Normalize Message').item.json.execution_id, response: body } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1648,
+        144
+      ],
+      "id": "6bb97fc9-ea9f-4fe3-86a7-1b012d7137f6",
+      "name": "Normalize Guided Result"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript3": {
+      "main": [
+        [
+          {
+            "node": "Crypto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crypto": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript4": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignored Event Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Elegible Message?": {
+      "main": [
+        [
+          {
+            "node": "Rule Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignored Event Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rule Classifier": {
+      "main": [
+        [
+          {
+            "node": "Intent Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intent Router": {
+      "main": [
+        [
+          {
+            "node": "Ignored Event Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call 'Felitalk | Intent | Handoff'",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignored Event Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignored Event Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignored Event Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignored Event Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already AI Classified?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Classifier": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Message": {
+      "main": [
+        [
+          {
+            "node": "Elegible Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript5": {
+      "main": [
+        [
+          {
+            "node": "Intent Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already AI Classified?": {
+      "main": [
+        [
+          {
+            "node": "Ignored Event Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Normalize Guided Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
