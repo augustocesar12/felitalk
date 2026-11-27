@@ -28,6 +28,16 @@ final class ErproSchedulingClient
         return $this->send($organization, $user, 'patch', $path, $payload);
     }
 
+    public function put(Organization $organization, User $user, string $path, array $payload): array
+    {
+        return $this->send($organization, $user, 'put', $path, $payload);
+    }
+
+    public function delete(Organization $organization, User $user, string $path, array $payload = []): array
+    {
+        return $this->send($organization, $user, 'delete', $path, $payload);
+    }
+
     public function getForAutomation(Organization $organization, string $path, array $query = []): array
     {
         return $this->send($organization, null, 'get', $path, $query);
@@ -41,6 +51,11 @@ final class ErproSchedulingClient
     public function redeemMobileTicket(Organization $organization, string $ticket): array
     {
         return $this->send($organization, null, 'post', 'mobile/exchange', ['ticket' => $ticket]);
+    }
+
+    public function patchForAutomation(Organization $organization, string $path, array $payload, ?string $idempotencyKey = null): array
+    {
+        return $this->send($organization, null, 'patch', $path, $payload, $idempotencyKey);
     }
 
     private function send(Organization $organization, ?User $user, string $method, string $path, array $data, ?string $idempotencyKey = null): array
@@ -79,6 +94,8 @@ final class ErproSchedulingClient
             $response = match ($method) {
                 'get' => $pending->get($url, $data),
                 'patch' => $pending->patch($url, $data),
+                'put' => $pending->put($url, $data),
+                'delete' => $pending->delete($url, $data),
                 default => $pending->post($url, $data),
             };
         } catch (ConnectionException $exception) {

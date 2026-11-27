@@ -23,6 +23,7 @@
 /storage/*.key
 /storage/pail
 /storage/framework/testing-sessions/*
+/storage/framework/s1-barrier-*
 /vendor
 _ide_helper.php
 Homestead.json
