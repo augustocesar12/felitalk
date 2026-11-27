@@ -172,6 +172,10 @@ class ConversationMessageController extends Controller
             'reply_to_message_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
+        if ($request->is('api/v1/mobile/*') && ! config('mobile.infinitepay_new_operations_enabled')) {
+            abort_if(preg_match('~https?://(?:checkout\.infinitepay\.(?:io|com\.br)|buy\.infinitepay\.io)(?:/|\b)~i', $validated['body']), 403, 'Novos envios de links InfinitePay estão desabilitados.');
+        }
+
         $commandResponse = $this->handleConversationCommand($request, $conversation, (string) $validated['body']);
         if ($commandResponse) {
             return $commandResponse;
