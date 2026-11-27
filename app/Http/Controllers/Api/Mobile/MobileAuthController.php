@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ExternalReference;
 use App\Models\Organization;
 use App\Models\User;
+use App\Services\Mobile\MobileAccessPolicy;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
@@ -18,7 +19,7 @@ use Illuminate\Validation\ValidationException;
 
 class MobileAuthController extends Controller
 {
-    public function erproExchange(Request $request, ErproSchedulingClient $erpro, SchedulingAccess $access): JsonResponse
+    public function erproExchange(Request $request, ErproSchedulingClient $erpro, SchedulingAccess $access, MobileAccessPolicy $mobileAccess): JsonResponse
     {
         $data = $request->validate([
             'ticket' => ['required', 'string', 'size:80'],
@@ -26,8 +27,7 @@ class MobileAuthController extends Controller
             'device_name' => ['required', 'string', 'max:80'],
         ]);
         $organization = Organization::query()->where('licensing_external_id', $data['tenant_external_id'])->first();
-        abort_unless($organization && $organization->is_active && $organization->isCommerciallyAuthorized()
-            && in_array((int) $organization->id, config('mobile.pilot_organization_ids'), true), 403);
+        abort_unless($organization && $mobileAccess->allowsOrganization($organization), 403);
         try {
             $remote = $erpro->redeemMobileTicket($organization, $data['ticket']);
         } catch (SchedulingIntegrationException $exception) {
@@ -70,7 +70,7 @@ class MobileAuthController extends Controller
             'user' => $this->userPayload($user)])->header('Cache-Control', 'no-store');
     }
 
-    public function login(Request $request): JsonResponse
+    public function login(Request $request, MobileAccessPolicy $mobileAccess): JsonResponse
     {
         $input = $request->validate([
             'email' => ['required', 'email'],
@@ -80,9 +80,7 @@ class MobileAuthController extends Controller
 
         $user = User::query()->with('organization')->where('email', Str::lower(trim($input['email'])))->first();
         if (! $user || ! Hash::check($input['password'], $user->password)
-            || ! $user->is_active || $user->isSuperAdmin()
-            || ! in_array((int) $user->organization_id, config('mobile.pilot_organization_ids'), true)
-            || ! $user->organization?->is_active || ! $user->organization->isCommerciallyAuthorized()) {
+            || ! $mobileAccess->allows($user)) {
             throw ValidationException::withMessages(['email' => 'As credenciais informadas nao conferem.']);
         }
 
@@ -109,11 +107,14 @@ class MobileAuthController extends Controller
 
     private function userPayload(User $user): array
     {
+        $user->loadMissing('organization.license');
+
         return [
             'id' => $user->id,
             'name' => $user->name,
             'role' => $user->role,
             'organization' => ['id' => $user->organization_id, 'name' => $user->organization?->name],
+            'capabilities' => app(MobileAccessPolicy::class)->capabilities($user),
         ];
     }
 }

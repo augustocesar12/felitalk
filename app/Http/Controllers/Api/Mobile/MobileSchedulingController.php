@@ -92,6 +92,119 @@ final class MobileSchedulingController extends Controller
             'management/financial-summary', [...$data, ...$this->managementActor($user)])));
     }
 
+    public function receipts(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+        $data = $request->validate([
+            'start' => ['required', 'date_format:Y-m-d'],
+            'end' => ['required', 'date_format:Y-m-d', 'after_or_equal:start'],
+            'status' => ['nullable', Rule::in(['expected', 'realized', 'pending', 'received', 'cancelled', 'refunded'])],
+            'professional_id' => ['nullable', 'integer'],
+            'q' => ['nullable', 'string', 'max:150'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user,
+            'management/receipts', [...$data, ...$this->managementActor($user)])));
+    }
+
+    public function managedProfessionals(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user,
+            'management/professionals', $this->managementActor($user))));
+    }
+
+    public function createManagedProfessional(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
+            'management/professionals', [...$this->professionalPayload($request), ...$this->managementActor($user)])), 201);
+    }
+
+    public function updateManagedProfessional(Request $request, string $professional): JsonResponse
+    {
+        $user = $this->manager($request);
+
+        return response()->json($this->call(fn () => $this->erpro->patch($user->organization, $user,
+            'management/professionals/'.rawurlencode($professional),
+            [...$this->professionalPayload($request, true), ...$this->managementActor($user)])));
+    }
+
+    public function putProfessionalSchedule(Request $request, string $professional, string $weekday): JsonResponse
+    {
+        $user = $this->manager($request);
+        $data = $request->validate([
+            'start_time' => ['required', 'date_format:H:i'], 'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
+            'slot_interval_min' => ['required', Rule::in([5, 10, 15, 20, 30, 45, 60])],
+            'break_start' => ['nullable', 'date_format:H:i', 'required_with:break_end'],
+            'break_end' => ['nullable', 'date_format:H:i', 'required_with:break_start'],
+            'is_active' => ['sometimes', 'boolean'],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->put($user->organization, $user,
+            'management/professionals/'.rawurlencode($professional).'/schedules/'.rawurlencode($weekday),
+            [...$data, ...$this->managementActor($user)])));
+    }
+
+    public function deleteProfessionalSchedule(Request $request, string $professional, string $weekday): JsonResponse
+    {
+        $user = $this->manager($request);
+
+        return response()->json($this->call(fn () => $this->erpro->delete($user->organization, $user,
+            'management/professionals/'.rawurlencode($professional).'/schedules/'.rawurlencode($weekday),
+            $this->managementActor($user))));
+    }
+
+    public function createProfessionalBlock(Request $request, string $professional): JsonResponse
+    {
+        $user = $this->manager($request);
+        $data = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+            'start_time' => ['nullable', 'date_format:H:i', 'required_with:end_time'],
+            'end_time' => ['nullable', 'date_format:H:i', 'required_with:start_time'],
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
+            'management/professionals/'.rawurlencode($professional).'/blocks',
+            [...$data, ...$this->managementActor($user)])), 201);
+    }
+
+    public function deleteProfessionalBlock(Request $request, string $professional, string $block): JsonResponse
+    {
+        $user = $this->manager($request);
+
+        return response()->json($this->call(fn () => $this->erpro->delete($user->organization, $user,
+            'management/professionals/'.rawurlencode($professional).'/blocks/'.rawurlencode($block),
+            $this->managementActor($user))));
+    }
+
+    public function reminderSettings(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+
+        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user,
+            'management/reminder-settings', $this->managementActor($user))));
+    }
+
+    public function updateReminderSettings(Request $request): JsonResponse
+    {
+        $user = $this->manager($request);
+        $data = $request->validate([
+            'd1_enabled' => ['required', 'boolean'], 'd1_time' => ['required', 'date_format:H:i'],
+            'same_day_enabled' => ['required', 'boolean'],
+            'same_day_lead_minutes' => ['required', 'integer', 'min:0', 'max:1440'],
+            'channel' => ['required', Rule::in(['whatsapp'])],
+        ]);
+
+        return response()->json($this->call(fn () => $this->erpro->patch($user->organization, $user,
+            'management/reminder-settings', [...$data, ...$this->managementActor($user)])));
+    }
+
     public function financialAccounts(Request $request): JsonResponse
     {
         $user = $this->manager($request);
@@ -115,6 +228,7 @@ final class MobileSchedulingController extends Controller
 
     public function startInfiniteTapPoc(Request $request, string $appointment): JsonResponse
     {
+        abort_unless(config('mobile.infinitepay_new_operations_enabled'), 404);
         $this->infiniteTapPocOrganization($request);
         $user = $this->manager($request);
         $data = $request->validate([
@@ -129,6 +243,7 @@ final class MobileSchedulingController extends Controller
 
     public function startInfiniteCheckoutPoc(Request $request, string $appointment): JsonResponse
     {
+        abort_unless(config('mobile.infinitepay_new_operations_enabled'), 404);
         $this->infiniteTapPocOrganization($request);
         $user = $this->manager($request);
         $data = $request->validate(['account_id' => ['required', 'integer']]);
@@ -202,6 +317,22 @@ final class MobileSchedulingController extends Controller
             'sort_order' => ['sometimes', 'integer'],
             'professional_ids' => ['sometimes', 'array'],
             'professional_ids.*' => ['integer', 'distinct'],
+        ]);
+    }
+
+    private function professionalPayload(Request $request, bool $partial = false): array
+    {
+        $required = $partial ? 'sometimes' : 'required';
+
+        return $request->validate([
+            'name' => [$required, 'string', 'max:150'],
+            'email' => ['nullable', 'email', 'max:150'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'specialty' => ['nullable', 'string', 'max:150'],
+            'is_active' => ['sometimes', 'boolean'],
+            'sort_order' => ['sometimes', 'integer'],
+            'service_ids' => ['sometimes', 'array'],
+            'service_ids.*' => ['integer', 'distinct'],
         ]);
     }
 

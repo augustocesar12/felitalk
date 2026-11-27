@@ -11,6 +11,7 @@ use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\ExternalReference;
 use App\Models\Organization;
+use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -23,6 +24,20 @@ use Tests\TestCase;
 class MobilePilotApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_disabled_infinitepay_cannot_be_sent_through_mobile_message_api(): void
+    {
+        $pilot = Organization::create(['name' => 'Sintética', 'is_active' => true, 'plan' => 'pro']);
+        config(['mobile.pilot_organization_ids' => [$pilot->id], 'mobile.infinitepay_new_operations_enabled' => false]);
+        $admin = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $conversation = $this->conversation($pilot, 'Cliente sintético');
+        $before = ConversationMessage::count();
+        Http::preventStrayRequests();
+        $headers = ['Authorization' => 'Bearer '.$admin->createToken('mobile', ['mobile'])->plainTextToken];
+        $this->postJson('/api/v1/mobile/conversations/'.$conversation->id.'/messages', ['body' => 'Pague em https://checkout.infinitepay.io/synthetic'], $headers)->assertForbidden();
+        $this->assertDatabaseCount('conversation_messages', $before);
+        Http::assertNothingSent();
+    }
 
     public function test_mobile_searches_visible_conversations_and_filters_closed_status(): void
     {
@@ -220,7 +235,7 @@ class MobilePilotApiTest extends TestCase
         $this->getJson('/api/v1/mobile/conversations', $headers)->assertUnauthorized();
     }
 
-    public function test_non_pilot_and_inactive_user_cannot_login(): void
+    public function test_commercial_access_is_not_restricted_to_pilot_ids_and_inactive_user_cannot_login(): void
     {
         $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
         $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
@@ -228,11 +243,125 @@ class MobilePilotApiTest extends TestCase
         $outside = User::factory()->create(['organization_id' => $other->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
         $inactive = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => false]);
 
-        foreach ([$outside, $inactive] as $user) {
-            $this->postJson('/api/v1/mobile/login', [
-                'email' => $user->email, 'password' => 'password', 'device_name' => 'Teste',
-            ])->assertUnprocessable();
-        }
+        $this->postJson('/api/v1/mobile/login', [
+            'email' => $outside->email, 'password' => 'password', 'device_name' => 'Teste',
+        ])->assertOk()->assertJsonPath('user.organization.id', $other->id)
+            ->assertJsonPath('user.capabilities.attendance', true);
+        $this->postJson('/api/v1/mobile/login', [
+            'email' => $inactive->email, 'password' => 'password', 'device_name' => 'Teste',
+        ])->assertUnprocessable();
+    }
+
+    public function test_licensed_company_without_attendance_entitlement_cannot_use_mobile(): void
+    {
+        $organization = Organization::create([
+            'name' => 'Sem atendimento', 'is_active' => true, 'licensing_status' => 'licensed',
+            'provisioning_status' => 'provisioned', 'licensing_external_id' => (string) Str::uuid(),
+        ]);
+        OrganizationLicense::create([
+            'organization_id' => $organization->id,
+            'erpro_tenant_id' => $organization->licensing_external_id,
+            'credentials' => [],
+            'checked_at' => now(),
+            'last_validated_at' => now(),
+            'valid_until' => now()->addDay(),
+            'snapshot' => [
+                'schema_version' => 2,
+                'valid' => true,
+                'status' => 'licensed',
+                'commercial_contract' => ['entitlements' => ['attendance' => false]],
+            ],
+        ]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true,
+        ]);
+
+        $this->postJson('/api/v1/mobile/login', [
+            'email' => $user->email, 'password' => 'password', 'device_name' => 'Teste',
+        ])->assertUnprocessable();
+    }
+
+    public function test_mobile_user_can_claim_available_conversation_and_stale_competitor_is_rejected(): void
+    {
+        $organization = Organization::create(['name' => 'Comercial', 'is_active' => true]);
+        $owner = User::factory()->create([
+            'organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true,
+        ]);
+        $competitor = User::factory()->create([
+            'organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true,
+        ]);
+        $conversation = $this->conversation($organization, 'Cliente disponível');
+        $ownerHeaders = ['Authorization' => 'Bearer '.$owner->createToken('mobile', ['mobile'])->plainTextToken];
+        $competitorHeaders = ['Authorization' => 'Bearer '.$competitor->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson('/api/v1/mobile/conversations', $ownerHeaders)
+            ->assertOk()->assertJsonPath('data.0.can_claim', true);
+        $this->postJson("/api/v1/mobile/conversations/{$conversation->id}/claim", [], $ownerHeaders)
+            ->assertOk()
+            ->assertJsonPath('assigned_user_id', $owner->id)
+            ->assertJsonPath('automation.paused', true)
+            ->assertJsonPath('automation.enabled', false);
+        $this->app['auth']->forgetGuards();
+        $this->postJson("/api/v1/mobile/conversations/{$conversation->id}/claim", [], $competitorHeaders)
+            ->assertConflict();
+        $this->assertDatabaseHas('conversation_events', [
+            'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.assigned',
+            'user_id' => $owner->id,
+        ]);
+    }
+
+    public function test_mobile_home_and_channel_inventory_are_tenant_scoped_and_do_not_expose_credentials(): void
+    {
+        $organization = Organization::create(['name' => 'Comercial', 'is_active' => true]);
+        $other = Organization::create(['name' => 'Outro tenant', 'is_active' => true]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true,
+        ]);
+        $ownConversation = $this->conversation($organization, 'Cliente local');
+        $ownConversation->forceFill(['unread_count' => 2])->save();
+        $this->conversation($other, 'Cliente externo');
+        WhatsappInstance::query()->where('organization_id', $organization->id)->firstOrFail()
+            ->forceFill(['api_key' => 'segredo-local', 'status' => 'connected'])->save();
+        WhatsappInstance::query()->where('organization_id', $other->id)->firstOrFail()
+            ->forceFill(['api_key' => 'segredo-externo', 'status' => 'connected'])->save();
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->getJson('/api/v1/mobile/home', $headers)
+            ->assertOk()
+            ->assertJsonPath('conversations.open', 1)
+            ->assertJsonPath('conversations.unread', 1)
+            ->assertJsonPath('whatsapp.connected_instances', 1)
+            ->assertJsonPath('whatsapp.status', 'connected');
+        $channels = $this->getJson('/api/v1/mobile/channels', $headers)
+            ->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.state', 'connected');
+        $channels->assertJsonMissing(['api_key' => 'segredo-local'])
+            ->assertJsonMissing(['api_key' => 'segredo-externo']);
+    }
+
+    public function test_mobile_channel_disconnect_is_tenant_scoped_and_does_not_fake_evolution_disconnect(): void
+    {
+        $organization = Organization::create(['name' => 'Comercial', 'is_active' => true]);
+        $other = Organization::create(['name' => 'Outro tenant', 'is_active' => true]);
+        $user = User::factory()->create([
+            'organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true,
+        ]);
+        $this->conversation($organization, 'Canal local');
+        $this->conversation($other, 'Canal externo');
+        $own = WhatsappInstance::query()->where('organization_id', $organization->id)->firstOrFail();
+        $foreign = WhatsappInstance::query()->where('organization_id', $other->id)->firstOrFail();
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->postJson("/api/v1/mobile/channels/{$foreign->id}/disconnect", [
+            'confirmation' => 'disconnect',
+        ], $headers)->assertNotFound();
+        $this->postJson("/api/v1/mobile/channels/{$own->id}/disconnect", [
+            'confirmation' => 'disconnect',
+        ], $headers)->assertUnprocessable()->assertJsonPath('code', 'provider_disconnect_not_supported');
+
+        $this->assertTrue($own->fresh()->is_active);
     }
 
     public function test_viewer_cannot_send_message_and_token_without_mobile_ability_is_blocked(): void
@@ -419,6 +548,48 @@ class MobilePilotApiTest extends TestCase
         $this->getJson('/api/v1/mobile/scheduling/management/services', $attendantHeaders)->assertForbidden();
     }
 
+    public function test_receipts_professionals_and_reminder_contracts_forward_only_server_actor(): void
+    {
+        $organization = Organization::create(['name' => 'Comercial', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id, 'role' => User::ROLE_MANAGER, 'is_active' => true,
+        ]);
+        $headers = ['Authorization' => 'Bearer '.$manager->createToken('mobile', ['mobile'])->plainTextToken];
+        Http::fake([
+            '*/management/receipts*' => Http::response(['data' => [], 'summary' => ['received' => '0.00'], 'meta' => ['total' => 0]]),
+            '*/management/professionals*' => Http::response(['data' => [['id' => '20', 'name' => 'Ana']]]),
+            '*/management/reminder-settings*' => Http::response(['data' => ['d1_enabled' => true, 'd1_time' => '09:00']]),
+        ]);
+
+        $this->getJson('/api/v1/mobile/scheduling/management/receipts?start=2026-11-01&end=2026-11-30', $headers)
+            ->assertOk()->assertJsonPath('summary.received', '0.00');
+        $this->getJson('/api/v1/mobile/scheduling/management/professionals', $headers)
+            ->assertOk()->assertJsonPath('data.0.name', 'Ana');
+        $this->putJson('/api/v1/mobile/scheduling/management/professionals/20/schedules/1', [
+            'start_time' => '08:00', 'end_time' => '18:00', 'slot_interval_min' => 30,
+            'actor_id' => 'forged', 'actor_role' => 'admin',
+        ], $headers)->assertOk();
+        $this->patchJson('/api/v1/mobile/scheduling/management/reminder-settings', [
+            'd1_enabled' => true, 'd1_time' => '09:00', 'same_day_enabled' => true,
+            'same_day_lead_minutes' => 120, 'channel' => 'whatsapp',
+            'actor_id' => 'forged', 'actor_role' => 'admin',
+        ], $headers)->assertOk();
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/management/receipts')
+            && str_contains($request->url(), 'actor_id='.$manager->id)
+            && str_contains($request->url(), 'actor_role=manager'));
+        Http::assertSent(fn ($request) => $request->method() === 'PUT'
+            && str_ends_with($request->url(), '/management/professionals/20/schedules/1')
+            && $request['actor_id'] === (string) $manager->id && $request['actor_role'] === 'manager');
+        Http::assertSent(fn ($request) => $request->method() === 'PATCH'
+            && str_ends_with($request->url(), '/management/reminder-settings')
+            && $request['actor_id'] === (string) $manager->id && $request['actor_role'] === 'manager');
+    }
+
     public function test_manual_payment_requires_erpro_identity_and_forwards_server_user_id(): void
     {
         $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true,
@@ -454,6 +625,7 @@ class MobilePilotApiTest extends TestCase
             'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
         config()->set('mobile.pilot_organization_ids', [$pilot->id]);
         config()->set('mobile.infinite_tap_poc_organization_id', $pilot->id);
+        config()->set('mobile.infinitepay_new_operations_enabled', true);
         config()->set('scheduling.base_url', 'https://erpro.example.test');
         config()->set('event_engine.erpro_saas_client_id', 'test-client');
         config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
@@ -473,6 +645,7 @@ class MobilePilotApiTest extends TestCase
         $this->postJson('/api/v1/mobile/scheduling/appointments/42/infinite-tap/attempts',
             ['payment_method' => 'debit', 'installments' => 1], $headers)->assertNotFound();
         config()->set('mobile.infinite_tap_poc_organization_id', $pilot->id);
+        config()->set('mobile.infinitepay_new_operations_enabled', true);
         ExternalReference::create(['organization_id' => $pilot->id, 'entity_type' => User::class,
             'entity_id' => $manager->id, 'system' => 'erpro', 'resource_type' => 'user', 'external_id' => '501']);
         $this->postJson('/api/v1/mobile/scheduling/appointments/42/infinite-tap/attempts',

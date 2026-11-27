@@ -20,6 +20,7 @@ class CommercialEntitlementServiceTest extends TestCase
                     'agents' => ['unit' => 'users', 'base' => 10, 'addon' => 5, 'effective' => 15, 'unlimited' => false],
                     'channels' => ['unit' => 'channels', 'base' => 2, 'addon' => 1, 'effective' => 3, 'unlimited' => false],
                     'automations' => ['unit' => 'executions', 'base' => 80, 'addon' => 20, 'effective' => 100, 'unlimited' => false],
+                    'ai_daily_requests' => ['unit' => 'requests_per_day', 'base' => 20, 'addon' => 5, 'effective' => 25, 'unlimited' => false],
                 ],
             ],
         ]);
@@ -31,6 +32,7 @@ class CommercialEntitlementServiceTest extends TestCase
         ], $service->limit($license, 'agents'));
         $this->assertSame(3, $service->limit($license, 'channels')['effective']);
         $this->assertSame(100, $service->limit($license, 'automations')['effective']);
+        $this->assertSame(25, $service->limit($license, 'ai_daily_requests')['effective']);
         $this->assertFalse($service->entitlement($license, 'whatsapp_meta'));
         $this->assertFalse($service->entitlement($license, 'whatsapp-meta'));
     }

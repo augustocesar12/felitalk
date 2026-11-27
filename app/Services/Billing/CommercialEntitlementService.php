@@ -26,6 +26,13 @@ final class CommercialEntitlementService
         'channels' => ['channels', 'max_channels', 'instances', 'whatsapp_meta', 'whatsapp-meta'],
         'storage' => ['storage', 'storage_bytes'],
         'automations' => ['automations', 'automation_executions', 'automation'],
+        'ai_daily_requests' => ['ai_daily_requests', 'ai_requests_daily'],
+        'ai_monthly_tokens' => ['ai_monthly_tokens', 'ai_tokens_monthly'],
+        'ai_monthly_budget_cents' => ['ai_monthly_budget_cents'],
+        'ai_concurrency' => ['ai_concurrency'],
+        'ai_timeout_seconds' => ['ai_timeout_seconds'],
+        'ai_output_tokens' => ['ai_output_tokens'],
+        'transcription_minutes' => ['transcription_minutes', 'audio_transcription_minutes'],
     ];
 
     /** @var array<string, string> */
@@ -35,6 +42,13 @@ final class CommercialEntitlementService
         'channels' => 'channels',
         'storage' => 'bytes',
         'automations' => 'executions',
+        'ai_daily_requests' => 'requests_per_day',
+        'ai_monthly_tokens' => 'tokens_per_month',
+        'ai_monthly_budget_cents' => 'usd_cents_per_month',
+        'ai_concurrency' => 'concurrent_requests',
+        'ai_timeout_seconds' => 'seconds',
+        'ai_output_tokens' => 'tokens_per_request',
+        'transcription_minutes' => 'minutes_per_month',
     ];
 
     public function schemaVersion(OrganizationLicense $license): int
