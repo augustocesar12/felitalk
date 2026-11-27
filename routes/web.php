@@ -8,6 +8,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\ConversationAIController;
 use App\Http\Controllers\ConversationAttachmentController;
+use App\Http\Controllers\ConversationAutomationController;
 use App\Http\Controllers\ConversationCompanyController;
 use App\Http\Controllers\ConversationContactController;
 use App\Http\Controllers\ConversationContextSearchController;
@@ -346,6 +347,8 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/conversations/{conversation}/customer-company/link', [ConversationCompanyController::class, 'link'])->name('conversations.customer-company.link');
     Route::post('/conversations/{conversation}/close', [ConversationController::class, 'close'])->name('conversations.close');
     Route::post('/conversations/{conversation}/reopen', [ConversationController::class, 'reopen'])->name('conversations.reopen');
+    Route::post('/conversations/{conversation}/automation/resume', [ConversationAutomationController::class, 'resumeWeb'])->name('conversations.automation.resume');
+    Route::post('/conversations/{conversation}/automation/reopen', [ConversationAutomationController::class, 'reopenWeb'])->name('conversations.automation.reopen');
     Route::delete('/conversations/{conversation}', [ConversationController::class, 'destroy'])->name('conversations.destroy');
     Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store'])->name('conversations.messages.store');
     Route::prefix('/conversations/{conversation}/scheduling')->name('conversations.scheduling.')->group(function () {

@@ -8,11 +8,13 @@ use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
+use App\Models\User;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\Scheduling\ServicesAutomationPolicy;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -65,31 +67,54 @@ class MobileConversationController extends Controller
         $page = $query->orderByDesc('last_message_at')->orderByDesc('id')->paginate(30);
 
         return response()->json([
-            'data' => $page->getCollection()->map(fn (Conversation $conversation) => [
-                'id' => $conversation->id,
-                'name' => $conversation->contact?->name ?: $conversation->contact?->phone ?: 'Contato',
-                'phone' => $conversation->contact?->phone,
-                'preview' => $conversation->last_message,
-                'last_message_at' => $conversation->last_message_at?->toISOString(),
-                'unread_count' => $conversation->unread_count,
-                'automation' => [
-                    'version' => (int) data_get($conversation->metadata, 'services_context.version', 0),
-                    'generation' => (int) data_get($conversation->metadata, 'services_context.generation', 0),
-                    'paused' => (bool) $conversation->requires_human || $conversation->assigned_user_id !== null,
-                    'enabled' => (bool) $conversation->bot_enabled,
-                    'can_resume' => ($conversation->requires_human || $conversation->assigned_user_id !== null)
-                        && $this->permissions->canReply($request->user(), $conversation)
-                        && $this->automation->enabled($conversation),
-                ],
-                'status' => $conversation->status,
-                'department' => $conversation->currentDepartment?->name,
-                'can_reply' => $this->permissions->canReply($request->user(), $conversation),
-                'can_claim' => $this->permissions->canAssign($request->user(), $conversation),
-                'can_close' => $this->permissions->canClose($request->user(), $conversation),
-            ])->values(),
+            'data' => $page->getCollection()->map(
+                fn (Conversation $conversation) => $this->conversationPayload($conversation, $request->user())
+            )->values(),
             'current_page' => $page->currentPage(),
             'last_page' => $page->lastPage(),
         ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function conversationPayload(Conversation $conversation, User $user): array
+    {
+        $engine = $this->automation->engine($conversation);
+        $contextKey = $engine === ServicesAutomationPolicy::ENGINE_V2 ? 'services_context' : 'guided_scheduling';
+        $context = (array) data_get($conversation->metadata, $contextKey, []);
+        $paused = (bool) $conversation->requires_human || $conversation->assigned_user_id !== null
+            || (bool) ($context['handoff'] ?? false);
+        $automationAvailable = $this->automation->enabledForConversation($conversation);
+        $canReply = $this->permissions->canReply($user, $conversation);
+        $canReopen = $this->permissions->canReopen($user, $conversation);
+        $canContinue = $automationAvailable && $context !== [] && ($context['stage'] ?? 'idle') !== 'idle'
+            && ! ($context['handoff'] ?? false)
+            && (! isset($context['expires_at']) || now()->lt(Carbon::parse($context['expires_at'])));
+
+        return [
+            'id' => $conversation->id,
+            'name' => $conversation->contact?->name ?: $conversation->contact?->phone ?: 'Contato',
+            'phone' => $conversation->contact?->phone,
+            'preview' => $conversation->last_message,
+            'last_message_at' => $conversation->last_message_at?->toISOString(),
+            'unread_count' => $conversation->unread_count,
+            'automation' => [
+                'version' => (int) ($context['version'] ?? 0),
+                'generation' => (int) ($context['generation'] ?? 0),
+                'paused' => $paused,
+                'enabled' => (bool) $conversation->bot_enabled && $automationAvailable,
+                'engine' => $engine,
+                'block_reason' => $this->automation->blockReason($conversation),
+                'can_resume' => $conversation->status !== 'closed' && $paused && $canReply && $automationAvailable,
+                'can_continue' => $canContinue,
+                'can_restart' => $automationAvailable,
+            ],
+            'status' => $conversation->status,
+            'department' => $conversation->currentDepartment?->name,
+            'can_reply' => $canReply,
+            'can_claim' => $this->permissions->canAssign($user, $conversation),
+            'can_close' => $this->permissions->canClose($user, $conversation),
+            'can_reopen' => $canReopen,
+        ];
     }
 
     public function messages(Request $request, Conversation $conversation): JsonResponse
@@ -107,9 +132,7 @@ class MobileConversationController extends Controller
         $user = $request->user();
 
         return response()->json([
-            'conversation' => ['id' => $conversation->id,
-                'can_reply' => $this->permissions->canReply($request->user(), $conversation),
-                'can_close' => $this->permissions->canClose($request->user(), $conversation)],
+            'conversation' => $this->conversationPayload($conversation, $user),
             'data' => $messages->map(fn (ConversationMessage $message) => [
                 'id' => $message->id,
                 'body' => $message->body,

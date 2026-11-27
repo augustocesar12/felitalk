@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\ConversationAutomationState;
 use App\Services\Messaging\ConversationAutomationStateResolver;
+use App\Services\Scheduling\ServicesAutomationPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -37,6 +38,10 @@ final class GuidedSchedulingTest extends TestCase
     public function test_full_flow_requires_confirmation_and_replay_does_not_duplicate_booking(): void
     {
         [$organization, $conversation, $app] = $this->fixture();
+        $this->assertNull(
+            app(ServicesAutomationPolicy::class)->blockReason($conversation, $app),
+            'The guided scheduling fixture must be commercially and operationally enabled.'
+        );
         ExternalReference::create(['organization_id' => $organization->id, 'entity_type' => Contact::class,
             'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
             'external_id' => '501']);
@@ -59,7 +64,9 @@ final class GuidedSchedulingTest extends TestCase
             };
         });
 
-        $this->step($conversation, $app, 'Quero agendar')->assertJsonPath('status', 'processed')->assertJsonPath('stage', 'service');
+        $first = $this->step($conversation, $app, 'Quero agendar');
+        $this->assertSame('processed', $first->json('status'), json_encode($first->json()));
+        $first->assertJsonPath('stage', 'service');
         $this->step($conversation, $app, '1')->assertJsonPath('stage', 'professional');
         $this->step($conversation, $app, '1')->assertJsonPath('stage', 'date');
         $this->step($conversation, $app, now()->addDays(2)->format('d/m/Y'))->assertJsonPath('stage', 'slot');
@@ -72,14 +79,17 @@ final class GuidedSchedulingTest extends TestCase
         $this->postJson('/api/v1/integrations/guided-scheduling/events', [
             'conversation_id' => $conversation->id,
             'message_id' => (int) data_get($conversation->fresh()->metadata, 'guided_scheduling.last_message_id'),
-        ], $this->headers($app))->assertJsonPath('status', 'replayed');
+        ], $this->headers($app))
+            ->assertJsonPath('status', 'duplicate_event')
+            ->assertJsonPath('processed', false)
+            ->assertJsonPath('block_reason', 'duplicate_event');
         $this->assertSame(1, Http::recorded(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'))->count());
         $this->assertSame(1, ConversationMessage::where('body', 'like', 'Agendamento confirmado:%')->count());
         Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments')
             && $request->hasHeader('Idempotency-Key') && $request['customer_id'] === 501);
     }
 
-    public function test_other_tenant_and_other_sender_are_ignored(): void
+    public function test_other_tenant_is_rejected_and_sender_is_not_restricted_by_pilot_number(): void
     {
         [$organization, $conversation, $app] = $this->fixture();
         config(['guided_scheduling.pilot_organization_id' => $organization->id]);
@@ -92,11 +102,14 @@ final class GuidedSchedulingTest extends TestCase
         $this->postJson('/api/v1/integrations/guided-scheduling/events', [
             'conversation_id' => $conversation->id, 'message_id' => $message->id,
         ], $this->headers($foreign))->assertNotFound();
+        Http::fake([
+            '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+            'https://example.test/message/sendText/*' => Http::response(['key' => ['id' => 'provider-1']]),
+        ]);
         config(['guided_scheduling.pilot_phone' => '5511000000000', 'guided_scheduling.restrict_pilot_phone' => true]);
         $this->postJson('/api/v1/integrations/guided-scheduling/events', [
             'conversation_id' => $conversation->id, 'message_id' => $message->id,
-        ], $this->headers($app))->assertJsonPath('status', 'outside_pilot');
-        Http::assertNothingSent();
+        ], $this->headers($app))->assertJsonPath('status', 'processed')->assertJsonPath('stage', 'service');
     }
 
     public function test_natural_request_keeps_tomorrow_afternoon_through_service_and_professional(): void
@@ -225,6 +238,42 @@ final class GuidedSchedulingTest extends TestCase
         $this->step($conversation, $app, 'Bom dia')->assertJsonPath('status', 'processed')->assertJsonPath('stage', 'home');
     }
 
+    public function test_structured_block_reasons_prevent_processing_without_mutation(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $human = User::factory()->create(['organization_id' => $organization->id]);
+
+        $conversation->update(['assigned_user_id' => $human->id]);
+        $this->step($conversation, $app, 'agendar')
+            ->assertJsonPath('processed', false)
+            ->assertJsonPath('block_reason', 'assigned_to_human');
+
+        $conversation->update([
+            'assigned_user_id' => null,
+            'requires_human' => true,
+            'metadata' => ['guided_scheduling' => ['handoff' => true]],
+        ]);
+        $this->step($conversation, $app, 'agendar')
+            ->assertJsonPath('processed', false)
+            ->assertJsonPath('block_reason', 'human_handoff_active');
+
+        $conversation->update(['requires_human' => false, 'metadata' => []]);
+        $conversation->whatsappInstance->update(['status' => 'disconnected']);
+        $this->step($conversation, $app, 'agendar')
+            ->assertJsonPath('processed', false)
+            ->assertJsonPath('block_reason', 'channel_inactive');
+
+        $conversation->whatsappInstance->update(['status' => 'connected']);
+        $organization->update(['settings' => array_replace_recursive($organization->settings ?? [], [
+            'feature_entitlements' => ['automation' => false],
+        ])]);
+        $this->step($conversation->fresh(), $app, 'agendar')
+            ->assertJsonPath('processed', false)
+            ->assertJsonPath('block_reason', 'entitlement_denied');
+
+        $this->assertNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.last_message_id'));
+    }
+
     public function test_unverified_contact_receives_menu_without_disclosing_bookings_and_handoff_stays_paused(): void
     {
         [, $conversation, $app] = $this->fixture();
@@ -234,7 +283,9 @@ final class GuidedSchedulingTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'erpro.example.test'));
         $this->step($conversation, $app, '4')->assertJsonPath('stage', 'idle');
         $this->assertTrue((bool) $conversation->fresh()->requires_human);
-        $this->step($conversation, $app, 'Bom dia')->assertJsonPath('status', 'human_or_channel_unavailable');
+        $this->step($conversation, $app, 'Bom dia')
+            ->assertJsonPath('status', 'blocked')
+            ->assertJsonPath('block_reason', 'human_handoff_active');
     }
 
     public function test_greeting_keeps_unfinished_session_and_does_not_create_booking(): void
@@ -271,7 +322,19 @@ final class GuidedSchedulingTest extends TestCase
 
     private function fixture(): array
     {
-        $organization = Organization::create(['name' => 'Piloto', 'is_active' => true, 'plan' => 'pro']);
+        $organization = Organization::create([
+            'name' => 'Piloto',
+            'is_active' => true,
+            'plan' => 'pro',
+            'settings' => [
+                'automation_engine' => 'external',
+                'feature_entitlements' => [
+                    'attendance' => true,
+                    'scheduling.enabled' => true,
+                    'automation' => true,
+                ],
+            ],
+        ]);
         config(['guided_scheduling.pilot_organization_id' => $organization->id]);
         $department = Department::create(['organization_id' => $organization->id, 'name' => 'Atendimento',
             'slug' => 'atendimento', 'is_default' => true, 'is_active' => true]);
