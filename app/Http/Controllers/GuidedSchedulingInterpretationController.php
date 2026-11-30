@@ -32,6 +32,8 @@ final class GuidedSchedulingInterpretationController extends Controller
         $stage = in_array($state['stage'] ?? null, self::STAGES, true)
             ? (string) $state['stage']
             : 'idle';
+        $automationBlockReason = $this->automation->blockReason($conversation, $app);
+        $shadowBlockReason = $this->automation->shadowBlockReason($conversation, $app);
 
         return response()->json([
             'schema_version' => 1,
@@ -41,7 +43,10 @@ final class GuidedSchedulingInterpretationController extends Controller
             'generation' => max(0, (int) ($state['generation'] ?? 0)),
             'stage' => $stage,
             'timezone' => $conversation->organization->timezone ?: 'America/Sao_Paulo',
-            'automation_allowed' => $this->automation->blockReason($conversation, $app) === null,
+            'automation_allowed' => $automationBlockReason === null,
+            'automation_block_reason' => $automationBlockReason,
+            'shadow_interpretation_allowed' => $shadowBlockReason === null,
+            'shadow_block_reason' => $shadowBlockReason,
             'service' => $this->selectionName($state['service'] ?? null),
             'professional' => $this->selectionName($state['professional'] ?? null),
             'requested_date' => $this->boundedString($state['requested_date'] ?? $state['date'] ?? null),
@@ -136,7 +141,7 @@ final class GuidedSchedulingInterpretationController extends Controller
                     'context_version' => $version,
                 ]);
             }
-            if ($reason = $this->automation->blockReason($conversation, $app)) {
+            if ($reason = $this->automation->shadowBlockReason($conversation, $app)) {
                 return response()->json([
                     'schema_version' => 1,
                     'event_id' => $data['event_id'],

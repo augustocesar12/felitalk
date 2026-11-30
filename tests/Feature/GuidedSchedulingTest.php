@@ -326,6 +326,9 @@ final class GuidedSchedulingTest extends TestCase
                 'generation' => 2,
                 'stage' => 'slot',
                 'automation_allowed' => true,
+                'automation_block_reason' => null,
+                'shadow_interpretation_allowed' => true,
+                'shadow_block_reason' => null,
                 'service' => 'Corte',
                 'professional' => 'Marinelle',
                 'requested_date' => '2026-12-02',
@@ -385,6 +388,78 @@ final class GuidedSchedulingTest extends TestCase
         $wrongTenant['organization_id'] = $conversation->organization_id + 1;
         $this->postJson('/api/v1/integrations/guided-scheduling/interpretations', $wrongTenant, $headers)
             ->assertForbidden();
+    }
+
+    public function test_shadow_interpretation_remains_available_while_live_engine_is_not_external(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_replace_recursive($organization->settings ?? [], [
+            'automation_engine' => 'internal',
+        ])]);
+        $message = $this->incoming($conversation, 'Quero cabelo e barba na segunda');
+        $payload = $this->structuredPayload($conversation, $message, 0);
+
+        $this->getJson('/api/v1/integrations/guided-scheduling/conversations/'.$conversation->id.'/context', $this->headers($app))
+            ->assertOk()
+            ->assertJson([
+                'automation_allowed' => false,
+                'automation_block_reason' => 'automation_disabled',
+                'shadow_interpretation_allowed' => true,
+                'shadow_block_reason' => null,
+            ]);
+
+        $this->postJson(
+            '/api/v1/integrations/guided-scheduling/interpretations',
+            $payload,
+            $this->headers($app) + ['Idempotency-Key' => $payload['event_id']]
+        )
+            ->assertOk()
+            ->assertJsonPath('status', 'shadow_validated')
+            ->assertJsonPath('processed', false);
+
+        $human = User::factory()->create(['organization_id' => $organization->id]);
+        $conversation->update(['assigned_user_id' => $human->id]);
+        $this->getJson('/api/v1/integrations/guided-scheduling/conversations/'.$conversation->id.'/context', $this->headers($app))
+            ->assertOk()
+            ->assertJson([
+                'shadow_interpretation_allowed' => false,
+                'shadow_block_reason' => 'assigned_to_human',
+            ]);
+    }
+
+    public function test_shadow_interpretation_preserves_operational_safety_boundaries(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $policy = app(ServicesAutomationPolicy::class);
+        $human = User::factory()->create(['organization_id' => $organization->id]);
+
+        $conversation->update(['assigned_user_id' => $human->id]);
+        $this->assertSame('assigned_to_human', $policy->shadowBlockReason($conversation->fresh(), $app));
+
+        $conversation->update([
+            'assigned_user_id' => null,
+            'metadata' => ['guided_scheduling' => ['handoff' => true]],
+        ]);
+        $this->assertSame('human_handoff_active', $policy->shadowBlockReason($conversation->fresh(), $app));
+
+        $conversation->update(['metadata' => []]);
+        $conversation->whatsappInstance->update(['status' => 'disconnected']);
+        $this->assertSame('channel_inactive', $policy->shadowBlockReason($conversation->fresh(), $app));
+
+        $conversation->whatsappInstance->update(['status' => 'connected']);
+        $organization->update(['settings' => array_replace_recursive($organization->settings ?? [], [
+            'feature_entitlements' => ['automation' => false],
+        ])]);
+        $this->assertSame('entitlement_denied', $policy->shadowBlockReason($conversation->fresh(), $app));
+
+        $organization->update(['settings' => array_replace_recursive($organization->settings ?? [], [
+            'feature_entitlements' => ['automation' => true],
+        ])]);
+        $app->update(['is_active' => false]);
+        $this->assertSame(
+            'integration_application_denied',
+            $policy->shadowBlockReason($conversation->fresh(), $app->fresh())
+        );
     }
 
     public function test_guided_turn_increments_context_version(): void
