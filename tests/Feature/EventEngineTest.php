@@ -19,6 +19,7 @@ use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Billing\ErproLicenseService;
+use App\Services\Messaging\AutomationOperationsService;
 use App\Services\Messaging\DomainEventBus;
 use App\Services\WhatsApp\OutboundMessageRetryService;
 use App\Tenancy\TenantContext;
@@ -307,6 +308,34 @@ class EventEngineTest extends TestCase
         (new DeliverDomainEvent($delivery->id))->handle();
         $this->assertSame('delivered', $delivery->fresh()->status);
         Http::assertSent(fn ($request) => $request->header('X-FeliTalk-Signature')[0] === hash_hmac('sha256', $request->header('X-FeliTalk-Timestamp')[0].'.'.$request->body(), 'shared-secret'));
+    }
+
+    public function test_receiver_connectivity_probe_uses_the_versioned_hmac_contract(): void
+    {
+        [$org] = $this->fixture();
+        config(['event_engine.webhook_hosts' => ['n8n.example.test']]);
+        $hook = AutomationWebhook::create([
+            'organization_id' => $org->id,
+            'name' => 'Shadow 1.9.4.1',
+            'event_name' => 'message.received',
+            'webhook_url' => 'https://n8n.example.test/hook',
+            'secret' => 'shared-secret',
+            'is_active' => true,
+        ]);
+        Http::fake(['*' => Http::response(['accepted' => true], 200)]);
+
+        $result = app(AutomationOperationsService::class)->test($hook);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('success', $hook->fresh()->last_test_status);
+        Http::assertSent(function ($request): bool {
+            $timestamp = $request->header('X-FeliTalk-Timestamp')[0] ?? '';
+
+            return ($request->header('X-FeliTalk-Signature-Version')[0] ?? null) === 'v1'
+                && ($request->header('X-FeliTalk-Test')[0] ?? null) === 'true'
+                && ($request->header('X-FeliTalk-Signature')[0] ?? null)
+                    === hash_hmac('sha256', $timestamp.'.'.$request->body(), 'shared-secret');
+        });
     }
 
     public function test_final_delivery_failure_creates_alert_and_activates_customer_fallback(): void

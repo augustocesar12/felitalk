@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "timezone": "America/Sao_Paulo",
+  "cases": [
+    {
+      "id": "greeting-only",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "idle",
+      "text": "Bom dia",
+      "expect": {
+        "intent": "greeting",
+        "confirmation_candidate": false,
+        "entities": {
+          "date": null,
+          "period": null,
+          "time": null
+        }
+      }
+    },
+    {
+      "id": "service-relative-date-period",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "idle",
+      "text": "Boa tarde, queria cortar o cabelo e fazer a barba amanhã de tarde",
+      "expect": {
+        "intent": "scheduling",
+        "entities": {
+          "service_query": "cabelo e barba",
+          "date": "2026-12-01",
+          "period": "afternoon",
+          "professional_preference": "unspecified"
+        }
+      }
+    },
+    {
+      "id": "named-professional-flexible",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "idle",
+      "text": "Quero com a Marinele na sexta, mas se ela não tiver horário pode ser outra pessoa",
+      "expect": {
+        "entities": {
+          "professional_query": "Marinele",
+          "professional_preference": "flexible"
+        }
+      }
+    },
+    {
+      "id": "complex-alternatives-do-not-cross-contaminate",
+      "occurred_at": "2026-11-27T23:00:31Z",
+      "stage": "idle",
+      "text": "Oi, boa noite, tudo bem? Então, eu queria cortar o cabelo semana que vem. Pensei na terça, mas acho que quarta seria melhor, depois das duas ou duas e meia. Preciso sair antes das cinco e meia. Queria fazer com a Mari ele, aquela que me atendeu da última vez. Se ela não tiver horário, pode ser outra pessoa também. Quanto fica para fazer a barba junto? Dependendo do valor, faço os dois. Se quarta não der, pode ser terça depois das quatro ou dia cinco pela manhã. Mas não precisa marcar ainda, só quero saber os horários e valores para confirmar depois.",
+      "expect": {
+        "intent": "catalog",
+        "requires_clarification": true,
+        "ambiguities": [
+          "multiple_dates",
+          "temporal_preferences_require_clarification",
+          "professional_needs_catalog_resolution"
+        ],
+        "entities": {
+          "service_query": "cabelo e barba",
+          "professional_query": "Mari ele",
+          "professional_preference": "flexible",
+          "date": null,
+          "period": null,
+          "time": null,
+          "time_relation": null
+        }
+      }
+    },
+    {
+      "id": "ordinal-only-in-active-offer",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "slot",
+      "text": "Pode ser o segundo",
+      "expect": {
+        "intent": "continuation",
+        "entities": {
+          "option_index": 2
+        }
+      }
+    },
+    {
+      "id": "weekday-is-not-an-ordinal-selection",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "slot",
+      "text": "Na segunda quero ver outro horário",
+      "expect": {
+        "entities": {
+          "option_index": null
+        }
+      }
+    },
+    {
+      "id": "natural-confirmation-pode-sim",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "confirm",
+      "text": "Pode sim",
+      "expect": {
+        "confirmation_candidate": true
+      }
+    },
+    {
+      "id": "natural-confirmation-fechado",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "confirm",
+      "text": "Fechado, pode agendar",
+      "expect": {
+        "confirmation_candidate": true
+      }
+    },
+    {
+      "id": "change-to-any-professional",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "professional",
+      "text": "Pode ser com outra pessoa",
+      "expect": {
+        "entities": {
+          "professional_query": null,
+          "professional_preference": "any"
+        }
+      }
+    },
+    {
+      "id": "cancel-overrides-confirmation-stage",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "confirm",
+      "text": "Na verdade, quero cancelar",
+      "expect": {
+        "intent": "cancel",
+        "confirmation_candidate": false
+      }
+    },
+    {
+      "id": "human-handoff",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "service",
+      "text": "Quero falar com uma pessoa",
+      "expect": {
+        "intent": "human",
+        "confirmation_candidate": false
+      }
+    }
+  ]
+}

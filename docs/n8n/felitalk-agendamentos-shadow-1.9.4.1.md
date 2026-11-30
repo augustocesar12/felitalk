@@ -2,9 +2,11 @@
 
 O candidato `FeliTalk_Agendamentos_Candidate_1.9.4.1_Shadow.json` preserva o caminho isolado da versão 1.9.4 e corrige o gate da IA: `enable_ai_shadow`, `enable_backend_context` e `enable_structured_backend` ficam `false` por padrão.
 
-SHA-256: `838017A8F55B67FC7CDB46E7258456B616366B331215BDE58B5D4C3139B1D062`.
+SHA-256: `A373913A36678F27082F0FB571727AE7233EE7839E22B4C91E4996BB49ADCAF8`.
 
 O export observado na instância em 30/11/2026 estava inativo, porém tinha `enable_ai_shadow:true`. Por isso, a execução manual sintética 309 percorreu o nó de IA. O candidato 1.9.4.1 exige ativação consciente de cada gate.
+
+Após a execução sintética 311, o parser foi endurecido para não combinar data, período e horário pertencentes a alternativas diferentes. No fixture complexo, as preferências temporais permanecem nulas e exigem esclarecimento; a preferência por “Mari ele” é classificada como flexível porque o cliente aceita outra pessoa. Intenções determinísticas fortes também não podem ser substituídas pela classificação candidata da IA.
 
 ## Contratos backend
 
