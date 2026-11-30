@@ -17,7 +17,10 @@ final class GuidedMessageInterpreter
     {
         $text = $this->normalize($message);
 
-        return (bool) preg_match('/\b(agendar|agendamento|marcar|reservar|reserva|horario|horarios|disponibilidade|vaga|vagas)\b/u', $text);
+        return (bool) preg_match(
+            '/\b(?:agendar|agendamento|marcar|reservar|reserva|horario|horarios|disponibilidade|vaga|vagas|cortar (?:o )?cabelo|corte (?:de )?cabelo|fazer (?:a )?barba|cabelo e (?:a )?barba)\b/u',
+            $text,
+        );
     }
 
     public function date(string $message, CarbonImmutable $receivedAt): ?string
