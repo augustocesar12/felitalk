@@ -242,6 +242,7 @@ final class GuidedSchedulingController extends Controller
                 $reply = 'Responda CONFIRMAR para criar a reserva ou CANCELAR para sair.';
             }
 
+            $state['version'] = max(0, (int) ($state['version'] ?? 0)) + 1;
             $state['last_message_id'] = $message->id;
             $state['updated_at'] = $message->created_at->toISOString();
             $metadata = $conversation->metadata ?? [];

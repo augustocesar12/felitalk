@@ -12,6 +12,7 @@ use App\Http\Controllers\ConversationMessageController;
 use App\Http\Controllers\ConversationSchedulingController;
 use App\Http\Controllers\EmbeddedSessionController;
 use App\Http\Controllers\GuidedSchedulingController;
+use App\Http\Controllers\GuidedSchedulingInterpretationController;
 use App\Http\Controllers\IntegrationCommandController;
 use App\Http\Controllers\MetaWhatsAppOnboardingController;
 use App\Http\Controllers\WhatsAppOnboardingController;
@@ -29,6 +30,9 @@ Route::prefix('v1/integrations')->middleware(['throttle:60,1', 'integration'])->
     Route::get('/conversations/{conversation}/messages', [IntegrationCommandController::class, 'messages']);
     Route::post('/commands', [IntegrationCommandController::class, 'store']);
     Route::post('/guided-scheduling/events', [GuidedSchedulingController::class, 'store']);
+    Route::get('/guided-scheduling/conversations/{conversation}/context', [GuidedSchedulingInterpretationController::class, 'context'])
+        ->whereNumber('conversation');
+    Route::post('/guided-scheduling/interpretations', [GuidedSchedulingInterpretationController::class, 'store']);
 });
 
 Route::post('/v1/embed/sessions', [EmbeddedSessionController::class, 'store'])
