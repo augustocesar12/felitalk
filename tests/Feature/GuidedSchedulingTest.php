@@ -302,6 +302,142 @@ final class GuidedSchedulingTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'erpro.example.test'));
     }
 
+    public function test_shadow_context_is_tenant_scoped_and_exposes_only_bounded_scheduling_state(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $conversation->update(['metadata' => ['guided_scheduling' => [
+            'version' => 4,
+            'generation' => 2,
+            'stage' => 'slot',
+            'service' => ['id' => 10, 'name' => 'Corte'],
+            'professional' => ['id' => 20, 'name' => 'Marinelle'],
+            'requested_date' => '2026-12-02',
+            'requested_period' => 'afternoon',
+            'offer' => ['id' => 'offer-1'],
+        ]]]);
+
+        $this->getJson('/api/v1/integrations/guided-scheduling/conversations/'.$conversation->id.'/context', $this->headers($app))
+            ->assertOk()
+            ->assertJson([
+                'schema_version' => 1,
+                'organization_id' => $organization->id,
+                'conversation_id' => $conversation->id,
+                'context_version' => 4,
+                'generation' => 2,
+                'stage' => 'slot',
+                'automation_allowed' => true,
+                'service' => 'Corte',
+                'professional' => 'Marinelle',
+                'requested_date' => '2026-12-02',
+                'requested_period' => 'afternoon',
+                'pending_offer_id' => 'offer-1',
+            ]);
+
+        $other = Organization::create(['name' => 'Outro tenant', 'is_active' => true, 'plan' => 'pro']);
+        $foreign = Conversation::create([
+            'organization_id' => $other->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'current_department_id' => $conversation->current_department_id,
+            'status' => 'waiting',
+            'origin' => 'whatsapp',
+        ]);
+        $this->getJson('/api/v1/integrations/guided-scheduling/conversations/'.$foreign->id.'/context', $this->headers($app))
+            ->assertNotFound();
+    }
+
+    public function test_structured_interpretation_shadow_validates_without_mutating_or_sending(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        $conversation->update(['metadata' => ['guided_scheduling' => [
+            'version' => 3,
+            'generation' => 1,
+            'stage' => 'date',
+            'service' => ['id' => 10, 'name' => 'Corte'],
+        ]]]);
+        $message = $this->incoming($conversation, 'Amanhã à tarde');
+        $before = $conversation->fresh()->metadata;
+        $payload = $this->structuredPayload($conversation, $message, 3);
+
+        $headers = $this->headers($app) + ['Idempotency-Key' => $payload['event_id']];
+        $this->postJson('/api/v1/integrations/guided-scheduling/interpretations', $payload, $headers)
+            ->assertOk()
+            ->assertJson([
+                'schema_version' => 1,
+                'event_id' => $payload['event_id'],
+                'processed' => false,
+                'status' => 'shadow_validated',
+                'stage' => 'date',
+                'context_version' => 3,
+                'reply_message_id' => null,
+            ]);
+        $this->assertSame($before, $conversation->fresh()->metadata);
+        $this->assertSame(1, ConversationMessage::where('conversation_id', $conversation->id)->count());
+        Http::assertNothingSent();
+
+        $stale = $payload;
+        $stale['expected_context_version'] = 2;
+        $this->postJson('/api/v1/integrations/guided-scheduling/interpretations', $stale, $headers)
+            ->assertConflict()
+            ->assertJsonPath('reason', 'stale_context')
+            ->assertJsonPath('context_version', 3);
+
+        $wrongTenant = $payload;
+        $wrongTenant['organization_id'] = $conversation->organization_id + 1;
+        $this->postJson('/api/v1/integrations/guided-scheduling/interpretations', $wrongTenant, $headers)
+            ->assertForbidden();
+    }
+
+    public function test_guided_turn_increments_context_version(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        Http::fake([
+            '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+        ]);
+
+        $this->step($conversation, $app, 'agendar')->assertJsonPath('stage', 'service');
+        $this->assertSame(1, data_get($conversation->fresh()->metadata, 'guided_scheduling.version'));
+        $this->step($conversation, $app, '99')->assertJsonPath('stage', 'service');
+        $this->assertSame(2, data_get($conversation->fresh()->metadata, 'guided_scheduling.version'));
+    }
+
+    private function structuredPayload(Conversation $conversation, ConversationMessage $message, int $version): array
+    {
+        return [
+            'schema_version' => 1,
+            'event_id' => 'evt-shadow-'.$message->id,
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'message_id' => $message->id,
+            'execution_id' => 'exec-shadow-1',
+            'expected_context_version' => $version,
+            'interpretation' => [
+                'schema_version' => 1,
+                'intent' => 'continuation',
+                'source' => 'rules',
+                'confidence' => 0.9,
+                'entities' => [
+                    'service_query' => null,
+                    'professional_query' => null,
+                    'professional_preference' => 'unspecified',
+                    'date' => '2026-12-01',
+                    'date_expression' => 'amanhã',
+                    'date_reason' => 'relative',
+                    'period' => 'afternoon',
+                    'clear_period' => false,
+                    'time' => null,
+                    'time_relation' => null,
+                    'option_index' => null,
+                ],
+                'confirmation_candidate' => false,
+                'requires_clarification' => false,
+                'ambiguities' => [],
+                'reference_date' => '2026-11-30',
+                'timezone' => 'America/Sao_Paulo',
+            ],
+        ];
+    }
+
     private function step(Conversation $conversation, IntegrationApplication $app, string $body)
     {
         $message = $this->incoming($conversation, $body);
