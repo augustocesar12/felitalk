@@ -14,6 +14,9 @@ final class GuidedMessageInterpreterTest extends TestCase
         $received = CarbonImmutable::parse('2026-11-17 09:00', 'America/Sao_Paulo');
 
         $this->assertTrue($interpreter->isSchedulingRequest('Tem horário disponível pra amanhã de tarde?'));
+        $this->assertTrue($interpreter->isSchedulingRequest(
+            'Bom dia, tudo bem? Quero cortar o cabelo e fazer a barba na segunda de tarde.',
+        ));
         $this->assertSame('2026-11-18', $interpreter->date('Tem horário disponível pra amanhã de tarde?', $received));
         $this->assertSame('afternoon', $interpreter->period('amanhã de tarde'));
         $this->assertSame('2026-11-17', $interpreter->date('hoje', $received));
