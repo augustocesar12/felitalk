@@ -28,6 +28,7 @@ class AutomationOperationsService
             $response = Http::connectTimeout(5)->timeout(15)->withoutRedirecting()->withHeaders([
                 'X-FeliTalk-Event-Id' => $eventId, 'X-FeliTalk-Timestamp' => $timestamp,
                 'X-FeliTalk-Signature' => hash_hmac('sha256', $timestamp.'.'.$body, $hook->secret),
+                'X-FeliTalk-Signature-Version' => 'v1',
                 'X-FeliTalk-Test' => 'true',
             ])->withBody($body, 'application/json')->post($hook->webhook_url);
             $status = $response->status();
