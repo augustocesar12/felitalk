@@ -45,6 +45,38 @@
       }
     },
     {
+      "id": "two-temporal-alternatives-are-preserved",
+      "occurred_at": "2026-11-30T12:00:00Z",
+      "stage": "idle",
+      "text": "Bom dia, tudo bem? Quero cortar o cabelo e a barba na segunda de tarde após as 14h ou na terça de manhã até às 10h",
+      "expect": {
+        "intent": "scheduling",
+        "requires_clarification": true,
+        "entities": {
+          "service_query": "cabelo e barba",
+          "date": null,
+          "period": null,
+          "time": null,
+          "temporal_alternatives": [
+            {
+              "date": "2026-12-07",
+              "date_expression": "segunda",
+              "period": "afternoon",
+              "time": "14:00",
+              "time_relation": "after"
+            },
+            {
+              "date": "2026-12-01",
+              "date_expression": "terca",
+              "period": "morning",
+              "time": "10:00",
+              "time_relation": "before"
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "complex-alternatives-do-not-cross-contaminate",
       "occurred_at": "2026-11-27T23:00:31Z",
       "stage": "idle",
