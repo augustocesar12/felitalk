@@ -129,4 +129,51 @@ final class ServicesAutomationPolicy
 
         return null;
     }
+
+    /**
+     * Authorizes read-only interpretation in shadow mode without requiring the
+     * tenant to switch its active automation engine to n8n_v2.
+     *
+     * This deliberately keeps the same tenant, channel, human handoff,
+     * commercial, application and entitlement boundaries used by the live
+     * automation. It only relaxes the active-engine/configuration requirement,
+     * because a shadow interpreter cannot send messages or mutate scheduling.
+     */
+    public function shadowBlockReason(
+        Conversation $conversation,
+        ?IntegrationApplication $application = null
+    ): ?string {
+        $organization = $conversation->organization;
+        $instance = $conversation->whatsappInstance;
+
+        if (! $instance?->is_active
+            || (int) $instance->organization_id !== (int) $organization->id
+            || ! in_array($instance->status, ['connected', 'online'], true)) {
+            return 'channel_inactive';
+        }
+        if ($conversation->assigned_user_id !== null) {
+            return 'assigned_to_human';
+        }
+        if (data_get($conversation->metadata, 'guided_scheduling.handoff') === true
+            || data_get($conversation->metadata, 'services_context.handoff') === true) {
+            return 'human_handoff_active';
+        }
+        if (! $organization->is_active || ! $organization->isCommerciallyAuthorized()) {
+            return 'commercial_authorization_denied';
+        }
+        if (! $application
+            || (int) $application->organization_id !== (int) $organization->id
+            || ! $application->is_active
+            || ($application->expires_at && $application->expires_at->isPast())
+            || ! in_array('messages:send', $application->permissions ?? [], true)) {
+            return 'integration_application_denied';
+        }
+        foreach (['attendance', 'scheduling.enabled', 'automation'] as $feature) {
+            if (! app(EntitlementService::class)->allows($organization, $feature)) {
+                return 'entitlement_denied';
+            }
+        }
+
+        return null;
+    }
 }
