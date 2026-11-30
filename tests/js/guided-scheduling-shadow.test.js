@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(currentDirectory, '..', '..');
 const workflow = JSON.parse(fs.readFileSync(
-  path.join(root, 'docs', 'n8n', 'FeliTalk_Agendamentos_Candidate_1.9.4.3_Shadow.json'),
+  path.join(root, 'docs', 'n8n', 'FeliTalk_Agendamentos_Candidate_1.9.5_Controlled_Bridge.json'),
   'utf8',
 ));
 const corpus = JSON.parse(fs.readFileSync(
