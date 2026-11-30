@@ -360,6 +360,7 @@ final class GuidedSchedulingTest extends TestCase
         $message = $this->incoming($conversation, 'Amanhã à tarde');
         $before = $conversation->fresh()->metadata;
         $payload = $this->structuredPayload($conversation, $message, 3);
+        $payload['interpretation']['source'] = 'rules_and_ai';
 
         $headers = $this->headers($app) + ['Idempotency-Key' => $payload['event_id']];
         $this->postJson('/api/v1/integrations/guided-scheduling/interpretations', $payload, $headers)
