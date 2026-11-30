@@ -74,7 +74,7 @@ final class GuidedSchedulingInterpretationController extends Controller
                 'unknown', 'greeting', 'scheduling', 'continuation', 'appointments', 'catalog',
                 'reschedule', 'cancel', 'human',
             ])],
-            'interpretation.source' => ['required', 'string', Rule::in(['rules', 'ai'])],
+            'interpretation.source' => ['required', 'string', Rule::in(['rules', 'ai', 'rules_and_ai'])],
             'interpretation.confidence' => ['required', 'numeric', 'between:0,1'],
             'interpretation.entities' => ['required', 'array'],
             'interpretation.entities.service_query' => ['nullable', 'string', 'max:250'],
