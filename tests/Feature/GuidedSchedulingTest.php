@@ -175,6 +175,39 @@ final class GuidedSchedulingTest extends TestCase
         Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
     }
 
+    public function test_natural_service_request_without_scheduling_keyword_is_not_ignored(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        Http::fake(function ($request) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+
+            return match (true) {
+                str_ends_with($path, '/services') => Http::response(['data' => [
+                    ['id' => '12', 'name' => 'Corte + barba'],
+                ]]),
+                str_ends_with($path, '/professionals') => Http::response(['data' => [
+                    ['id' => '20', 'name' => 'Lucas'],
+                ]]),
+                default => Http::response([], 404),
+            };
+        });
+
+        $response = $this->step(
+            $conversation,
+            $app,
+            'Bom dia, tudo bem? Quero cortar o cabelo e fazer a barba na segunda de tarde após as 14h.',
+        );
+
+        $response
+            ->assertJsonPath('status', 'processed')
+            ->assertJsonPath('processed', true)
+            ->assertJsonPath('stage', 'professional');
+        $this->assertStringContainsString(
+            'Corte + barba',
+            ConversationMessage::findOrFail($response->json('reply_message_id'))->body,
+        );
+    }
+
     public function test_guided_request_can_take_over_queue_after_human_department_transfer(): void
     {
         [$organization, $conversation, $app] = $this->fixture();
