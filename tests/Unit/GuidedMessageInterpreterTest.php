@@ -42,6 +42,14 @@ final class GuidedMessageInterpreterTest extends TestCase
         $slots = [['time' => '09:30'], ['time' => '15:30'], ['time' => '19:00']];
 
         $this->assertSame([['time' => '15:30']], $interpreter->slotsForPeriod($slots, 'afternoon'));
+        $this->assertSame(
+            [['time' => '15:30']],
+            $interpreter->slotsForPreference($slots, 'afternoon', '14:00', 'after'),
+        );
+        $this->assertSame(
+            [['time' => '09:30']],
+            $interpreter->slotsForPreference($slots, 'morning', '10:00', 'before'),
+        );
     }
 
     public function test_identifies_the_most_specific_catalog_service_without_guessing(): void

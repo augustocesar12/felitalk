@@ -17,7 +17,7 @@ use Illuminate\Validation\Rule;
  */
 final class GuidedSchedulingInterpretationController extends Controller
 {
-    private const STAGES = ['idle', 'home', 'service', 'professional', 'date', 'slot', 'confirm', 'resume'];
+    private const STAGES = ['idle', 'home', 'service', 'professional', 'date', 'date_alternative', 'slot', 'confirm', 'resume'];
 
     public function __construct(private readonly ServicesAutomationPolicy $automation) {}
 
@@ -90,6 +90,12 @@ final class GuidedSchedulingInterpretationController extends Controller
             'interpretation.entities.time' => ['nullable', 'date_format:H:i'],
             'interpretation.entities.time_relation' => ['nullable', 'string', Rule::in(['before', 'after', 'exact'])],
             'interpretation.entities.option_index' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'interpretation.entities.temporal_alternatives' => ['nullable', 'array', 'max:3'],
+            'interpretation.entities.temporal_alternatives.*.date' => ['required', 'date_format:Y-m-d'],
+            'interpretation.entities.temporal_alternatives.*.date_expression' => ['required', 'string', 'max:100'],
+            'interpretation.entities.temporal_alternatives.*.period' => ['nullable', 'string', Rule::in(['morning', 'afternoon', 'evening'])],
+            'interpretation.entities.temporal_alternatives.*.time' => ['nullable', 'date_format:H:i'],
+            'interpretation.entities.temporal_alternatives.*.time_relation' => ['nullable', 'string', Rule::in(['before', 'after', 'exact'])],
             'interpretation.confirmation_candidate' => ['required', 'boolean'],
             'interpretation.requires_clarification' => ['required', 'boolean'],
             'interpretation.ambiguities' => ['present', 'array', 'max:20'],

@@ -19,6 +19,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** One tenant-scoped n8n event advances one conversation turn. */
@@ -42,6 +43,29 @@ final class GuidedSchedulingController extends Controller
             'event_id' => ['nullable', 'string', 'max:100'],
             'organization_id' => ['nullable', 'integer'],
             'execution_id' => ['nullable', 'string', 'max:100'],
+            'interpretation' => ['nullable', 'array'],
+            'interpretation.schema_version' => ['required_with:interpretation', 'integer', Rule::in([1])],
+            'interpretation.intent' => ['required_with:interpretation', 'string', Rule::in([
+                'unknown', 'greeting', 'scheduling', 'continuation', 'appointments', 'catalog',
+                'reschedule', 'cancel', 'human',
+            ])],
+            'interpretation.entities' => ['required_with:interpretation', 'array'],
+            'interpretation.entities.service_query' => ['nullable', 'string', 'max:250'],
+            'interpretation.entities.professional_query' => ['nullable', 'string', 'max:250'],
+            'interpretation.entities.professional_preference' => ['nullable', 'string', Rule::in([
+                'required', 'flexible', 'unspecified', 'excluded', 'any', 'named',
+            ])],
+            'interpretation.entities.date' => ['nullable', 'date_format:Y-m-d'],
+            'interpretation.entities.period' => ['nullable', 'string', Rule::in(['morning', 'afternoon', 'evening'])],
+            'interpretation.entities.time' => ['nullable', 'date_format:H:i'],
+            'interpretation.entities.time_relation' => ['nullable', 'string', Rule::in(['before', 'after', 'exact'])],
+            'interpretation.entities.option_index' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'interpretation.entities.temporal_alternatives' => ['nullable', 'array', 'max:3'],
+            'interpretation.entities.temporal_alternatives.*.date' => ['required', 'date_format:Y-m-d'],
+            'interpretation.entities.temporal_alternatives.*.date_expression' => ['required', 'string', 'max:100'],
+            'interpretation.entities.temporal_alternatives.*.period' => ['nullable', 'string', Rule::in(['morning', 'afternoon', 'evening'])],
+            'interpretation.entities.temporal_alternatives.*.time' => ['nullable', 'date_format:H:i'],
+            'interpretation.entities.temporal_alternatives.*.time_relation' => ['nullable', 'string', Rule::in(['before', 'after', 'exact'])],
         ]);
         abort_if(isset($data['organization_id']) && (int) $data['organization_id'] !== (int) $app->organization_id, 403);
         abort_if(filled($data['event_id'] ?? null) && filled($request->header('Idempotency-Key'))
@@ -72,8 +96,14 @@ final class GuidedSchedulingController extends Controller
 
             $body = Str::lower(trim((string) $message->body));
             $body = preg_replace('/\s+/', ' ', $body);
+            $interpretation = (array) ($data['interpretation'] ?? []);
+            $structuredIntent = data_get($interpretation, 'intent');
+            $structuredScheduling = in_array($structuredIntent, ['scheduling', 'continuation'], true);
+            $structuredEntities = (array) data_get($interpretation, 'entities', []);
+            $temporalAlternatives = array_values((array) ($structuredEntities['temporal_alternatives'] ?? []));
             $greeting = $this->interpreter->isGreeting($body);
-            $human = in_array($body, ['atendente', 'humano', 'falar com atendente', 'falar com a equipe'], true);
+            $human = $structuredIntent === 'human'
+                || in_array($body, ['atendente', 'humano', 'falar com atendente', 'falar com a equipe'], true);
             if (isset($state['updated_at']) && Carbon::parse($state['updated_at'])->addMinutes(30)->lt($message->created_at)) {
                 $state = ['stage' => 'idle'];
                 $stage = 'idle';
@@ -101,10 +131,12 @@ final class GuidedSchedulingController extends Controller
                     $human = true;
                 }
             }
-            $consult = in_array($body, ['meus agendamentos', 'ver agendamento', 'ver meus agendamentos'], true);
-            $catalog = in_array($body, ['servicos e valores', 'serviços e valores'], true);
+            $consult = $structuredIntent === 'appointments'
+                || in_array($body, ['meus agendamentos', 'ver agendamento', 'ver meus agendamentos'], true);
+            $catalog = $structuredIntent === 'catalog'
+                || in_array($body, ['servicos e valores', 'serviços e valores'], true);
             if ($stage === 'idle' && ! $greeting && ! $human && ! $consult && ! $catalog
-                && ! $this->interpreter->isSchedulingRequest($body)) {
+                && ! $structuredScheduling && ! $this->interpreter->isSchedulingRequest($body)) {
                 return ['status' => 'ignored', 'processed' => false, 'block_reason' => 'not_scheduling',
                     'event_id' => $data['event_id'] ?? null];
             }
@@ -135,6 +167,54 @@ final class GuidedSchedulingController extends Controller
                 $conversation->requires_human = true;
                 $state = ['stage' => 'idle'];
                 $reply = 'Tudo bem, interrompi este agendamento. Se quiser começar novamente, escreva agendar.';
+            } elseif ($stage === 'idle' && count($temporalAlternatives) > 1) {
+                $services = $this->options($conversation, 'services');
+                $service = $this->interpreter->service((string) $message->body, $services);
+                $state = [
+                    'service_request' => mb_substr((string) $message->body, 0, 250),
+                    'service_query' => $structuredEntities['service_query'] ?? null,
+                    'professional_query' => $structuredEntities['professional_query'] ?? null,
+                    'professional_preference' => $structuredEntities['professional_preference'] ?? 'unspecified',
+                    'temporal_alternatives' => $temporalAlternatives,
+                ];
+                if ($service) {
+                    $state['service'] = $service;
+                    $reply = $this->offerAlternativeSlots($conversation, $state, 0);
+                } else {
+                    $state['stage'] = 'service';
+                    $state['services'] = $services;
+                    $reply = $this->menu('Qual serviço você deseja agendar?', $services);
+                }
+            } elseif ($stage === 'date_alternative') {
+                $optionIndex = $structuredEntities['option_index'] ?? filter_var($body, FILTER_VALIDATE_INT);
+                $alternatives = array_values((array) ($state['temporal_alternatives'] ?? []));
+                $selected = is_int($optionIndex) && $optionIndex >= 1 && $optionIndex <= count($alternatives)
+                    ? $alternatives[$optionIndex - 1]
+                    : null;
+                if (! $selected) {
+                    $reply = $this->temporalAlternativesMenu($alternatives, $state['service_query'] ?? null);
+                } else {
+                    $services = $this->options($conversation, 'services');
+                    $service = $this->interpreter->service((string) ($state['service_request'] ?? ''), $services);
+                    $preferences = [
+                        'requested_date' => $selected['date'],
+                        'requested_period' => $selected['period'] ?? null,
+                        'requested_time' => $selected['time'] ?? null,
+                        'requested_time_relation' => $selected['time_relation'] ?? null,
+                    ];
+                    if ($service) {
+                        $professionals = $this->options($conversation, 'professionals', ['service_id' => $service['id']]);
+                        $state = array_merge($preferences, [
+                            'stage' => 'professional',
+                            'service' => $service,
+                            'professionals' => $professionals,
+                        ]);
+                        $reply = $this->menu('Perfeito. Com qual profissional?', $professionals);
+                    } else {
+                        $state = array_merge($preferences, ['stage' => 'service', 'services' => $services]);
+                        $reply = $this->menu('Perfeito. Qual serviço você deseja agendar?', $services);
+                    }
+                }
             } elseif ($stage === 'idle') {
                 $services = $this->options($conversation, 'services');
                 $conversation->requires_human = false;
@@ -146,6 +226,11 @@ final class GuidedSchedulingController extends Controller
                 }
                 if ($period = $this->interpreter->period($body)) {
                     $state['requested_period'] = $period;
+                }
+                foreach (['date' => 'requested_date', 'period' => 'requested_period', 'time' => 'requested_time', 'time_relation' => 'requested_time_relation'] as $entity => $stateKey) {
+                    if (filled($structuredEntities[$entity] ?? null)) {
+                        $state[$stateKey] = $structuredEntities[$entity];
+                    }
                 }
                 $selected = $this->interpreter->service($body, $services);
                 if ($selected) {
@@ -164,20 +249,33 @@ final class GuidedSchedulingController extends Controller
                 if (! $selected) {
                     $reply = $this->menu('Escolha o número de um serviço:', $state['services'] ?? []);
                 } else {
-                    $professionals = $this->options($conversation, 'professionals', ['service_id' => $selected['id']]);
-                    $state = array_merge(array_intersect_key($state, array_flip(['requested_date', 'requested_period'])),
-                        ['stage' => 'professional', 'service' => $selected, 'professionals' => $professionals]);
-                    $reply = $this->menu('Com qual profissional?', $professionals);
+                    if (! empty($state['temporal_alternatives'])) {
+                        $state['service'] = $selected;
+                        unset($state['services']);
+                        $reply = $this->offerAlternativeSlots($conversation, $state, 0);
+                    } else {
+                        $professionals = $this->options($conversation, 'professionals', ['service_id' => $selected['id']]);
+                        $state = array_merge(array_intersect_key($state, array_flip(['requested_date', 'requested_period', 'requested_time', 'requested_time_relation'])),
+                            ['stage' => 'professional', 'service' => $selected, 'professionals' => $professionals]);
+                        $reply = $this->menu('Com qual profissional?', $professionals);
+                    }
                 }
             } elseif ($stage === 'professional') {
                 $selected = $this->choose($body, $state['professionals'] ?? []);
                 if (! $selected) {
                     $reply = $this->menu('Escolha o número de um profissional:', $state['professionals'] ?? []);
                 } else {
-                    $state = array_merge(array_intersect_key($state, array_flip(['requested_date', 'requested_period'])),
+                    $state = array_merge(array_intersect_key($state, array_flip(['requested_date', 'requested_period', 'requested_time', 'requested_time_relation'])),
                         ['stage' => 'date', 'service' => $state['service'], 'professional' => $selected]);
                     $reply = isset($state['requested_date'])
-                        ? $this->offerSlots($conversation, $state, $state['requested_date'], $state['requested_period'] ?? null)
+                        ? $this->offerSlots(
+                            $conversation,
+                            $state,
+                            $state['requested_date'],
+                            $state['requested_period'] ?? null,
+                            $state['requested_time'] ?? null,
+                            $state['requested_time_relation'] ?? null,
+                        )
                         : 'Qual data você prefere? Pode responder hoje, amanhã, dia 20 ou DD/MM/AAAA.';
                 }
             } elseif ($stage === 'date') {
@@ -187,18 +285,37 @@ final class GuidedSchedulingController extends Controller
                     $reply = 'Informe uma data futura: hoje, amanhã, dia 20 ou DD/MM/AAAA.';
                 } else {
                     $period = $this->interpreter->period($body) ?? $state['requested_period'] ?? null;
-                    $reply = $this->offerSlots($conversation, $state, $date, $period);
+                    $reply = $this->offerSlots(
+                        $conversation,
+                        $state,
+                        $date,
+                        $period,
+                        $structuredEntities['time'] ?? $state['requested_time'] ?? null,
+                        $structuredEntities['time_relation'] ?? $state['requested_time_relation'] ?? null,
+                    );
                 }
             } elseif ($stage === 'slot') {
-                $selected = $this->choose($body, $state['slots'] ?? []);
-                if (! $selected) {
-                    $reply = $this->menu('Escolha o número de um horário:', $state['slots'] ?? []);
+                $requestedAnotherAlternative = in_array($body, ['outra opcao', 'outra opção', 'ver outra opcao', 'ver outra opção'], true)
+                    && ! empty($state['temporal_alternatives']);
+                if ($requestedAnotherAlternative) {
+                    $reply = $this->offerAlternativeSlots(
+                        $conversation,
+                        $state,
+                        ((int) ($state['alternative_index'] ?? 0)) + 1,
+                    );
                 } else {
-                    $state['stage'] = 'confirm';
-                    $state['slot'] = $selected;
-                    $reply = sprintf('Confirma %s com %s em %s às %s? Responda CONFIRMAR para criar a reserva ou CANCELAR.',
-                        $state['service']['name'], $state['professional']['name'],
-                        Carbon::parse($state['date'])->format('d/m/Y'), $selected['name']);
+                    $selected = $this->choose($body, $state['slots'] ?? []);
+                    if (! $selected) {
+                        $reply = $this->menu('Escolha o número de um horário:', $state['slots'] ?? []);
+                    } else {
+                        $state['stage'] = 'confirm';
+                        $state['date'] = $selected['date'] ?? $state['date'] ?? null;
+                        $state['professional'] = $selected['professional'] ?? $state['professional'] ?? null;
+                        $state['slot'] = ['id' => $selected['id'], 'name' => $selected['time'] ?? $selected['name']];
+                        $reply = sprintf('Confirma %s com %s em %s às %s? Responda CONFIRMAR para criar a reserva ou CANCELAR.',
+                            $state['service']['name'], $state['professional']['name'],
+                            Carbon::parse($state['date'])->format('d/m/Y'), $state['slot']['name']);
+                    }
                 }
             } elseif ($stage === 'confirm' && $body === 'confirmar') {
                 $link = ExternalReference::query()->where([
@@ -340,17 +457,25 @@ final class GuidedSchedulingController extends Controller
         return $title."\n".implode("\n", $lines)."\nDigite o número ou ATENDENTE.";
     }
 
-    private function offerSlots(Conversation $conversation, array &$state, string $date, ?string $period): string
-    {
+    private function offerSlots(
+        Conversation $conversation,
+        array &$state,
+        string $date,
+        ?string $period,
+        ?string $time = null,
+        ?string $timeRelation = null,
+    ): string {
         $slots = $this->options($conversation, 'availability', [
             'service_id' => $state['service']['id'],
             'professional_id' => $state['professional']['id'], 'date' => $date,
         ]);
-        $slots = $this->interpreter->slotsForPeriod($slots, $period);
+        $slots = $this->interpreter->slotsForPreference($slots, $period, $time, $timeRelation);
         if ($slots === []) {
             $state['stage'] = 'date';
             unset($state['requested_date']);
             $state['requested_period'] = $period;
+            $state['requested_time'] = $time;
+            $state['requested_time_relation'] = $timeRelation;
 
             return 'Não há horários livres nessa data'.($period ? ' no período solicitado' : '').'. Informe outra data ou outro período.';
         }
@@ -358,10 +483,139 @@ final class GuidedSchedulingController extends Controller
         $state['stage'] = 'slot';
         $state['date'] = $date;
         $state['requested_period'] = $period;
+        $state['requested_time'] = $time;
+        $state['requested_time_relation'] = $timeRelation;
         $state['slots'] = array_map(fn (array $slot) => [
             'id' => (string) $slot['starts_at'], 'name' => (string) $slot['time'],
         ], $slots);
 
         return $this->menu('Horários disponíveis em '.Carbon::parse($date)->format('d/m/Y').':', $state['slots']);
+    }
+
+    private function temporalAlternativesMenu(array $alternatives, ?string $serviceQuery): string
+    {
+        $prefix = filled($serviceQuery) ? 'Entendi que você quer '.$serviceQuery.'. ' : '';
+        $labels = array_map(function (array $alternative, int $index): string {
+            $period = match ($alternative['period'] ?? null) {
+                'morning' => 'de manhã',
+                'afternoon' => 'à tarde',
+                'evening' => 'à noite',
+                default => null,
+            };
+            $time = match ($alternative['time_relation'] ?? null) {
+                'after' => 'após '.($alternative['time'] ?? ''),
+                'before' => 'até '.($alternative['time'] ?? ''),
+                'exact' => 'às '.($alternative['time'] ?? ''),
+                default => null,
+            };
+            $details = implode(', ', array_values(array_filter([$period, $time])));
+
+            return ($index + 1).'. '.ucfirst((string) $alternative['date_expression'])
+                .' ('.Carbon::parse($alternative['date'])->format('d/m').')'
+                .($details !== '' ? ', '.$details : '');
+        }, $alternatives, array_keys($alternatives));
+
+        return $prefix."Encontrei mais de uma opção. Qual você prefere?\n"
+            .implode("\n", $labels)."\nResponda com o número da opção ou ATENDENTE.";
+    }
+
+    private function offerAlternativeSlots(Conversation $conversation, array &$state, int $startIndex): string
+    {
+        $alternatives = array_values((array) ($state['temporal_alternatives'] ?? []));
+        $professionals = array_slice($this->options($conversation, 'professionals', [
+            'service_id' => $state['service']['id'],
+        ]), 0, 10);
+        $professionalQuery = Str::ascii(Str::lower(trim((string) ($state['professional_query'] ?? ''))));
+        if ($professionalQuery !== '') {
+            $matching = array_values(array_filter($professionals, function (array $professional) use ($professionalQuery): bool {
+                $name = Str::ascii(Str::lower((string) ($professional['name'] ?? '')));
+
+                return $name === $professionalQuery || str_contains($name, $professionalQuery);
+            }));
+            if ($matching !== []) {
+                $professionals = $matching;
+            } elseif (! in_array($state['professional_preference'] ?? null, ['flexible', 'any'], true)) {
+                $state['stage'] = 'professional';
+                $state['professionals'] = $professionals;
+
+                return $this->menu('Não encontrei o profissional informado. Com quem você prefere?', $professionals);
+            }
+        }
+
+        $unavailable = [];
+        for ($index = max(0, $startIndex); $index < count($alternatives); $index++) {
+            $alternative = $alternatives[$index];
+            $available = [];
+            foreach ($professionals as $professional) {
+                $slots = $this->options($conversation, 'availability', [
+                    'service_id' => $state['service']['id'],
+                    'professional_id' => $professional['id'],
+                    'date' => $alternative['date'],
+                ]);
+                foreach ($this->interpreter->slotsForPreference(
+                    $slots,
+                    $alternative['period'] ?? null,
+                    $alternative['time'] ?? null,
+                    $alternative['time_relation'] ?? null,
+                ) as $slot) {
+                    $available[] = [
+                        'id' => (string) $slot['starts_at'],
+                        'name' => (string) $slot['time'].' com '.$professional['name'],
+                        'time' => (string) $slot['time'],
+                        'date' => (string) $alternative['date'],
+                        'professional' => ['id' => $professional['id'], 'name' => $professional['name']],
+                    ];
+                }
+            }
+            usort($available, fn (array $left, array $right) => [$left['id'], $left['professional']['name'], $left['professional']['id']]
+                <=> [$right['id'], $right['professional']['name'], $right['professional']['id']]);
+            $distinct = [];
+            foreach ($available as $slot) {
+                $distinct[$slot['id']] ??= $slot;
+            }
+            $available = array_slice(array_values($distinct), 0, 3);
+            if ($available === []) {
+                $unavailable[] = $this->temporalAlternativeLabel($alternative);
+
+                continue;
+            }
+
+            $state['stage'] = 'slot';
+            $state['alternative_index'] = $index;
+            $state['slots'] = $available;
+            $prefix = $unavailable === [] ? '' : 'Não encontrei horários para '.implode(' nem ', $unavailable).".\n";
+            $lines = array_map(fn (array $slot, int $slotIndex) => ($slotIndex + 1).'. '.$slot['name'], $available, array_keys($available));
+            $hasAnother = $index + 1 < count($alternatives)
+                ? "\nSe nenhum servir, responda OUTRA OPÇÃO para consultar a próxima preferência."
+                : '';
+
+            return $prefix.'Tenho estes horários para '.$this->temporalAlternativeLabel($alternative).":\n"
+                .implode("\n", $lines).$hasAnother."\nResponda com o número do horário ou ATENDENTE.";
+        }
+
+        $state['stage'] = 'date';
+        unset($state['slots']);
+
+        return 'Não encontrei horários nas opções informadas. Você prefere outra data ou quer falar com a equipe?';
+    }
+
+    private function temporalAlternativeLabel(array $alternative): string
+    {
+        $period = match ($alternative['period'] ?? null) {
+            'morning' => 'de manhã',
+            'afternoon' => 'à tarde',
+            'evening' => 'à noite',
+            default => null,
+        };
+        $time = match ($alternative['time_relation'] ?? null) {
+            'after' => 'após '.($alternative['time'] ?? ''),
+            'before' => 'até '.($alternative['time'] ?? ''),
+            'exact' => 'às '.($alternative['time'] ?? ''),
+            default => null,
+        };
+
+        return ucfirst((string) $alternative['date_expression'])
+            .' ('.Carbon::parse($alternative['date'])->format('d/m').')'
+            .(($details = implode(', ', array_values(array_filter([$period, $time])))) !== '' ? ', '.$details : '');
     }
 }

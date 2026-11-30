@@ -208,6 +208,90 @@ final class GuidedSchedulingTest extends TestCase
         );
     }
 
+    public function test_structured_temporal_alternatives_are_presented_and_resumed_without_returning_to_menu(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        Http::fake(function ($request) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+
+            return match (true) {
+                str_ends_with($path, '/services') => Http::response(['data' => [
+                    ['id' => '12', 'name' => 'Corte + barba'],
+                ]]),
+                str_ends_with($path, '/professionals') => Http::response(['data' => [
+                    ['id' => '20', 'name' => 'Lucas'],
+                    ['id' => '21', 'name' => 'Marina'],
+                ]]),
+                str_ends_with($path, '/availability') && $request['date'] === '2026-12-07' && (int) $request['professional_id'] === 20 => Http::response(['data' => [
+                    ['time' => '13:30', 'starts_at' => '2026-12-07T13:30:00-03:00'],
+                    ['time' => '14:00', 'starts_at' => '2026-12-07T14:00:00-03:00'],
+                    ['time' => '15:30', 'starts_at' => '2026-12-07T15:30:00-03:00'],
+                ]]),
+                str_ends_with($path, '/availability') && $request['date'] === '2026-12-07' => Http::response(['data' => [
+                    ['time' => '14:30', 'starts_at' => '2026-12-07T14:30:00-03:00'],
+                    ['time' => '15:00', 'starts_at' => '2026-12-07T15:00:00-03:00'],
+                ]]),
+                str_ends_with($path, '/availability') && (int) $request['professional_id'] === 20 => Http::response(['data' => [
+                    ['time' => '09:00', 'starts_at' => '2026-12-01T09:00:00-03:00'],
+                    ['time' => '10:00', 'starts_at' => '2026-12-01T10:00:00-03:00'],
+                    ['time' => '10:30', 'starts_at' => '2026-12-01T10:30:00-03:00'],
+                ]]),
+                str_ends_with($path, '/availability') => Http::response(['data' => [
+                    ['time' => '08:30', 'starts_at' => '2026-12-01T08:30:00-03:00'],
+                    ['time' => '09:30', 'starts_at' => '2026-12-01T09:30:00-03:00'],
+                ]]),
+                str_contains($path, '/message/sendText/') => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+                default => Http::response([], 404),
+            };
+        });
+
+        $first = $this->stepWithInterpretation($conversation, $app,
+            'Bom dia, tudo bem? Quero cortar o cabelo e a barba na segunda de tarde após as 14h ou na terça de manhã até às 10h',
+            [
+                'schema_version' => 1,
+                'intent' => 'scheduling',
+                'entities' => [
+                    'service_query' => 'cabelo e barba',
+                    'temporal_alternatives' => [
+                        ['date' => '2026-12-07', 'date_expression' => 'segunda', 'period' => 'afternoon', 'time' => '14:00', 'time_relation' => 'after'],
+                        ['date' => '2026-12-01', 'date_expression' => 'terça', 'period' => 'morning', 'time' => '10:00', 'time_relation' => 'before'],
+                    ],
+                ],
+            ]);
+        $first->assertJsonPath('stage', 'slot')->assertJsonPath('processed', true);
+        $firstText = ConversationMessage::findOrFail($first->json('reply_message_id'))->body;
+        $this->assertStringContainsString('Tenho estes horários para Segunda (07/12), à tarde, após 14:00', $firstText);
+        $this->assertStringContainsString('1. 14:00 com Lucas', $firstText);
+        $this->assertStringContainsString('2. 14:30 com Marina', $firstText);
+        $this->assertStringContainsString('3. 15:00 com Marina', $firstText);
+        $this->assertStringNotContainsString('13:30', $firstText);
+        $this->assertStringContainsString('OUTRA OPÇÃO', $firstText);
+
+        $second = $this->stepWithInterpretation($conversation, $app, 'OUTRA OPÇÃO', [
+            'schema_version' => 1,
+            'intent' => 'unknown',
+            'entities' => ['option_index' => null],
+        ]);
+        $second->assertJsonPath('stage', 'slot')->assertJsonPath('processed', true);
+        $secondText = ConversationMessage::findOrFail($second->json('reply_message_id'))->body;
+        $this->assertStringContainsString('Tenho estes horários para Terça (01/12), de manhã, até 10:00', $secondText);
+        $this->assertStringContainsString('1. 08:30 com Marina', $secondText);
+        $this->assertStringContainsString('2. 09:00 com Lucas', $secondText);
+        $this->assertStringContainsString('3. 09:30 com Marina', $secondText);
+        $this->assertStringNotContainsString('10:30', $secondText);
+
+        $third = $this->stepWithInterpretation($conversation, $app, '1', [
+            'schema_version' => 1,
+            'intent' => 'continuation',
+            'entities' => ['option_index' => 1],
+        ]);
+        $third->assertJsonPath('stage', 'confirm')->assertJsonPath('processed', true);
+        $thirdText = ConversationMessage::findOrFail($third->json('reply_message_id'))->body;
+        $this->assertStringContainsString('Marina', $thirdText);
+        $this->assertStringContainsString('01/12/2026', $thirdText);
+        $this->assertStringContainsString('08:30', $thirdText);
+    }
+
     public function test_guided_request_can_take_over_queue_after_human_department_transfer(): void
     {
         [$organization, $conversation, $app] = $this->fixture();
@@ -563,6 +647,24 @@ final class GuidedSchedulingTest extends TestCase
             'department_id' => $conversation->current_department_id, 'direction' => 'inbound',
             'sender_type' => 'contact', 'message_type' => 'text', 'status' => 'received',
             'contact_phone' => '5517997461609', 'body' => $body]);
+    }
+
+    private function stepWithInterpretation(
+        Conversation $conversation,
+        IntegrationApplication $app,
+        string $body,
+        array $interpretation,
+    ) {
+        $message = $this->incoming($conversation, $body);
+        $eventId = 'structured-turn-'.$message->id;
+
+        return $this->postJson('/api/v1/integrations/guided-scheduling/events', [
+            'conversation_id' => $conversation->id,
+            'message_id' => $message->id,
+            'event_id' => $eventId,
+            'organization_id' => $conversation->organization_id,
+            'interpretation' => $interpretation,
+        ], $this->headers($app) + ['Idempotency-Key' => $eventId]);
     }
 
     private function fixture(): array
