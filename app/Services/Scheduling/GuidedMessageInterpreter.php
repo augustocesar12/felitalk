@@ -124,6 +124,31 @@ final class GuidedMessageInterpreter
         }));
     }
 
+    public function slotsForPreference(
+        array $slots,
+        ?string $period,
+        ?string $time,
+        ?string $relation,
+    ): array {
+        $slots = $this->slotsForPeriod($slots, $period);
+        if ($time === null || ! in_array($relation, ['before', 'after', 'exact'], true)) {
+            return $slots;
+        }
+
+        return array_values(array_filter($slots, function (array $slot) use ($time, $relation): bool {
+            $candidate = substr((string) ($slot['time'] ?? ''), 0, 5);
+            if (! preg_match('/^\d{2}:\d{2}$/', $candidate)) {
+                return false;
+            }
+
+            return match ($relation) {
+                'before' => $candidate <= $time,
+                'after' => $candidate >= $time,
+                'exact' => $candidate === $time,
+            };
+        }));
+    }
+
     private function normalize(string $message): string
     {
         return preg_replace('/\s+/', ' ', Str::ascii(Str::lower(trim($message))));
