@@ -104,6 +104,7 @@ final class GuidedSchedulingTest extends TestCase
         ], $this->headers($foreign))->assertNotFound();
         Http::fake([
             '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+            'https://example.test/message/sendButtons/*' => Http::response([], 404),
             'https://example.test/message/sendText/*' => Http::response(['key' => ['id' => 'provider-1']]),
         ]);
         config(['guided_scheduling.pilot_phone' => '5511000000000', 'guided_scheduling.restrict_pilot_phone' => true]);
@@ -263,7 +264,7 @@ final class GuidedSchedulingTest extends TestCase
         $this->assertStringContainsString('Tenho estes horários para Segunda (07/12), à tarde, após 14:00', $firstText);
         $this->assertStringContainsString('1. 14:00 com Lucas', $firstText);
         $this->assertStringContainsString('2. 14:30 com Marina', $firstText);
-        $this->assertStringContainsString('3. 15:00 com Marina', $firstText);
+        $this->assertStringNotContainsString('3. 15:00 com Marina', $firstText);
         $this->assertStringNotContainsString('13:30', $firstText);
         $this->assertStringContainsString('OUTRA OPÇÃO', $firstText);
 
@@ -309,6 +310,7 @@ final class GuidedSchedulingTest extends TestCase
 
         Http::fake([
             '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+            'https://example.test/message/sendButtons/*' => Http::response(['key' => ['id' => 'provider-buttons-1']]),
             'https://example.test/message/sendText/*' => Http::response(['key' => ['id' => 'provider-1']]),
         ]);
         $replyId = $this->step($conversation, $app, 'agendar')->assertJsonPath('stage', 'service')
@@ -594,6 +596,55 @@ final class GuidedSchedulingTest extends TestCase
         $this->assertSame(2, data_get($conversation->fresh()->metadata, 'guided_scheduling.version'));
     }
 
+    public function test_date_prompt_accepts_short_answers_and_exposes_versioned_actions(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        $conversation->whatsappInstance->update([
+            'settings' => ['interactive_buttons_enabled' => true],
+        ]);
+        $expectedDate = now('America/Sao_Paulo')->day(3);
+        if ($expectedDate->isBefore(now('America/Sao_Paulo')->startOfDay())) {
+            $expectedDate = $expectedDate->addMonth();
+        }
+        Http::fake(function ($request) use ($expectedDate) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+
+            return match (true) {
+                str_ends_with($path, '/services') => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+                str_ends_with($path, '/professionals') => Http::response(['data' => [['id' => '20', 'name' => 'Marinelle']]]),
+                str_ends_with($path, '/availability') => Http::response(['data' => [[
+                    'time' => '14:30', 'starts_at' => $expectedDate->format('Y-m-d').'T14:30:00-03:00',
+                ]]]),
+                str_contains($path, '/message/sendButtons/') => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+                str_contains($path, '/message/sendText/') => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+                default => Http::response([], 404),
+            };
+        });
+
+        $service = $this->step($conversation, $app, 'agendar')->assertJsonPath('stage', 'service');
+        $serviceMessage = ConversationMessage::findOrFail($service->json('reply_message_id'));
+        $serviceButton = data_get($serviceMessage->payload, 'interactive.options.0.id');
+        $this->assertSame('guided:service:1:choice-1', $serviceButton);
+
+        $professional = $this->stepInteractive($conversation, $app, $serviceButton, 'Corte')
+            ->assertJsonPath('stage', 'professional');
+        $professionalButton = data_get(
+            ConversationMessage::findOrFail($professional->json('reply_message_id'))->payload,
+            'interactive.options.0.id',
+        );
+        $date = $this->stepInteractive($conversation, $app, $professionalButton, 'Marinelle')
+            ->assertJsonPath('stage', 'date');
+        $dateMessage = ConversationMessage::findOrFail($date->json('reply_message_id'));
+        $this->assertSame('guided:date:3:tomorrow', data_get($dateMessage->payload, 'interactive.options.1.id'));
+
+        $slot = $this->step($conversation, $app, '3')->assertJsonPath('stage', 'slot');
+        $slotMessage = ConversationMessage::findOrFail($slot->json('reply_message_id'));
+        $this->assertStringContainsString($expectedDate->format('d/m/Y'), $slotMessage->body);
+        $this->assertSame('guided:slot:4:choice-1', data_get($slotMessage->payload, 'interactive.options.0.id'));
+        Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/availability')
+            && $request['date'] === $expectedDate->format('Y-m-d'));
+    }
+
     private function structuredPayload(Conversation $conversation, ConversationMessage $message, int $version): array
     {
         return [
@@ -649,6 +700,20 @@ final class GuidedSchedulingTest extends TestCase
             'contact_phone' => '5517997461609', 'body' => $body]);
     }
 
+    private function stepInteractive(
+        Conversation $conversation,
+        IntegrationApplication $app,
+        string $replyId,
+        string $title,
+    ) {
+        $message = $this->incoming($conversation, $title);
+        $message->forceFill(['payload' => ['interactive_reply' => ['id' => $replyId, 'title' => $title]]])->save();
+
+        return $this->postJson('/api/v1/integrations/guided-scheduling/events', [
+            'conversation_id' => $conversation->id, 'message_id' => $message->id,
+        ], $this->headers($app))->assertOk();
+    }
+
     private function stepWithInterpretation(
         Conversation $conversation,
         IntegrationApplication $app,
@@ -687,7 +752,8 @@ final class GuidedSchedulingTest extends TestCase
             'slug' => 'atendimento', 'is_default' => true, 'is_active' => true]);
         $instance = WhatsappInstance::create(['organization_id' => $organization->id, 'name' => 'Canal',
             'provider' => 'evolution_go', 'instance_key' => 'pilot', 'base_url' => 'https://example.test',
-            'api_key' => 'test', 'status' => 'connected', 'is_active' => true]);
+            'api_key' => 'test', 'settings' => ['interactive_buttons_enabled' => false],
+            'status' => 'connected', 'is_active' => true]);
         $contact = Contact::create(['organization_id' => $organization->id, 'name' => 'Cliente',
             'phone' => '5517997461609', 'is_active' => true]);
         $conversation = Conversation::create(['organization_id' => $organization->id,

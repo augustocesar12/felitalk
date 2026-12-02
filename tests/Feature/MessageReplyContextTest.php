@@ -79,6 +79,84 @@ class MessageReplyContextTest extends TestCase
             && data_get($request->data(), 'context.message_id') === 'wamid.meta.original');
     }
 
+    public function test_meta_and_native_evolution_send_versioned_quick_reply_buttons(): void
+    {
+        [$metaConversation] = $this->fixture('whatsapp_cloud_api');
+        Http::fake(['https://graph.facebook.com/v23.0/123456/messages' => Http::response([
+            'messages' => [['id' => 'wamid.meta.buttons']],
+        ])]);
+
+        app(TenantContext::class)->run($metaConversation->organization, fn () => app(WhatsAppCloudApiService::class)->sendQuickReplies(
+            $metaConversation->whatsappInstance,
+            $metaConversation->contact->phone,
+            'Qual data você prefere?',
+            [
+                ['id' => 'guided:date:4:today', 'title' => 'Hoje'],
+                ['id' => 'guided:date:4:tomorrow', 'title' => 'Amanhã'],
+                ['id' => 'guided:date:4:day-after-tomorrow', 'title' => 'Depois de amanhã'],
+            ],
+        ));
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://graph.facebook.com/v23.0/123456/messages'
+            && $request['type'] === 'interactive'
+            && data_get($request->data(), 'interactive.type') === 'button'
+            && data_get($request->data(), 'interactive.action.buttons.1.reply.id') === 'guided:date:4:tomorrow');
+
+        [$evolutionConversation] = $this->fixture('evolution_go', ['driver' => 'evolution_go_native']);
+        Http::fake(['https://evolution.example.test/send/button' => Http::response([
+            'data' => ['Info' => ['ID' => 'evolution-buttons']],
+        ])]);
+
+        app(TenantContext::class)->run($evolutionConversation->organization, fn () => app(EvolutionGoService::class)->sendQuickReplies(
+            $evolutionConversation->whatsappInstance,
+            $evolutionConversation->contact->phone,
+            'Confirma o horário?',
+            [
+                ['id' => 'guided:confirm:8:confirm', 'title' => 'Confirmar'],
+                ['id' => 'guided:confirm:8:cancel', 'title' => 'Cancelar'],
+            ],
+        ));
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://evolution.example.test/send/button'
+            && data_get($request->data(), 'buttons.0.type') === 'reply'
+            && data_get($request->data(), 'buttons.0.id') === 'guided:confirm:8:confirm'
+            && data_get($request->data(), 'buttons.1.displayText') === 'Cancelar');
+    }
+
+    public function test_provider_parsers_preserve_interactive_reply_identifiers(): void
+    {
+        $meta = app(WhatsAppCloudApiService::class)->parseIncomingMessage([
+            'entry' => [['changes' => [['value' => [
+                'metadata' => ['phone_number_id' => '123456'],
+                'messages' => [[
+                    'from' => '5511999999999',
+                    'id' => 'wamid.button',
+                    'type' => 'interactive',
+                    'interactive' => ['button_reply' => [
+                        'id' => 'guided:date:4:tomorrow',
+                        'title' => 'Amanhã',
+                    ]],
+                ]],
+            ]]]]],
+        ]);
+        $this->assertSame('guided:date:4:tomorrow', $meta['interactive_reply_id']);
+        $this->assertSame('Amanhã', $meta['interactive_reply_title']);
+
+        $evolution = app(EvolutionGoService::class)->parseIncomingMessage([
+            'event' => 'ButtonClick',
+            'instanceId' => 'main',
+            'data' => [
+                'messageId' => 'evo-button',
+                'from' => '5511999999999@s.whatsapp.net',
+                'buttonId' => 'guided:slot:7:choice-2',
+                'buttonText' => '14:30',
+                'timestamp' => now()->timestamp,
+            ],
+        ]);
+        $this->assertSame('guided:slot:7:choice-2', $evolution['interactive_reply_id']);
+        $this->assertSame('14:30', $evolution['interactive_reply_title']);
+    }
+
     public function test_inbound_reply_is_linked_to_local_message_without_cross_tenant_lookup(): void
     {
         [$conversation] = $this->fixture('evolution_go');

@@ -31,15 +31,28 @@ final readonly class EvolutionAdapter implements MessagingProvider
 
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
+        $interactive = is_array($message->metadata['interactive'] ?? null)
+            ? $message->metadata['interactive']
+            : null;
+        $interactiveEnabled = (bool) data_get($message->instance->settings, 'interactive_buttons_enabled', true);
         $result = $message->media === null
-            ? $this->legacy->sendText(
-                $message->instance,
-                $message->recipientIdentity,
-                (string) $message->content,
-                $message->replyTo,
-                $message->metadata['reply_participant'] ?? null,
-                $message->metadata['reply_body'] ?? null,
-            )
+            ? ($interactiveEnabled && $interactive !== null && ($interactive['type'] ?? null) === 'quick_reply'
+                ? $this->legacy->sendQuickReplies(
+                    $message->instance,
+                    $message->recipientIdentity,
+                    (string) ($interactive['body'] ?? $message->content),
+                    (array) ($interactive['options'] ?? []),
+                    $message->replyTo,
+                    $message->metadata['reply_participant'] ?? null,
+                )
+                : $this->legacy->sendText(
+                    $message->instance,
+                    $message->recipientIdentity,
+                    (string) $message->content,
+                    $message->replyTo,
+                    $message->metadata['reply_participant'] ?? null,
+                    $message->metadata['reply_body'] ?? null,
+                ))
             : $this->legacy->sendAttachment(
                 $message->instance,
                 $message->recipientIdentity,
