@@ -14,6 +14,7 @@ use App\Models\Organization;
 use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Mobile\ErproMobileIdentityProvisioner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -773,6 +774,71 @@ class MobilePilotApiTest extends TestCase
         Http::assertSent(fn ($request) => $request->method() === 'PATCH'
             && str_ends_with($request->url(), '/management/reminder-settings')
             && $request['actor_id'] === (string) $manager->id && $request['actor_role'] === 'manager');
+    }
+
+    public function test_manager_creates_professional_access_with_tenant_scoped_conversations(): void
+    {
+        $organization = Organization::create(['name' => 'Comercial', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
+        $other = Organization::create(['name' => 'Outra', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$organization->id]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        $manager = User::factory()->create([
+            'organization_id' => $organization->id, 'role' => User::ROLE_MANAGER, 'is_active' => true,
+        ]);
+        $commercial = Department::create(['organization_id' => $organization->id, 'name' => 'Comercial', 'slug' => 'comercial', 'is_active' => true]);
+        $agenda = Department::create(['organization_id' => $organization->id, 'name' => 'Agenda', 'slug' => 'agenda', 'is_active' => true]);
+        $foreign = Department::create(['organization_id' => $other->id, 'name' => 'Outro', 'slug' => 'outro', 'is_active' => true]);
+        Http::fake([
+            '*/management/professionals' => Http::response(['data' => [
+                'id' => '55', 'name' => 'Ana Profissional',
+                'access' => ['enabled' => true, 'invitation_status' => 'sent', 'user' => [
+                    'id' => '901', 'name' => 'Ana Profissional',
+                    'email' => 'ana@example.test', 'role' => 'attendant',
+                ]],
+            ]], 201),
+        ]);
+        $headers = ['Authorization' => 'Bearer '.$manager->createToken('mobile', ['mobile'])->plainTextToken];
+
+        $this->postJson('/api/v1/mobile/scheduling/management/professionals', [
+            'name' => 'Ana Profissional',
+            'email' => 'ana@example.test',
+            'access' => ['enabled' => true, 'scope' => 'all_departments', 'send_invitation' => true],
+        ], $headers)->assertCreated()
+            ->assertJsonPath('data.access.conversation_scope', 'all_departments');
+
+        $reference = ExternalReference::query()->where([
+            'organization_id' => $organization->id, 'system' => 'erpro',
+            'resource_type' => 'user', 'external_id' => '901',
+        ])->sole();
+        $professional = User::query()->findOrFail($reference->entity_id);
+        $this->assertSame(User::ROLE_ATTENDANT, $professional->role);
+        $this->assertEqualsCanonicalizing(
+            [$commercial->id, $agenda->id],
+            $professional->departments()->pluck('departments.id')->all(),
+        );
+        $this->assertNotContains($foreign->id, $professional->departments()->pluck('departments.id')->all());
+
+        $newDepartment = Department::create([
+            'organization_id' => $organization->id,
+            'name' => 'Pós-venda',
+            'slug' => 'pos-venda',
+            'is_active' => true,
+        ]);
+        app(ErproMobileIdentityProvisioner::class)->provision($organization, [
+            'id' => '901',
+            'name' => 'Ana Profissional',
+            'email' => 'ana@example.test',
+            'role' => 'attendant',
+        ]);
+        $this->assertContains($newDepartment->id, $professional->departments()->pluck('departments.id')->all());
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/management/professionals')
+            && $request->method() === 'POST'
+            && $request['access']['scope'] === 'all_departments'
+            && $request['actor_id'] === (string) $manager->id);
     }
 
     public function test_manual_payment_requires_erpro_identity_and_forwards_server_user_id(): void

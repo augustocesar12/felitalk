@@ -3,23 +3,23 @@
 namespace App\Http\Controllers\Api\Mobile;
 
 use App\Http\Controllers\Controller;
-use App\Models\ExternalReference;
 use App\Models\Organization;
 use App\Models\User;
+use App\Services\Mobile\ErproMobileIdentityProvisioner;
 use App\Services\Mobile\MobileAccessPolicy;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class MobileAuthController extends Controller
 {
-    public function erproExchange(Request $request, ErproSchedulingClient $erpro, SchedulingAccess $access, MobileAccessPolicy $mobileAccess): JsonResponse
+    public function erproExchange(Request $request, ErproSchedulingClient $erpro, SchedulingAccess $access,
+        MobileAccessPolicy $mobileAccess, ErproMobileIdentityProvisioner $provisioner): JsonResponse
     {
         $data = $request->validate([
             'ticket' => ['required', 'string', 'size:80'],
@@ -34,34 +34,7 @@ class MobileAuthController extends Controller
             abort($exception->status, $exception->getMessage());
         }
         abort_unless(($remote['tenant_external_id'] ?? null) === $data['tenant_external_id'], 403);
-        $identity = $remote['user'] ?? [];
-        $erproId = (string) ($identity['id'] ?? '');
-        $email = Str::lower(trim((string) ($identity['email'] ?? '')));
-        $role = $identity['role'] ?? null;
-        abort_unless($erproId !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)
-            && in_array($role, [User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_ATTENDANT], true), 403);
-
-        $user = DB::transaction(function () use ($organization, $identity, $erproId, $email, $role) {
-            Organization::query()->whereKey($organization->id)->lockForUpdate()->firstOrFail();
-            $reference = ExternalReference::query()->where([
-                'organization_id' => $organization->id, 'entity_type' => User::class,
-                'system' => 'erpro', 'resource_type' => 'user', 'external_id' => $erproId,
-            ])->first();
-            $user = $reference ? User::query()->findOrFail($reference->entity_id) : null;
-            abort_if($user && ((int) $user->organization_id !== (int) $organization->id || ! $user->is_active || $user->role !== $role),
-                403, 'O vínculo deste usuário precisa ser revisado pelo administrador.');
-            if (! $user) {
-                $internalEmail = 'erpro-'.substr(hash('sha256', $organization->id.':'.$erproId), 0, 32).'@mobile.felitalk.invalid';
-                $user = User::create(['organization_id' => $organization->id, 'name' => (string) ($identity['name'] ?? $email),
-                    'email' => $internalEmail, 'password' => Str::random(64), 'role' => $role, 'is_active' => true]);
-            }
-            if (! $reference) {
-                ExternalReference::create(['organization_id' => $organization->id, 'entity_type' => User::class,
-                    'entity_id' => $user->id, 'system' => 'erpro', 'resource_type' => 'user', 'external_id' => $erproId]);
-            }
-
-            return $user;
-        }, 3);
+        $user = $provisioner->provision($organization, $remote['user'] ?? []);
         abort_unless($access->enabledForOrganization($user), 403);
         $token = $user->createToken('mobile:erpro:'.$data['device_name'], ['mobile'], now()->addHours(8));
 

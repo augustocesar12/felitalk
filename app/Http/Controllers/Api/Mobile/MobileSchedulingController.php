@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Mobile;
 use App\Http\Controllers\Controller;
 use App\Models\ExternalReference;
 use App\Models\User;
+use App\Services\Mobile\ErproMobileIdentityProvisioner;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
@@ -18,6 +19,7 @@ final class MobileSchedulingController extends Controller
     public function __construct(
         private readonly SchedulingAccess $access,
         private readonly ErproSchedulingClient $erpro,
+        private readonly ErproMobileIdentityProvisioner $identityProvisioner,
     ) {}
 
     public function appointments(Request $request): JsonResponse
@@ -120,18 +122,24 @@ final class MobileSchedulingController extends Controller
     public function createManagedProfessional(Request $request): JsonResponse
     {
         $user = $this->manager($request);
+        $payload = $this->professionalPayload($request);
+        $remote = $this->call(fn () => $this->erpro->post($user->organization, $user,
+            'management/professionals', [...$payload, ...$this->managementActor($user)]));
+        $this->provisionProfessionalAccess($user, $remote, $payload['access'] ?? null);
 
-        return response()->json($this->call(fn () => $this->erpro->post($user->organization, $user,
-            'management/professionals', [...$this->professionalPayload($request), ...$this->managementActor($user)])), 201);
+        return response()->json($remote, 201);
     }
 
     public function updateManagedProfessional(Request $request, string $professional): JsonResponse
     {
         $user = $this->manager($request);
-
-        return response()->json($this->call(fn () => $this->erpro->patch($user->organization, $user,
+        $payload = $this->professionalPayload($request, true);
+        $remote = $this->call(fn () => $this->erpro->patch($user->organization, $user,
             'management/professionals/'.rawurlencode($professional),
-            [...$this->professionalPayload($request, true), ...$this->managementActor($user)])));
+            [...$payload, ...$this->managementActor($user)]));
+        $this->provisionProfessionalAccess($user, $remote, $payload['access'] ?? null);
+
+        return response()->json($remote);
     }
 
     public function putProfessionalSchedule(Request $request, string $professional, string $weekday): JsonResponse
@@ -333,7 +341,24 @@ final class MobileSchedulingController extends Controller
             'sort_order' => ['sometimes', 'integer'],
             'service_ids' => ['sometimes', 'array'],
             'service_ids.*' => ['integer', 'distinct'],
+            'access' => ['sometimes', 'array'],
+            'access.enabled' => ['required_with:access', 'boolean'],
+            'access.scope' => ['required_if:access.enabled,true', Rule::in(['all_departments'])],
+            'access.send_invitation' => ['sometimes', 'boolean'],
         ]);
+    }
+
+    private function provisionProfessionalAccess(User $actor, array &$remote, ?array $access): void
+    {
+        if (! ($access['enabled'] ?? false)) {
+            return;
+        }
+
+        $identity = data_get($remote, 'data.access.user');
+        abort_unless(is_array($identity), 502, 'O ERPRO não retornou a identidade do profissional.');
+        $user = $this->identityProvisioner->provision($actor->organization, $identity);
+        $this->identityProvisioner->grantConversationAccess($user, $access);
+        data_set($remote, 'data.access.conversation_scope', 'all_departments');
     }
 
     public function searchCustomers(Request $request): JsonResponse
