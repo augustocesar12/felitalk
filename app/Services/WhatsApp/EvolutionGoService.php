@@ -157,6 +157,7 @@ class EvolutionGoService
         }
 
         $text = $this->extractText($message, $data);
+        $interactiveReply = $this->extractInteractiveReply($message, $data);
         $messageType = $this->detectMessageType($message, $data);
         $sharedContacts = $this->extractSharedContacts($message, $data);
         $replyContext = $this->extractReplyContext($message, $data);
@@ -205,6 +206,8 @@ class EvolutionGoService
                 ?? $payload['profile_picture_url']
                 ?? null,
             'body' => $text,
+            'interactive_reply_id' => $interactiveReply['id'] ?? null,
+            'interactive_reply_title' => $interactiveReply['title'] ?? null,
             'message_type' => $messageType,
             'shared_contacts' => $sharedContacts,
             'media_url' => $this->resolveInboundMediaReference(
@@ -286,7 +289,14 @@ class EvolutionGoService
             'photo_url' => null,
             'body' => $message['conversation']
                 ?? $message['extendedTextMessage']['text']
+                ?? $data['buttonText']
                 ?? (is_array($mediaNode) ? ($mediaNode['caption'] ?? null) : null),
+            'interactive_reply_id' => filled($data['buttonId'] ?? null)
+                ? mb_substr(trim((string) $data['buttonId']), 0, 256)
+                : null,
+            'interactive_reply_title' => filled($data['buttonText'] ?? null)
+                ? mb_substr(trim((string) $data['buttonText']), 0, 250)
+                : null,
             'message_type' => in_array($messageType, ['text', 'image', 'audio', 'video', 'document', 'sticker'], true) ? $messageType : 'unknown',
             'shared_contacts' => [],
             'media_url' => $mediaUrl,
@@ -753,6 +763,72 @@ class EvolutionGoService
         ];
     }
 
+    /** @param array<int, array{id:string,title:string}> $options */
+    public function sendQuickReplies(
+        WhatsappInstance $instance,
+        string $phone,
+        string $body,
+        array $options,
+        ?string $replyToExternalId = null,
+        ?string $replyParticipant = null,
+    ): array {
+        $this->assertOutboundAllowed($instance);
+        $buttons = collect($options)->take(3)->map(fn (array $option): array => [
+            'type' => 'reply',
+            'displayText' => mb_substr(trim((string) $option['title']), 0, 20),
+            'id' => mb_substr(trim((string) $option['id']), 0, 256),
+        ])->filter(fn (array $button): bool => $button['id'] !== '' && $button['displayText'] !== '')->values()->all();
+        if ($buttons === []) {
+            return $this->sendText($instance, $phone, $body, $replyToExternalId, $replyParticipant);
+        }
+
+        $settings = $instance->settings ?? [];
+        $nativeGo = ($settings['driver'] ?? null) === 'evolution_go_native';
+        $path = $settings['send_button_path'] ?? ($nativeGo ? '/send/button' : '/message/sendButtons/{instance}');
+        $endpoint = rtrim($instance->base_url, '/').($nativeGo ? $path : str_replace('{instance}', $instance->instance_key, $path));
+        $timeoutSeconds = min(120, max(5, (int) ($settings['send_timeout_seconds'] ?? AutomationSettingsService::DEFAULT_SEND_TIMEOUT_SECONDS)));
+        $recipient = $this->resolveRecipient($instance, $phone, $nativeGo);
+        $payload = [
+            'number' => $recipient['number'],
+            'description' => $body,
+            'buttons' => $buttons,
+        ];
+        if (! $recipient['format_jid']) {
+            $payload['formatJid'] = false;
+        }
+        if (filled($replyToExternalId)) {
+            $payload['quoted'] = array_filter([
+                'messageId' => $replyToExternalId,
+                'participant' => $replyParticipant,
+            ], static fn (mixed $value): bool => filled($value));
+        }
+
+        $startedAt = microtime(true);
+        $response = Http::withHeaders(array_filter([
+            'apikey' => (string) $instance->api_key,
+            'instanceId' => $nativeGo ? $instance->remote_instance_id : null,
+            'Content-Type' => 'application/json',
+        ]))->acceptJson()->asJson()->connectTimeout(10)->timeout($timeoutSeconds)->post($endpoint, $payload);
+
+        // A rejected interactive endpoint has no provider effect; preserve a
+        // usable text fallback for older Evolution installations.
+        if (in_array($response->status(), [400, 404, 405, 422], true)) {
+            return $this->sendText($instance, $phone, $body, $replyToExternalId, $replyParticipant);
+        }
+
+        $responseBody = $response->json() ?? $response->body();
+
+        return [
+            'ok' => $response->successful(),
+            'status' => $response->status(),
+            'body' => $responseBody,
+            'external_message_id' => $this->extractExternalMessageId($responseBody),
+            'endpoint' => $endpoint,
+            'elapsed_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            'timeout_seconds' => $timeoutSeconds,
+        ];
+    }
+
     private function testNativeGoConnection(WhatsappInstance $instance, int $timeoutSeconds): array
     {
         $endpoint = rtrim($instance->base_url, '/').'/instance/status';
@@ -850,6 +926,30 @@ class EvolutionGoService
             ?? $data['buttonText']
             ?? $data['buttonId']
             ?? null;
+    }
+
+    /** @return array{id:string,title:string}|null */
+    private function extractInteractiveReply(array $message, array $data): ?array
+    {
+        $id = $data['buttonId']
+            ?? $data['selectedButtonId']
+            ?? $message['buttonsResponseMessage']['selectedButtonId']
+            ?? $message['listResponseMessage']['singleSelectReply']['selectedRowId']
+            ?? null;
+        if (! is_string($id) || trim($id) === '') {
+            return null;
+        }
+
+        $title = $data['buttonText']
+            ?? $data['selectedDisplayText']
+            ?? $message['buttonsResponseMessage']['selectedDisplayText']
+            ?? $message['listResponseMessage']['title']
+            ?? '';
+
+        return [
+            'id' => mb_substr(trim($id), 0, 256),
+            'title' => mb_substr(trim((string) $title), 0, 250),
+        ];
     }
 
     /**

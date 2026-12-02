@@ -50,6 +50,12 @@ class MessageService
         if (filled($messageData['provider_jid'] ?? null)) {
             $payload['provider_jid'] = $messageData['provider_jid'];
         }
+        if (filled($messageData['interactive_reply_id'] ?? null)) {
+            $payload['interactive_reply'] = [
+                'id' => (string) $messageData['interactive_reply_id'],
+                'title' => (string) ($messageData['interactive_reply_title'] ?? $messageData['body'] ?? ''),
+            ];
+        }
         $payload['realtime'] = array_filter([
             'correlation_id' => request()?->attributes->get('correlation_id'),
             'provider_received_at' => filled($messageData['received_at'] ?? null)

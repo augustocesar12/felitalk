@@ -45,8 +45,7 @@ class CloudApiWebhookTest extends TestCase
         Log::spy();
         $this->app['env'] = 'production';
         $this->postSigned($this->payload())->assertUnauthorized();
-        Log::shouldHaveReceived('error')->withArgs(fn ($message, $context) =>
-            $message === 'Meta webhook signature verification is not configured.'
+        Log::shouldHaveReceived('error')->withArgs(fn ($message, $context) => $message === 'Meta webhook signature verification is not configured.'
             && ! str_contains(json_encode($context), 'app-secret')
         )->once();
         $this->assertDatabaseCount('conversation_messages', 0);
@@ -225,6 +224,9 @@ class CloudApiWebhookTest extends TestCase
             'message_type' => 'text',
             'body' => 'Ver produtos',
         ]);
+        $message = ConversationMessage::query()->where('external_message_id', 'wamid.interactive.001')->sole();
+        $this->assertSame('products', data_get($message->payload, 'interactive_reply.id'));
+        $this->assertSame('Ver produtos', data_get($message->payload, 'interactive_reply.title'));
     }
 
     public function test_it_reconciles_outbound_message_status_from_cloud_api_webhook(): void
@@ -325,6 +327,7 @@ class CloudApiWebhookTest extends TestCase
     private function postSigned(array $payload)
     {
         $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
         return $this->call('POST', '/webhooks/whatsapp-cloud-api', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $json, 'app-secret'),

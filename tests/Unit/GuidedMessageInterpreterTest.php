@@ -36,6 +36,22 @@ final class GuidedMessageInterpreterTest extends TestCase
         $this->assertNull($interpreter->date('01/11/2026', $received));
     }
 
+    public function test_date_prompt_accepts_bare_day_short_date_and_weekdays(): void
+    {
+        $interpreter = new GuidedMessageInterpreter;
+        $received = CarbonImmutable::parse('2026-12-02 12:00', 'America/Sao_Paulo');
+
+        $this->assertSame('2026-12-03', $interpreter->dateAnswer('3', $received));
+        $this->assertSame('2026-12-02', $interpreter->dateAnswer('02/12', $received));
+        $this->assertSame('2026-12-03', $interpreter->dateAnswer('quinta', $received));
+        $this->assertSame('2026-12-03', $interpreter->dateAnswer('quinta-feira', $received));
+        $this->assertSame('2026-12-07', $interpreter->dateAnswer('segunda', $received));
+        $this->assertSame('2027-01-03', $interpreter->dateAnswer(
+            '3',
+            CarbonImmutable::parse('2026-12-10 12:00', 'America/Sao_Paulo'),
+        ));
+    }
+
     public function test_period_filters_available_slots(): void
     {
         $interpreter = new GuidedMessageInterpreter;
