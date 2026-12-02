@@ -80,6 +80,7 @@ final class GuidedSchedulingController extends Controller
         $result = DB::transaction(function () use ($conversation, $message, $app, $data) {
             $conversation = Conversation::query()->lockForUpdate()->findOrFail($conversation->id);
             $state = (array) data_get($conversation->metadata, 'guided_scheduling', []);
+            $contextVersion = max(0, (int) ($state['version'] ?? 0));
             if ($message->id <= (int) ($state['last_message_id'] ?? 0)) {
                 return ['status' => 'duplicate_event', 'processed' => false, 'block_reason' => 'duplicate_event',
                     'stage' => $state['stage'] ?? 'idle', 'event_id' => $data['event_id'] ?? null];
@@ -96,6 +97,13 @@ final class GuidedSchedulingController extends Controller
 
             $body = Str::lower(trim((string) $message->body));
             $body = preg_replace('/\s+/', ' ', $body);
+            if ($buttonAction = $this->guidedButtonAction(
+                data_get($message->payload, 'interactive_reply.id'),
+                $stage,
+                $contextVersion,
+            )) {
+                $body = $buttonAction;
+            }
             $interpretation = (array) ($data['interpretation'] ?? []);
             $structuredIntent = data_get($interpretation, 'intent');
             $structuredScheduling = in_array($structuredIntent, ['scheduling', 'continuation'], true);
@@ -280,7 +288,7 @@ final class GuidedSchedulingController extends Controller
                 }
             } elseif ($stage === 'date') {
                 $receivedAt = CarbonImmutable::parse($message->created_at)->setTimezone($conversation->organization->timezone ?: 'America/Sao_Paulo');
-                $date = $this->interpreter->date($body, $receivedAt);
+                $date = $this->interpreter->dateAnswer($body, $receivedAt);
                 if (! $date) {
                     $reply = 'Informe uma data futura: hoje, amanhã, dia 20 ou DD/MM/AAAA.';
                 } else {
@@ -359,16 +367,24 @@ final class GuidedSchedulingController extends Controller
                 $reply = 'Responda CONFIRMAR para criar a reserva ou CANCELAR para sair.';
             }
 
-            $state['version'] = max(0, (int) ($state['version'] ?? 0)) + 1;
+            $state['version'] = $contextVersion + 1;
             $state['last_message_id'] = $message->id;
             $state['updated_at'] = $message->created_at->toISOString();
             $metadata = $conversation->metadata ?? [];
             $metadata['guided_scheduling'] = $state;
             $conversation->metadata = $metadata;
             $conversation->save();
+            $outboundPayload = ['source' => 'guided_scheduling', 'incoming_message_id' => $message->id];
+            if ($quickReplies = $this->quickReplies($state, $reply)) {
+                $outboundPayload['interactive'] = [
+                    'type' => 'quick_reply',
+                    'body' => $reply,
+                    'options' => $quickReplies,
+                ];
+            }
             $outbound = $this->outbound->createSystemText($conversation, $reply,
                 OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
-                ['source' => 'guided_scheduling', 'incoming_message_id' => $message->id],
+                $outboundPayload,
                 idempotencyKey: 'guided-scheduling:'.$conversation->id.':'.$message->id);
             if ($outbound->status === 'pending') {
                 $this->outbound->request($outbound);
@@ -433,6 +449,9 @@ final class GuidedSchedulingController extends Controller
     private function choose(string $answer, array $options): ?array
     {
         $index = filter_var($answer, FILTER_VALIDATE_INT);
+        if ($index === false && preg_match('/^(\d+)[\s.)-]/', $answer, $matches)) {
+            $index = (int) $matches[1];
+        }
 
         if ($index !== false && $index >= 1 && $index <= count($options)) {
             return $options[$index - 1];
@@ -487,7 +506,7 @@ final class GuidedSchedulingController extends Controller
         $state['requested_time_relation'] = $timeRelation;
         $state['slots'] = array_map(fn (array $slot) => [
             'id' => (string) $slot['starts_at'], 'name' => (string) $slot['time'],
-        ], $slots);
+        ], array_slice($slots, 0, 3));
 
         return $this->menu('Horários disponíveis em '.Carbon::parse($date)->format('d/m/Y').':', $state['slots']);
     }
@@ -573,7 +592,8 @@ final class GuidedSchedulingController extends Controller
             foreach ($available as $slot) {
                 $distinct[$slot['id']] ??= $slot;
             }
-            $available = array_slice(array_values($distinct), 0, 3);
+            $hasAnotherAlternative = $index + 1 < count($alternatives);
+            $available = array_slice(array_values($distinct), 0, $hasAnotherAlternative ? 2 : 3);
             if ($available === []) {
                 $unavailable[] = $this->temporalAlternativeLabel($alternative);
 
@@ -585,7 +605,7 @@ final class GuidedSchedulingController extends Controller
             $state['slots'] = $available;
             $prefix = $unavailable === [] ? '' : 'Não encontrei horários para '.implode(' nem ', $unavailable).".\n";
             $lines = array_map(fn (array $slot, int $slotIndex) => ($slotIndex + 1).'. '.$slot['name'], $available, array_keys($available));
-            $hasAnother = $index + 1 < count($alternatives)
+            $hasAnother = $hasAnotherAlternative
                 ? "\nSe nenhum servir, responda OUTRA OPÇÃO para consultar a próxima preferência."
                 : '';
 
@@ -617,5 +637,95 @@ final class GuidedSchedulingController extends Controller
         return ucfirst((string) $alternative['date_expression'])
             .' ('.Carbon::parse($alternative['date'])->format('d/m').')'
             .(($details = implode(', ', array_values(array_filter([$period, $time])))) !== '' ? ', '.$details : '');
+    }
+
+    private function guidedButtonAction(mixed $replyId, string $stage, int $version): ?string
+    {
+        if (! is_string($replyId) || ! preg_match('/^guided:([a-z_]+):(\d+):([a-z0-9_-]+)$/', $replyId, $matches)) {
+            return null;
+        }
+        if ($matches[1] !== $stage || (int) $matches[2] !== $version) {
+            return '__expired_button__';
+        }
+
+        return match ($matches[3]) {
+            'other' => 'outra opção',
+            'confirm' => 'confirmar',
+            'cancel' => 'cancelar',
+            'today' => 'hoje',
+            'tomorrow' => 'amanhã',
+            'day-after-tomorrow' => 'depois de amanhã',
+            'human' => 'atendente',
+            default => preg_match('/^choice-(\d+)$/', $matches[3], $choice) ? $choice[1] : null,
+        };
+    }
+
+    /** @return array<int, array{id:string,title:string}> */
+    private function quickReplies(array $state, string $reply): array
+    {
+        $stage = (string) ($state['stage'] ?? 'idle');
+        $version = max(0, (int) ($state['version'] ?? 0));
+        $choice = fn (string $action, string $title): array => [
+            'id' => 'guided:'.$stage.':'.$version.':'.$action,
+            'title' => mb_substr($title, 0, 20),
+        ];
+
+        return match ($stage) {
+            'home' => [
+                $choice('choice-1', 'Agendar horário'),
+                $choice('choice-2', 'Meus agendamentos'),
+                $choice('human', 'Falar com equipe'),
+            ],
+            'resume' => [
+                $choice('choice-1', 'Continuar'),
+                $choice('choice-2', 'Começar novamente'),
+                $choice('choice-3', 'Falar com equipe'),
+            ],
+            'service' => $this->optionQuickReplies($choice, (array) ($state['services'] ?? [])),
+            'professional' => $this->optionQuickReplies($choice, (array) ($state['professionals'] ?? [])),
+            'date' => [
+                $choice('today', 'Hoje'),
+                $choice('tomorrow', 'Amanhã'),
+                $choice('day-after-tomorrow', 'Depois de amanhã'),
+            ],
+            'slot' => $this->slotQuickReplies($choice, $state),
+            'confirm' => [
+                $choice('confirm', 'Confirmar'),
+                $choice('cancel', 'Cancelar'),
+            ],
+            default => [],
+        };
+    }
+
+    /** @param callable(string,string):array $choice */
+    private function optionQuickReplies(callable $choice, array $options): array
+    {
+        if ($options === [] || count($options) > 3) {
+            return [];
+        }
+
+        return array_map(
+            fn (array $option, int $index): array => $choice('choice-'.($index + 1), (string) ($option['name'] ?? 'Opção '.($index + 1))),
+            $options,
+            array_keys($options),
+        );
+    }
+
+    /** @param callable(string,string):array $choice */
+    private function slotQuickReplies(callable $choice, array $state): array
+    {
+        $options = array_map(
+            fn (array $slot, int $index): array => $choice('choice-'.($index + 1), (string) ($slot['name'] ?? 'Horário '.($index + 1))),
+            array_slice((array) ($state['slots'] ?? []), 0, 3),
+            array_keys(array_slice((array) ($state['slots'] ?? []), 0, 3)),
+        );
+        $hasAnother = ! empty($state['temporal_alternatives'])
+            && ((int) ($state['alternative_index'] ?? 0)) + 1 < count((array) $state['temporal_alternatives']);
+        if ($hasAnother) {
+            $options = array_slice($options, 0, 2);
+            $options[] = $choice('other', 'Outros horários');
+        }
+
+        return $options;
     }
 }

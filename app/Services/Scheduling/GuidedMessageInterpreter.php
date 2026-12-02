@@ -46,21 +46,37 @@ final class GuidedMessageInterpreter
                 $date = CarbonImmutable::create($year, $month, $day, 0, 0, 0, $receivedAt->timezone);
             }
         } elseif (preg_match('/\bdia\s+(\d{1,2})\b/u', $text, $matches)) {
-            $day = (int) $matches[1];
-            for ($offset = 0; $offset <= 3; $offset++) {
-                $month = $today->startOfMonth()->addMonths($offset);
-                if (checkdate($month->month, $day, $month->year)) {
-                    $candidate = $month->day($day);
-                    if ($candidate->gte($today)) {
-                        $date = $candidate;
-                        break;
-                    }
-                }
-            }
+            $date = $this->dayOfMonth((int) $matches[1], $today);
+        } elseif (preg_match('/\b(domingo|segunda(?:-feira)?|terca(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sabado)\b/u', $text, $matches)) {
+            $weekday = match (true) {
+                $matches[1] === 'domingo' => 0,
+                str_starts_with($matches[1], 'segunda') => 1,
+                str_starts_with($matches[1], 'terca') => 2,
+                str_starts_with($matches[1], 'quarta') => 3,
+                str_starts_with($matches[1], 'quinta') => 4,
+                str_starts_with($matches[1], 'sexta') => 5,
+                default => 6,
+            };
+            $date = $today->addDays(($weekday - $today->dayOfWeek + 7) % 7);
         }
 
         return $date && $date->gte($today) && $date->lte($today->addMonths(3))
             ? $date->format('Y-m-d') : null;
+    }
+
+    /** Resolve a direct answer to a date prompt, including a bare day number. */
+    public function dateAnswer(string $message, CarbonImmutable $receivedAt): ?string
+    {
+        if ($date = $this->date($message, $receivedAt)) {
+            return $date;
+        }
+
+        $text = $this->normalize($message);
+        if (! preg_match('/^(\d{1,2})$/', $text, $matches)) {
+            return null;
+        }
+
+        return $this->dayOfMonth((int) $matches[1], $receivedAt->startOfDay())?->format('Y-m-d');
     }
 
     public function period(string $message): ?string
@@ -152,5 +168,22 @@ final class GuidedMessageInterpreter
     private function normalize(string $message): string
     {
         return preg_replace('/\s+/', ' ', Str::ascii(Str::lower(trim($message))));
+    }
+
+    private function dayOfMonth(int $day, CarbonImmutable $today): ?CarbonImmutable
+    {
+        for ($offset = 0; $offset <= 3; $offset++) {
+            $month = $today->startOfMonth()->addMonths($offset);
+            if (! checkdate($month->month, $day, $month->year)) {
+                continue;
+            }
+
+            $candidate = $month->day($day);
+            if ($candidate->gte($today)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 }

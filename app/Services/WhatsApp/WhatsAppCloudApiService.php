@@ -78,6 +78,7 @@ class WhatsAppCloudApiService
         $messageType = $this->normalizeMessageType($type);
         $sharedContacts = $this->extractSharedContacts($message);
         $body = $this->extractText($message);
+        $interactiveReply = $this->extractInteractiveReply($message);
         $replyContext = is_array($message['context'] ?? null) ? $message['context'] : [];
 
         if ($messageType === 'contact' && blank($body)) {
@@ -97,6 +98,8 @@ class WhatsAppCloudApiService
             'name' => $changeValue['contacts'][0]['profile']['name'] ?? null,
             'photo_url' => null,
             'body' => $body,
+            'interactive_reply_id' => $interactiveReply['id'] ?? null,
+            'interactive_reply_title' => $interactiveReply['title'] ?? null,
             'message_type' => $messageType,
             'shared_contacts' => $sharedContacts,
             'media_url' => $mediaNode['id'] ?? null,
@@ -164,6 +167,57 @@ class WhatsAppCloudApiService
         }
 
         $this->recordAssetAccessFailure($instance, $response);
+        $responseBody = $response->json() ?? $response->body();
+
+        return [
+            'ok' => $response->successful(),
+            'status' => $response->status(),
+            'body' => $responseBody,
+            'external_message_id' => $responseBody['messages'][0]['id'] ?? null,
+            'endpoint' => $endpoint,
+            'elapsed_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            'timeout_seconds' => $this->timeoutSeconds($instance),
+        ];
+    }
+
+    /** @param array<int, array{id:string,title:string}> $options */
+    public function sendQuickReplies(
+        WhatsappInstance $instance,
+        string $phone,
+        string $body,
+        array $options,
+        ?string $replyToExternalId = null,
+    ): array {
+        $this->assertOutboundAllowed($instance);
+        $buttons = collect($options)->take(3)->map(fn (array $option): array => [
+            'type' => 'reply',
+            'reply' => [
+                'id' => mb_substr(trim((string) $option['id']), 0, 256),
+                'title' => mb_substr(trim((string) $option['title']), 0, 20),
+            ],
+        ])->filter(fn (array $button): bool => $button['reply']['id'] !== '' && $button['reply']['title'] !== '')->values()->all();
+        if ($buttons === []) {
+            return $this->sendText($instance, $phone, $body, $replyToExternalId);
+        }
+
+        $endpoint = $this->messagesEndpoint($instance);
+        $payload = [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => $this->normalizePhone($phone),
+            'type' => 'interactive',
+            'interactive' => [
+                'type' => 'button',
+                'body' => ['text' => $body],
+                'action' => ['buttons' => $buttons],
+            ],
+        ];
+        if (filled($replyToExternalId)) {
+            $payload['context'] = ['message_id' => $replyToExternalId];
+        }
+
+        $startedAt = microtime(true);
+        $response = $this->request($instance)->post($endpoint, $payload);
         $responseBody = $response->json() ?? $response->body();
 
         return [
@@ -353,6 +407,20 @@ class WhatsAppCloudApiService
             ?? $message['interactive']['list_reply']['title']
             ?? $message['interactive']['nfm_reply']['body']
             ?? null;
+    }
+
+    /** @return array{id:string,title:string}|null */
+    private function extractInteractiveReply(array $message): ?array
+    {
+        $reply = $message['interactive']['button_reply'] ?? $message['interactive']['list_reply'] ?? null;
+        if (! is_array($reply) || blank($reply['id'] ?? null)) {
+            return null;
+        }
+
+        return [
+            'id' => mb_substr(trim((string) $reply['id']), 0, 256),
+            'title' => mb_substr(trim((string) ($reply['title'] ?? '')), 0, 250),
+        ];
     }
 
     /**

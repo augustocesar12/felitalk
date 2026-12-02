@@ -40,13 +40,24 @@ final readonly class MetaCloudApiAdapter implements MessagingProvider
 
     public function send(OutboundMessageDTO $message): ProviderMessageResult
     {
+        $interactive = is_array($message->metadata['interactive'] ?? null)
+            ? $message->metadata['interactive']
+            : null;
         $result = $message->media === null
-            ? $this->legacy->sendText(
-                $message->instance,
-                $message->recipientIdentity,
-                (string) $message->content,
-                $message->replyTo,
-            )
+            ? ($interactive !== null && ($interactive['type'] ?? null) === 'quick_reply'
+                ? $this->legacy->sendQuickReplies(
+                    $message->instance,
+                    $message->recipientIdentity,
+                    (string) ($interactive['body'] ?? $message->content),
+                    (array) ($interactive['options'] ?? []),
+                    $message->replyTo,
+                )
+                : $this->legacy->sendText(
+                    $message->instance,
+                    $message->recipientIdentity,
+                    (string) $message->content,
+                    $message->replyTo,
+                ))
             : $this->legacy->sendAttachment(
                 $message->instance,
                 $message->recipientIdentity,
