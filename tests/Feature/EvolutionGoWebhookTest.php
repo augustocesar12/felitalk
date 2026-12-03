@@ -119,7 +119,7 @@ class EvolutionGoWebhookTest extends TestCase
             'direction' => 'outbound',
             'sender_type' => 'system',
             'status' => 'sent',
-            'body' => "Olá! Para iniciar um novo atendimento, escolha o departamento desejado:\n1. Secretaria\n\nResponda com o numero da opcao desejada.",
+            'body' => "📋 *Escolha um departamento*\n\nOlá! Para iniciar um novo atendimento, escolha uma das opções abaixo.\n\n*1.* Secretaria\n\nResponda com o *número da opção* desejada.",
         ]);
 
         $this->assertDatabaseHas('conversation_events', [
@@ -1428,7 +1428,7 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'external_message_id' => 'AUTO-DISABLED-INTERNAL',
             'sender_type' => 'system',
-            'body' => "Olá! Para iniciar um novo atendimento, escolha o departamento desejado:\n1. Secretaria\n\nResponda com o numero da opcao desejada.",
+            'body' => "📋 *Escolha um departamento*\n\nOlá! Para iniciar um novo atendimento, escolha uma das opções abaixo.\n\n*1.* Secretaria\n\nResponda com o *número da opção* desejada.",
         ]);
         $this->assertDatabaseMissing('conversation_events', [
             'event_type' => 'internal_service.audience_prompted',
@@ -1544,7 +1544,7 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertDatabaseHas('conversation_messages', [
             'external_message_id' => 'AUTO-INTERNAL-ENABLED-001',
             'sender_type' => 'system',
-            'body' => "Olá! Para iniciar um novo atendimento, escolha o departamento desejado:\n1. Secretaria\n\nResponda com o numero da opcao desejada.",
+            'body' => "📋 *Escolha um departamento*\n\nOlá! Para iniciar um novo atendimento, escolha uma das opções abaixo.\n\n*1.* Secretaria\n\nResponda com o *número da opção* desejada.",
         ]);
         $this->assertDatabaseMissing('conversation_events', [
             'event_type' => 'internal_service.audience_prompted',

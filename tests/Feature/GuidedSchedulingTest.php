@@ -84,7 +84,7 @@ final class GuidedSchedulingTest extends TestCase
             ->assertJsonPath('processed', false)
             ->assertJsonPath('block_reason', 'duplicate_event');
         $this->assertSame(1, Http::recorded(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'))->count());
-        $this->assertSame(1, ConversationMessage::where('body', 'like', 'Agendamento confirmado:%')->count());
+        $this->assertSame(1, ConversationMessage::where('body', 'like', '%Agendamento confirmado%')->count());
         Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments')
             && $request->hasHeader('Idempotency-Key') && $request['customer_id'] === 501);
     }
@@ -310,9 +310,9 @@ final class GuidedSchedulingTest extends TestCase
         $first->assertJsonPath('stage', 'slot')->assertJsonPath('processed', true);
         $firstText = ConversationMessage::findOrFail($first->json('reply_message_id'))->body;
         $this->assertStringContainsString('Tenho estes horários para Segunda (07/12), à tarde, após 14:00', $firstText);
-        $this->assertStringContainsString('1. 14:00 com Lucas', $firstText);
-        $this->assertStringContainsString('2. 14:30 com Marina', $firstText);
-        $this->assertStringNotContainsString('3. 15:00 com Marina', $firstText);
+        $this->assertStringContainsString('*1.* 14:00 com Lucas', $firstText);
+        $this->assertStringContainsString('*2.* 14:30 com Marina', $firstText);
+        $this->assertStringNotContainsString('*3.* 15:00 com Marina', $firstText);
         $this->assertStringNotContainsString('13:30', $firstText);
         $this->assertStringContainsString('OUTRA OPÇÃO', $firstText);
 
@@ -324,9 +324,9 @@ final class GuidedSchedulingTest extends TestCase
         $second->assertJsonPath('stage', 'slot')->assertJsonPath('processed', true);
         $secondText = ConversationMessage::findOrFail($second->json('reply_message_id'))->body;
         $this->assertStringContainsString('Tenho estes horários para Terça (01/12), de manhã, até 10:00', $secondText);
-        $this->assertStringContainsString('1. 08:30 com Marina', $secondText);
-        $this->assertStringContainsString('2. 09:00 com Lucas', $secondText);
-        $this->assertStringContainsString('3. 09:30 com Marina', $secondText);
+        $this->assertStringContainsString('*1.* 08:30 com Marina', $secondText);
+        $this->assertStringContainsString('*2.* 09:00 com Lucas', $secondText);
+        $this->assertStringContainsString('*3.* 09:30 com Marina', $secondText);
         $this->assertStringNotContainsString('10:30', $secondText);
 
         $third = $this->stepWithInterpretation($conversation, $app, '1', [
@@ -371,7 +371,7 @@ final class GuidedSchedulingTest extends TestCase
         $this->assertNull($conversation->fresh()->assigned_user_id);
         $this->assertSame('waiting', $conversation->fresh()->status);
         $this->assertSame(ConversationAutomationState::AutomationActive, $resolver->resolve($conversation->fresh()));
-        $this->assertStringContainsString("1. Corte\nDigite", ConversationMessage::findOrFail($replyId)->body);
+        $this->assertStringContainsString("*1.* Corte\n\nDigite", ConversationMessage::findOrFail($replyId)->body);
         $this->assertNotSame('suppressed', ConversationMessage::findOrFail($replyId)->status);
 
         $conversation->fresh()->forceFill(['bot_enabled' => false, 'requires_human' => true])->save();
@@ -390,9 +390,13 @@ final class GuidedSchedulingTest extends TestCase
         ]]]), 'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]])]);
         $reply = $this->step($conversation, $app, 'Bom dia!')->assertJsonPath('stage', 'home');
         $text = ConversationMessage::findOrFail($reply->json('reply_message_id'))->body;
+        $this->assertStringContainsString('👋 *Olá!*', $text);
+        $this->assertStringContainsString("📅 *Seu próximo agendamento*\n\n", $text);
+        $this->assertStringContainsString('• *Corte*', $text);
         $this->assertStringContainsString('Corte', $text);
         $this->assertStringContainsString('14:00', $text);
         $this->assertStringContainsString('Meus agendamentos', $text);
+        $this->assertStringContainsString("\n\n*Escolha uma opção*\n\n", $text);
         $this->step($conversation, $app, '2')->assertJsonPath('stage', 'home');
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'erpro.example.test') && $request->method() !== 'GET');
     }

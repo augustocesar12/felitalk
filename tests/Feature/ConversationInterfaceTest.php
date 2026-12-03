@@ -4191,7 +4191,7 @@ class ConversationInterfaceTest extends TestCase
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
             'sender_type' => 'system',
-            'body' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
+            'body' => "✅ *Atendimento encerrado*\n\nSe precisar de algo mais, envie uma nova mensagem.",
             'status' => 'sent_simulated',
         ]);
         $this->assertDatabaseHas('conversation_events', [
@@ -4228,7 +4228,7 @@ class ConversationInterfaceTest extends TestCase
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
             'sender_type' => 'system',
-            'body' => 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.',
+            'body' => "✅ *Atendimento encerrado*\n\nSe precisar de algo mais, envie uma nova mensagem.",
             'status' => 'sent',
             'external_message_id' => 'closing-message-123',
         ]);
@@ -4242,7 +4242,7 @@ class ConversationInterfaceTest extends TestCase
             return $request->url() === 'https://evolution.example.test/message/sendText/school-main'
                 && $request->hasHeader('apikey', 'secret')
                 && $request['number'] === '5511999999999'
-                && $request['text'] === 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.';
+                && $request['text'] === "✅ *Atendimento encerrado*\n\nSe precisar de algo mais, envie uma nova mensagem.";
         });
     }
 

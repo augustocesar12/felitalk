@@ -721,15 +721,18 @@ class InternalServiceFlowService
     private function buildMenuMessage(Conversation $conversation, Collection $departments, string $intro): string
     {
         $lines = [
+            '📋 *Escolha um departamento*',
+            '',
             $this->settingsService->renderTemplate($intro, $conversation),
+            '',
         ];
 
         foreach ($departments->values() as $index => $department) {
-            $lines[] = sprintf('%d. %s', $index + 1, $department->name);
+            $lines[] = sprintf('*%d.* %s', $index + 1, $department->name);
         }
 
         $lines[] = '';
-        $lines[] = 'Responda com o numero da opcao desejada.';
+        $lines[] = 'Responda com o *número da opção* desejada.';
 
         return implode("\n", $lines);
     }
@@ -737,11 +740,14 @@ class InternalServiceFlowService
     private function buildInternalEntryMenuMessage(Conversation $conversation, string $intro): string
     {
         return implode("\n", [
-            $this->settingsService->renderTemplate($intro, $conversation),
-            '1. Solicitacao interna',
-            '2. Chamado / ticket',
+            '🔐 *Atendimento interno*',
             '',
-            'Responda com o numero da opcao desejada.',
+            $this->settingsService->renderTemplate($intro, $conversation),
+            '',
+            '*1.* Solicitação interna',
+            '*2.* Chamado / ticket',
+            '',
+            'Responda com o *número da opção* desejada.',
         ]);
     }
 

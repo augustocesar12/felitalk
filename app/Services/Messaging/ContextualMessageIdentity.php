@@ -20,7 +20,7 @@ final class ContextualMessageIdentity
 
         $conversation = $conversation->fresh();
         $lines = preg_split('/\R/u', $body) ?: [];
-        $options = array_values(array_filter($lines, static fn ($line) => preg_match('/^\d+[.)]\s/u', trim($line)) === 1));
+        $options = array_values(array_filter($lines, static fn ($line) => preg_match('/^\*?\d+[.)]\*?\s/u', trim($line)) === 1));
 
         return [
             'family' => $family,

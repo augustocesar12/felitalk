@@ -9,19 +9,19 @@ class AutomationSettingsService
 {
     public const DEFAULT_AUTO_REPLY_ENABLED = true;
 
-    public const DEFAULT_AUTO_REPLY_MESSAGE = 'Olá {contact_name}! Recebemos sua mensagem para {department}. Em breve um atendente da {organization_name} irá te responder.';
+    public const DEFAULT_AUTO_REPLY_MESSAGE = "👋 *Olá, {contact_name}!*\n\nRecebemos sua mensagem para *{department}*. Em breve, um atendente da *{organization_name}* irá responder.";
 
     public const DEFAULT_AUTO_REPLY_COOLDOWN_MINUTES = 360;
 
     public const DEFAULT_CLOSING_MESSAGE_ENABLED = true;
 
-    public const DEFAULT_CLOSING_MESSAGE = 'Atendimento encerrado. Se precisar de algo mais, envie uma nova mensagem.';
+    public const DEFAULT_CLOSING_MESSAGE = "✅ *Atendimento encerrado*\n\nSe precisar de algo mais, envie uma nova mensagem.";
 
     public const DEFAULT_REOPEN_DEPARTMENT_MENU_ENABLED = true;
 
-    public const DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO = 'Olá! Para iniciar um novo atendimento, escolha o departamento desejado:';
+    public const DEFAULT_REOPEN_DEPARTMENT_MENU_INTRO = 'Olá! Para iniciar um novo atendimento, escolha uma das opções abaixo.';
 
-    public const DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE = 'Atendimento direcionado para {department}. Em breve um atendente irá te responder.';
+    public const DEFAULT_REOPEN_DEPARTMENT_CONFIRMATION_MESSAGE = "✅ *Atendimento direcionado*\n\nVocê foi encaminhado para *{department}*. Em breve, um atendente irá responder.";
 
     public const DEFAULT_KEYWORD_ROUTING_ENABLED = false;
 
@@ -29,7 +29,7 @@ class AutomationSettingsService
 
     public const DEFAULT_INTERNAL_SERVICE_ENABLED = false;
 
-    public const DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT = "Antes de continuar, preciso identificar seu atendimento:\n1. Atendimento interno\n2. Atendimento externo";
+    public const DEFAULT_INTERNAL_SERVICE_AUDIENCE_PROMPT = "🔎 *Identificação do atendimento*\n\nAntes de continuar, escolha uma opção:\n\n*1.* Atendimento interno\n*2.* Atendimento externo";
 
     public const DEFAULT_INTERNAL_SERVICE_REGISTRATION_PROMPT = 'Perfeito. Informe sua matrícula ou código interno para continuar.';
 
