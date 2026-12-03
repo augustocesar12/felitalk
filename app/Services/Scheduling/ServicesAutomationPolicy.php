@@ -113,8 +113,7 @@ final class ServicesAutomationPolicy
         if ($conversation->assigned_user_id !== null) {
             return 'assigned_to_human';
         }
-        if (data_get($conversation->metadata, 'guided_scheduling.handoff') === true
-            || data_get($conversation->metadata, 'services_context.handoff') === true) {
+        if ($this->hasActiveHumanHandoff($conversation)) {
             return 'human_handoff_active';
         }
         if (! $this->accepts($conversation, $application)) {
@@ -154,8 +153,7 @@ final class ServicesAutomationPolicy
         if ($conversation->assigned_user_id !== null) {
             return 'assigned_to_human';
         }
-        if (data_get($conversation->metadata, 'guided_scheduling.handoff') === true
-            || data_get($conversation->metadata, 'services_context.handoff') === true) {
+        if ($this->hasActiveHumanHandoff($conversation)) {
             return 'human_handoff_active';
         }
         if (! $organization->is_active || ! $organization->isCommerciallyAuthorized()) {
@@ -175,5 +173,22 @@ final class ServicesAutomationPolicy
         }
 
         return null;
+    }
+
+    public function hasActiveHumanHandoff(Conversation $conversation): bool
+    {
+        $handoffFlag = data_get($conversation->metadata, 'guided_scheduling.handoff') === true
+            || data_get($conversation->metadata, 'services_context.handoff') === true;
+
+        if (! $handoffFlag) {
+            return false;
+        }
+
+        // The canonical conversation fields define current ownership. A residual
+        // metadata flag from an earlier handoff must not override an explicit
+        // transition back to automation.
+        return $conversation->assigned_user_id !== null
+            || (bool) $conversation->requires_human
+            || ! (bool) $conversation->bot_enabled;
     }
 }
