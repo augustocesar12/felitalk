@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Department;
+use App\Models\ExternalReference;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\UserBusinessHour;
@@ -58,6 +59,7 @@ class AttendantSettingsController extends Controller
     {
         $organization = $this->resolveAuthorizedOrganization($request);
         $validated = $this->validateUser($request, $organization);
+        abort_if($validated['role'] === User::ROLE_ADMIN && ! $request->user()->isAdmin(), 403);
 
         $user = User::query()->create($validated + [
             'organization_id' => $organization->id,
@@ -110,6 +112,16 @@ class AttendantSettingsController extends Controller
         abort_unless($user->organization_id === $organization->id, 403);
 
         $validated = $this->validateUser($request, $organization, $user);
+        if ($validated['role'] !== $user->role) {
+            abort_unless($request->user()->isAdmin(), 403);
+            abort_if($request->user()->id === $user->id, 403, 'Não altere seu próprio perfil.');
+            abort_if(ExternalReference::query()->where([
+                'organization_id' => $organization->id, 'entity_type' => User::class,
+                'entity_id' => $user->id, 'system' => 'erpro', 'resource_type' => 'user',
+            ])->exists(), 422, 'Altere o perfil desta conta na gestão de profissionais do FeliTalk Serviços.');
+        }
+        abort_if($user->isAdmin() && ! $request->user()->isAdmin(), 403);
+        abort_if($request->user()->id === $user->id && ! $validated['is_active'], 403, 'Não desative sua própria conta.');
 
         if (blank($validated['password'] ?? null)) {
             unset($validated['password']);
