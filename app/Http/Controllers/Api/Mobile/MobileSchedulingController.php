@@ -118,10 +118,18 @@ final class MobileSchedulingController extends Controller
     {
         $user = $this->manager($request);
 
+        $actorData = $this->managementActor($user);
+        if ($user->isAdmin()) {
+            $reference = ExternalReference::query()->where([
+                'organization_id' => $user->organization_id, 'entity_type' => User::class,
+                'entity_id' => $user->id, 'system' => 'erpro', 'resource_type' => 'user',
+            ])->first();
+            $actorData['actor_erpro_id'] = $reference?->external_id;
+        }
         $remote = $this->call(fn () => $this->erpro->get($user->organization, $user,
-            'management/professionals', $this->managementActor($user)));
+            'management/professionals', $actorData));
         $remote['can_manage_roles'] = $user->isAdmin() && ($remote['supports_access_roles'] ?? false) === true;
-        $remote['can_edit_access_profile'] = $user->isAdmin() && ($remote['supports_access_profile'] ?? false) === true;
+        $remote['can_edit_access_profile'] = $user->isAdmin() && ($remote['can_edit_access_profile'] ?? false) === true;
 
         return response()->json($remote);
     }
@@ -370,11 +378,11 @@ final class MobileSchedulingController extends Controller
 
                 // Verify the downstream contract and reject protected targets before mutation.
                 $inventory = $this->call(fn () => $this->erpro->get($actor->organization, $actor,
-                    'management/professionals', $this->managementActor($actor)));
+                    'management/professionals', $actorData));
                 abort_unless(($inventory['supports_access_roles'] ?? false) === true, 409,
                     'O ERPRO precisa ser atualizado para gerenciar perfis.');
                 if ($updateIdentity) {
-                    abort_unless(($inventory['supports_access_profile'] ?? false) === true && $actorReference, 403,
+                    abort_unless(($inventory['can_edit_access_profile'] ?? false) === true && $actorReference, 403,
                         'A alteração da conta exige acesso ERPRO e backend atualizado.');
                 }
                 if ($professional !== null) {
@@ -406,7 +414,7 @@ final class MobileSchedulingController extends Controller
 
             return $remote;
         };
-        if ($role === null && ! $updateIdentity) {
+        if ($role === null && $updateIdentity === false) {
             return $write();
         }
         abort_unless($actor->isAdmin(), 403);
