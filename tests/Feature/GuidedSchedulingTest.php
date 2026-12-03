@@ -209,6 +209,54 @@ final class GuidedSchedulingTest extends TestCase
         );
     }
 
+    public function test_customer_weekday_overrides_a_divergent_structured_date(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        Http::fake(function ($request) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+
+            return match (true) {
+                str_ends_with($path, '/services') => Http::response(['data' => [
+                    ['id' => '12', 'name' => 'Corte'],
+                ]]),
+                str_ends_with($path, '/professionals') => Http::response(['data' => [
+                    ['id' => '20', 'name' => 'Joaozinho'],
+                ]]),
+                str_ends_with($path, '/availability') && $request['date'] === '2026-12-07' => Http::response(['data' => [
+                    ['time' => '09:00', 'starts_at' => '2026-12-07T09:00:00-03:00'],
+                ]]),
+                str_ends_with($path, '/availability') => Http::response(['data' => []]),
+                str_contains($path, '/message/sendText/') => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+                default => Http::response([], 404),
+            };
+        });
+
+        $first = $this->stepWithInterpretation(
+            $conversation,
+            $app,
+            'Tem horário para cortar o cabelo na próxima segunda com o Joaozinho?',
+            [
+                'schema_version' => 1,
+                'intent' => 'scheduling',
+                'entities' => [
+                    'service_query' => 'corte de cabelo',
+                    'professional_query' => 'Joaozinho',
+                    'professional_preference' => 'named',
+                    'date' => '2026-12-03',
+                ],
+            ],
+        );
+
+        $first->assertJsonPath('stage', 'professional');
+        $second = $this->step($conversation, $app, '1');
+        $second->assertJsonPath('stage', 'slot');
+        $text = ConversationMessage::findOrFail($second->json('reply_message_id'))->body;
+        $this->assertStringContainsString('07/12/2026', $text);
+        $this->assertStringContainsString('09:00', $text);
+        Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/availability')
+            && $request['date'] === '2026-12-07');
+    }
+
     public function test_structured_temporal_alternatives_are_presented_and_resumed_without_returning_to_menu(): void
     {
         [, $conversation, $app] = $this->fixture();
