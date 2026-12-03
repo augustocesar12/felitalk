@@ -24,7 +24,8 @@ final class ConversationAutomationStateResolver
             return ConversationAutomationState::HumanActive;
         }
 
-        if (data_get($conversation->metadata, 'services_context.handoff') === true) {
+        if (data_get($conversation->metadata, 'services_context.handoff') === true
+            && ($conversation->requires_human || ! $conversation->bot_enabled)) {
             return ConversationAutomationState::HumanPending;
         }
 

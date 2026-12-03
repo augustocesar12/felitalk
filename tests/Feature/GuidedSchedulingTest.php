@@ -606,9 +606,26 @@ final class GuidedSchedulingTest extends TestCase
 
         $conversation->update([
             'assigned_user_id' => null,
+            'requires_human' => true,
+            'bot_enabled' => false,
             'metadata' => ['guided_scheduling' => ['handoff' => true]],
         ]);
         $this->assertSame('human_handoff_active', $policy->shadowBlockReason($conversation->fresh(), $app));
+
+        $conversation->update([
+            'requires_human' => false,
+            'bot_enabled' => true,
+        ]);
+        $this->assertNull($policy->blockReason($conversation->fresh(), $app));
+        $this->assertNull($policy->shadowBlockReason($conversation->fresh(), $app));
+        $this->getJson('/api/v1/integrations/guided-scheduling/conversations/'.$conversation->id.'/context', $this->headers($app))
+            ->assertOk()
+            ->assertJson([
+                'automation_allowed' => true,
+                'automation_block_reason' => null,
+                'shadow_interpretation_allowed' => true,
+                'shadow_block_reason' => null,
+            ]);
 
         $conversation->update(['metadata' => []]);
         $conversation->whatsappInstance->update(['status' => 'disconnected']);

@@ -122,6 +122,12 @@ final class ConversationAutomationController extends Controller
                 $updatedAt = isset($old['updated_at']) ? Carbon::parse($old['updated_at']) : null;
                 $canContinue = $old !== [] && ($old['stage'] ?? 'idle') !== 'idle'
                     && ! ($old['handoff'] ?? false) && $updatedAt?->copy()->addMinutes(30)->isFuture();
+                // A generic "Automatizar" action may still request continue after a human handoff.
+                // Human precedence invalidates that context, so resume safely from the beginning
+                // instead of leaving the conversation permanently blocked by the handoff flag.
+                if ($mode === 'continue' && ($old['handoff'] ?? false)) {
+                    $mode = 'restart';
+                }
                 abort_if($mode === 'continue' && ! $canContinue, 409, 'context_expired');
                 $state = $mode === 'continue' ? $old : array_intersect_key($old, array_flip([
                     'version', 'generation', 'last_message_id', 'appointment_id',

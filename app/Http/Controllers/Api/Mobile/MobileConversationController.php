@@ -82,7 +82,7 @@ class MobileConversationController extends Controller
         $contextKey = $engine === ServicesAutomationPolicy::ENGINE_V2 ? 'services_context' : 'guided_scheduling';
         $context = (array) data_get($conversation->metadata, $contextKey, []);
         $paused = (bool) $conversation->requires_human || $conversation->assigned_user_id !== null
-            || (bool) ($context['handoff'] ?? false);
+            || $this->automation->hasActiveHumanHandoff($conversation);
         $automationAvailable = $this->automation->enabledForConversation($conversation);
         $canReply = $this->permissions->canReply($user, $conversation);
         $canReopen = $this->permissions->canReopen($user, $conversation);

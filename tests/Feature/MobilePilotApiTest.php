@@ -368,16 +368,48 @@ class MobilePilotApiTest extends TestCase
             'mode' => 'continue',
         ], $headers)->assertConflict();
 
+        $conversation->forceFill([
+            'assigned_user_id' => $user->id,
+            'assigned_at' => now(),
+            'status' => 'open',
+            'requires_human' => true,
+            'bot_enabled' => false,
+            'metadata' => ['guided_scheduling' => [
+                'stage' => 'resume',
+                'version' => 4,
+                'generation' => 2,
+                'handoff' => true,
+                'updated_at' => now()->toISOString(),
+            ]],
+        ])->save();
+        $afterHandoff = $this->postJson("/api/v1/mobile/conversations/{$conversation->id}/automation/resume", [
+            'expected_version' => 4,
+            'mode' => 'continue',
+        ], $headers);
+        $this->assertSame(200, $afterHandoff->status(), json_encode($afterHandoff->json()));
+        $afterHandoff
+            ->assertJsonPath('status', 'automation_resumed')
+            ->assertJsonPath('mode', 'restart')
+            ->assertJsonPath('automation.version', 5)
+            ->assertJsonPath('automation.paused', false)
+            ->assertJsonPath('automation.enabled', true);
+        $conversation->refresh();
+        $this->assertSame('idle', data_get($conversation->metadata, 'guided_scheduling.stage'));
+        $this->assertFalse((bool) data_get($conversation->metadata, 'guided_scheduling.handoff'));
+        $this->assertFalse($conversation->requires_human);
+        $this->assertTrue($conversation->bot_enabled);
+        $this->assertNull($conversation->assigned_user_id);
+
         $conversation->forceFill(['status' => 'closed', 'closed_at' => now(), 'closed_by' => $user->id])->save();
         $automatic = $this->postJson("/api/v1/mobile/conversations/{$conversation->id}/reopen", [
             'mode' => 'automatic',
-            'expected_version' => 4,
+            'expected_version' => 5,
         ], $headers);
         $this->assertSame(200, $automatic->status(), 'automatic: '.json_encode($automatic->json()));
         $automatic
             ->assertJsonPath('status', 'reopened')
             ->assertJsonPath('mode', 'automatic')
-            ->assertJsonPath('automation.version', 5)
+            ->assertJsonPath('automation.version', 6)
             ->assertJsonPath('automation.paused', false);
         $this->assertSame('idle', data_get($conversation->fresh()->metadata, 'guided_scheduling.stage'));
 
