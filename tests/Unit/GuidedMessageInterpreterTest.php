@@ -46,6 +46,9 @@ final class GuidedMessageInterpreterTest extends TestCase
         $this->assertSame('2026-12-03', $interpreter->dateAnswer('quinta', $received));
         $this->assertSame('2026-12-03', $interpreter->dateAnswer('quinta-feira', $received));
         $this->assertSame('2026-12-07', $interpreter->dateAnswer('segunda', $received));
+        $this->assertSame('2026-12-07', $interpreter->dateAnswer('próxima segunda', $received));
+        $this->assertSame('2026-12-07', $interpreter->dateAnswer('segunda que vem', $received));
+        $this->assertSame('2026-12-07', $interpreter->dateAnswer('dia 07', $received));
         $this->assertSame('2027-01-03', $interpreter->dateAnswer(
             '3',
             CarbonImmutable::parse('2026-12-10 12:00', 'America/Sao_Paulo'),

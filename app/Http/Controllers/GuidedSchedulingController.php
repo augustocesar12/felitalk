@@ -229,14 +229,20 @@ final class GuidedSchedulingController extends Controller
                 $conversation->bot_enabled = true;
                 $state = ['stage' => 'service', 'services' => $services];
                 $receivedAt = CarbonImmutable::parse($message->created_at)->setTimezone($conversation->organization->timezone ?: 'America/Sao_Paulo');
-                if ($date = $this->interpreter->date($body, $receivedAt)) {
-                    $state['requested_date'] = $date;
+                $locallyResolvedDate = $this->interpreter->date($body, $receivedAt);
+                if ($locallyResolvedDate) {
+                    $state['requested_date'] = $locallyResolvedDate;
                 }
                 if ($period = $this->interpreter->period($body)) {
                     $state['requested_period'] = $period;
                 }
                 foreach (['date' => 'requested_date', 'period' => 'requested_period', 'time' => 'requested_time', 'time_relation' => 'requested_time_relation'] as $entity => $stateKey) {
                     if (filled($structuredEntities[$entity] ?? null)) {
+                        // Relative dates and weekdays are deterministic in the tenant timezone.
+                        // Do not let an external interpretation replace the date written by the customer.
+                        if ($entity === 'date' && $locallyResolvedDate !== null) {
+                            continue;
+                        }
                         $state[$stateKey] = $structuredEntities[$entity];
                     }
                 }
@@ -284,13 +290,13 @@ final class GuidedSchedulingController extends Controller
                             $state['requested_time'] ?? null,
                             $state['requested_time_relation'] ?? null,
                         )
-                        : 'Qual data você prefere? Pode responder hoje, amanhã, dia 20 ou DD/MM/AAAA.';
+                        : 'Qual data você prefere? Pode responder hoje, amanhã, segunda, dia 20, 20 ou DD/MM/AAAA.';
                 }
             } elseif ($stage === 'date') {
                 $receivedAt = CarbonImmutable::parse($message->created_at)->setTimezone($conversation->organization->timezone ?: 'America/Sao_Paulo');
                 $date = $this->interpreter->dateAnswer($body, $receivedAt);
                 if (! $date) {
-                    $reply = 'Informe uma data futura: hoje, amanhã, dia 20 ou DD/MM/AAAA.';
+                    $reply = 'Informe uma data futura: hoje, amanhã, segunda, dia 20, 20 ou DD/MM/AAAA.';
                 } else {
                     $period = $this->interpreter->period($body) ?? $state['requested_period'] ?? null;
                     $reply = $this->offerSlots(
