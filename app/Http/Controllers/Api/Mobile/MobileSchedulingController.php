@@ -13,8 +13,8 @@ use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
 final class MobileSchedulingController extends Controller
@@ -129,6 +129,7 @@ final class MobileSchedulingController extends Controller
     {
         $user = $this->manager($request);
         $payload = $this->professionalPayload($request);
+
         return response()->json($this->writeManagedProfessional($user, $payload), 201);
     }
 
@@ -136,6 +137,7 @@ final class MobileSchedulingController extends Controller
     {
         $user = $this->manager($request);
         $payload = $this->professionalPayload($request, true);
+
         return response()->json($this->writeManagedProfessional($user, $payload, $professional));
     }
 
@@ -411,7 +413,7 @@ final class MobileSchedulingController extends Controller
 
     private function provisionProfessionalAccess(User $actor, array &$remote, ?array $access): void
     {
-        if (! ($access['enabled'] ?? false)) {
+        if (empty($access['enabled'])) {
             return;
         }
 
