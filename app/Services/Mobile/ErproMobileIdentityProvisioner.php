@@ -16,10 +16,11 @@ final class ErproMobileIdentityProvisioner
         $erproId = (string) ($identity['id'] ?? '');
         $email = Str::lower(trim((string) ($identity['email'] ?? '')));
         $role = $identity['role'] ?? null;
+        $scopedRole = ($identity['role_source'] ?? null) === 'felitalk';
         abort_unless($erproId !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)
             && in_array($role, [User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_ATTENDANT], true), 403);
 
-        $user = DB::transaction(function () use ($organization, $identity, $erproId, $email, $role) {
+        $user = DB::transaction(function () use ($organization, $identity, $erproId, $email, $role, $scopedRole) {
             Organization::query()->whereKey($organization->id)->lockForUpdate()->firstOrFail();
             $reference = ExternalReference::query()->where([
                 'organization_id' => $organization->id,
@@ -30,7 +31,8 @@ final class ErproMobileIdentityProvisioner
             ])->first();
             $user = $reference ? User::query()->findOrFail($reference->entity_id) : null;
             abort_if($user && ((int) $user->organization_id !== (int) $organization->id
-                || ! $user->is_active || $user->role !== $role), 403,
+                || ! $user->is_active || $user->is_platform_admin
+                || (! $scopedRole && $user->role !== $role)), 403,
                 'O vínculo deste usuário precisa ser revisado pelo administrador.');
 
             if (! $user) {
@@ -43,6 +45,12 @@ final class ErproMobileIdentityProvisioner
                     'role' => $role,
                     'is_active' => true,
                 ]);
+            }
+
+            if ($scopedRole && $user->role !== $role) {
+                $user->update(['role' => $role]);
+                // Existing sessions must not retain an earlier privilege.
+                $user->tokens()->delete();
             }
 
             $metadata = array_replace($reference?->metadata ?? [], [
@@ -108,7 +116,9 @@ final class ErproMobileIdentityProvisioner
                 'is_active' => true,
             ],
         ])->all();
-        $user->departments()->syncWithoutDetaching($memberships);
+        // Grant new departments without overwriting manually assigned pivot roles.
+        $existing = $user->departments()->pluck('departments.id')->map(fn ($id) => (int) $id)->all();
+        $user->departments()->syncWithoutDetaching(array_diff_key($memberships, array_flip($existing)));
 
         ExternalReference::query()->where([
             'organization_id' => $user->organization_id,

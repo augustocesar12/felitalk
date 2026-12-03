@@ -873,6 +873,38 @@ class MobilePilotApiTest extends TestCase
             && $request['actor_id'] === (string) $manager->id);
     }
 
+    public function test_scoped_professional_role_is_synchronized_and_old_tokens_revoked(): void
+    {
+        $organization = Organization::create(['name' => 'Perfis', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
+        $provisioner = app(ErproMobileIdentityProvisioner::class);
+        $identity = ['id' => '901', 'name' => 'Ana', 'email' => 'ana@example.test', 'role' => 'attendant'];
+        $user = $provisioner->provision($organization, $identity);
+        $user->createToken('mobile', ['mobile']);
+        $promoted = $provisioner->provision($organization, [...$identity, 'role' => 'admin', 'role_source' => 'felitalk']);
+        $this->assertSame($user->id, $promoted->id);
+        $this->assertSame(User::ROLE_ADMIN, $promoted->role);
+        $this->assertSame(0, $promoted->tokens()->count());
+        $demoted = $provisioner->provision($organization, [...$identity, 'role_source' => 'felitalk']);
+        $this->assertSame(User::ROLE_ATTENDANT, $demoted->role);
+    }
+
+    public function test_manager_cannot_request_professional_role_change(): void
+    {
+        $organization = Organization::create(['name' => 'Perfis', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid(),
+            'settings' => ['feature_entitlements' => ['scheduling.enabled' => true]]]);
+        $manager = User::factory()->create(['organization_id' => $organization->id,
+            'role' => User::ROLE_MANAGER, 'is_active' => true]);
+        Http::fake();
+        $this->postJson('/api/v1/mobile/scheduling/management/professionals', [
+            'name' => 'Ana', 'email' => 'ana@example.test',
+            'access' => ['enabled' => true, 'scope' => 'all_departments', 'role' => 'admin'],
+        ], ['Authorization' => 'Bearer '.$manager->createToken('mobile', ['mobile'])->plainTextToken])->assertForbidden();
+        Http::assertNothingSent();
+    }
+
     public function test_manual_payment_requires_erpro_identity_and_forwards_server_user_id(): void
     {
         $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true,

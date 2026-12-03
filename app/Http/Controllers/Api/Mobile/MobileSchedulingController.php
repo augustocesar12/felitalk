@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\Mobile;
 
 use App\Http\Controllers\Controller;
 use App\Models\ExternalReference;
+use App\Models\Organization;
+use App\Models\PlatformAuditLog;
 use App\Models\User;
 use App\Services\Mobile\ErproMobileIdentityProvisioner;
 use App\Services\Scheduling\ErproSchedulingClient;
@@ -11,6 +13,7 @@ use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
@@ -115,31 +118,27 @@ final class MobileSchedulingController extends Controller
     {
         $user = $this->manager($request);
 
-        return response()->json($this->call(fn () => $this->erpro->get($user->organization, $user,
-            'management/professionals', $this->managementActor($user))));
+        $remote = $this->call(fn () => $this->erpro->get($user->organization, $user,
+            'management/professionals', $this->managementActor($user)));
+        $remote['can_manage_roles'] = $user->isAdmin() && ($remote['supports_access_roles'] ?? false) === true;
+
+        return response()->json($remote);
     }
 
     public function createManagedProfessional(Request $request): JsonResponse
     {
         $user = $this->manager($request);
         $payload = $this->professionalPayload($request);
-        $remote = $this->call(fn () => $this->erpro->post($user->organization, $user,
-            'management/professionals', [...$payload, ...$this->managementActor($user)]));
-        $this->provisionProfessionalAccess($user, $remote, $payload['access'] ?? null);
 
-        return response()->json($remote, 201);
+        return response()->json($this->writeManagedProfessional($user, $payload), 201);
     }
 
     public function updateManagedProfessional(Request $request, string $professional): JsonResponse
     {
         $user = $this->manager($request);
         $payload = $this->professionalPayload($request, true);
-        $remote = $this->call(fn () => $this->erpro->patch($user->organization, $user,
-            'management/professionals/'.rawurlencode($professional),
-            [...$payload, ...$this->managementActor($user)]));
-        $this->provisionProfessionalAccess($user, $remote, $payload['access'] ?? null);
 
-        return response()->json($remote);
+        return response()->json($this->writeManagedProfessional($user, $payload, $professional));
     }
 
     public function putProfessionalSchedule(Request $request, string $professional, string $weekday): JsonResponse
@@ -341,16 +340,80 @@ final class MobileSchedulingController extends Controller
             'sort_order' => ['sometimes', 'integer'],
             'service_ids' => ['sometimes', 'array'],
             'service_ids.*' => ['integer', 'distinct'],
-            'access' => ['sometimes', 'array'],
+            'access' => ['sometimes', 'array:enabled,scope,send_invitation,role'],
             'access.enabled' => ['required_with:access', 'boolean'],
             'access.scope' => ['required_if:access.enabled,true', Rule::in(['all_departments'])],
             'access.send_invitation' => ['sometimes', 'boolean'],
+            'access.role' => ['sometimes', 'required', Rule::in([User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_ATTENDANT])],
         ]);
+    }
+
+    private function writeManagedProfessional(User $actor, array $payload, ?string $professional = null): array
+    {
+        $access = $payload['access'] ?? null;
+        $role = $access['role'] ?? null;
+        $write = function () use ($actor, $payload, $access, $role, $professional): array {
+            $actorData = $this->managementActor($actor);
+            if ($role !== null) {
+                $actor->refresh();
+                abort_unless($actor->is_active && $actor->isAdmin() && $actor->is_platform_admin !== true, 403);
+                abort_unless(($access['enabled'] ?? false), 422);
+                $actorReference = ExternalReference::query()->where([
+                    'organization_id' => $actor->organization_id, 'entity_type' => User::class,
+                    'entity_id' => $actor->id, 'system' => 'erpro', 'resource_type' => 'user',
+                ])->first();
+                $actorData = [...$this->managementActor($actor), 'actor_erpro_id' => $actorReference?->external_id];
+
+                // Verify the downstream contract and reject protected targets before mutation.
+                $inventory = $this->call(fn () => $this->erpro->get($actor->organization, $actor,
+                    'management/professionals', $this->managementActor($actor)));
+                abort_unless(($inventory['supports_access_roles'] ?? false) === true, 409,
+                    'O ERPRO precisa ser atualizado para gerenciar perfis.');
+                if ($professional !== null) {
+                    $record = collect($inventory['data'] ?? [])->first(fn ($row) => (string) data_get($row, 'id') === $professional);
+                    abort_unless($record, 404);
+                    $externalId = data_get($record, 'access.user.id');
+                    if ($externalId !== null) {
+                        $reference = ExternalReference::query()->where([
+                            'organization_id' => $actor->organization_id, 'entity_type' => User::class,
+                            'system' => 'erpro', 'resource_type' => 'user', 'external_id' => (string) $externalId,
+                        ])->first();
+                        if ($reference) {
+                            $target = User::query()->where('organization_id', $actor->organization_id)->findOrFail($reference->entity_id);
+                            abort_if($target->id === $actor->id || $target->is_platform_admin || $target->is_active !== true, 403,
+                                'Não é possível alterar o perfil desta conta.');
+                        }
+                    }
+                }
+            }
+            $remote = $this->call(fn () => $professional === null
+                ? $this->erpro->post($actor->organization, $actor, 'management/professionals', [...$payload, ...$actorData])
+                : $this->erpro->patch($actor->organization, $actor, 'management/professionals/'.rawurlencode($professional), [...$payload, ...$actorData]));
+            if ($role !== null) {
+                abort_unless(data_get($remote, 'data.access.user.role') === $role
+                    && data_get($remote, 'data.access.user.role_source') === 'felitalk', 502,
+                    'O ERPRO não confirmou o perfil solicitado.');
+            }
+            $this->provisionProfessionalAccess($actor, $remote, $access);
+
+            return $remote;
+        };
+        if ($role === null) {
+            return $write();
+        }
+        abort_unless($actor->isAdmin(), 403);
+
+        // Serialize privilege edits from this tenant; never allow self-demotion.
+        return DB::transaction(function () use ($actor, $write) {
+            Organization::query()->whereKey($actor->organization_id)->lockForUpdate()->firstOrFail();
+
+            return $write();
+        });
     }
 
     private function provisionProfessionalAccess(User $actor, array &$remote, ?array $access): void
     {
-        if (! ($access['enabled'] ?? false)) {
+        if (empty($access['enabled'])) {
             return;
         }
 
@@ -359,6 +422,17 @@ final class MobileSchedulingController extends Controller
         $user = $this->identityProvisioner->provision($actor->organization, $identity);
         $this->identityProvisioner->grantConversationAccess($user, $access);
         data_set($remote, 'data.access.conversation_scope', 'all_departments');
+        if (isset($access['role'])) {
+            PlatformAuditLog::query()->create([
+                'organization_id' => $actor->organization_id,
+                'actor_id' => $actor->id,
+                'target_user_id' => $user->id,
+                'action' => 'mobile.professional.role_changed',
+                'route' => request()->route()?->getName(),
+                'ip_address' => request()->ip(),
+                'metadata' => ['role' => $user->role, 'surface' => 'mobile'],
+            ]);
+        }
     }
 
     public function searchCustomers(Request $request): JsonResponse
