@@ -147,7 +147,7 @@ final class DeliverSchedulingNotifications extends Command
         }
         // The existing Meta adapter supports text, not approved utility templates.
         if ($conversation->whatsappInstance?->isCloudApiProvider()
-            && ! $conversation->messages()->where('direction', 'inbound')->where('created_at', '>=', now()->subHours(23))->exists()) {
+            && ! $conversation->messages()->where('direction', 'inbound')->where('received_at', '>=', now()->subHours(23))->exists()) {
             return ['status' => 'skipped', 'reason' => 'meta_utility_template_required'];
         }
         $outbound = app(OutboundIntentService::class);
@@ -164,7 +164,7 @@ final class DeliverSchedulingNotifications extends Command
         if (in_array($message->status, ['failed', 'suppressed'], true)) {
             return ['status' => 'failed', 'reference' => (string) $message->id, 'reason' => 'outbound_'.$message->status];
         }
-        if ($message->status === 'pending' && $message->governor_status === null) {
+        if ($message->status === 'pending') {
             $outbound->request($message);
         }
 
