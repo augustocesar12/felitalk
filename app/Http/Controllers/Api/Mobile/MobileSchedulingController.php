@@ -354,7 +354,7 @@ final class MobileSchedulingController extends Controller
             $actorData = $this->managementActor($actor);
             if ($role !== null) {
                 $actor->refresh();
-                abort_unless($actor->is_active && $actor->isAdmin() && ! $actor->is_platform_admin, 403);
+                abort_unless($actor->is_active && $actor->isAdmin() && $actor->is_platform_admin !== true, 403);
                 abort_unless(($access['enabled'] ?? false), 422);
                 $actorReference = ExternalReference::query()->where([
                     'organization_id' => $actor->organization_id, 'entity_type' => User::class,
@@ -378,7 +378,7 @@ final class MobileSchedulingController extends Controller
                         ])->first();
                         if ($reference) {
                             $target = User::query()->where('organization_id', $actor->organization_id)->findOrFail($reference->entity_id);
-                            abort_if($target->id === $actor->id || $target->is_platform_admin || ! $target->is_active, 403,
+                            abort_if($target->id === $actor->id || $target->is_platform_admin || $target->is_active !== true, 403,
                                 'Não é possível alterar o perfil desta conta.');
                         }
                     }
