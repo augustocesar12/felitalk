@@ -92,7 +92,13 @@ final class DeliverSchedulingNotifications extends Command
                 }
             })->get()->filter(fn (User $user) => app(MobileAccessPolicy::class)->allows($user));
         $devices = DB::table('mobile_push_devices')->where('organization_id', $organization->id)
-            ->whereIn('user_id', $users->pluck('id'))->where('last_seen_at', '>=', now()->subDays(30))->get();
+            ->whereIn('user_id', $users->pluck('id'))->where('last_seen_at', '>=', now()->subDays(30))
+            ->whereExists(function ($query): void {
+                $query->selectRaw('1')->from('personal_access_tokens')
+                    ->whereColumn('personal_access_tokens.id', 'mobile_push_devices.access_token_id')
+                    ->whereColumn('personal_access_tokens.tokenable_id', 'mobile_push_devices.user_id')
+                    ->where('personal_access_tokens.tokenable_type', (new User)->getMorphClass());
+            })->get();
         if ($devices->isEmpty()) {
             return ['status' => 'skipped', 'reason' => 'no_registered_devices'];
         }
