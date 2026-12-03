@@ -152,29 +152,31 @@ final class GuidedSchedulingController extends Controller
             if ($human) {
                 $state = ['stage' => 'idle', 'handoff' => true];
                 $handoffAfterReply = true;
-                $reply = 'Vou chamar um atendente para continuar seu atendimento.';
+                $reply = "👤 *Atendimento humano solicitado*\n\nVou chamar uma pessoa da nossa equipe para continuar seu atendimento.";
             } elseif ($greeting && ! in_array($stage, ['idle', 'home'], true)) {
                 if ($stage !== 'resume') {
                     $state = ['stage' => 'resume', 'resume_state' => $state];
                 }
-                $reply = "Olá! Quer continuar seu agendamento?\n1. Continuar\n2. Começar novamente\n3. Falar com a equipe";
+                $reply = "👋 *Olá!*\n\nVocê tem um agendamento em andamento. Como deseja continuar?"
+                    ."\n\n*1.* Continuar\n*2.* Começar novamente\n*3.* Falar com a equipe";
             } elseif ($greeting || $consult || $catalog || $stage === 'home') {
                 $conversation->requires_human = false;
                 $conversation->bot_enabled = true;
                 $state = ['stage' => 'home'];
                 if ($catalog) {
-                    $lines = array_map(fn (array $service) => $service['name'].(isset($service['price'])
-                        ? ' · R$ '.number_format((float) $service['price'], 2, ',', '.') : ' · valor a consultar'), $this->options($conversation, 'services'));
-                    $reply = $lines ? implode("\n", $lines) : 'Não encontrei serviços disponíveis. A equipe pode ajudar.';
+                    $lines = array_map(fn (array $service) => '• *'.$service['name'].'*'.(isset($service['price'])
+                        ? ' — R$ '.number_format((float) $service['price'], 2, ',', '.') : ' — valor a consultar'), $this->options($conversation, 'services'));
+                    $reply = $lines ? "✂️ *Serviços e valores*\n\n".implode("\n", $lines)
+                        : "⚠️ *Serviços indisponíveis*\n\nNão encontrei serviços disponíveis agora. A equipe pode ajudar.";
                 } else {
                     $reply = $this->reception($conversation, $consult);
                 }
-                $reply .= "\n1. Agendar horário\n2. Meus agendamentos\n3. Serviços e valores\n4. Falar com a equipe";
+                $reply .= $this->homeMenu();
             } elseif (in_array($body, ['cancelar', 'sair'], true) && $stage !== 'idle') {
                 $conversation->bot_enabled = false;
                 $conversation->requires_human = true;
                 $state = ['stage' => 'idle'];
-                $reply = 'Tudo bem, interrompi este agendamento. Se quiser começar novamente, escreva agendar.';
+                $reply = "❌ *Agendamento interrompido*\n\nTudo bem. Quando quiser começar novamente, escreva *AGENDAR*.";
             } elseif ($stage === 'idle' && count($temporalAlternatives) > 1) {
                 $services = $this->options($conversation, 'services');
                 $service = $this->interpreter->service((string) $message->body, $services);
@@ -290,13 +292,13 @@ final class GuidedSchedulingController extends Controller
                             $state['requested_time'] ?? null,
                             $state['requested_time_relation'] ?? null,
                         )
-                        : 'Qual data você prefere? Pode responder hoje, amanhã, segunda, dia 20, 20 ou DD/MM/AAAA.';
+                        : "📅 *Qual data você prefere?*\n\nVocê pode responder: *hoje*, *amanhã*, *segunda*, *dia 20*, *20* ou *DD/MM/AAAA*.";
                 }
             } elseif ($stage === 'date') {
                 $receivedAt = CarbonImmutable::parse($message->created_at)->setTimezone($conversation->organization->timezone ?: 'America/Sao_Paulo');
                 $date = $this->interpreter->dateAnswer($body, $receivedAt);
                 if (! $date) {
-                    $reply = 'Informe uma data futura: hoje, amanhã, segunda, dia 20, 20 ou DD/MM/AAAA.';
+                    $reply = "⚠️ *Não entendi a data*\n\nInforme uma data futura, como: *hoje*, *amanhã*, *segunda*, *dia 20*, *20* ou *DD/MM/AAAA*.";
                 } else {
                     $period = $this->interpreter->period($body) ?? $state['requested_period'] ?? null;
                     $reply = $this->offerSlots(
@@ -326,7 +328,7 @@ final class GuidedSchedulingController extends Controller
                         $state['date'] = $selected['date'] ?? $state['date'] ?? null;
                         $state['professional'] = $selected['professional'] ?? $state['professional'] ?? null;
                         $state['slot'] = ['id' => $selected['id'], 'name' => $selected['time'] ?? $selected['name']];
-                        $reply = sprintf('Confirma %s com %s em %s às %s? Responda CONFIRMAR para criar a reserva ou CANCELAR.',
+                        $reply = sprintf("📋 *Confirme os dados do agendamento*\n\n• *Serviço:* %s\n• *Profissional:* %s\n• *Data:* %s\n• *Horário:* %s\n\nResponda *CONFIRMAR* para reservar ou *CANCELAR* para sair.",
                             $state['service']['name'], $state['professional']['name'],
                             Carbon::parse($state['date'])->format('d/m/Y'), $state['slot']['name']);
                     }
@@ -341,7 +343,7 @@ final class GuidedSchedulingController extends Controller
                     $conversation->requires_human = true;
                     $conversation->bot_enabled = false;
                     $state = ['stage' => 'idle'];
-                    $reply = 'Para concluir, um atendente precisa vincular seu cadastro à agenda. Já encaminhei seu atendimento.';
+                    $reply = "👤 *Precisamos confirmar seu cadastro*\n\nPara concluir, um atendente precisa vincular seu cadastro à agenda. Seu atendimento já foi encaminhado.";
                 } else {
                     try {
                         $booking = $this->erpro->postForAutomation($conversation->organization, 'appointments', [
@@ -355,22 +357,22 @@ final class GuidedSchedulingController extends Controller
                         ], 'guided:'.$conversation->id.':'.$message->id);
                         $appointment = (array) $booking['data'];
                         $state = ['stage' => 'idle', 'appointment_id' => $appointment['id']];
-                        $reply = sprintf('Agendamento confirmado: %s em %s às %s com %s. Valor: R$ %s.%s',
+                        $reply = sprintf("✅ *Agendamento confirmado!*\n\n• *Serviço:* %s\n• *Data:* %s às %s\n• *Profissional:* %s\n• *Valor:* R$ %s%s",
                             $appointment['service']['name'], Carbon::parse($appointment['starts_at_local'])->format('d/m/Y'),
                             Carbon::parse($appointment['starts_at_local'])->format('H:i'), $appointment['professional']['name'],
                             number_format((float) $appointment['price'], 2, ',', '.'),
-                            filled($appointment['establishment_address'] ?? null) ? ' Endereço: '.$appointment['establishment_address'].'.' : '');
+                            filled($appointment['establishment_address'] ?? null) ? "\n\n📍 *Endereço*\n".$appointment['establishment_address'] : '');
                     } catch (SchedulingIntegrationException $exception) {
                         if ($exception->status !== 409) {
                             throw $exception;
                         }
                         $state['stage'] = 'date';
                         unset($state['slot'], $state['slots']);
-                        $reply = 'Esse horário não está mais disponível. Envie outra data, como amanhã ou dia 20, para consultar novamente.';
+                        $reply = "⚠️ *Horário indisponível*\n\nEsse horário acabou de ser ocupado. Envie outra data, como *amanhã* ou *dia 20*, para consultar novamente.";
                     }
                 }
             } else {
-                $reply = 'Responda CONFIRMAR para criar a reserva ou CANCELAR para sair.';
+                $reply = "📋 *Confirmação pendente*\n\nResponda *CONFIRMAR* para criar a reserva ou *CANCELAR* para sair.";
             }
 
             $state['version'] = $contextVersion + 1;
@@ -412,15 +414,19 @@ final class GuidedSchedulingController extends Controller
             'organization_id' => $conversation->organization_id, 'entity_type' => Contact::class,
             'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
         ])->get();
-        $reply = 'Olá! Como posso ajudar?';
+        $reply = '👋 *Olá!* Como posso ajudar?';
         if ($links->count() !== 1) {
-            return $consult ? 'A equipe precisa validar seu cadastro antes de consultar seus agendamentos.' : $reply;
+            return $consult
+                ? "👤 *Validação necessária*\n\nA equipe precisa validar seu cadastro antes de consultar seus agendamentos."
+                : $reply;
         }
         $link = $links->first();
         $phone = preg_replace('/\D+/', '', (string) $conversation->contact?->phone);
         $linkedPhone = preg_replace('/\D+/', '', (string) data_get($link->metadata, 'phone'));
         if (strlen($phone) < 10 || strlen($linkedPhone) < 10 || $phone !== $linkedPhone) {
-            return $consult ? 'A equipe precisa validar o telefone do seu cadastro antes de consultar a agenda.' : $reply;
+            return $consult
+                ? "👤 *Validação necessária*\n\nA equipe precisa validar o telefone do seu cadastro antes de consultar a agenda."
+                : $reply;
         }
         try {
             $appointments = $this->options($conversation, 'customers/'.rawurlencode($link->external_id).'/appointments');
@@ -429,17 +435,18 @@ final class GuidedSchedulingController extends Controller
                 && filled($appointment['starts_at_local'] ?? null)
                 && Carbon::parse($appointment['starts_at_local'], $now->timezone)->gte($now)));
             if ($appointments === []) {
-                return $consult ? 'Você não tem agendamentos futuros.' : $reply;
+                return $consult ? "📅 *Meus agendamentos*\n\nVocê não tem agendamentos futuros." : $reply;
             }
-            $lines = array_map(fn (array $appointment) => sprintf('%s em %s com %s (%s)',
+            $lines = array_map(fn (array $appointment) => sprintf("• *%s*\n  %s · %s\n  _%s_",
                 data_get($appointment, 'service.name', 'Serviço'),
                 Carbon::parse($appointment['starts_at_local'])->format('d/m/Y \à\s H:i'),
                 data_get($appointment, 'professional.name', 'Profissional'),
                 $appointment['status_label'] ?? $appointment['status']), array_slice($appointments, 0, $consult ? 10 : 1));
 
-            return ($consult ? 'Seus próximos agendamentos:' : 'Olá! Seu próximo agendamento:')."\n".implode("\n", $lines);
+            return ($consult ? '📅 *Seus próximos agendamentos*' : '👋 *Olá!*\n\n📅 *Seu próximo agendamento*')
+                ."\n\n".implode("\n\n", $lines);
         } catch (HttpException $exception) {
-            return 'Não consegui consultar seus agendamentos agora. Tente novamente ou fale com a equipe.';
+            return "⚠️ *Agenda temporariamente indisponível*\n\nNão consegui consultar seus agendamentos agora. Tente novamente ou fale com a equipe.";
         }
     }
 
@@ -475,11 +482,21 @@ final class GuidedSchedulingController extends Controller
     private function menu(string $title, array $options): string
     {
         if ($options === []) {
-            return 'Não encontrei opções disponíveis. Digite ATENDENTE para receber ajuda.';
+            return "⚠️ *Nenhuma opção disponível*\n\nDigite *ATENDENTE* para receber ajuda.";
         }
-        $lines = array_map(fn (int $index, array $item) => ($index + 1).'. '.$item['name'], array_keys($options), $options);
+        $lines = array_map(fn (int $index, array $item) => '*'.($index + 1).'.* '.$item['name'], array_keys($options), $options);
 
-        return $title."\n".implode("\n", $lines)."\nDigite o número ou ATENDENTE.";
+        return '📋 *'.rtrim($title, ':?').'*'."\n\n".implode("\n", $lines)
+            ."\n\nDigite o número da opção ou *ATENDENTE*.";
+    }
+
+    private function homeMenu(): string
+    {
+        return "\n\n*Escolha uma opção*\n\n"
+            ."*1.* 📅 Agendar horário\n"
+            ."*2.* 🗓️ Meus agendamentos\n"
+            ."*3.* ✂️ Serviços e valores\n"
+            .'*4.* 👤 Falar com a equipe';
     }
 
     private function offerSlots(
@@ -502,7 +519,8 @@ final class GuidedSchedulingController extends Controller
             $state['requested_time'] = $time;
             $state['requested_time_relation'] = $timeRelation;
 
-            return 'Não há horários livres nessa data'.($period ? ' no período solicitado' : '').'. Informe outra data ou outro período.';
+            return "🕐 *Nenhum horário disponível*\n\nNão há horários livres nessa data"
+                .($period ? ' no período solicitado' : '').'. Informe outra data ou outro período.';
         }
 
         $state['stage'] = 'slot';
@@ -514,7 +532,7 @@ final class GuidedSchedulingController extends Controller
             'id' => (string) $slot['starts_at'], 'name' => (string) $slot['time'],
         ], array_slice($slots, 0, 3));
 
-        return $this->menu('Horários disponíveis em '.Carbon::parse($date)->format('d/m/Y').':', $state['slots']);
+        return $this->menu('Horários disponíveis em '.Carbon::parse($date)->format('d/m/Y'), $state['slots']);
     }
 
     private function temporalAlternativesMenu(array $alternatives, ?string $serviceQuery): string
@@ -540,8 +558,9 @@ final class GuidedSchedulingController extends Controller
                 .($details !== '' ? ', '.$details : '');
         }, $alternatives, array_keys($alternatives));
 
-        return $prefix."Encontrei mais de uma opção. Qual você prefere?\n"
-            .implode("\n", $labels)."\nResponda com o número da opção ou ATENDENTE.";
+        return ($prefix !== '' ? '💬 '.$prefix."\n\n" : '')
+            ."📅 *Encontrei mais de uma opção*\n\nQual você prefere?\n\n"
+            .implode("\n", $labels)."\n\nResponda com o número da opção ou *ATENDENTE*.";
     }
 
     private function offerAlternativeSlots(Conversation $conversation, array &$state, int $startIndex): string
@@ -609,20 +628,20 @@ final class GuidedSchedulingController extends Controller
             $state['stage'] = 'slot';
             $state['alternative_index'] = $index;
             $state['slots'] = $available;
-            $prefix = $unavailable === [] ? '' : 'Não encontrei horários para '.implode(' nem ', $unavailable).".\n";
-            $lines = array_map(fn (array $slot, int $slotIndex) => ($slotIndex + 1).'. '.$slot['name'], $available, array_keys($available));
+            $prefix = $unavailable === [] ? '' : '⚠️ Não encontrei horários para '.implode(' nem ', $unavailable).".\n\n";
+            $lines = array_map(fn (array $slot, int $slotIndex) => '*'.($slotIndex + 1).'.* '.$slot['name'], $available, array_keys($available));
             $hasAnother = $hasAnotherAlternative
-                ? "\nSe nenhum servir, responda OUTRA OPÇÃO para consultar a próxima preferência."
+                ? "\n\nSe nenhum servir, responda *OUTRA OPÇÃO* para consultar a próxima preferência."
                 : '';
 
-            return $prefix.'Tenho estes horários para '.$this->temporalAlternativeLabel($alternative).":\n"
-                .implode("\n", $lines).$hasAnother."\nResponda com o número do horário ou ATENDENTE.";
+            return $prefix.'🕐 *Tenho estes horários para '.$this->temporalAlternativeLabel($alternative)."*\n\n"
+                .implode("\n", $lines).$hasAnother."\n\nResponda com o número do horário ou *ATENDENTE*.";
         }
 
         $state['stage'] = 'date';
         unset($state['slots']);
 
-        return 'Não encontrei horários nas opções informadas. Você prefere outra data ou quer falar com a equipe?';
+        return "🕐 *Nenhum horário disponível*\n\nNão encontrei horários nas opções informadas. Você prefere outra data ou quer falar com a equipe?";
     }
 
     private function temporalAlternativeLabel(array $alternative): string

@@ -56,7 +56,7 @@ class FirstContactReceptionTest extends TestCase
         $this->assertCount(0, $this->provider->sent);
         app(DepartmentSelectionService::class)->handleIncomingMessage($conversation, $this->inbound($conversation));
         $this->assertCount(1, $this->provider->sent);
-        $this->assertStringContainsString('1. Atendimento', $conversation->messages()->where('direction', 'outbound')->firstOrFail()->body);
+        $this->assertStringContainsString('*1.* Atendimento', $conversation->messages()->where('direction', 'outbound')->firstOrFail()->body);
     }
 
     public function test_duplicate_webhook_persists_one_inbound_and_one_reception_menu(): void
@@ -148,7 +148,7 @@ class FirstContactReceptionTest extends TestCase
         app(IncomingMessageProcessor::class)->process($this->inbound($conversation), []);
         $this->assertCount(1, $this->provider->sent);
         $body = $conversation->messages()->where('direction', 'outbound')->firstOrFail()->body;
-        $this->assertStringContainsString("1. Primeiro\n2. Atendimento", $body);
+        $this->assertStringContainsString("*1.* Primeiro\n*2.* Atendimento", $body);
         $this->assertStringNotContainsString('Privado', $body);
         $this->assertSame(0, $conversation->messages()->where('payload->source', 'auto_reply')->count());
     }

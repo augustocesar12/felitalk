@@ -264,15 +264,18 @@ class DepartmentSelectionService
     private function buildMenuMessage(Conversation $conversation, Collection $departments, string $intro): string
     {
         $lines = [
+            '📋 *Escolha um departamento*',
+            '',
             $this->settingsService->renderTemplate($intro, $conversation),
+            '',
         ];
 
         foreach ($departments->values() as $index => $department) {
-            $lines[] = sprintf('%d. %s', $index + 1, $department->name);
+            $lines[] = sprintf('*%d.* %s', $index + 1, $department->name);
         }
 
         $lines[] = '';
-        $lines[] = 'Responda com o numero da opcao desejada.';
+        $lines[] = 'Responda com o *número da opção* desejada.';
 
         return implode("\n", $lines);
     }
