@@ -890,6 +890,22 @@ class MobilePilotApiTest extends TestCase
         $this->assertSame(User::ROLE_ATTENDANT, $demoted->role);
     }
 
+    public function test_erpro_identity_refresh_updates_name_and_invalidates_tokens_on_email_change(): void
+    {
+        $organization = Organization::create(['name' => 'Perfis', 'is_active' => true,
+            'licensing_external_id' => (string) Str::uuid()]);
+        $provisioner = app(ErproMobileIdentityProvisioner::class);
+        $identity = ['id' => '901', 'name' => 'Anterior', 'email' => 'ana@example.test', 'role' => 'attendant'];
+        $user = $provisioner->provision($organization, $identity);
+        $internalEmail = $user->email;
+        $user->createToken('mobile', ['mobile']);
+        $updated = $provisioner->provision($organization, [...$identity, 'name' => 'Nome correto', 'email' => 'novo@example.test']);
+        $this->assertSame($user->id, $updated->id);
+        $this->assertSame('Nome correto', $updated->name);
+        $this->assertSame($internalEmail, $updated->email);
+        $this->assertSame(0, $updated->tokens()->count());
+    }
+
     public function test_manager_cannot_request_professional_role_change(): void
     {
         $organization = Organization::create(['name' => 'Perfis', 'is_active' => true,
