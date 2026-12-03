@@ -25,10 +25,7 @@ final class FcmPushSender
             ->withoutRedirecting()->post('https://fcm.googleapis.com/v1/projects/'.$project.'/messages:send', [
                 'message' => [
                     'token' => $token,
-                    'notification' => ['title' => 'Novo agendamento', 'body' => 'Abra o FeliTalk Serviços para consultar a agenda.'],
-                    'android' => ['priority' => 'high', 'ttl' => '900s', 'notification' => [
-                        'channel_id' => 'scheduling', 'tag' => $eventKey,
-                    ]],
+                    'android' => ['priority' => 'high', 'ttl' => '900s'],
                     'data' => ['type' => 'guided_booking', 'event_key' => $eventKey],
                 ],
             ]);
