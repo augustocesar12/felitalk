@@ -58,6 +58,19 @@ final class GuidedGroupIntakeTest extends TestCase
         $this->assertNull($state['group']['shared_date']);
     }
 
+    public function test_quantity_creates_draft_without_catalog_or_known_beneficiaries(): void
+    {
+        $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
+        foreach (['dois cortes' => 2, 'duas reservas' => 2, 'três agendamentos' => 3, 'quatro horários' => 4, 'cinco cortes' => 5] as $phrase => $quantity) {
+            $state = $intake->start('Quero marcar '.$phrase, [], 42);
+            $this->assertNotNull($state, $phrase);
+            $this->assertCount($quantity, $state['group']['requests']);
+            $this->assertSame('same_day', $state['group']['step']);
+            $this->assertSame('unspecified', $state['group']['requests'][0]['beneficiary']['type']);
+            $this->assertSame([], $state['group']['requests'][0]['services']);
+        }
+    }
+
     public function test_cancelled_draft_does_not_request_handoff(): void
     {
         $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
