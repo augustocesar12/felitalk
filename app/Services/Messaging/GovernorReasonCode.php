@@ -16,4 +16,6 @@ enum GovernorReasonCode: string
     case ConversationClosed = 'conversation_closed';
     case CooldownActive = 'cooldown_active';
     case ContextObsolete = 'context_obsolete';
+    case AntiLoopDetected = 'anti_loop_detected';
+    case AntiLoopPaused = 'anti_loop_paused';
 }

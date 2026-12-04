@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\ProcessDomainEvent;
 use App\Models\Contact;
 use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\DomainEvent;
 use App\Models\Organization;
@@ -552,6 +553,120 @@ class MessageGovernorScopedActivationTest extends TestCase
         $this->assertSame('shadow', $audit->metadata['mode']);
         $this->assertSame('shadow', $organization->fresh()->settings['message_governor']['mode']);
         $this->assertSame('off', app(GovernorScopeResolver::class)->resolveScope($organization->id, $instance->id)->mode->value);
+    }
+
+    public function test_anti_loop_shadow_observes_without_blocking_or_starting_pause(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Anti-loop shadow');
+        $this->enableAntiLoop($organization, $instance, GovernorMode::Shadow);
+        $this->seedLoop($conversation);
+        $candidate = $this->send($conversation, 'Shadow candidate')->fresh();
+
+        $this->assertSame('sent', $candidate->status);
+        $this->assertSame('shadow_would_suppress', $candidate->governor_reason_code);
+        $this->assertTrue($candidate->payload['governor_anti_loop']['shadow']);
+        $this->assertCount(1, $this->provider->sent);
+        $this->assertDatabaseMissing('conversation_messages', ['governor_reason_code' => 'anti_loop_detected']);
+    }
+
+    public function test_anti_loop_enforce_pauses_only_automation_and_expires_without_extending(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Anti-loop enforce');
+        $this->enableAntiLoop($organization, $instance, GovernorMode::Enforce);
+        $this->seedLoop($conversation);
+
+        $first = $this->send($conversation, 'Candidate')->fresh();
+        $this->assertSame('suppressed', $first->status);
+        $this->assertSame('anti_loop_detected', $first->governor_reason_code);
+        $this->assertSame(0, $first->send_attempts);
+        $this->assertCount(0, $this->provider->sent);
+
+        $this->travel(60)->seconds();
+        $next = $this->send($conversation, 'Another automatic response')->fresh();
+        $this->assertSame('anti_loop_paused', $next->governor_reason_code);
+        $this->assertSame($first->id, $next->payload['governor_anti_loop']['anchor_id']);
+        $this->assertSame($first->payload['governor_anti_loop']['until'], $next->payload['governor_anti_loop']['until']);
+
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin']);
+        $human = app(OutboundIntentService::class)->createHumanText($conversation, $user, 'Human response');
+        app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($human));
+        $this->assertSame('sent', $human->fresh()->status);
+
+        $receipt = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Receipt', OutboundMessageSource::Automation, OutboundMessagePurpose::Transactional,
+            ['source' => 'payment_flow', 'event_type' => 'payment.confirmed'],
+        );
+        app(TenantContext::class)->run($organization, fn () => app(OutboundDispatchService::class)->dispatch($receipt));
+        $this->assertSame('sent', $receipt->fresh()->status);
+
+        $this->travel(841)->seconds();
+        $this->assertSame('sent', $this->send($conversation, 'After expiry')->fresh()->status);
+        $this->assertCount(3, $this->provider->sent);
+    }
+
+    public function test_anti_loop_is_off_without_explicit_scope_and_does_not_leak_between_tenants(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Anti-loop enabled');
+        [$other, $otherInstance, $otherConversation] = $this->fixture('Anti-loop other');
+        $this->enableAntiLoop($organization, $instance, GovernorMode::Enforce);
+        $this->change('tenant', GovernorMode::Enforce, $other->id);
+        $this->change('instance', GovernorMode::Enforce, $other->id, $otherInstance->id);
+        $this->seedLoop($conversation);
+        $this->seedLoop($otherConversation);
+
+        $this->assertSame('suppressed', $this->send($conversation, 'Blocked')->fresh()->status);
+        $this->assertSame('sent', $this->send($otherConversation, 'Other tenant')->fresh()->status);
+        $this->assertCount(1, $this->provider->sent);
+    }
+
+    public function test_anti_loop_human_history_breaks_alternation(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Anti-loop human reset');
+        $this->enableAntiLoop($organization, $instance, GovernorMode::Enforce);
+        $this->seedLoop($conversation);
+        $message = ConversationMessage::query()->where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')->latest('id')->firstOrFail();
+        $message->update(['outbound_source' => 'human', 'sender_type' => 'attendant']);
+
+        $this->assertSame('sent', $this->send($conversation, 'Legitimate reply')->fresh()->status);
+        $this->assertCount(1, $this->provider->sent);
+    }
+
+    private function enableAntiLoop(Organization $organization, WhatsappInstance $instance, GovernorMode $mode): void
+    {
+        config(['message_governor.anti_loop.mode' => $mode->value]);
+        $this->change('global', GovernorMode::Enforce);
+        $this->change('policy', $mode, null, null, GovernorPolicyId::AntiLoop);
+        $this->change('tenant', GovernorMode::Enforce, $organization->id);
+        $this->change('policy', $mode, $organization->id, null, GovernorPolicyId::AntiLoop);
+        $this->change('instance', GovernorMode::Enforce, $organization->id, $instance->id);
+        $this->change('policy', $mode, $organization->id, $instance->id, GovernorPolicyId::AntiLoop);
+    }
+
+    private function seedLoop(Conversation $conversation): void
+    {
+        for ($i = 0; $i < 7; $i++) {
+            $inbound = $i % 2 === 0;
+            $at = now()->subSeconds(14 - $i);
+            ConversationMessage::create([
+                'organization_id' => $conversation->organization_id,
+                'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id,
+                'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+                'external_message_id' => 'anti-loop-'.$conversation->id.'-'.$i,
+                'direction' => $inbound ? 'inbound' : 'outbound',
+                'sender_type' => $inbound ? 'contact' : 'system',
+                'outbound_source' => $inbound ? null : 'automation',
+                'outbound_purpose' => $inbound ? null : 'conversation',
+                'contact_phone' => $conversation->contact->phone,
+                'message_type' => 'text',
+                'body' => 'Synthetic '.$i,
+                'status' => $inbound ? 'received' : 'sent',
+                'received_at' => $inbound ? $at : null,
+                'sent_at' => $inbound ? null : $at,
+                'payload' => [],
+            ]);
+        }
     }
 
     private function enableDuplicate(Organization $organization, WhatsappInstance $instance): void

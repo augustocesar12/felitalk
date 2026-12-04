@@ -14,6 +14,10 @@ return [
             'auto_reply' => 21600,
         ],
     ],
+    'anti_loop' => [
+        // Independent ceiling: off by default, then shadow, then enforce.
+        'mode' => env('MESSAGE_ANTI_LOOP_MODE', 'off'),
+    ],
     'retry' => [
         'max_attempts' => (int) env('MESSAGE_GOVERNOR_RETRY_MAX_ATTEMPTS', 2),
         'delays_seconds' => array_map(
