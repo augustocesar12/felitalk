@@ -12,6 +12,7 @@ use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\GuidedAudioInput;
 use App\Services\Scheduling\GuidedGroupIntake;
+use App\Services\Scheduling\GuidedGroupSemantics;
 use App\Services\Scheduling\GuidedMessageInterpreter;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use App\Services\Scheduling\ServicesAutomationPolicy;
@@ -68,6 +69,8 @@ final class GuidedSchedulingController extends Controller
             'interpretation.entities.temporal_alternatives.*.period' => ['nullable', 'string', Rule::in(['morning', 'afternoon', 'evening'])],
             'interpretation.entities.temporal_alternatives.*.time' => ['nullable', 'date_format:H:i'],
             'interpretation.entities.temporal_alternatives.*.time_relation' => ['nullable', 'string', Rule::in(['before', 'after', 'exact'])],
+            'expected_context_version' => ['nullable', 'integer', 'min:0'],
+            ...GuidedGroupSemantics::rules(),
         ]);
         abort_if(isset($data['organization_id']) && (int) $data['organization_id'] !== (int) $app->organization_id, 403);
         abort_if(filled($data['event_id'] ?? null) && filled($request->header('Idempotency-Key'))
@@ -161,7 +164,18 @@ final class GuidedSchedulingController extends Controller
             $groupIntake = app(GuidedGroupIntake::class);
             $groupEnabled = data_get($conversation->organization->settings, 'services_automation.group_intake_enabled') === true;
             $newGroup = null;
-            if ($groupEnabled && ! $human && ! $consult && ! $catalog && in_array($stage, ['idle', 'home'], true)
+            $proposal = data_get($interpretation, 'group_semantics');
+            $semanticGroupEnabled = $groupEnabled && data_get($conversation->organization->settings, 'services_automation.group_semantic_v2_enabled') === true;
+            $semanticReview = false;
+            if ($semanticGroupEnabled && $proposal !== null && ! $human && ! $consult && ! $catalog
+                && in_array($stage, ['idle', 'home'], true) && $structuredIntent === 'scheduling') {
+                abort_unless(isset($data['expected_context_version']) && (int) $data['expected_context_version'] === $contextVersion, 409, 'stale_context');
+                if (app(GuidedGroupSemantics::class)->supported($proposal, $semanticText)) {
+                    $newGroup = $groupIntake->startStructured($proposal, $semanticText, $this->options($conversation, 'services'), (int) $message->id);
+                }
+                $semanticReview = $newGroup === null;
+            }
+            if ($newGroup === null && ! $semanticReview && $groupEnabled && ! $human && ! $consult && ! $catalog && in_array($stage, ['idle', 'home'], true)
                 && $groupIntake->candidate($semanticText)) {
                 $newGroup = $groupIntake->start($semanticText, $this->options($conversation, 'services'), (int) $message->id);
             }
@@ -177,7 +191,7 @@ final class GuidedSchedulingController extends Controller
                 $reply = $turn['reply'];
                 $handoffAfterReply = $turn['handoff'];
             } elseif ($groupEnabled && ! $human && ! $consult && ! $catalog && $newGroup === null
-                && $groupIntake->explicitGroup($semanticText)) {
+                && ($semanticReview || $groupIntake->explicitGroup($semanticText))) {
                 $state = ['stage' => 'idle', 'group_review' => [
                     'source_message_id' => $message->id,
                     'source_text' => mb_substr($semanticText, 0, 1000),
