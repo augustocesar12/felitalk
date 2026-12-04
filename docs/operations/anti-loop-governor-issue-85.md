@@ -14,7 +14,7 @@
 
 1. Executar os testes com provider fake: php artisan test --filter=AntiLoopSequenceDetectorTest e php artisan test --filter=MessageGovernorScopedActivationTest. Executar suíte completa, Pint e workflows existentes.
 2. Em ambiente isolado, manter o teto anti-loop off e verificar ausência de mudança de comportamento. Configurar shadow no teto de ambiente e em política global/tenant/instância, sem elevar os demais modos. Usar governor:mode --help e o procedimento de autorização existente; não alterar modos de produção.
-3. Validar observações em logs e payload sem supressão; medir falsos positivos, consultas e latência. Testar concorrência específica em MySQL/MariaDB e com ambos os provedores simulados, incluindo reservas simultâneas, retry e troca de configuração.
+3. Validar observações em logs e payload sem supressão; medir falsos positivos, consultas e latência. O workflow existente executa MessageGovernorAtomicMySqlTest em MySQL/MariaDB descartáveis; o novo teste verifica duas decisões simultâneas, uma pausa e zero chamadas ao provedor fake. Validar ainda retry, troca de configuração, latência e cobertura de ambos os provedores.
 4. Apenas após aprovação, em homologação, usar enforce e confirmar supressão, ausência de chamada ao provedor, pausa fixa, expiração e atendimento humano.
 5. Rollback: teto off, atualizar cache de configuração e reiniciar workers pelo processo de release; não apagar registros. Nunca mesclar automaticamente: o push na main inicia pipeline de produção.
 6. Antes de considerar #85 encerrada: homologar concorrência específica da política, entrega das notificações internas, métricas operacionais e liberação auditada. O padrão alternado é heurístico; não cobre todos os tipos de loop. NO-GO operacional até validação e aceite.
