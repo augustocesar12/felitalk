@@ -632,6 +632,34 @@ class MessageGovernorScopedActivationTest extends TestCase
         $this->assertCount(1, $this->provider->sent);
     }
 
+    public function test_anti_loop_notifies_authorized_users_once_and_allows_audited_release(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Anti-loop alert');
+        [$other] = $this->fixture('Outside organization');
+        $authorized = User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin', 'is_active' => true]);
+        $outsider = User::factory()->create(['organization_id' => $other->id, 'role' => 'admin', 'is_active' => true]);
+        $this->enableAntiLoop($organization, $instance, GovernorMode::Enforce);
+        $this->seedLoop($conversation);
+        $this->send($conversation, 'First blocked');
+        $this->send($conversation, 'Second blocked');
+
+        $this->assertSame(1, $authorized->notifications()->count());
+        $this->assertSame(0, $outsider->notifications()->count());
+        $this->assertSame(1, $conversation->events()->where('event_type', 'conversation.anti_loop_paused')->count());
+        $options = [
+            '--organization' => $organization->id,
+            '--instance' => $instance->id,
+            '--conversation' => $conversation->id,
+            '--reason' => 'Reviewed synthetic loop',
+        ];
+        $this->artisan('governor:anti-loop-release', $options + ['--actor' => $authorized->id])->assertFailed();
+        $this->artisan('governor:anti-loop-release', $options + ['--actor' => $this->actor->id])->assertSuccessful();
+        $this->assertSame(1, $conversation->events()->where('event_type', 'conversation.anti_loop_released')->count());
+        $this->travel(2)->seconds();
+        $this->assertSame('sent', $this->send($conversation, 'After manual release')->fresh()->status);
+        $this->assertCount(1, $this->provider->sent);
+    }
+
     private function enableAntiLoop(Organization $organization, WhatsappInstance $instance, GovernorMode $mode): void
     {
         config(['message_governor.anti_loop.mode' => $mode->value]);

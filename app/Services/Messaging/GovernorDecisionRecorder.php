@@ -61,6 +61,10 @@ final class GovernorDecisionRecorder
             throw new RuntimeException('The Governor decision could not be recorded for the tenant-scoped message.');
         }
 
+        if ($decision->reason === GovernorReasonCode::AntiLoopDetected && $decision->type === GovernorDecisionType::Suppress) {
+            app(AntiLoopPauseService::class)->recordDetection($intent);
+        }
+
         $message->refresh();
     }
 }

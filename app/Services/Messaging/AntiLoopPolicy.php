@@ -15,7 +15,10 @@ final class AntiLoopPolicy implements GovernorPolicy
 
     public const VERSION = 'v1-anti-loop';
 
-    public function __construct(private readonly AntiLoopSequenceDetector $detector) {}
+    public function __construct(
+        private readonly AntiLoopSequenceDetector $detector,
+        private readonly AntiLoopPauseService $pauses,
+    ) {}
 
     public function appliesTo(OutboundMessageIntent $intent): bool
     {
@@ -29,23 +32,19 @@ final class AntiLoopPolicy implements GovernorPolicy
         }
 
         $now = now();
-        $anchor = $this->history($intent)
-            ->where('direction', 'outbound')
-            ->where('status', 'suppressed')
-            ->where('governor_reason_code', GovernorReasonCode::AntiLoopDetected->value)
-            ->where('governed_at', '>', $now->copy()->subSeconds(self::PAUSE_SECONDS))
-            ->where('governed_at', '<=', $now)
-            ->latest('governed_at')
-            ->first(['id', 'governed_at']);
-
-        if ($anchor) {
+        $latest = $this->pauses->latest($intent->organizationId, $intent->whatsappInstanceId, $intent->conversationId);
+        if ($this->pauses->isActive($latest)) {
             return GovernorDecision::suppress(GovernorReasonCode::AntiLoopPaused, self::VERSION, [
-                'anti_loop_anchor_id' => (int) $anchor->id,
-                'anti_loop_until' => $anchor->governed_at->copy()->addSeconds(self::PAUSE_SECONDS)->toISOString(),
+                'anti_loop_anchor_id' => (int) $latest->metadata['anchor_message_id'],
+                'anti_loop_until' => $latest->created_at->copy()->addSeconds(self::PAUSE_SECONDS)->toISOString(),
             ]);
         }
 
         $cutoff = $now->copy()->subSeconds(self::WINDOW_SECONDS);
+        if ($latest?->event_type === 'conversation.anti_loop_released' && $latest->created_at->gte($cutoff)) {
+            // A manual release invalidates the prior sequence, not future loops.
+            $cutoff = $latest->created_at->copy()->addSecond();
+        }
         $messages = $this->history($intent)
             ->whereIn('status', ['received', 'sent', 'read', 'sending'])
             ->where(function (Builder $query) use ($cutoff): void {
