@@ -68,7 +68,7 @@ final class GovernorScopeResolver
         $tenantPolicies = [];
         $instancePolicies = [];
         foreach (GovernorPolicyId::cases() as $policy) {
-            $globalPolicy = $this->policyMode($globalConfig, $policy, $globalMode);
+            $globalPolicy = $this->policyMode($globalConfig, $policy, $policy === GovernorPolicyId::AntiLoop ? GovernorMode::Off : $globalMode);
             $tenantPolicy = $this->policyMode($tenantConfig, $policy);
             $instancePolicy = $this->policyMode($instanceConfig, $policy, $tenantPolicy);
             $globalPolicies[$policy->value] = $globalPolicy->value;
@@ -80,6 +80,7 @@ final class GovernorScopeResolver
                 GovernorPolicyId::Cooldown => config('message_governor.cooldown.enabled', false)
                     ? GovernorMode::Enforce : GovernorMode::Off,
                 GovernorPolicyId::DuplicateSuppression => GovernorMode::Enforce,
+                GovernorPolicyId::AntiLoop => GovernorMode::tryFrom((string) config('message_governor.anti_loop.mode', 'off')) ?? GovernorMode::Off,
             };
             $policies[$policy->value] = GovernorMode::minimum($mode, $globalPolicy, $tenantPolicy, $instancePolicy, $legacyPolicy);
         }

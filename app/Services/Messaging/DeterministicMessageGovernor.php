@@ -12,6 +12,7 @@ final class DeterministicMessageGovernor implements MessageGovernor
         private readonly HumanPrecedencePolicy $humanPrecedence,
         private readonly DuplicateSuppressionPolicy $duplicates,
         private readonly ConversationCooldownPolicy $cooldowns,
+        private readonly AntiLoopPolicy $antiLoop,
     ) {}
 
     public function evaluate(OutboundMessageIntent $intent): GovernorDecision
@@ -30,6 +31,7 @@ final class DeterministicMessageGovernor implements MessageGovernor
         $shadowDecisions = [];
         foreach ([
             GovernorPolicyId::HumanPrecedence->value => $this->humanPrecedence,
+            GovernorPolicyId::AntiLoop->value => $this->antiLoop,
             GovernorPolicyId::DuplicateSuppression->value => $this->duplicates,
             GovernorPolicyId::Cooldown->value => $this->cooldowns,
         ] as $policyId => $policy) {
