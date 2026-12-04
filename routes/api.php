@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Mobile\MobileAuthController;
 use App\Http\Controllers\Api\Mobile\MobileConversationController;
 use App\Http\Controllers\Api\Mobile\MobileOperationsController;
+use App\Http\Controllers\Api\Mobile\MobilePushDeviceController;
 use App\Http\Controllers\Api\Mobile\MobileSchedulingController;
 use App\Http\Controllers\Api\PlatformProvisioningController;
 use App\Http\Controllers\ConversationAttachmentController;
@@ -43,6 +44,8 @@ Route::prefix('v1/mobile')->group(function () {
     Route::post('/erpro-exchange', [MobileAuthController::class, 'erproExchange'])->middleware('throttle:10,1');
     Route::middleware(['auth:sanctum', 'mobile.pilot', 'throttle:120,1'])->group(function () {
         Route::get('/me', [MobileAuthController::class, 'me']);
+        Route::post('/push-devices', [MobilePushDeviceController::class, 'store'])->middleware('throttle:20,1');
+        Route::delete('/push-devices/{installation}', [MobilePushDeviceController::class, 'destroy'])->whereUuid('installation');
         Route::post('/logout', [MobileAuthController::class, 'logout']);
         Route::get('/home', [MobileOperationsController::class, 'home']);
         Route::get('/onboarding', [MobileOperationsController::class, 'onboarding']);

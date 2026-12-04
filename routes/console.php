@@ -110,6 +110,7 @@ Artisan::command('events:expire-carts', function (EventCartService $service) {
 })->purpose('Expira carrinhos de eventos e libera os locks das mesas.');
 
 Schedule::command('events:expire-carts')->everyMinute()->withoutOverlapping();
+Schedule::command('scheduling:deliver-notifications')->everyMinute()->withoutOverlapping(10);
 Schedule::command('attachments:retry-deletions --limit=100')
     ->everyFifteenMinutes()
     ->withoutOverlapping();
