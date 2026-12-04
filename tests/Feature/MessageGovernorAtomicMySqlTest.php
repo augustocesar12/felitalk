@@ -38,6 +38,77 @@ use Throwable;
 /** Opt-in multiprocess proof; run only against the dedicated disposable MySQL schema. */
 class MessageGovernorAtomicMySqlTest extends TestCase
 {
+    public function test_two_anti_loop_workers_start_one_pause_without_provider_calls(): void
+    {
+        if (getenv('GOVERNOR_MYSQL_CONCURRENCY') !== '1') {
+            $this->markTestSkipped('Requires explicit disposable MySQL opt-in.');
+        }
+        $this->assertSame('mysql', DB::getDriverName());
+        $this->assertSame('felitalk_g02b', DB::getDatabaseName());
+        $this->prepareProbeTables();
+        $run = bin2hex(random_bytes(8));
+        $organization = Organization::create(['name' => 'Anti-loop '.$run, 'is_active' => true, 'plan' => 'pro']);
+        $department = Department::create(['organization_id' => $organization->id, 'name' => 'Service',
+            'slug' => 'anti-loop-'.$run, 'is_active' => true, 'is_default' => true]);
+        $instance = WhatsappInstance::create(['organization_id' => $organization->id, 'name' => 'Anti-loop',
+            'provider' => 'evolution_go', 'instance_key' => 'anti-loop-'.$run, 'base_url' => 'https://evolution.example.test',
+            'api_key' => 'test-only', 'status' => 'connected', 'is_active' => true]);
+        GovernorScopeFixture::enableAll($organization, $instance);
+        PlatformSetting::query()->where('key', GovernorScopeResolver::GLOBAL_SETTING_KEY)->update([
+            'value' => json_encode(['mode' => 'enforce', 'policies' => ['anti_loop' => 'enforce']], JSON_THROW_ON_ERROR),
+        ]);
+        $contact = Contact::create(['organization_id' => $organization->id, 'name' => 'Synthetic',
+            'phone' => '5511999900000', 'is_active' => true]);
+        $conversation = Conversation::create(['organization_id' => $organization->id, 'contact_id' => $contact->id,
+            'whatsapp_instance_id' => $instance->id, 'current_department_id' => $department->id,
+            'origin' => 'whatsapp', 'status' => 'waiting']);
+        for ($i = 0; $i < 7; $i++) {
+            $inbound = $i % 2 === 0;
+            $at = now()->subSeconds(14 - $i);
+            $conversation->messages()->create([
+                'organization_id' => $organization->id,
+                'whatsapp_instance_id' => $instance->id,
+                'department_id' => $department->id,
+                'external_message_id' => 'anti-loop-'.$run.'-'.$i,
+                'direction' => $inbound ? 'inbound' : 'outbound',
+                'sender_type' => $inbound ? 'contact' : 'system',
+                'outbound_source' => $inbound ? null : 'automation',
+                'outbound_purpose' => $inbound ? null : 'conversation',
+                'message_type' => 'text',
+                'body' => 'Synthetic '.$i,
+                'status' => $inbound ? 'received' : 'sent',
+                'received_at' => $inbound ? $at : null,
+                'sent_at' => $inbound ? null : $at,
+            ]);
+        }
+        $intents = app(OutboundIntentService::class);
+        $first = $intents->createSystemText($conversation, 'Candidate one', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation);
+        $second = $intents->createSystemText($conversation, 'Candidate two', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation);
+        $worker = base_path('tests/Support/mysql_atomic_worker.php');
+        $one = new Process([PHP_BINARY, $worker, (string) $first->id, $run, 'one'], null, ['MESSAGE_ANTI_LOOP_MODE' => 'enforce']);
+        $two = new Process([PHP_BINARY, $worker, (string) $second->id, $run, 'two'], null, ['MESSAGE_ANTI_LOOP_MODE' => 'enforce']);
+        try {
+            foreach ([$one, $two] as $process) {
+                $process->setTimeout(30);
+                $process->start();
+            }
+            foreach ([$one, $two] as $process) {
+                $process->wait();
+                $this->assertTrue($process->isSuccessful(), $process->getErrorOutput().' '.$process->getOutput());
+            }
+            $this->assertSame(0, DB::table('g02b_provider_probe')->where('run_id', $run)->count());
+            $this->assertSame(1, $conversation->events()->where('event_type', 'conversation.anti_loop_paused')->count());
+            $this->assertSame(['anti_loop_detected', 'anti_loop_paused'], ConversationMessage::query()
+                ->whereIn('id', [$first->id, $second->id])->pluck('governor_reason_code')->sort()->values()->all());
+            $this->assertSame(['suppressed', 'suppressed'], [$first->fresh()->status, $second->fresh()->status]);
+        } finally {
+            $one->stop();
+            $two->stop();
+            PlatformSetting::query()->where('key', GovernorScopeResolver::GLOBAL_SETTING_KEY)
+                ->update(['value' => json_encode(['mode' => 'enforce'], JSON_THROW_ON_ERROR)]);
+        }
+    }
+
     public function test_two_workers_generating_contextually_equivalent_menus_send_once(): void
     {
         if (getenv('GOVERNOR_MYSQL_CONCURRENCY') !== '1') {
