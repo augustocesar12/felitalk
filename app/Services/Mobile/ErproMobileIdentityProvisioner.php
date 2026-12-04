@@ -53,6 +53,16 @@ final class ErproMobileIdentityProvisioner
                 $user->tokens()->delete();
             }
 
+            // ERPRO is the identity source; keep the local display name current.
+            $name = trim((string) ($identity['name'] ?? ''));
+            if ($name !== '' && $user->name !== $name) {
+                $user->update(['name' => $name]);
+            }
+            if ($reference && isset($reference->metadata['remote_email'])
+                && $reference->metadata['remote_email'] !== $email) {
+                $user->tokens()->delete();
+            }
+
             $metadata = array_replace($reference?->metadata ?? [], [
                 'remote_email' => $email,
                 'remote_name' => (string) ($identity['name'] ?? $email),

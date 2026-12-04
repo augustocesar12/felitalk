@@ -118,9 +118,18 @@ final class MobileSchedulingController extends Controller
     {
         $user = $this->manager($request);
 
+        $actorData = $this->managementActor($user);
+        if ($user->isAdmin()) {
+            $reference = ExternalReference::query()->where([
+                'organization_id' => $user->organization_id, 'entity_type' => User::class,
+                'entity_id' => $user->id, 'system' => 'erpro', 'resource_type' => 'user',
+            ])->first();
+            $actorData['actor_erpro_id'] = $reference?->external_id;
+        }
         $remote = $this->call(fn () => $this->erpro->get($user->organization, $user,
-            'management/professionals', $this->managementActor($user)));
+            'management/professionals', $actorData));
         $remote['can_manage_roles'] = $user->isAdmin() && ($remote['supports_access_roles'] ?? false) === true;
+        $remote['can_edit_access_profile'] = $user->isAdmin() && ($remote['can_edit_access_profile'] ?? false) === true;
 
         return response()->json($remote);
     }
@@ -340,10 +349,11 @@ final class MobileSchedulingController extends Controller
             'sort_order' => ['sometimes', 'integer'],
             'service_ids' => ['sometimes', 'array'],
             'service_ids.*' => ['integer', 'distinct'],
-            'access' => ['sometimes', 'array:enabled,scope,send_invitation,role'],
+            'access' => ['sometimes', 'array:enabled,scope,send_invitation,role,update_identity'],
             'access.enabled' => ['required_with:access', 'boolean'],
             'access.scope' => ['required_if:access.enabled,true', Rule::in(['all_departments'])],
             'access.send_invitation' => ['sometimes', 'boolean'],
+            'access.update_identity' => ['sometimes', 'boolean'],
             'access.role' => ['sometimes', 'required', Rule::in([User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_ATTENDANT])],
         ]);
     }
@@ -352,9 +362,11 @@ final class MobileSchedulingController extends Controller
     {
         $access = $payload['access'] ?? null;
         $role = $access['role'] ?? null;
-        $write = function () use ($actor, $payload, $access, $role, $professional): array {
+        $updateIdentity = (bool) ($access['update_identity'] ?? false);
+        abort_if($updateIdentity && $professional === null, 422);
+        $write = function () use ($actor, $payload, $access, $role, $professional, $updateIdentity): array {
             $actorData = $this->managementActor($actor);
-            if ($role !== null) {
+            if ($role !== null || $updateIdentity) {
                 $actor->refresh();
                 abort_unless($actor->is_active && $actor->isAdmin() && $actor->is_platform_admin !== true, 403);
                 abort_unless(($access['enabled'] ?? false), 422);
@@ -366,9 +378,13 @@ final class MobileSchedulingController extends Controller
 
                 // Verify the downstream contract and reject protected targets before mutation.
                 $inventory = $this->call(fn () => $this->erpro->get($actor->organization, $actor,
-                    'management/professionals', $this->managementActor($actor)));
+                    'management/professionals', $actorData));
                 abort_unless(($inventory['supports_access_roles'] ?? false) === true, 409,
                     'O ERPRO precisa ser atualizado para gerenciar perfis.');
+                if ($updateIdentity) {
+                    abort_unless(($inventory['can_edit_access_profile'] ?? false) === true && $actorReference, 403,
+                        'A alteração da conta exige acesso ERPRO e backend atualizado.');
+                }
                 if ($professional !== null) {
                     $record = collect($inventory['data'] ?? [])->first(fn ($row) => (string) data_get($row, 'id') === $professional);
                     abort_unless($record, 404);
@@ -380,7 +396,7 @@ final class MobileSchedulingController extends Controller
                         ])->first();
                         if ($reference) {
                             $target = User::query()->where('organization_id', $actor->organization_id)->findOrFail($reference->entity_id);
-                            abort_if($target->id === $actor->id || $target->is_platform_admin || $target->is_active !== true, 403,
+                            abort_if(($role !== null && $target->id === $actor->id) || $target->is_platform_admin || $target->is_active !== true, 403,
                                 'Não é possível alterar o perfil desta conta.');
                         }
                     }
@@ -398,7 +414,7 @@ final class MobileSchedulingController extends Controller
 
             return $remote;
         };
-        if ($role === null) {
+        if ($role === null && $updateIdentity === false) {
             return $write();
         }
         abort_unless($actor->isAdmin(), 403);
@@ -422,12 +438,12 @@ final class MobileSchedulingController extends Controller
         $user = $this->identityProvisioner->provision($actor->organization, $identity);
         $this->identityProvisioner->grantConversationAccess($user, $access);
         data_set($remote, 'data.access.conversation_scope', 'all_departments');
-        if (isset($access['role'])) {
+        if (isset($access['role']) || ($access['update_identity'] ?? false)) {
             PlatformAuditLog::query()->create([
                 'organization_id' => $actor->organization_id,
                 'actor_id' => $actor->id,
                 'target_user_id' => $user->id,
-                'action' => 'mobile.professional.role_changed',
+                'action' => isset($access['role']) ? 'mobile.professional.role_changed' : 'mobile.professional.identity_updated',
                 'route' => request()->route()?->getName(),
                 'ip_address' => request()->ip(),
                 'metadata' => ['role' => $user->role, 'surface' => 'mobile'],
