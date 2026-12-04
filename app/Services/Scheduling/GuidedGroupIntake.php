@@ -119,14 +119,15 @@ final class GuidedGroupIntake
                 return $this->prompt($state);
             }
         } elseif ($group['step'] === 'shared_date') {
-            if (! $date = $this->singleDate($text, $receivedAt)) {
+            $date = $this->singleDate($text, $receivedAt);
+            if ($date === null) {
                 return $this->prompt($state);
             }
             $group['shared_date'] = $date;
             $group['step'] = 'service';
         } elseif ($group['step'] === 'service') {
             $request = &$group['requests'][$group['active_index']];
-            $services = in_array($answer, ['sim', 'isso', 'confirmo', 'pode ser'], true)
+            $services = in_array(trim($answer, '!.?'), ['sim', 'isso', 'confirmo', 'pode ser'], true)
                 ? $request['suggested_services']
                 : $this->services($text, $group['catalog']);
             if ($services === []) {
@@ -140,7 +141,8 @@ final class GuidedGroupIntake
                 $group['step'] = 'individual_date';
             }
         } elseif ($group['step'] === 'individual_date') {
-            if (! $date = $this->singleDate($text, $receivedAt)) {
+            $date = $this->singleDate($text, $receivedAt);
+            if ($date === null) {
                 return $this->prompt($state);
             }
             $group['requests'][$group['active_index']]['date'] = $date;
@@ -216,7 +218,8 @@ final class GuidedGroupIntake
         if (count($parts) > 1 && count($parts) <= 5) {
             foreach ($parts as $part) {
                 $service = $this->interpreter->service($part, $catalog);
-                if (! $service || ! $item = $this->catalogItem($service)) {
+                $item = $service ? $this->catalogItem($service) : null;
+                if ($item === null) {
                     // Do not silently discard an unrecognized part of a multi-service answer.
                     return [];
                 }
