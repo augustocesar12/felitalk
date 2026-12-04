@@ -189,6 +189,7 @@ final class GuidedSchedulingController extends Controller
                 $conversation->requires_human = false;
                 $conversation->bot_enabled = true;
                 $state = $newGroup;
+                $state['group']['collect_beneficiary_names'] = data_get($conversation->organization->settings, 'services_automation.group_beneficiary_names_enabled') === true;
                 $reply = $groupIntake->prompt($state)['reply'];
             } elseif ($human) {
                 $state = ['stage' => 'idle', 'handoff' => true];
@@ -420,6 +421,9 @@ final class GuidedSchedulingController extends Controller
                 $reply = "📋 *Confirmação pendente*\n\nResponda *CONFIRMAR* para criar a reserva ou *CANCELAR* para sair.";
             }
 
+            if ($handoffAfterReply && (isset($state['group']) || isset($state['group_review']))) {
+                $state['handoff'] = true;
+            }
             $state['version'] = $contextVersion + 1;
             $state['last_message_id'] = $message->id;
             $state['updated_at'] = $message->created_at->toISOString();
