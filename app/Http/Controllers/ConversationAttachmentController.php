@@ -220,8 +220,10 @@ class ConversationAttachmentController extends Controller
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
         $departments = $this->departmentHierarchyService->visibleDepartmentIdsForUser($user, $user->organization_id);
-        $attachments = $this->visibleAttachmentsQuery($user->organization_id, $departments)
-            ->where('conversation_id', $conversation->id)
+        $query = $this->departmentHierarchyService->canViewFullCurrentHistory($conversation, $user)
+            ? ConversationAttachment::query()->where('organization_id', $user->organization_id)
+            : $this->visibleAttachmentsQuery($user->organization_id, $departments);
+        $attachments = $query->where('conversation_id', $conversation->id)
             ->when($filters['media_type'] ?? null, fn ($query, $type) => $query->where('media_type', $type))
             ->when($filters['direction'] ?? null, fn ($query, $direction) => $query->where('direction', $direction))
             ->with(['message.senderUser', 'transcription', 'ocrResult'])

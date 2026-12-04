@@ -14,6 +14,8 @@ use App\Models\DepartmentBusinessHour;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\WhatsApp\ConversationAttachmentService;
+use App\Services\WhatsApp\DepartmentHierarchyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -781,6 +783,118 @@ class ConversationTransferTest extends TestCase
         $this->assertSame('waiting', $conversation->refresh()->status);
         $this->assertNull($conversation->assigned_user_id);
         $this->assertSame($secretaria->id, $conversation->current_department_id);
+    }
+
+    public function test_company_can_share_current_transferred_history_without_unlocking_previous_conversations(): void
+    {
+        [$conversation, $source, $destination, $admin, $sourceUser, , $destinationUser] = $this->createTransferScenario();
+        Http::fake();
+        $organization = $conversation->organization;
+        $previous = Conversation::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'contact_id' => $conversation->contact_id,
+            'current_department_id' => $source->id,
+            'status' => 'closed',
+            'priority' => 'normal',
+            'origin' => 'whatsapp',
+        ]);
+        $seed = function (Conversation $target, Department $department, string $body): ConversationMessage {
+            return ConversationMessage::query()->create([
+                'organization_id' => $target->organization_id,
+                'conversation_id' => $target->id,
+                'department_id' => $department->id,
+                'whatsapp_instance_id' => $target->whatsapp_instance_id,
+                'direction' => 'inbound',
+                'sender_type' => 'contact',
+                'message_type' => 'text',
+                'body' => $body,
+                'status' => 'received',
+                'received_at' => now(),
+            ]);
+        };
+        $previousMessage = $seed($previous, $source, 'Historico restrito de outro atendimento');
+        $original = $seed($conversation, $source, 'Mensagem original do atendimento transferido');
+
+        $this->actingAs($admin)->post("/conversations/{$conversation->id}/transfer-department", [
+            'department_id' => $destination->id,
+        ])->assertRedirect("/conversations/{$conversation->id}");
+        $conversation->refresh();
+        $this->assertSame($destination->id, $conversation->current_department_id);
+        $current = $seed($conversation, $destination, 'Mensagem do destino');
+        $this->actingAs($destinationUser)->get("/conversations/{$conversation->id}")
+            ->assertOk()->assertSee($current->body)->assertDontSee($original->body)->assertDontSee($previousMessage->body);
+
+        $organization->update(['settings' => array_merge($organization->settings ?? [], ['share_current_conversation_history' => true])]);
+
+        $this->actingAs($destinationUser)->get("/conversations/{$conversation->id}")
+            ->assertOk()->assertSee($original->body)->assertSee($current->body)->assertDontSee($previousMessage->body);
+        $this->getJson("/conversations/{$conversation->id}/messages/history?before_id=".($current->id + 1))
+            ->assertOk()->assertJsonFragment(['id' => $original->id])->assertJsonMissing(['id' => $previousMessage->id]);
+        $this->getJson("/conversations/{$conversation->id}/messages/latest?after_id=0")
+            ->assertOk()->assertJsonFragment(['id' => $original->id])->assertJsonMissing(['id' => $previousMessage->id]);
+        $this->actingAs($sourceUser)->get("/conversations/{$conversation->id}")->assertForbidden();
+        $this->actingAs($destinationUser)->get("/conversations/{$previous->id}")->assertForbidden();
+
+        $hierarchy = app(DepartmentHierarchyService::class);
+        $otherOrganization = Organization::query()->create(['name' => 'Outra empresa', 'timezone' => 'America/Sao_Paulo', 'is_active' => true]);
+        $outsider = User::factory()->create(['organization_id' => $otherOrganization->id, 'role' => User::ROLE_ADMIN]);
+        $this->assertFalse($hierarchy->canViewFullCurrentHistory($conversation->fresh(), $outsider));
+        $this->assertTrue($hierarchy->visibleMessagesByIds($conversation->fresh(), $outsider, [$original->id])->isEmpty());
+
+        $organization->update(['settings' => array_merge($organization->settings ?? [], ['share_current_conversation_history' => false])]);
+        $this->actingAs($destinationUser)->get("/conversations/{$conversation->id}")
+            ->assertOk()->assertDontSee($original->body)->assertSee($current->body);
+        $this->getJson("/conversations/{$conversation->id}/messages/history?before_id=".($current->id + 1))
+            ->assertOk()->assertJsonMissing(['id' => $original->id]);
+    }
+
+    public function test_shared_current_history_attachment_access_is_scoped_and_reversible(): void
+    {
+        [$conversation, $source, $destination, , $sourceUser, , $destinationUser] = $this->createTransferScenario();
+        $organization = $conversation->organization;
+        $message = ConversationMessage::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'department_id' => $source->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'sender_type' => 'contact',
+            'message_type' => 'document',
+            'body' => 'Documento sintetico',
+            'status' => 'received',
+        ]);
+        $attachment = ConversationAttachment::query()->create([
+            'organization_id' => $conversation->organization_id,
+            'conversation_id' => $conversation->id,
+            'conversation_message_id' => $message->id,
+            'department_id' => $source->id,
+            'whatsapp_instance_id' => $conversation->whatsapp_instance_id,
+            'direction' => 'inbound',
+            'media_type' => 'document',
+            'mime_type' => 'application/pdf',
+            'file_size' => 12,
+            'storage_disk' => 'local',
+            'storage_path' => 'whatsapp-attachments/teste/documento-sintetico.pdf',
+            'stored_name' => 'documento-sintetico.pdf',
+            'display_name' => 'Documento sintetico.pdf',
+            'original_name' => 'Documento sintetico.pdf',
+            'metadata' => [],
+        ]);
+        $conversation->update(['current_department_id' => $destination->id]);
+        $service = app(ConversationAttachmentService::class);
+        $hierarchy = app(DepartmentHierarchyService::class);
+        $this->assertFalse($service->canUserViewAttachment($destinationUser, $attachment->fresh(), $hierarchy));
+
+        $organization->update(['settings' => array_merge($organization->settings ?? [], ['share_current_conversation_history' => true])]);
+        $this->assertTrue($service->canUserViewAttachment($destinationUser, $attachment->fresh(), $hierarchy));
+        $this->assertTrue($service->canUserViewAttachment($sourceUser, $attachment->fresh(), $hierarchy));
+        $this->actingAs($destinationUser)->getJson("/conversations/{$conversation->id}/attachments")
+            ->assertOk()->assertSee('Documento sintetico.pdf');
+
+        $organization->update(['settings' => array_merge($organization->settings ?? [], ['share_current_conversation_history' => false])]);
+        $this->assertFalse($service->canUserViewAttachment($destinationUser, $attachment->fresh(), $hierarchy));
+        $this->getJson("/conversations/{$conversation->id}/attachments")->assertOk()->assertDontSee('Documento sintetico.pdf');
     }
 
     private function createTransferScenario(): array
