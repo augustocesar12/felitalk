@@ -29,6 +29,7 @@ class OrganizationSettingsTest extends TestCase
             ->assertOk()
             ->assertSee('Dados da empresa')
             ->assertSee('Nome da empresa')
+            ->assertSee('Histórico do atendimento entre departamentos')
             ->assertSee('/site', false);
     }
 
@@ -78,6 +79,34 @@ class OrganizationSettingsTest extends TestCase
         $this->assertSame('contato@empresa.test', $organization->email);
         $this->assertSame('5511999999999', $organization->phone);
         $this->assertSame('https://empresa.test', $organization->settings['website']);
+    }
+
+    public function test_history_setting_is_opt_in_validated_and_preserved_when_omitted(): void
+    {
+        $organization = Organization::query()->create([
+            'name' => 'Empresa Base',
+            'timezone' => 'America/Sao_Paulo',
+            'is_active' => true,
+            'settings' => ['unrelated_setting' => 'keep'],
+        ]);
+        $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN]);
+        $data = ['name' => $organization->name, 'timezone' => $organization->timezone];
+        $this->actingAs($admin)->put('/settings/organization', $data + ['share_current_conversation_history' => '1'])
+            ->assertRedirect('/settings/organization');
+        $this->assertTrue($organization->fresh()->settings['share_current_conversation_history']);
+        $this->assertSame('keep', $organization->fresh()->settings['unrelated_setting']);
+        $this->put('/settings/organization', $data)->assertRedirect('/settings/organization');
+        $this->assertTrue($organization->fresh()->settings['share_current_conversation_history']);
+        $this->putJson('/settings/organization', $data + ['share_current_conversation_history' => 'invalid'])
+            ->assertUnprocessable()->assertJsonValidationErrors('share_current_conversation_history');
+        $this->put('/settings/organization', $data + ['share_current_conversation_history' => '0'])
+            ->assertRedirect('/settings/organization');
+        $this->assertFalse($organization->fresh()->settings['share_current_conversation_history']);
+
+        $attendant = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ATTENDANT]);
+        $this->actingAs($attendant)->put('/settings/organization', $data + ['share_current_conversation_history' => '1'])
+            ->assertForbidden();
+        $this->assertFalse($organization->fresh()->settings['share_current_conversation_history']);
     }
 
     public function test_manager_can_access_organization_settings(): void
