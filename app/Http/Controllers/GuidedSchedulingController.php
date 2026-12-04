@@ -176,6 +176,15 @@ final class GuidedSchedulingController extends Controller
                     : $groupIntake->advance($state, $semanticText, $receivedAt);
                 $reply = $turn['reply'];
                 $handoffAfterReply = $turn['handoff'];
+            } elseif ($groupEnabled && ! $human && ! $consult && ! $catalog && $newGroup === null
+                && $groupIntake->explicitGroup($semanticText)) {
+                $state = ['stage' => 'idle', 'group_review' => [
+                    'source_message_id' => $message->id,
+                    'source_text' => mb_substr($semanticText, 0, 1000),
+                    'previous_state' => $state,
+                ]];
+                $handoffAfterReply = true;
+                $reply = 'Entendi que há mais de uma solicitação. Vou encaminhar à equipe para organizar cada atendimento corretamente. Nenhum novo horário foi confirmado.';
             } elseif ($newGroup !== null) {
                 $conversation->requires_human = false;
                 $conversation->bot_enabled = true;
