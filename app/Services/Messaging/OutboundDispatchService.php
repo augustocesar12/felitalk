@@ -19,6 +19,7 @@ final class OutboundDispatchService
         private readonly DuplicateSuppressionPolicy $duplicates,
         private readonly HumanPrecedencePolicy $humanPrecedence,
         private readonly ConversationCooldownPolicy $cooldowns,
+        private readonly AntiLoopPolicy $antiLoop,
     ) {}
 
     public function dispatch(ConversationMessage $message): void
@@ -79,9 +80,11 @@ final class OutboundDispatchService
             $duplicateMode = $this->scopes->resolve($intent)
                 ->policyMode(GovernorPolicyId::DuplicateSuppression)->value;
         }
-        if ($decision->type === GovernorDecisionType::Allow
+        $antiLoopEnforced = $this->scopes->resolve($intent)->policyMode(GovernorPolicyId::AntiLoop) === GovernorMode::Enforce
+            && $this->antiLoop->appliesTo($intent);
+        if ($antiLoopEnforced || ($decision->type === GovernorDecisionType::Allow
             && $duplicateMode === GovernorMode::Enforce->value
-            && $this->duplicates->windowSeconds($intent) !== null) {
+            && $this->duplicates->windowSeconds($intent) !== null)) {
             [$decision, $claimedSend] = $this->evaluateAndClaimAtomically($message, $intent);
             if ($decision === null) {
                 return;
@@ -131,6 +134,8 @@ final class OutboundDispatchService
                     GovernorReasonCode::HumanPrecedence => 'message_governor.human_precedence_suppressed',
                     GovernorReasonCode::CooldownActive => 'message_governor.cooldown_suppressed',
                     GovernorReasonCode::DuplicateWithinWindow => 'message_governor.duplicate_prevented',
+                    GovernorReasonCode::AntiLoopDetected => 'message_governor.anti_loop_detected',
+                    GovernorReasonCode::AntiLoopPaused => 'message_governor.anti_loop_paused',
                     default => 'message_governor.message_suppressed',
                 },
                 'organization_id' => $intent->organizationId,
@@ -146,6 +151,7 @@ final class OutboundDispatchService
                 'window_seconds' => $decision->metadata['window_seconds'] ?? null,
                 'cooldown_key' => $decision->metadata['cooldown_key'] ?? null,
                 'last_allowed_at' => $decision->metadata['last_allowed_at'] ?? null,
+                'anti_loop_until' => $decision->metadata['anti_loop_until'] ?? null,
             ]);
 
             return;
@@ -250,7 +256,10 @@ final class OutboundDispatchService
             || (($unknownScope || $scope->policyMode(GovernorPolicyId::Cooldown) === GovernorMode::Enforce)
                 && $this->cooldowns->appliesTo($intent))
             || (($unknownScope || $scope->policyMode(GovernorPolicyId::HumanPrecedence) === GovernorMode::Enforce)
-                && $this->humanPrecedence->appliesTo($intent));
+                && $this->humanPrecedence->appliesTo($intent))
+            || (($unknownScope && config('message_governor.anti_loop.mode') === 'enforce'
+                    || $scope->policyMode(GovernorPolicyId::AntiLoop) === GovernorMode::Enforce)
+                && $this->antiLoop->appliesTo($intent));
     }
 
     private function recordFailure(ConversationMessage $message, OutboundMessageIntent $intent, string $stage): void

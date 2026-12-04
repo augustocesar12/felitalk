@@ -110,6 +110,7 @@ class ConversationMessage extends Model
                 'human_precedence' => 'Não enviada: atendimento humano ativo',
                 'conversation_closed' => 'Não enviada: conversa encerrada',
                 'cooldown_active' => 'Não enviada: intervalo entre mensagens',
+                'anti_loop_detected', 'anti_loop_paused' => 'Não enviada: automação pausada por possível loop',
                 default => 'Mensagem não enviada pelo controle de automação',
             };
         }
