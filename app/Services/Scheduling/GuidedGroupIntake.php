@@ -57,8 +57,7 @@ final class GuidedGroupIntake
             for ($i = 1; $i <= $count; $i++) {
                 $requests[] = $this->request($messageId, $i + 1, 'third_party', ($matches[2] === 'filhas' ? 'sua filha ' : 'seu filho ').$i, []);
             }
-        } elseif (preg_match('/\b(?:dois|duas|tres|quatro|cinco)\s+(?:cortes|agendamentos|reservas|horarios)\b/u', $normalized, $matches)) {
-            $count = ['dois' => 2, 'duas' => 2, 'tres' => 3, 'quatro' => 4, 'cinco' => 5][$matches[1]];
+        } elseif (($count = $this->requestedQuantity($normalized)) !== null) {
             for ($i = 1; $i <= $count; $i++) {
                 $requests[] = $this->request($messageId, $i, 'unspecified', 'pessoa '.$i, []);
             }
@@ -169,6 +168,24 @@ final class GuidedGroupIntake
         };
 
         return ['reply' => $reply, 'handoff' => $group['step'] === 'complete'];
+    }
+
+    private function requestedQuantity(string $text): ?int
+    {
+        $counts = ['dois' => 2, 'duas' => 2, 'tres' => 3, 'quatro' => 4, 'cinco' => 5];
+        $tokens = preg_split('/[^a-z0-9]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $quantity = null;
+        foreach ($tokens as $index => $token) {
+            if (! isset($counts[$token]) || ! in_array($tokens[$index + 1] ?? '', ['cortes', 'agendamentos', 'reservas', 'horarios'], true)) {
+                continue;
+            }
+            if ($quantity !== null) {
+                return null;
+            }
+            $quantity = $counts[$token];
+        }
+
+        return $quantity;
     }
 
     private function singleDate(string $text, CarbonImmutable $receivedAt): ?string
