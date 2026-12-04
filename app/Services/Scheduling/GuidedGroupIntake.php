@@ -1,0 +1,272 @@
+<?php
+
+namespace App\Services\Scheduling;
+
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Str;
+
+final class GuidedGroupIntake
+{
+    public const STAGE = 'group_intake';
+
+    public function __construct(private readonly GuidedMessageInterpreter $interpreter) {}
+
+    public function candidate(string $text): bool
+    {
+        $text = $this->normalize($text);
+
+        return $this->interpreter->isSchedulingRequest($text)
+            && (bool) preg_match('/\b(?:e|dois|duas|tres|quatro|cinco|nos dois)\b/u', $text);
+    }
+
+    public function explicitGroup(string $text): bool
+    {
+        $text = $this->normalize($text);
+
+        return (bool) preg_match('/\b(?:para|pra) mim\b.*\be\b.*\b(?:meu|minha|meus|minhas|para|pra)\b|\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:cortes|agendamentos|reservas|horarios)\b/u', $text);
+    }
+
+    /** A deliberately bounded intake: no customer creation or appointment writes. */
+    public function start(string $text, array $catalog, int $messageId): ?array
+    {
+        $normalized = $this->normalize($text);
+        $requests = [];
+        // Only inherit a service when the utterance explicitly shares it.
+        if (preg_match('/^(.+?)\b(?:para|pra) mim e (?:para |pra )?(?:o |a )?meu (pai|irmao|filho|marido)\b|^(.+?)\b(?:para|pra) mim e (?:para |pra )?(?:a )?minha (mae|irma|filha|esposa)\b/u', $normalized, $matches)) {
+            $tail = substr($normalized, strlen($matches[0]));
+            if (preg_match('/\b(?:e|mais|para|pra)\b/u', $tail)) {
+                return null;
+            }
+            $prefix = ($matches[1] ?? '') !== '' ? $matches[1] : $matches[3];
+            $relative = ($matches[2] ?? '') !== '' ? $matches[2] : $matches[4];
+            $services = $this->services($prefix, $catalog);
+            $labels = ['pai' => 'seu pai', 'mae' => 'sua mãe', 'irmao' => 'seu irmão', 'irma' => 'sua irmã',
+                'filho' => 'seu filho', 'filha' => 'sua filha', 'marido' => 'seu marido', 'esposa' => 'sua esposa'];
+            // Confirm the inferred services separately for each person.
+            $requests = [
+                $this->request($messageId, 1, 'self', 'você', $services),
+                $this->request($messageId, 2, 'third_party', $labels[$relative], $services),
+            ];
+        } elseif (preg_match('/\b(?:para|pra) mim e (?:para |pra )?(?:meus|minhas) (dois|duas|tres|quatro|cinco) (filhos|filhas)\b/u', $normalized, $matches)) {
+            $tail = substr($normalized, strpos($normalized, $matches[0]) + strlen($matches[0]));
+            if (preg_match('/\b(?:e|mais|para|pra)\b/u', $tail)) {
+                return null;
+            }
+            $count = ['dois' => 2, 'duas' => 2, 'tres' => 3, 'quatro' => 4, 'cinco' => 5][$matches[1]];
+            $requests[] = $this->request($messageId, 1, 'self', 'você', []);
+            for ($i = 1; $i <= $count; $i++) {
+                $requests[] = $this->request($messageId, $i + 1, 'third_party', ($matches[2] === 'filhas' ? 'sua filha ' : 'seu filho ').$i, []);
+            }
+        } elseif (($count = $this->requestedQuantity($normalized)) !== null) {
+            for ($i = 1; $i <= $count; $i++) {
+                $requests[] = $this->request($messageId, $i, 'unspecified', 'pessoa '.$i, []);
+            }
+        } elseif (! preg_match('/\b(?:meu|minha|meus|minhas|para|pra)\b.*\be\b|\be\b.*\b(?:meu|minha|meus|minhas|para|pra)\b/u', $normalized)) {
+            $services = $this->services($text, $catalog);
+            if (count($services) > 1) {
+                $requests[] = $this->request($messageId, 1, 'self', 'você', $services);
+            }
+        }
+        if ($requests === []) {
+            return null;
+        }
+
+        return [
+            'stage' => self::STAGE,
+            'group' => [
+                'schema_version' => 1,
+                'status' => 'collecting',
+                'source_message_id' => $messageId,
+                'source_text' => mb_substr($text, 0, 1000),
+                'same_day' => count($requests) === 1 ? true : null,
+                'shared_date' => null,
+                'active_index' => 0,
+                'step' => count($requests) === 1 ? 'shared_date' : 'same_day',
+                'requests' => $requests,
+                'catalog' => array_values(array_filter(array_map($this->catalogItem(...), $catalog))),
+            ],
+        ];
+    }
+
+    /** @return array{reply:string,handoff:bool} */
+    public function advance(array &$state, string $text, CarbonImmutable $receivedAt): array
+    {
+        $group = &$state['group'];
+        $answer = $this->normalize($text);
+        if (in_array($answer, ['cancelar', 'sair', 'desistir'], true)) {
+            $group['status'] = 'cancelled';
+            $state['stage'] = 'idle';
+
+            return ['reply' => 'Tudo bem, cancelei a solicitação. Nenhum horário foi reservado.', 'handoff' => false];
+        }
+        if ($group['status'] !== 'collecting') {
+            return ['reply' => 'Sua solicitação está com a equipe. Nenhum horário foi confirmado automaticamente.', 'handoff' => true];
+        }
+
+        if ($group['step'] === 'same_day') {
+            if (preg_match('/^(?:nao|dias diferentes|datas diferentes|cada um em um dia)\b/u', $answer)) {
+                $group['same_day'] = false;
+                $group['step'] = 'service';
+            } elseif (preg_match('/^(?:sim|mesmo dia|no mesmo dia|juntos|pode ser)\b/u', $answer)) {
+                $group['same_day'] = true;
+                $group['step'] = 'shared_date';
+                if ($date = $this->singleDate($text, $receivedAt)) {
+                    $group['shared_date'] = $date;
+                    $group['step'] = 'service';
+                }
+            } else {
+                return $this->prompt($state);
+            }
+        } elseif ($group['step'] === 'shared_date') {
+            $date = $this->singleDate($text, $receivedAt);
+            if ($date === null) {
+                return $this->prompt($state);
+            }
+            $group['shared_date'] = $date;
+            $group['step'] = 'service';
+        } elseif ($group['step'] === 'service') {
+            $request = &$group['requests'][$group['active_index']];
+            $services = in_array(trim($answer, '!.?'), ['sim', 'isso', 'confirmo', 'pode ser'], true)
+                ? $request['suggested_services']
+                : $this->services($text, $group['catalog']);
+            if ($services === []) {
+                return $this->prompt($state);
+            }
+            $request['services'] = $services;
+            if ($group['same_day']) {
+                $request['date'] = $group['shared_date'];
+                $this->next($group);
+            } else {
+                $group['step'] = 'individual_date';
+            }
+        } elseif ($group['step'] === 'individual_date') {
+            $date = $this->singleDate($text, $receivedAt);
+            if ($date === null) {
+                return $this->prompt($state);
+            }
+            $group['requests'][$group['active_index']]['date'] = $date;
+            $this->next($group);
+        }
+
+        return $this->prompt($state);
+    }
+
+    /** @return array{reply:string,handoff:bool} */
+    public function prompt(array $state): array
+    {
+        $group = $state['group'];
+        $request = $group['requests'][$group['active_index']] ?? null;
+        $reply = match ($group['step']) {
+            'same_day' => 'Entendi, vamos organizar um atendimento por vez. Vocês preferem marcar para o mesmo dia?',
+            'shared_date' => 'Qual dia você prefere?',
+            'service' => $request['suggested_services'] !== []
+                ? 'Para '.$request['beneficiary']['label'].', posso considerar '.$this->names($request['suggested_services']).'?'
+                : 'Qual serviço ou quais serviços você deseja para '.$request['beneficiary']['label'].'?',
+            'individual_date' => 'Qual dia você prefere para '.$request['beneficiary']['label'].'?',
+            'complete' => $this->summary($group),
+            default => 'Vou encaminhar sua solicitação para a equipe.',
+        };
+
+        return ['reply' => $reply, 'handoff' => $group['step'] === 'complete'];
+    }
+
+    private function requestedQuantity(string $text): ?int
+    {
+        $counts = ['dois' => 2, 'duas' => 2, 'tres' => 3, 'quatro' => 4, 'cinco' => 5];
+        $tokens = preg_split('/[^a-z0-9]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $quantity = null;
+        foreach ($tokens as $index => $token) {
+            if (! isset($counts[$token]) || ! in_array($tokens[$index + 1] ?? '', ['cortes', 'agendamentos', 'reservas', 'horarios'], true)) {
+                continue;
+            }
+            if ($quantity !== null) {
+                return null;
+            }
+            $quantity = $counts[$token];
+        }
+
+        return $quantity;
+    }
+
+    private function singleDate(string $text, CarbonImmutable $receivedAt): ?string
+    {
+        if (preg_match('/\b(?:ou|nao|talvez|e)\b/u', $this->normalize($text))) {
+            return null;
+        }
+
+        return $this->interpreter->dateAnswer($text, $receivedAt);
+    }
+
+    private function next(array &$group): void
+    {
+        $group['requests'][$group['active_index']]['status'] = 'collected';
+        $group['active_index']++;
+        if ($group['active_index'] >= count($group['requests'])) {
+            $group['step'] = 'complete';
+            $group['status'] = 'awaiting_human';
+        } else {
+            $group['step'] = 'service';
+        }
+    }
+
+    private function summary(array $group): string
+    {
+        $lines = array_map(fn (array $request) => '• '.$request['beneficiary']['label'].': '.$this->names($request['services']).' — '.CarbonImmutable::parse($request['date'])->format('d/m/Y'), $group['requests']);
+
+        return "Anotei as preferências:\n\n".implode("\n", $lines)."\n\nVou encaminhar à equipe para validar os beneficiários e consultar os horários. Nenhum agendamento foi confirmado ainda.";
+    }
+
+    private function request(int $messageId, int $index, string $type, string $label, array $suggested): array
+    {
+        return [
+            'id' => $messageId.'-'.$index,
+            'beneficiary' => ['type' => $type, 'label' => $label],
+            'suggested_services' => $suggested,
+            'services' => [],
+            'date' => null,
+            'status' => 'pending',
+        ];
+    }
+
+    private function services(string $text, array $catalog): array
+    {
+        $parts = preg_split('/\s+(?:e|mais)\s+|[+,]/u', $this->normalize($text)) ?: [];
+        $selected = [];
+        if (count($parts) > 1 && count($parts) <= 5) {
+            foreach ($parts as $part) {
+                $service = $this->interpreter->service($part, $catalog);
+                $item = $service ? $this->catalogItem($service) : null;
+                if ($item === null) {
+                    // Do not silently discard an unrecognized part of a multi-service answer.
+                    return [];
+                }
+                $selected[(string) $item['id']] = $item;
+            }
+
+            return array_values($selected);
+        }
+        $service = $this->interpreter->service($text, $catalog);
+        $item = $service ? $this->catalogItem($service) : null;
+
+        return $item ? [$item] : [];
+    }
+
+    private function catalogItem(array $service): ?array
+    {
+        if (! isset($service['id'], $service['name']) || ! is_scalar($service['id']) || ! is_string($service['name'])) {
+            return null;
+        }
+
+        return ['id' => $service['id'], 'name' => mb_substr($service['name'], 0, 250)];
+    }
+
+    private function names(array $services): string
+    {
+        return implode(' e ', array_column($services, 'name'));
+    }
+
+    private function normalize(string $text): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', Str::ascii(Str::lower($text))));
+    }
+}

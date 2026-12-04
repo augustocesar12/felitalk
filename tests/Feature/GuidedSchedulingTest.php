@@ -834,6 +834,45 @@ final class GuidedSchedulingTest extends TestCase
         ], $this->headers($app))->assertOk()->assertJsonPath('block_reason', 'stale_audio');
     }
 
+    public function test_group_intake_collects_two_beneficiaries_with_shared_date_without_booking(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['group_intake_enabled' => true],
+        ])]);
+        Http::fake([
+            '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte'], ['id' => '11', 'name' => 'Barba']]]),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+        ]);
+        $date = now('America/Sao_Paulo')->addDay()->format('Y-m-d');
+        $this->step($conversation, $app, 'Queria marcar um corte de cabelo para mim e para o meu pai')->assertJsonPath('stage', 'group_intake');
+        $this->step($conversation, $app, 'Sim, amanhã')->assertJsonPath('stage', 'group_intake');
+        $this->step($conversation, $app, 'Sim')->assertJsonPath('stage', 'group_intake');
+        $reply = $this->step($conversation, $app, 'Corte e barba')->assertJsonPath('stage', 'group_intake');
+        $group = data_get($conversation->fresh()->metadata, 'guided_scheduling.group');
+        $this->assertSame('awaiting_human', $group['status']);
+        $this->assertSame(['self', 'third_party'], array_column(array_column($group['requests'], 'beneficiary'), 'type'));
+        $this->assertNotSame($group['requests'][0]['id'], $group['requests'][1]['id']);
+        $this->assertSame([$date, $date], array_column($group['requests'], 'date'));
+        $this->assertSame(['10'], array_column($group['requests'][0]['services'], 'id'));
+        $this->assertSame(['10', '11'], array_column($group['requests'][1]['services'], 'id'));
+        $this->assertTrue((bool) $conversation->fresh()->requires_human);
+        $this->assertStringContainsString('Nenhum agendamento foi confirmado', ConversationMessage::findOrFail($reply->json('reply_message_id'))->body);
+        Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
+    }
+
+    public function test_group_intake_flag_is_disabled_by_default(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        Http::fake([
+            '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+            '*/professionals*' => Http::response(['data' => [['id' => '20', 'name' => 'Lucas']]]),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+        ]);
+        $this->step($conversation, $app, 'Queria marcar um corte de cabelo para mim e para o meu pai')->assertJsonPath('stage', 'professional');
+        $this->assertNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
+    }
+
     private function structuredPayload(Conversation $conversation, ConversationMessage $message, int $version): array
     {
         return [

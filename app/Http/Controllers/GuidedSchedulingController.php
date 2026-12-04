@@ -11,6 +11,7 @@ use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\GuidedAudioInput;
+use App\Services\Scheduling\GuidedGroupIntake;
 use App\Services\Scheduling\GuidedMessageInterpreter;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use App\Services\Scheduling\ServicesAutomationPolicy;
@@ -157,7 +158,39 @@ final class GuidedSchedulingController extends Controller
                     'event_id' => $data['event_id'] ?? null];
             }
             $handoffAfterReply = false;
-            if ($human) {
+            $groupIntake = app(GuidedGroupIntake::class);
+            $groupEnabled = data_get($conversation->organization->settings, 'services_automation.group_intake_enabled') === true;
+            $newGroup = null;
+            if ($groupEnabled && ! $human && ! $consult && ! $catalog && in_array($stage, ['idle', 'home'], true)
+                && $groupIntake->candidate($semanticText)) {
+                $newGroup = $groupIntake->start($semanticText, $this->options($conversation, 'services'), (int) $message->id);
+            }
+            if ($stage === GuidedGroupIntake::STAGE && ($human || ! $groupEnabled)) {
+                $state['group']['status'] = 'awaiting_human';
+                $handoffAfterReply = true;
+                $reply = 'Vou encaminhar sua solicitação à equipe, preservando as informações já coletadas.';
+            } elseif ($stage === GuidedGroupIntake::STAGE) {
+                $receivedAt = CarbonImmutable::parse($message->created_at)->setTimezone($conversation->organization->timezone ?: 'America/Sao_Paulo');
+                $turn = filled(data_get($message->payload, 'interactive_reply.id'))
+                    ? $groupIntake->prompt($state)
+                    : $groupIntake->advance($state, $semanticText, $receivedAt);
+                $reply = $turn['reply'];
+                $handoffAfterReply = $turn['handoff'];
+            } elseif ($groupEnabled && ! $human && ! $consult && ! $catalog && $newGroup === null
+                && $groupIntake->explicitGroup($semanticText)) {
+                $state = ['stage' => 'idle', 'group_review' => [
+                    'source_message_id' => $message->id,
+                    'source_text' => mb_substr($semanticText, 0, 1000),
+                    'previous_state' => $state,
+                ]];
+                $handoffAfterReply = true;
+                $reply = 'Entendi que há mais de uma solicitação. Vou encaminhar à equipe para organizar cada atendimento corretamente. Nenhum novo horário foi confirmado.';
+            } elseif ($newGroup !== null) {
+                $conversation->requires_human = false;
+                $conversation->bot_enabled = true;
+                $state = $newGroup;
+                $reply = $groupIntake->prompt($state)['reply'];
+            } elseif ($human) {
                 $state = ['stage' => 'idle', 'handoff' => true];
                 $handoffAfterReply = true;
                 $reply = "👤 *Atendimento humano solicitado*\n\nVou chamar uma pessoa da nossa equipe para continuar seu atendimento.";
