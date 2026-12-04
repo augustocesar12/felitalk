@@ -10,6 +10,7 @@ use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\AutomationOperationsService;
 use App\Services\Messaging\EventEnvelopeFactory;
 use App\Services\Messaging\WebhookSignature;
+use App\Services\Scheduling\GuidedAudioInput;
 use App\Tenancy\TenantContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -75,7 +76,14 @@ class DeliverDomainEvent implements ShouldQueue
 
                 return;
             }
-            $body = json_encode(app(EventEnvelopeFactory::class)->make($event), JSON_THROW_ON_ERROR);
+            $envelope = app(EventEnvelopeFactory::class)->make($event);
+            if ($event->type === GuidedAudioInput::EVENT && ($hook->event_name !== GuidedAudioInput::EVENT
+                || blank(data_get($envelope, 'data.body')))) {
+                $delivery->update(['status' => 'cancelled']);
+
+                return;
+            }
+            $body = json_encode($envelope, JSON_THROW_ON_ERROR);
             $timestamp = (string) time();
             $status = null;
             $failureReason = null;
