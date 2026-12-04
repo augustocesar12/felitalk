@@ -10,6 +10,7 @@ use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
+use App\Services\Scheduling\GuidedAudioInput;
 use App\Services\Scheduling\GuidedMessageInterpreter;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use App\Services\Scheduling\ServicesAutomationPolicy;
@@ -74,7 +75,7 @@ final class GuidedSchedulingController extends Controller
             ->findOrFail($data['conversation_id']);
         $message = ConversationMessage::query()->where('organization_id', $app->organization_id)
             ->where('conversation_id', $conversation->id)->findOrFail($data['message_id']);
-        abort_unless($message->direction === 'inbound' && $message->message_type === 'text', 422);
+        abort_unless($message->direction === 'inbound' && in_array($message->message_type, ['text', 'audio'], true), 422);
         abort_unless($conversation->contact_id !== null && $conversation->origin !== 'internal_portal', 422);
 
         $result = DB::transaction(function () use ($conversation, $message, $app, $data) {
@@ -95,7 +96,14 @@ final class GuidedSchedulingController extends Controller
                     'event_id' => $data['event_id'] ?? null];
             }
 
-            $body = Str::lower(trim((string) $message->body));
+            $input = app(GuidedAudioInput::class);
+            if ($message->message_type === 'audio' && ! $input->isCurrent($message)) {
+                return ['status' => 'ignored', 'processed' => false, 'block_reason' => 'stale_audio',
+                    'event_id' => $data['event_id'] ?? null];
+            }
+            $semanticText = $input->text($message);
+            abort_if($semanticText === null, 422, 'semantic_input_unavailable');
+            $body = Str::lower(trim($semanticText));
             $body = preg_replace('/\s+/', ' ', $body);
             if ($buttonAction = $this->guidedButtonAction(
                 data_get($message->payload, 'interactive_reply.id'),
@@ -179,9 +187,9 @@ final class GuidedSchedulingController extends Controller
                 $reply = "❌ *Agendamento interrompido*\n\nTudo bem. Quando quiser começar novamente, escreva *AGENDAR*.";
             } elseif ($stage === 'idle' && count($temporalAlternatives) > 1) {
                 $services = $this->options($conversation, 'services');
-                $service = $this->interpreter->service((string) $message->body, $services);
+                $service = $this->interpreter->service($semanticText, $services);
                 $state = [
-                    'service_request' => mb_substr((string) $message->body, 0, 250),
+                    'service_request' => mb_substr($semanticText, 0, 250),
                     'service_query' => $structuredEntities['service_query'] ?? null,
                     'professional_query' => $structuredEntities['professional_query'] ?? null,
                     'professional_preference' => $structuredEntities['professional_preference'] ?? 'unspecified',
