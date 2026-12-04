@@ -19,6 +19,13 @@ final class GuidedGroupIntake
             && (bool) preg_match('/\b(?:e|dois|duas|tres|quatro|cinco|nos dois)\b/u', $text);
     }
 
+    public function explicitGroup(string $text): bool
+    {
+        $text = $this->normalize($text);
+
+        return (bool) preg_match('/\b(?:para|pra) mim\b.*\be\b.*\b(?:meu|minha|meus|minhas|para|pra)\b|\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:cortes|agendamentos|reservas|horarios)\b/u', $text);
+    }
+
     /** A deliberately bounded intake: no customer creation or appointment writes. */
     public function start(string $text, array $catalog, int $messageId): ?array
     {
@@ -26,6 +33,10 @@ final class GuidedGroupIntake
         $requests = [];
         // Only inherit a service when the utterance explicitly shares it.
         if (preg_match('/^(.+?)\b(?:para|pra) mim e (?:para |pra )?(?:o |a )?meu (pai|irmao|filho|marido)\b|^(.+?)\b(?:para|pra) mim e (?:para |pra )?(?:a )?minha (mae|irma|filha|esposa)\b/u', $normalized, $matches)) {
+            $tail = substr($normalized, strlen($matches[0]));
+            if (preg_match('/\b(?:e|mais|para|pra)\b/u', $tail)) {
+                return null;
+            }
             $prefix = ($matches[1] ?? '') !== '' ? $matches[1] : $matches[3];
             $relative = ($matches[2] ?? '') !== '' ? $matches[2] : $matches[4];
             $services = $this->services($prefix, $catalog);
@@ -37,6 +48,10 @@ final class GuidedGroupIntake
                 $this->request($messageId, 2, 'third_party', $labels[$relative], $services),
             ];
         } elseif (preg_match('/\b(?:para|pra) mim e (?:para |pra )?(?:meus|minhas) (dois|duas|tres|quatro|cinco) (filhos|filhas)\b/u', $normalized, $matches)) {
+            $tail = substr($normalized, strpos($normalized, $matches[0]) + strlen($matches[0]));
+            if (preg_match('/\b(?:e|mais|para|pra)\b/u', $tail)) {
+                return null;
+            }
             $count = ['dois' => 2, 'duas' => 2, 'tres' => 3, 'quatro' => 4, 'cinco' => 5][$matches[1]];
             $requests[] = $this->request($messageId, 1, 'self', 'você', []);
             for ($i = 1; $i <= $count; $i++) {
@@ -96,7 +111,7 @@ final class GuidedGroupIntake
             } elseif (preg_match('/^(?:sim|mesmo dia|no mesmo dia|juntos|pode ser)\b/u', $answer)) {
                 $group['same_day'] = true;
                 $group['step'] = 'shared_date';
-                if ($date = $this->interpreter->date($text, $receivedAt)) {
+                if ($date = $this->singleDate($text, $receivedAt)) {
                     $group['shared_date'] = $date;
                     $group['step'] = 'service';
                 }
@@ -104,7 +119,7 @@ final class GuidedGroupIntake
                 return $this->prompt($state);
             }
         } elseif ($group['step'] === 'shared_date') {
-            if (! $date = $this->interpreter->dateAnswer($text, $receivedAt)) {
+            if (! $date = $this->singleDate($text, $receivedAt)) {
                 return $this->prompt($state);
             }
             $group['shared_date'] = $date;
@@ -125,7 +140,7 @@ final class GuidedGroupIntake
                 $group['step'] = 'individual_date';
             }
         } elseif ($group['step'] === 'individual_date') {
-            if (! $date = $this->interpreter->dateAnswer($text, $receivedAt)) {
+            if (! $date = $this->singleDate($text, $receivedAt)) {
                 return $this->prompt($state);
             }
             $group['requests'][$group['active_index']]['date'] = $date;
@@ -152,6 +167,15 @@ final class GuidedGroupIntake
         };
 
         return ['reply' => $reply, 'handoff' => $group['step'] === 'complete'];
+    }
+
+    private function singleDate(string $text, CarbonImmutable $receivedAt): ?string
+    {
+        if (preg_match('/\b(?:ou|nao|talvez|e)\b/u', $this->normalize($text))) {
+            return null;
+        }
+
+        return $this->interpreter->dateAnswer($text, $receivedAt);
     }
 
     private function next(array &$group): void
