@@ -97,8 +97,25 @@ class OutboundMessageSender
     private function sendClaimed(ConversationMessage $message, Conversation $conversation, WhatsappInstance $instance): void
     {
         $intent = OutboundMessageIntent::fromMessage($message);
+        $safetyRecorded = false;
         try {
-            $safetyDecision = $this->safetyRevalidator->evaluate($intent);
+            if (config('message_governor.anti_loop.mode') === 'enforce' && app(AntiLoopPolicy::class)->appliesTo($intent)) {
+                $safetyDecision = DB::transaction(function () use ($intent, $message, &$safetyRecorded): ?GovernorDecision {
+                    Conversation::query()->whereKey($intent->conversationId)
+                        ->where('organization_id', $intent->organizationId)
+                        ->where('whatsapp_instance_id', $intent->whatsappInstanceId)
+                        ->lockForUpdate()->firstOrFail();
+                    $decision = $this->safetyRevalidator->evaluate($intent);
+                    if ($decision?->type === GovernorDecisionType::Suppress) {
+                        $this->governorDecisions->record($message, $intent, $decision);
+                        $safetyRecorded = true;
+                    }
+
+                    return $decision;
+                }, 1);
+            } else {
+                $safetyDecision = $this->safetyRevalidator->evaluate($intent);
+            }
         } catch (\Throwable $exception) {
             // No adapter has been entered yet. Restore only this claimed message;
             // a crashed worker with no such marker remains 'sending' for review.
@@ -146,7 +163,9 @@ class OutboundMessageSender
             throw $exception;
         }
         if ($safetyDecision?->type === GovernorDecisionType::Suppress) {
-            $this->governorDecisions->record($message, $intent, $safetyDecision);
+            if (! $safetyRecorded) {
+                $this->governorDecisions->record($message, $intent, $safetyDecision);
+            }
             Log::notice('Outbound message suppressed at the provider boundary.', [
                 'event' => $safetyDecision->reason === GovernorReasonCode::HumanPrecedence
                     ? 'message_governor.human_precedence_suppressed'
