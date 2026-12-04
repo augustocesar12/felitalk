@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\AutomationWebhook;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
 use App\Models\Department;
+use App\Models\DomainEvent;
 use App\Models\ExternalReference;
 use App\Models\IntegrationApplication;
 use App\Models\Organization;
@@ -15,6 +17,8 @@ use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Messaging\ConversationAutomationState;
 use App\Services\Messaging\ConversationAutomationStateResolver;
+use App\Services\Messaging\EventEnvelopeFactory;
+use App\Services\Scheduling\GuidedAudioInput;
 use App\Services\Scheduling\ServicesAutomationPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -786,17 +790,37 @@ final class GuidedSchedulingTest extends TestCase
             'media_type' => 'audio', 'mime_type' => 'audio/ogg', 'storage_path' => 'synthetic.ogg',
             'stored_name' => 'synthetic.ogg', 'display_name' => 'synthetic.ogg',
         ]);
-        ConversationAttachmentTranscription::create([
+        $transcription = ConversationAttachmentTranscription::create([
             'organization_id' => $organization->id, 'conversation_id' => $conversation->id,
             'conversation_message_id' => $message->id, 'conversation_attachment_id' => $attachment->id,
             'status' => ConversationAttachmentTranscription::STATUS_COMPLETED, 'transcript' => 'agendar',
         ]);
+
+        config(['event_engine.enabled' => true]);
+        $hook = AutomationWebhook::create([
+            'organization_id' => $organization->id, 'name' => 'Audio test',
+            'event_name' => '*', 'environment' => 'testing', 'release_status' => 'homologation',
+            'webhook_url' => 'https://n8n.example.test/audio', 'secret' => 'test-secret', 'is_active' => true,
+        ]);
+        $input = app(GuidedAudioInput::class);
+        $input->publish($transcription);
+        $this->assertSame(0, DomainEvent::where('type', GuidedAudioInput::EVENT)->count());
+        $hook->update(['event_name' => GuidedAudioInput::EVENT]);
+        $input->publish($transcription);
+        $input->publish($transcription);
+        $event = DomainEvent::where('type', GuidedAudioInput::EVENT)->sole();
+        $envelope = app(EventEnvelopeFactory::class)->make($event);
+        $this->assertSame('agendar', $envelope['data']['body']);
+        $this->assertSame('audio', $envelope['data']['message_type']);
+        $this->assertSame($message->id, $envelope['data']['id']);
 
         $this->postJson($endpoint, $payload, $this->headers($app))->assertOk()->assertJsonPath('stage', 'service');
         $this->postJson($endpoint, $payload, $this->headers($app))->assertOk()->assertJsonPath('status', 'duplicate_event');
         $this->assertSame($message->id, data_get($conversation->fresh()->metadata, 'guided_scheduling.last_message_id'));
         $this->assertSame('audio', $message->fresh()->message_type);
         $this->assertSame('[audio]', $message->fresh()->body);
+        $this->incoming($conversation, 'Não quero mais');
+        $this->assertNull(app(EventEnvelopeFactory::class)->make($event)['data']['body']);
     }
 
     public function test_delayed_audio_does_not_overwrite_newer_inbound_message(): void
