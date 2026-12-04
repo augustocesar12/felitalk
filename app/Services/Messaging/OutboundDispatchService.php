@@ -151,7 +151,7 @@ final class OutboundDispatchService
                 'window_seconds' => $decision->metadata['window_seconds'] ?? null,
                 'cooldown_key' => $decision->metadata['cooldown_key'] ?? null,
                 'last_allowed_at' => $decision->metadata['last_allowed_at'] ?? null,
-                'anti_loop_until' => $decision->metadata['anti_loop_until'] ?? null,
+                'anti_loop_until' => data_get($message->payload, 'governor_anti_loop.until'),
             ]);
 
             return;

@@ -29,12 +29,13 @@ final class AntiLoopPauseService
             && $event->created_at->copy()->addSeconds(AntiLoopPolicy::PAUSE_SECONDS)->gt(now());
     }
 
-    public function recordDetection(OutboundMessageIntent $intent): void
+    public function recordDetection(OutboundMessageIntent $intent): ConversationEvent
     {
-        DB::transaction(function () use ($intent): void {
+        return DB::transaction(function () use ($intent): ConversationEvent {
             $conversation = $this->lockConversation($intent->organizationId, $intent->whatsappInstanceId, $intent->conversationId);
-            if ($this->isActive($this->latest($intent->organizationId, $intent->whatsappInstanceId, $intent->conversationId))) {
-                return;
+            $latest = $this->latest($intent->organizationId, $intent->whatsappInstanceId, $intent->conversationId);
+            if ($latest !== null && $this->isActive($latest)) {
+                return $latest;
             }
 
             $event = $conversation->events()->create([
@@ -73,6 +74,9 @@ final class AntiLoopPauseService
                 'blue',
                 ['conversation_id' => $conversation->id, 'anti_loop_event_id' => $event->id],
             );
+
+            // Read the database timestamp, including its actual stored precision.
+            return $event->refresh();
         }, 1);
     }
 
