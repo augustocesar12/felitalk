@@ -11,12 +11,12 @@ final class FcmPushSender
     public function send(string $token, string $eventKey): string
     {
         $path = config('mobile.fcm_service_account_path');
-        if (! is_string($path) || ! is_readable($path)) {
+        if (is_string($path) === false || is_readable($path) === false) {
             throw new RuntimeException('FCM credentials unavailable.');
         }
         $credentials = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
         $project = $credentials['project_id'] ?? '';
-        if (! preg_match('/^[a-z0-9-]+$/D', $project)) {
+        if (preg_match('/^[a-z0-9-]+$/D', $project) !== 1) {
             throw new RuntimeException('Invalid FCM project.');
         }
         $access = Cache::remember('fcm:access:'.hash('sha256', $project.($credentials['client_email'] ?? '')), 3000,
@@ -36,6 +36,7 @@ final class FcmPushSender
             return 'unregistered';
         }
         // Do not blindly repeat a potentially accepted provider request.
+
         return 'failed';
     }
 
@@ -50,7 +51,7 @@ final class FcmPushSender
                 'aud' => 'https://oauth2.googleapis.com/token',
                 'iat' => $now, 'exp' => $now + 3600,
             ], JSON_THROW_ON_ERROR));
-        if (! openssl_sign($jwt, $signature, $credentials['private_key'], OPENSSL_ALGO_SHA256)) {
+        if (openssl_sign($jwt, $signature, $credentials['private_key'], OPENSSL_ALGO_SHA256) === false) {
             throw new RuntimeException('FCM authorization unavailable.');
         }
         $response = Http::asForm()->connectTimeout(5)->timeout(15)->withoutRedirecting()
@@ -59,7 +60,7 @@ final class FcmPushSender
                 'assertion' => $jwt.'.'.$encode($signature),
             ]);
         $access = $response->json('access_token');
-        if (! $response->successful() || ! is_string($access) || $access === '') {
+        if ($response->successful() === false || is_string($access) === false || $access === '') {
             throw new RuntimeException('FCM authorization unavailable.');
         }
 
