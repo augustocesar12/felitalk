@@ -312,7 +312,7 @@ final class GuidedSchedulingTest extends TestCase
         $this->assertStringContainsString('Tenho estes horários para Segunda (07/12), à tarde, após 14:00', $firstText);
         $this->assertStringContainsString('*1.* 14:00 com Lucas', $firstText);
         $this->assertStringContainsString('*2.* 14:30 com Marina', $firstText);
-        $this->assertStringNotContainsString('*3.* 15:00 com Marina', $firstText);
+        $this->assertStringContainsString('*3.* 15:00 com Marina', $firstText);
         $this->assertStringNotContainsString('13:30', $firstText);
         $this->assertStringContainsString('OUTRA OPÇÃO', $firstText);
 
@@ -712,6 +712,53 @@ final class GuidedSchedulingTest extends TestCase
         $this->assertSame('guided:slot:4:choice-1', data_get($slotMessage->payload, 'interactive.options.0.id'));
         Http::assertSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/availability')
             && $request['date'] === $expectedDate->format('Y-m-d'));
+    }
+
+    public function test_unrestricted_slots_show_full_day_with_versioned_pagination(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        $date = now('America/Sao_Paulo')->addDays(2)->format('Y-m-d');
+        $times = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00',
+            '13:00', '13:30', '14:00', '15:00', '15:30', '16:00', '17:00'];
+        Http::fake(function ($request) use ($date, $times) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+
+            return match (true) {
+                str_ends_with($path, '/services') => Http::response(['data' => [['id' => '10', 'name' => 'Corte']]]),
+                str_ends_with($path, '/professionals') => Http::response(['data' => [['id' => '20', 'name' => 'Lucas']]]),
+                str_ends_with($path, '/availability') => Http::response(['data' => array_map(
+                    fn (string $time) => ['time' => $time, 'starts_at' => $date.'T'.$time.':00-03:00'],
+                    $times,
+                )]),
+                str_contains($path, '/message/sendText/') => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+                default => Http::response([], 404),
+            };
+        });
+
+        $this->step($conversation, $app, 'agendar')->assertJsonPath('stage', 'service');
+        $this->step($conversation, $app, '1')->assertJsonPath('stage', 'professional');
+        $this->step($conversation, $app, '1')->assertJsonPath('stage', 'date');
+        $first = $this->step($conversation, $app, \Carbon\Carbon::parse($date)->format('d/m/Y'))->assertJsonPath('stage', 'slot');
+        $firstMessage = ConversationMessage::findOrFail($first->json('reply_message_id'));
+        $this->assertStringContainsString('*10.* 14:00', $firstMessage->body);
+        $this->assertStringContainsString('MAIS HORÁRIOS', $firstMessage->body);
+        $this->assertCount(14, data_get($conversation->fresh()->metadata, 'guided_scheduling.slot_options'));
+        $next = data_get($firstMessage->payload, 'interactive.options.0.id');
+        $this->assertSame('guided:slot:4:next-slots', $next);
+
+        $second = $this->stepInteractive($conversation, $app, $next, 'Mais horários')->assertJsonPath('stage', 'slot');
+        $secondMessage = ConversationMessage::findOrFail($second->json('reply_message_id'));
+        $this->assertStringContainsString('*4.* 17:00', $secondMessage->body);
+        $this->assertStringContainsString('HORÁRIOS ANTERIORES', $secondMessage->body);
+
+        $stale = $this->stepInteractive($conversation, $app, $next, 'Mais horários')->assertJsonPath('stage', 'slot');
+        $this->assertStringContainsString('*4.* 17:00', ConversationMessage::findOrFail($stale->json('reply_message_id'))->body);
+        $this->step($conversation, $app, 'HORÁRIOS ANTERIORES')->assertJsonPath('stage', 'slot');
+        $this->step($conversation, $app, 'MAIS HORÁRIOS')->assertJsonPath('stage', 'slot');
+
+        $confirm = $this->step($conversation, $app, '4')->assertJsonPath('stage', 'confirm');
+        $this->assertStringContainsString('17:00', ConversationMessage::findOrFail($confirm->json('reply_message_id'))->body);
+        Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
     }
 
     private function structuredPayload(Conversation $conversation, ConversationMessage $message, int $version): array
