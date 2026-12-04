@@ -717,7 +717,8 @@ final class GuidedSchedulingTest extends TestCase
     public function test_unrestricted_slots_show_full_day_with_versioned_pagination(): void
     {
         [, $conversation, $app] = $this->fixture();
-        $date = now('America/Sao_Paulo')->addDays(2)->format('Y-m-d');
+        $day = now('America/Sao_Paulo')->addDays(2);
+        $date = $day->format('Y-m-d');
         $times = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00',
             '13:00', '13:30', '14:00', '15:00', '15:30', '16:00', '17:00'];
         Http::fake(function ($request) use ($date, $times) {
@@ -738,7 +739,7 @@ final class GuidedSchedulingTest extends TestCase
         $this->step($conversation, $app, 'agendar')->assertJsonPath('stage', 'service');
         $this->step($conversation, $app, '1')->assertJsonPath('stage', 'professional');
         $this->step($conversation, $app, '1')->assertJsonPath('stage', 'date');
-        $first = $this->step($conversation, $app, \Carbon\Carbon::parse($date)->format('d/m/Y'))->assertJsonPath('stage', 'slot');
+        $first = $this->step($conversation, $app, $day->format('d/m/Y'))->assertJsonPath('stage', 'slot');
         $firstMessage = ConversationMessage::findOrFail($first->json('reply_message_id'));
         $this->assertStringContainsString('*10.* 14:00', $firstMessage->body);
         $this->assertStringContainsString('MAIS HORÁRIOS', $firstMessage->body);
