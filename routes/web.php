@@ -29,6 +29,7 @@ use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventManualSaleController;
 use App\Http\Controllers\EvolutionGoWebhookController;
 use App\Http\Controllers\FeliMeetWebhookController;
+use App\Http\Controllers\GuidedBeneficiaryController;
 use App\Http\Controllers\HelpController;
 use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\MeetingController;
@@ -353,6 +354,8 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::post('/conversations/{conversation}/messages', [ConversationMessageController::class, 'store'])->name('conversations.messages.store');
     Route::prefix('/conversations/{conversation}/scheduling')->name('conversations.scheduling.')->group(function () {
         Route::get('/state', [ConversationSchedulingController::class, 'state'])->name('state');
+        Route::get('/group-beneficiaries', [GuidedBeneficiaryController::class, 'index'])->name('group-beneficiaries.index');
+        Route::post('/group-beneficiaries/{beneficiary}', [GuidedBeneficiaryController::class, 'store'])->where('beneficiary', '[0-9]+-[0-9]+')->name('group-beneficiaries.store');
         Route::get('/services', [ConversationSchedulingController::class, 'services'])->name('services');
         Route::get('/professionals', [ConversationSchedulingController::class, 'professionals'])->name('professionals');
         Route::get('/availability', [ConversationSchedulingController::class, 'availability'])->name('availability');

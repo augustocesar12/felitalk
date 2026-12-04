@@ -124,6 +124,15 @@ final class GuidedGroupIntake
             }
             $group['shared_date'] = $date;
             $group['step'] = 'service';
+        } elseif ($group['step'] === 'beneficiary_name') {
+            $name = trim($text, " \t\n\r\0\x0B.!?");
+            if (mb_strlen($name) < 3 || mb_strlen($name) > 150
+                || ! preg_match("/^[\p{L}][\p{L} .'-]+$/u", $name)
+                || in_array($this->normalize($name), ['sim', 'nao', 'nao sei', 'confirmar', 'amanha', 'hoje'], true)) {
+                return $this->prompt($state);
+            }
+            $group['requests'][$group['active_index']]['beneficiary']['declared_name'] = $name;
+            $this->nextIdentity($group);
         } elseif ($group['step'] === 'service') {
             $request = &$group['requests'][$group['active_index']];
             $services = in_array(trim($answer, '!.?'), ['sim', 'isso', 'confirmo', 'pode ser'], true)
@@ -163,6 +172,7 @@ final class GuidedGroupIntake
                 ? 'Para '.$request['beneficiary']['label'].', posso considerar '.$this->names($request['suggested_services']).'?'
                 : 'Qual serviço ou quais serviços você deseja para '.$request['beneficiary']['label'].'?',
             'individual_date' => 'Qual dia você prefere para '.$request['beneficiary']['label'].'?',
+            'beneficiary_name' => 'Qual é o nome de '.$request['beneficiary']['label'].' para a equipe identificar o cadastro correto?',
             'complete' => $this->summary($group),
             default => 'Vou encaminhar sua solicitação para a equipe.',
         };
@@ -204,9 +214,30 @@ final class GuidedGroupIntake
         if ($group['active_index'] >= count($group['requests'])) {
             $group['step'] = 'complete';
             $group['status'] = 'awaiting_human';
+            if (($group['collect_beneficiary_names'] ?? false) === true) {
+                $group['active_index'] = -1;
+                $this->nextIdentity($group);
+            }
         } else {
             $group['step'] = 'service';
         }
+    }
+
+    private function nextIdentity(array &$group): void
+    {
+        for ($i = $group['active_index'] + 1; $i < count($group['requests']); $i++) {
+            $beneficiary = $group['requests'][$i]['beneficiary'];
+            if ($beneficiary['type'] !== 'self' && blank($beneficiary['declared_name'] ?? null)) {
+                $group['active_index'] = $i;
+                $group['step'] = 'beneficiary_name';
+                $group['status'] = 'collecting';
+
+                return;
+            }
+        }
+        $group['active_index'] = count($group['requests']);
+        $group['step'] = 'complete';
+        $group['status'] = 'awaiting_human';
     }
 
     private function summary(array $group): string
@@ -220,7 +251,7 @@ final class GuidedGroupIntake
     {
         return [
             'id' => $messageId.'-'.$index,
-            'beneficiary' => ['type' => $type, 'label' => $label],
+            'beneficiary' => ['type' => $type, 'label' => $label, 'declared_name' => null],
             'suggested_services' => $suggested,
             'services' => [],
             'date' => null,
