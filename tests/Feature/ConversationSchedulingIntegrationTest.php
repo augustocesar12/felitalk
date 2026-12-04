@@ -19,6 +19,41 @@ class ConversationSchedulingIntegrationTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_operator_links_group_beneficiary_without_replacing_requester_contact(): void
+    {
+        [$conversation, $user] = $this->conversation();
+        $organization = $conversation->organization;
+        $organization->update(['settings' => array_merge($organization->settings ?? [], [
+            'services_automation' => ['group_beneficiary_names_enabled' => true],
+        ])]);
+        $this->link($conversation, '501');
+        $conversation->update(['requires_human' => true, 'metadata' => ['guided_scheduling' => [
+            'version' => 7,
+            'stage' => 'group_intake',
+            'group' => ['status' => 'awaiting_human', 'requests' => [
+                ['id' => '42-1', 'beneficiary' => ['type' => 'self']],
+                ['id' => '42-2', 'beneficiary' => ['type' => 'third_party', 'declared_name' => 'Carlos Silva']],
+            ]],
+        ]]]);
+        Http::fake([
+            '*/customers/501' => Http::response(['data' => ['id' => '501', 'name' => 'Solicitante']]),
+            '*/customers/502' => Http::response(['data' => ['id' => '502', 'name' => 'Carlos Silva']]),
+        ]);
+        $endpoint = route('conversations.scheduling.group-beneficiaries.store', [$conversation, 'beneficiary' => '42-2']);
+        $this->actingAs($user)->postJson($endpoint, [
+            'customer_id' => 501, 'expected_version' => 7, 'identity_confirmed' => true,
+        ])->assertConflict();
+        $this->actingAs($user)->postJson($endpoint, [
+            'customer_id' => 502, 'expected_version' => 7, 'identity_confirmed' => true,
+        ])->assertOk()->assertJsonPath('data.request.identity.customer_id', '502')->assertJsonPath('data.version', 8);
+        $this->actingAs($user)->postJson($endpoint, [
+            'customer_id' => 502, 'expected_version' => 7, 'identity_confirmed' => true,
+        ])->assertConflict();
+        $this->assertDatabaseHas('external_references', ['entity_type' => Contact::class, 'entity_id' => $conversation->contact_id, 'external_id' => '501']);
+        $this->assertDatabaseMissing('external_references', ['entity_type' => Contact::class, 'entity_id' => $conversation->contact_id, 'external_id' => '502']);
+        Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
+    }
+
     public function test_ui_and_backend_are_blocked_without_entitlement(): void
     {
         [$conversation, $user] = $this->conversation(false);

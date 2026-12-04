@@ -71,6 +71,24 @@ final class GuidedGroupIntakeTest extends TestCase
         }
     }
 
+    public function test_optional_identity_step_collects_name_without_assigning_customer_id(): void
+    {
+        $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
+        $state = $intake->start('Quero marcar corte para mim e para meu pai', [['id' => 10, 'name' => 'Corte']], 42);
+        $this->assertNotNull($state);
+        $state['group']['collect_beneficiary_names'] = true;
+        $now = CarbonImmutable::parse('2026-12-04 09:00:00', 'America/Sao_Paulo');
+        $intake->advance($state, 'Sim, amanhã', $now);
+        $intake->advance($state, 'Sim', $now);
+        $turn = $intake->advance($state, 'Sim', $now);
+        $this->assertFalse($turn['handoff']);
+        $this->assertSame('beneficiary_name', $state['group']['step']);
+        $turn = $intake->advance($state, 'Carlos Silva', $now);
+        $this->assertTrue($turn['handoff']);
+        $this->assertSame('Carlos Silva', $state['group']['requests'][1]['beneficiary']['declared_name']);
+        $this->assertArrayNotHasKey('identity', $state['group']['requests'][1]);
+    }
+
     public function test_cancelled_draft_does_not_request_handoff(): void
     {
         $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
