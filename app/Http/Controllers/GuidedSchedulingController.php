@@ -421,6 +421,9 @@ final class GuidedSchedulingController extends Controller
                 $reply = "📋 *Confirmação pendente*\n\nResponda *CONFIRMAR* para criar a reserva ou *CANCELAR* para sair.";
             }
 
+            if ($handoffAfterReply && (isset($state['group']) || isset($state['group_review']))) {
+                $state['handoff'] = true;
+            }
             $state['version'] = $contextVersion + 1;
             $state['last_message_id'] = $message->id;
             $state['updated_at'] = $message->created_at->toISOString();
