@@ -12,6 +12,7 @@ use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -73,7 +74,12 @@ class MobileAuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $request->user()->currentAccessToken()?->delete();
+        $token = $request->user()->currentAccessToken();
+        if ($token) {
+            DB::table('mobile_push_devices')->where('user_id', $request->user()->id)
+                ->where('access_token_id', $token->id)->delete();
+            $token->delete();
+        }
 
         return response()->json(['ok' => true]);
     }

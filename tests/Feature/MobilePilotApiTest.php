@@ -40,6 +40,24 @@ class MobilePilotApiTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_mobile_push_registration_is_authenticated_and_removed_on_logout(): void
+    {
+        $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
+        config()->set('mobile.pilot_organization_ids', [$pilot->id]);
+        $user = User::factory()->create(['organization_id' => $pilot->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $headers = ['Authorization' => 'Bearer '.$user->createToken('mobile', ['mobile'])->plainTextToken];
+        $installation = (string) Str::uuid();
+        $payload = ['installation' => $installation, 'token' => 'synthetic-fcm-token'];
+        $this->postJson('/api/v1/mobile/push-devices', $payload)->assertUnauthorized();
+        $this->postJson('/api/v1/mobile/push-devices', $payload, $headers)->assertOk();
+        $this->postJson('/api/v1/mobile/push-devices', $payload, $headers)->assertOk();
+        $this->assertDatabaseCount('mobile_push_devices', 1);
+        $this->assertDatabaseHas('mobile_push_devices', ['organization_id' => $pilot->id, 'user_id' => $user->id,
+            'installation' => $installation, 'token_hash' => hash('sha256', 'synthetic-fcm-token')]);
+        $this->postJson('/api/v1/mobile/logout', [], $headers)->assertOk();
+        $this->assertDatabaseCount('mobile_push_devices', 0);
+    }
+
     public function test_mobile_searches_visible_conversations_and_filters_closed_status(): void
     {
         $pilot = Organization::create(['name' => 'Piloto', 'is_active' => true]);
