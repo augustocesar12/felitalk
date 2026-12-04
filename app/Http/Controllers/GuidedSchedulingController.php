@@ -311,9 +311,13 @@ final class GuidedSchedulingController extends Controller
                     );
                 }
             } elseif ($stage === 'slot') {
+                $navigation = Str::ascii($body);
                 $requestedAnotherAlternative = in_array($body, ['outra opcao', 'outra opção', 'ver outra opcao', 'ver outra opção'], true)
                     && ! empty($state['temporal_alternatives']);
-                if ($requestedAnotherAlternative) {
+                if (in_array($navigation, ['mais horarios', 'proximos horarios', 'horarios anteriores', 'voltar horarios'], true)) {
+                    $direction = in_array($navigation, ['mais horarios', 'proximos horarios'], true) ? 1 : -1;
+                    $reply = $this->showSlotPage($state, (int) ($state['slot_page'] ?? 0) + $direction);
+                } elseif ($requestedAnotherAlternative) {
                     $reply = $this->offerAlternativeSlots(
                         $conversation,
                         $state,
@@ -322,7 +326,7 @@ final class GuidedSchedulingController extends Controller
                 } else {
                     $selected = $this->choose($body, $state['slots'] ?? []);
                     if (! $selected) {
-                        $reply = $this->menu('Escolha o número de um horário:', $state['slots'] ?? []);
+                        $reply = $this->showSlotPage($state, (int) ($state['slot_page'] ?? 0));
                     } else {
                         $state['stage'] = 'confirm';
                         $state['date'] = $selected['date'] ?? $state['date'] ?? null;
@@ -514,7 +518,7 @@ final class GuidedSchedulingController extends Controller
         $slots = $this->interpreter->slotsForPreference($slots, $period, $time, $timeRelation);
         if ($slots === []) {
             $state['stage'] = 'date';
-            unset($state['requested_date']);
+            unset($state['requested_date'], $state['slots'], $state['slot_options'], $state['slot_page'], $state['slot_title']);
             $state['requested_period'] = $period;
             $state['requested_time'] = $time;
             $state['requested_time_relation'] = $timeRelation;
@@ -528,11 +532,50 @@ final class GuidedSchedulingController extends Controller
         $state['requested_period'] = $period;
         $state['requested_time'] = $time;
         $state['requested_time_relation'] = $timeRelation;
-        $state['slots'] = array_map(fn (array $slot) => [
+        $state['slot_options'] = array_map(fn (array $slot) => [
             'id' => (string) $slot['starts_at'], 'name' => (string) $slot['time'],
-        ], array_slice($slots, 0, 3));
+        ], array_values($slots));
+        $state['slot_title'] = 'Horários disponíveis em '.Carbon::parse($date)->format('d/m/Y');
 
-        return $this->menu('Horários disponíveis em '.Carbon::parse($date)->format('d/m/Y'), $state['slots']);
+        return $this->showSlotPage($state, 0);
+    }
+
+    private function showSlotPage(array &$state, int $page): string
+    {
+        // A numbered choice only addresses the visible page.
+        $options = array_values((array) ($state['slot_options'] ?? $state['slots'] ?? []));
+        if ($options === []) {
+            return $this->menu('Escolha o número de um horário', []);
+        }
+
+        $pageSize = 10;
+        $lastPage = (int) floor((count($options) - 1) / $pageSize);
+        $page = max(0, min($page, $lastPage));
+        $state['slot_page'] = $page;
+        $state['slots'] = array_slice($options, $page * $pageSize, $pageSize);
+        $title = $state['slot_title'] ?? 'Escolha o número de um horário';
+        if ($lastPage > 0) {
+            $title .= ' ('.($page + 1).'/'.($lastPage + 1).')';
+        }
+
+        $reply = $this->menu($title, $state['slots']);
+        if ($page < $lastPage) {
+            $reply .= "\n\nDigite *MAIS HORÁRIOS* para ver os próximos horários.";
+        }
+        if ($page > 0) {
+            $reply .= "\nDigite *HORÁRIOS ANTERIORES* para voltar.";
+        }
+        if ($this->hasAnotherSlotAlternative($state)) {
+            $reply .= "\n\nSe nenhum servir, responda *OUTRA OPÇÃO* para consultar a próxima preferência.";
+        }
+
+        return $reply;
+    }
+
+    private function hasAnotherSlotAlternative(array $state): bool
+    {
+        return ! empty($state['temporal_alternatives'])
+            && ((int) ($state['alternative_index'] ?? 0)) + 1 < count((array) $state['temporal_alternatives']);
     }
 
     private function temporalAlternativesMenu(array $alternatives, ?string $serviceQuery): string
@@ -617,8 +660,7 @@ final class GuidedSchedulingController extends Controller
             foreach ($available as $slot) {
                 $distinct[$slot['id']] ??= $slot;
             }
-            $hasAnotherAlternative = $index + 1 < count($alternatives);
-            $available = array_slice(array_values($distinct), 0, $hasAnotherAlternative ? 2 : 3);
+            $available = array_values($distinct);
             if ($available === []) {
                 $unavailable[] = $this->temporalAlternativeLabel($alternative);
 
@@ -627,19 +669,15 @@ final class GuidedSchedulingController extends Controller
 
             $state['stage'] = 'slot';
             $state['alternative_index'] = $index;
-            $state['slots'] = $available;
+            $state['slot_options'] = $available;
+            $state['slot_title'] = 'Tenho estes horários para '.$this->temporalAlternativeLabel($alternative);
             $prefix = $unavailable === [] ? '' : '⚠️ Não encontrei horários para '.implode(' nem ', $unavailable).".\n\n";
-            $lines = array_map(fn (array $slot, int $slotIndex) => '*'.($slotIndex + 1).'.* '.$slot['name'], $available, array_keys($available));
-            $hasAnother = $hasAnotherAlternative
-                ? "\n\nSe nenhum servir, responda *OUTRA OPÇÃO* para consultar a próxima preferência."
-                : '';
 
-            return $prefix.'🕐 *Tenho estes horários para '.$this->temporalAlternativeLabel($alternative)."*\n\n"
-                .implode("\n", $lines).$hasAnother."\n\nResponda com o número do horário ou *ATENDENTE*.";
+            return $prefix.$this->showSlotPage($state, 0);
         }
 
         $state['stage'] = 'date';
-        unset($state['slots']);
+        unset($state['slots'], $state['slot_options'], $state['slot_page'], $state['slot_title']);
 
         return "🕐 *Nenhum horário disponível*\n\nNão encontrei horários nas opções informadas. Você prefere outra data ou quer falar com a equipe?";
     }
@@ -675,6 +713,8 @@ final class GuidedSchedulingController extends Controller
 
         return match ($matches[3]) {
             'other' => 'outra opção',
+            'next-slots' => 'mais horários',
+            'previous-slots' => 'horários anteriores',
             'confirm' => 'confirmar',
             'cancel' => 'cancelar',
             'today' => 'hoje',
@@ -739,18 +779,27 @@ final class GuidedSchedulingController extends Controller
     /** @param callable(string,string):array $choice */
     private function slotQuickReplies(callable $choice, array $state): array
     {
-        $options = array_map(
-            fn (array $slot, int $index): array => $choice('choice-'.($index + 1), (string) ($slot['name'] ?? 'Horário '.($index + 1))),
-            array_slice((array) ($state['slots'] ?? []), 0, 3),
-            array_keys(array_slice((array) ($state['slots'] ?? []), 0, 3)),
-        );
-        $hasAnother = ! empty($state['temporal_alternatives'])
-            && ((int) ($state['alternative_index'] ?? 0)) + 1 < count((array) $state['temporal_alternatives']);
-        if ($hasAnother) {
-            $options = array_slice($options, 0, 2);
-            $options[] = $choice('other', 'Outros horários');
+        $visible = array_values((array) ($state['slots'] ?? []));
+        $all = (array) ($state['slot_options'] ?? $visible);
+        $page = (int) ($state['slot_page'] ?? 0);
+        $navigation = [];
+        if (($page + 1) * 10 < count($all)) {
+            $navigation[] = $choice('next-slots', 'Mais horários');
+        }
+        if ($page > 0) {
+            $navigation[] = $choice('previous-slots', 'Horários anteriores');
+        }
+        if ($this->hasAnotherSlotAlternative($state)) {
+            $navigation[] = $choice('other', 'Outra opção');
+        }
+        // Use text for the full numbered list instead of silently hiding options.
+        if (count($visible) + count($navigation) > 3) {
+            return $navigation;
         }
 
-        return $options;
+        return [
+            ...$this->optionQuickReplies($choice, $visible),
+            ...$navigation,
+        ];
     }
 }
