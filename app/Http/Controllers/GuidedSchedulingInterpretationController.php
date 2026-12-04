@@ -18,7 +18,7 @@ use Illuminate\Validation\Rule;
  */
 final class GuidedSchedulingInterpretationController extends Controller
 {
-    private const STAGES = ['idle', 'home', 'service', 'professional', 'date', 'date_alternative', 'slot', 'confirm', 'resume'];
+    private const STAGES = ['idle', 'home', 'service', 'professional', 'date', 'date_alternative', 'slot', 'confirm', 'resume', 'group_intake'];
 
     public function __construct(private readonly ServicesAutomationPolicy $automation) {}
 
