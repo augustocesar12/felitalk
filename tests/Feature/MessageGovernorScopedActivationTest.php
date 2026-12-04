@@ -571,6 +571,7 @@ class MessageGovernorScopedActivationTest extends TestCase
 
     public function test_anti_loop_enforce_pauses_only_automation_and_expires_without_extending(): void
     {
+        $this->travelTo(now()->setMicrosecond(873248));
         [$organization, $instance, $conversation] = $this->fixture('Anti-loop enforce');
         $this->enableAntiLoop($organization, $instance, GovernorMode::Enforce);
         $this->seedLoop($conversation);
@@ -580,6 +581,9 @@ class MessageGovernorScopedActivationTest extends TestCase
         $this->assertSame('anti_loop_detected', $first->governor_reason_code);
         $this->assertSame(0, $first->send_attempts);
         $this->assertCount(0, $this->provider->sent);
+        $pause = $conversation->events()->where('event_type', 'conversation.anti_loop_paused')->sole();
+        $this->assertSame($pause->created_at->copy()->addSeconds(900)->toISOString(), $first->payload['governor_anti_loop']['until']);
+        $this->assertSame($first->id, $first->payload['governor_anti_loop']['anchor_id']);
 
         $this->travel(60)->seconds();
         $next = $this->send($conversation, 'Another automatic response')->fresh();

@@ -3,11 +3,34 @@
 namespace App\Services\Messaging;
 
 use App\Models\ConversationMessage;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 final class GovernorDecisionRecorder
 {
     public function record(
+        ConversationMessage $message,
+        OutboundMessageIntent $intent,
+        GovernorDecision $decision,
+    ): void {
+        if ($decision->reason === GovernorReasonCode::AntiLoopDetected && $decision->type === GovernorDecisionType::Suppress) {
+            DB::transaction(function () use ($message, $intent, $decision): void {
+                $event = app(AntiLoopPauseService::class)->recordDetection($intent);
+                // The persisted pause event is the single source of truth for expiry.
+                $metadata = array_merge($decision->metadata, [
+                    'anti_loop_until' => $event->created_at->copy()->addSeconds(AntiLoopPolicy::PAUSE_SECONDS)->toISOString(),
+                    'anti_loop_anchor_id' => (int) $event->metadata['anchor_message_id'],
+                ]);
+                $this->persist($message, $intent, GovernorDecision::suppress($decision->reason, $decision->policyVersion, $metadata));
+            }, 1);
+
+            return;
+        }
+
+        $this->persist($message, $intent, $decision);
+    }
+
+    private function persist(
         ConversationMessage $message,
         OutboundMessageIntent $intent,
         GovernorDecision $decision,
@@ -59,10 +82,6 @@ final class GovernorDecisionRecorder
 
         if ($updated !== 1) {
             throw new RuntimeException('The Governor decision could not be recorded for the tenant-scoped message.');
-        }
-
-        if ($decision->reason === GovernorReasonCode::AntiLoopDetected && $decision->type === GovernorDecisionType::Suppress) {
-            app(AntiLoopPauseService::class)->recordDetection($intent);
         }
 
         $message->refresh();
