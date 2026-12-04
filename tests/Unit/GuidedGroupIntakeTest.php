@@ -43,6 +43,21 @@ final class GuidedGroupIntakeTest extends TestCase
         $this->assertSame([10, 11], array_column($state['group']['requests'][0]['services'], 'id'));
     }
 
+    public function test_ambiguous_group_and_date_are_not_silently_truncated(): void
+    {
+        $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
+        $catalog = [['id' => 10, 'name' => 'Corte']];
+        $text = 'Quero marcar corte para mim e para meu pai e minha mãe';
+        $this->assertTrue($intake->explicitGroup($text));
+        $this->assertNull($intake->start($text, $catalog, 42));
+
+        $state = $intake->start('Quero marcar corte para mim e para meu pai', $catalog, 42);
+        $now = CarbonImmutable::parse('2026-12-04 09:00:00', 'America/Sao_Paulo');
+        $intake->advance($state, 'Sim, sábado ou domingo', $now);
+        $this->assertSame('shared_date', $state['group']['step']);
+        $this->assertNull($state['group']['shared_date']);
+    }
+
     public function test_cancelled_draft_does_not_request_handoff(): void
     {
         $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
