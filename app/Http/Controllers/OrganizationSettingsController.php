@@ -25,6 +25,7 @@ class OrganizationSettingsController extends Controller
             'organizationSettings' => array_merge([
                 'website' => '',
                 'tutorials_enabled' => true,
+                'share_current_conversation_history' => false,
             ], $organization->settings ?? []),
         ]);
     }
@@ -45,6 +46,7 @@ class OrganizationSettingsController extends Controller
             'timezone' => ['required', 'string', 'max:255'],
             'website' => ['nullable', 'url', 'max:255'],
             'tutorials_enabled' => ['nullable', 'boolean'],
+            'share_current_conversation_history' => ['sometimes', 'required', 'boolean'],
         ]);
 
         $settings = array_merge($organization->settings ?? [], [
@@ -52,6 +54,11 @@ class OrganizationSettingsController extends Controller
             'tutorials_enabled' => filter_var($request->input('tutorials_enabled', true), FILTER_VALIDATE_BOOL),
         ]);
 
+        if (array_key_exists('share_current_conversation_history', $validated)) {
+            $settings['share_current_conversation_history'] = $request->boolean('share_current_conversation_history');
+        }
+
+        unset($validated['share_current_conversation_history']);
         unset($validated['website']);
         unset($validated['tutorials_enabled']);
 

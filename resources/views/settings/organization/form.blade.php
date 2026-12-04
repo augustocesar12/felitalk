@@ -89,6 +89,17 @@
                     Quando esta opcao estiver desligada, nenhum usuario da empresa vera os tutoriais, mesmo que tenha ativado no proprio perfil.
                 </div>
             </div>
+            <div class="col-md-6">
+                <label class="form-label-erpro" for="share_current_conversation_history">Histórico do atendimento entre departamentos</label>
+                <select id="share_current_conversation_history" name="share_current_conversation_history" class="form-control-erpro">
+                    <option value="0" @selected((string) old('share_current_conversation_history', (int) (($organizationSettings['share_current_conversation_history'] ?? false) === true)) === '0')>Restrito por departamento (padrão)</option>
+                    <option value="1" @selected((string) old('share_current_conversation_history', (int) (($organizationSettings['share_current_conversation_history'] ?? false) === true)) === '1')>Integral no atendimento atual</option>
+                </select>
+                <div style="font-size:12px;color:#6b7280;margin-top:4px;">
+                    Permite aos atendentes autorizados a visualizar o atendimento de WhatsApp atual consultar mensagens e anexos dos setores anteriores desse atendimento, inclusive após transferências.
+                    Não libera outros atendimentos do contato, não amplia acesso ao portal geral de anexos e não altera o resumo de transferência enviado por WhatsApp. A opção vale para os atendimentos existentes da empresa.
+                </div>
+            </div>
             <div class="col-12">
                 <div style="padding:14px 16px;border:1px dashed #cbd5e1;border-radius:14px;background:#f8fafc;font-size:12px;color:#475569;">
                     Variaveis dinamicas desta tela: <code>/organizacao</code>, <code>/documento_organizacao</code>, <code>/telefone_organizacao</code>, <code>/email_organizacao</code> e <code>/site</code>.

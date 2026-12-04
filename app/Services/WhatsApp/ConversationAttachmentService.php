@@ -478,7 +478,15 @@ class ConversationAttachmentService
     {
         $visibleDepartmentIds = $hierarchyService->visibleDepartmentIdsForUser($user, $attachment->organization_id);
 
-        return in_array($attachment->department_id, $visibleDepartmentIds, true);
+        if (in_array($attachment->department_id, $visibleDepartmentIds, true)) {
+            return true;
+        }
+
+        $conversation = $attachment->conversation;
+
+        return $conversation !== null
+            && $conversation->organization_id === $attachment->organization_id
+            && $hierarchyService->canViewFullCurrentHistory($conversation, $user);
     }
 
     /**
