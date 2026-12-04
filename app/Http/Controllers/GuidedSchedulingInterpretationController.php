@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use App\Services\Scheduling\GuidedAudioInput;
 use App\Services\Scheduling\ServicesAutomationPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -118,7 +119,12 @@ final class GuidedSchedulingInterpretationController extends Controller
                 ->where('organization_id', $app->organization_id)
                 ->where('conversation_id', $conversation->id)
                 ->findOrFail($data['message_id']);
-            abort_unless($message->direction === 'inbound' && $message->message_type === 'text', 422);
+            $input = app(GuidedAudioInput::class);
+            abort_unless($input->text($message) !== null, 422, 'semantic_input_unavailable');
+            if ($message->message_type === 'audio' && ! $input->isCurrent($message)) {
+                return response()->json(['schema_version' => 1, 'event_id' => $data['event_id'],
+                    'processed' => false, 'status' => 'ignored', 'reason' => 'stale_audio']);
+            }
 
             $state = $this->state($conversation);
             $version = max(0, (int) ($state['version'] ?? 0));

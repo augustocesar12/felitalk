@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationAttachmentTranscription;
 use App\Services\AI\ConversationAudioTranscriptionService;
+use App\Services\Scheduling\GuidedAudioInput;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -52,6 +53,10 @@ class ProcessConversationAudioTranscription implements ShouldQueue
         }
 
         $result = $service->process($attachment, $this->force);
+
+        if (! $this->force) {
+            app(GuidedAudioInput::class)->publish($result);
+        }
 
         Log::channel('transcriptions')->info('Audio transcription job finished.', [
             'attachment_id' => $this->attachmentId,
