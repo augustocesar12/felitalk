@@ -189,6 +189,23 @@ class DepartmentHierarchyService
             ->get();
     }
 
+    /**
+     * Opt-in for the selected external conversation only. Never grant access
+     * to the conversation itself, other tenants, or embedded/platform views.
+     */
+    public function canViewFullCurrentHistory(Conversation $conversation, ?User $user): bool
+    {
+        return $user !== null
+            && $user->organization_id === $conversation->organization_id
+            && ! $user->isViewer()
+            && $conversation->origin === 'whatsapp'
+            && $conversation->contact_id !== null
+            && ! request()->attributes->has('embed_grant')
+            && ! request()->attributes->has('platform_view')
+            && data_get($conversation->organization?->settings, 'share_current_conversation_history') === true
+            && $this->conversationVisibleToUser($user, $conversation);
+    }
+
     private function visibleMessagesQuery(Conversation $conversation, ?User $user): ?Builder
     {
         $canViewInternalOwnConversation = $conversation->isInternalPortal()
@@ -208,6 +225,8 @@ class DepartmentHierarchyService
             return null;
         }
 
+        $shareCurrentHistory = $this->canViewFullCurrentHistory($conversation, $user);
+
         return ConversationMessage::query()
             ->with([
                 'senderUser',
@@ -222,11 +241,12 @@ class DepartmentHierarchyService
             ->when(
                 $canViewInternalOwnConversation,
                 fn (Builder $query) => $query,
-                fn (Builder $query) => $query->when(
-                    $visibleDepartmentIds !== [],
-                    fn (Builder $departmentQuery) => $departmentQuery->whereIn('department_id', $visibleDepartmentIds),
-                    fn (Builder $departmentQuery) => $departmentQuery->whereRaw('1 = 0')
-                )
+                fn (Builder $query) => $query->where(function (Builder $visibility) use ($visibleDepartmentIds, $shareCurrentHistory, $conversation): void {
+                    $visibility->whereIn('department_id', $visibleDepartmentIds);
+                    if ($shareCurrentHistory) {
+                        $visibility->orWhere('conversation_id', $conversation->id);
+                    }
+                })
             );
     }
 
