@@ -1,9 +1,8 @@
-const assert = require('node:assert/strict');
-const test = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
 
-const workflow = JSON.parse(fs.readFileSync(path.join(__dirname, '../../docs/n8n/FeliTalk_Agendamentos_Candidate_1.9.8_Audio.json'), 'utf8'));
+const workflow = JSON.parse(readFileSync(new URL('../../docs/n8n/FeliTalk_Agendamentos_Candidate_1.9.8_Audio.json', import.meta.url), 'utf8'));
 const code = workflow.nodes.find(node => node.name === 'Normalize Message').parameters.jsCode;
 const normalize = new Function('$json', '$execution', code);
 const received = { id: 'event-1', version: 1, event: 'message.received', tenant_id: '6', occurred_at: '2026-12-04T13:00:00Z', data: { id: 42, conversation_id: 3, direction: 'inbound', status: 'received', message_type: 'text', body: 'Agendar' } };
