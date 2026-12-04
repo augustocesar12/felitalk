@@ -73,7 +73,7 @@ class AutomationWebhook extends Model
         return $query
             ->where('organization_id', $organizationId)
             ->where('is_active', true)
-            ->whereIn('event_name', [$eventName, '*'])
+            ->whereIn('event_name', $eventName === 'message.transcribed' ? [$eventName] : [$eventName, '*'])
             ->where(function (Builder $query) {
                 $query->where(function (Builder $query) {
                     $query->where('environment', 'testing')
