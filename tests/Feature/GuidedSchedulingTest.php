@@ -873,6 +873,38 @@ final class GuidedSchedulingTest extends TestCase
         $this->assertNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
     }
 
+    public function test_semantic_group_extension_starts_only_a_draft_with_matching_context(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['group_intake_enabled' => true, 'group_semantic_v2_enabled' => true],
+        ])]);
+        Http::fake([
+            '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte'], ['id' => '11', 'name' => 'Barba']]]),
+        ]);
+        $message = $this->incoming($conversation, 'Quero marcar corte para mim e barba para Carlos');
+        $payload = [
+            'conversation_id' => $conversation->id, 'message_id' => $message->id, 'expected_context_version' => 1,
+            'interpretation' => [
+                'schema_version' => 1, 'intent' => 'scheduling', 'entities' => ['service_query' => 'corte'],
+                'group_semantics' => ['schema_version' => 2, 'requests' => [
+                    ['beneficiary_query' => 'mim', 'service_queries' => ['corte']],
+                    ['beneficiary_query' => 'Carlos', 'service_queries' => ['barba']],
+                ]],
+            ],
+        ];
+        $endpoint = '/api/v1/integrations/guided-scheduling/events';
+        $this->postJson($endpoint, $payload, $this->headers($app))->assertConflict();
+        $payload['expected_context_version'] = 0;
+        $this->postJson($endpoint, $payload, $this->headers($app))->assertOk()->assertJsonPath('stage', 'group_intake');
+        $group = data_get($conversation->fresh()->metadata, 'guided_scheduling.group');
+        $this->assertCount(2, $group['requests']);
+        $this->assertSame('Carlos', $group['requests'][1]['semantic_hints']['beneficiary_query']);
+        $this->assertSame([], $group['requests'][1]['services']);
+        $this->assertArrayNotHasKey('identity', $group['requests'][1]);
+        Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
+    }
+
     private function structuredPayload(Conversation $conversation, ConversationMessage $message, int $version): array
     {
         return [
