@@ -87,6 +87,25 @@ class ConversationTransferTest extends TestCase
         ]);
     }
 
+    public function test_user_transfer_without_optional_reason_records_default_description(): void
+    {
+        [$conversation, , , $admin, , $targetUser] = $this->createTransferScenario();
+        Http::fake();
+
+        $this->actingAs($admin)
+            ->post("/conversations/{$conversation->id}/transfer-user", [
+                'assigned_user_id' => $targetUser->id,
+            ])
+            ->assertRedirect("/conversations/{$conversation->id}");
+
+        $this->assertSame($targetUser->id, $conversation->fresh()->assigned_user_id);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transferred_user',
+            'description' => 'Atendimento transferido para outro atendente.',
+        ]);
+    }
+
     public function test_transfer_user_rejects_attendant_outside_current_department(): void
     {
         [$conversation, , , $admin, , , $outsideUser] = $this->createTransferScenario();
@@ -821,6 +840,11 @@ class ConversationTransferTest extends TestCase
         ])->assertRedirect("/conversations/{$conversation->id}");
         $conversation->refresh();
         $this->assertSame($destination->id, $conversation->current_department_id);
+        $this->assertDatabaseHas('conversation_events', [
+            'conversation_id' => $conversation->id,
+            'event_type' => 'conversation.transferred_department',
+            'description' => 'Atendimento encaminhado para outro departamento.',
+        ]);
         $current = $seed($conversation, $destination, 'Mensagem do destino');
         $this->actingAs($destinationUser)->get("/conversations/{$conversation->id}")
             ->assertOk()->assertSee($current->body)->assertDontSee($original->body)->assertDontSee($previousMessage->body);
