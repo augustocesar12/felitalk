@@ -5,6 +5,9 @@
     </div>
     <div class="offcanvas-body">
         <div id="schedulingAlert" class="ft-scheduling-alert" role="alert" hidden></div>
+        @if(data_get($conversation->organization->settings, 'services_automation.group_booking_enabled') === true)
+            @include('conversations.partials.group-booking')
+        @endif
 
         <section class="ft-scheduling-step" aria-labelledby="schedulingCustomerTitle">
             <div class="ft-scheduling-step-title"><span>1</span><strong id="schedulingCustomerTitle">Cliente</strong></div>

@@ -1,0 +1,258 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationEvent;
+use App\Models\ExternalReference;
+use App\Services\Scheduling\ErproSchedulingClient;
+use App\Services\Scheduling\GroupSlotPlanner;
+use App\Services\Scheduling\SchedulingAccess;
+use App\Services\Scheduling\SchedulingIntegrationException;
+use App\Services\WhatsApp\ConversationPermissionService;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+final class GuidedGroupBookingController extends Controller
+{
+    public function __construct(
+        private readonly SchedulingAccess $access,
+        private readonly ConversationPermissionService $permissions,
+        private readonly ErproSchedulingClient $erpro,
+        private readonly GroupSlotPlanner $planner,
+    ) {}
+
+    public function state(Request $request, Conversation $conversation): JsonResponse
+    {
+        $this->authorizeGroup($request, $conversation);
+        $state = $this->stateOf($conversation);
+
+        return response()->json(['data' => $this->publicState($state)]);
+    }
+
+    public function plan(Request $request, Conversation $conversation): JsonResponse
+    {
+        $this->authorizeGroup($request, $conversation);
+        $input = $request->validate([
+            'expected_version' => ['required', 'integer', 'min:0'],
+            'relationship' => ['required', 'in:independent,consecutive,simultaneous'],
+        ]);
+        $state = $this->stateOf($conversation);
+        abort_unless($state['version'] === (int) $input['expected_version'] && $state['group']['status'] === 'awaiting_human', 409);
+        $entries = $state['group']['requests'];
+        $jobs = [];
+        foreach ($entries as $entry) {
+            $customer = $this->verifiedCustomer($conversation, $entry);
+            $date = $entry['date'] ?? null;
+            abort_unless(is_string($date) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date), 422, 'Informe a data de cada beneficiário.');
+            foreach ($entry['services'] as $service) {
+                $jobs[] = ['request_id' => $entry['id'], 'customer_id' => $customer, 'service_id' => (int) $service['id'],
+                    'service_name' => $service['name'], 'beneficiary' => $entry['beneficiary']['declared_name'] ?? $entry['beneficiary']['label'], 'date' => $date];
+            }
+        }
+        abort_unless(count($jobs) >= 2 && count($jobs) <= 12, 422, 'Selecione de 2 a 12 serviços. Use a agenda individual para uma única reserva.');
+        if ($input['relationship'] === 'simultaneous') {
+            abort_unless(count(array_unique(array_column($jobs, 'customer_id'))) === count($jobs), 422, 'Para atendimento simultâneo, escolha um serviço por beneficiário.');
+        }
+
+        $cache = [];
+        $calls = 0;
+        $limited = false;
+        $candidates = [];
+        foreach ($jobs as $job) {
+            $choices = [];
+            $serviceKey = 'p:'.$job['service_id'];
+            if (! array_key_exists($serviceKey, $cache)) {
+                abort_if(++$calls > 24, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
+                $cache[$serviceKey] = $this->get($request, $conversation, 'professionals', ['service_id' => $job['service_id']])['data'] ?? [];
+            }
+            $professionals = $cache[$serviceKey];
+            $limited = $limited || count($professionals) > 4;
+            foreach (array_slice($professionals, 0, 4) as $professional) {
+                $professionalId = (int) $professional['id'];
+                $key = implode(':', ['a', $job['service_id'], $professionalId, $job['date']]);
+                if (! array_key_exists($key, $cache)) {
+                    abort_if(++$calls > 24, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
+                    $cache[$key] = $this->get($request, $conversation, 'availability', ['service_id' => $job['service_id'], 'professional_id' => $professionalId, 'date' => $job['date']]);
+                }
+                $availability = $cache[$key];
+                $duration = (int) data_get($availability, 'quote.duration_minutes');
+                $price = data_get($availability, 'quote.price');
+                if ($duration < 1 || $duration > 480 || ! is_numeric($price) || $price < 0) {
+                    continue;
+                }
+                $slots = $availability['data'] ?? [];
+                $limited = $limited || count($slots) > 40;
+                foreach (array_slice($slots, 0, 40) as $slot) {
+                    $start = CarbonImmutable::parse($slot['starts_at']);
+                    if ($start->isPast()) {
+                        continue;
+                    }
+                    $choices[] = $job + [
+                        'professional_id' => $professionalId, 'professional_name' => $professional['name'],
+                        'starts_at' => $start->toIso8601String(), 'start' => $start->timestamp, 'end' => $start->addMinutes($duration)->timestamp,
+                        'expected_duration' => $duration, 'expected_price' => (string) $price,
+                    ];
+                }
+            }
+            usort($choices, fn (array $a, array $b) => $a['start'] <=> $b['start']);
+            $candidates[] = $choices;
+        }
+        $search = $this->planner->combine($candidates, $input['relationship']);
+        $offers = array_map(fn (array $items) => ['id' => (string) Str::uuid(), 'items' => $items], $search['plans']);
+        $result = DB::transaction(function () use ($request, $conversation, $state, $offers, $limited, $search, $input) {
+            $locked = $this->lock($conversation);
+            $this->authorizeGroup($request, $locked);
+            $current = $this->stateOf($locked);
+            abort_unless($current['version'] === $state['version'] && $current['group']['status'] === 'awaiting_human', 409);
+            $current['group']['planning'] = ['offers' => $offers, 'expires_at' => now()->addMinutes(5)->toISOString(),
+                'limited' => $limited || $search['limited'], 'relationship' => $input['relationship']];
+            $this->save($locked, $current);
+
+            return $this->publicState($current);
+        });
+
+        return response()->json(['data' => $result]);
+    }
+
+    public function confirm(Request $request, Conversation $conversation): JsonResponse
+    {
+        $this->authorizeGroup($request, $conversation);
+        $input = $request->validate([
+            'expected_version' => ['required', 'integer', 'min:0'],
+            'offer_id' => ['required', 'uuid'],
+            'customer_confirmed' => ['accepted'],
+        ]);
+        // Persist the immutable attempt before any remote write. An ambiguous result never allows a different key.
+        $attempt = DB::transaction(function () use ($request, $conversation, $input) {
+            $locked = $this->lock($conversation);
+            $this->authorizeGroup($request, $locked);
+            $state = $this->stateOf($locked);
+            $attempt = $state['group']['booking_attempt'] ?? null;
+            if ($attempt !== null) {
+                abort_unless($attempt['offer_id'] === $input['offer_id'], 409, 'Concilie a operação anterior antes de criar outra.');
+                abort_unless($state['version'] === (int) $input['expected_version'] || $state['group']['status'] === 'confirmed', 409);
+
+                return $attempt;
+            }
+            abort_unless($state['version'] === (int) $input['expected_version'] && $state['group']['status'] === 'awaiting_human', 409);
+            $planning = $state['group']['planning'] ?? [];
+            abort_unless(filled($planning['expires_at'] ?? null) && CarbonImmutable::parse($planning['expires_at'])->isFuture(), 409, 'Oferta expirada. Consulte novamente.');
+            $offer = collect($planning['offers'] ?? [])->firstWhere('id', $input['offer_id']);
+            abort_unless($offer, 409);
+            foreach ($state['group']['requests'] as $entry) {
+                $this->verifiedCustomer($locked, $entry);
+            }
+            $actor = $request->user();
+            $payload = ['confirmed' => true, 'conversation_id' => (string) $locked->id, 'contact_id' => (string) $locked->contact_id,
+                'actor' => ['id' => (string) $actor->id, 'name' => $actor->name, 'role' => $actor->role],
+                'items' => array_map(fn (array $item) => array_intersect_key($item, array_flip(['customer_id', 'service_id', 'professional_id', 'starts_at', 'expected_price', 'expected_duration'])), $offer['items'])];
+            $attempt = ['offer_id' => $offer['id'], 'key' => 'group:'.hash('sha256', $locked->organization_id.':'.$locked->id.':'.$offer['id']),
+                'payload' => $payload, 'confirmed_by' => $actor->id, 'confirmed_at' => now()->toISOString(), 'result' => null];
+            $state['group']['booking_attempt'] = $attempt;
+            $state['group']['status'] = 'booking_pending';
+            $this->save($locked, $state);
+
+            return $attempt;
+        });
+        if ($attempt['result'] !== null) {
+            return response()->json(['data' => $attempt['result']]);
+        }
+        try {
+            $remote = $this->erpro->post($conversation->organization, $request->user(), 'appointment-groups', $attempt['payload'], $attempt['key']);
+        } catch (SchedulingIntegrationException $exception) {
+            return response()->json(['message' => 'Operação ainda não conciliada. Não crie outra reserva; repita a mesma confirmação ou solicite revisão.', 'status' => 'booking_pending'], 409);
+        }
+        $appointments = $remote['data'] ?? [];
+        abort_unless(is_array($appointments) && count($appointments) === count($attempt['payload']['items']), 502, 'Resultado incompleto; concilie a operação.');
+        $result = [];
+        foreach ($appointments as $index => $appointment) {
+            $item = $attempt['payload']['items'][$index];
+            abort_unless(filled($appointment['id'] ?? null) && (string) ($appointment['customer_id'] ?? '') === (string) $item['customer_id']
+                && (string) data_get($appointment, 'service.id') === (string) $item['service_id']
+                && (string) data_get($appointment, 'professional.id') === (string) $item['professional_id'], 502, 'Resultado divergente; concilie a operação.');
+            $result[] = ['id' => (string) $appointment['id'], 'status' => $appointment['status'] ?? null, 'starts_at' => $appointment['starts_at'] ?? null];
+        }
+
+        DB::transaction(function () use ($conversation, $attempt, $result) {
+            $locked = $this->lock($conversation);
+            $state = $this->stateOf($locked);
+            abort_unless(data_get($state, 'group.booking_attempt.key') === $attempt['key'], 409);
+            if ($state['group']['status'] === 'confirmed') {
+                return;
+            }
+            $state['group']['booking_attempt']['result'] = $result;
+            $state['group']['status'] = 'confirmed';
+            $this->save($locked, $state);
+            ConversationEvent::create(['organization_id' => $locked->organization_id, 'conversation_id' => $locked->id,
+                'department_id' => $locked->current_department_id, 'user_id' => $attempt['confirmed_by'], 'event_type' => 'appointment.group_confirmed',
+                'description' => 'Agendamentos do grupo registrados no ERPRO.', 'metadata' => ['appointment_ids' => array_column($result, 'id')]]);
+        });
+
+        return response()->json(['data' => $result]);
+    }
+
+    private function authorizeGroup(Request $request, Conversation $conversation): void
+    {
+        abort_unless($request->user() && $this->access->enabled($request->user(), $conversation)
+            && $this->permissions->canReply($request->user(), $conversation), 403);
+        abort_unless((bool) $conversation->requires_human || $conversation->assigned_user_id !== null, 409);
+        abort_unless(data_get($conversation->organization->settings, 'services_automation.group_booking_enabled') === true, 403);
+    }
+
+    private function stateOf(Conversation $conversation): array
+    {
+        $state = (array) data_get($conversation->metadata, 'guided_scheduling', []);
+        abort_unless(isset($state['version']) && in_array(data_get($state, 'group.status'), ['awaiting_human', 'booking_pending', 'confirmed'], true), 409);
+
+        return $state;
+    }
+
+    private function publicState(array $state): array
+    {
+        return ['version' => $state['version'], 'status' => $state['group']['status'], 'requests' => $state['group']['requests'],
+            'planning' => $state['group']['planning'] ?? null, 'pending_offer_id' => data_get($state, 'group.booking_attempt.offer_id'),
+            'result' => data_get($state, 'group.booking_attempt.result')];
+    }
+
+    private function verifiedCustomer(Conversation $conversation, array $entry): int
+    {
+        $id = (int) data_get($entry, 'identity.customer_id');
+        abort_unless($id > 0 && data_get($entry, 'identity.status') === 'operator_verified', 422, 'Valide todos os beneficiários antes de consultar.');
+        $links = ExternalReference::query()->where(['organization_id' => $conversation->organization_id, 'entity_type' => Contact::class,
+            'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer'])->get();
+        if (data_get($entry, 'beneficiary.type') === 'self') {
+            abort_unless($links->count() === 1 && (int) $links->first()->external_id === $id, 409, 'O vínculo do solicitante mudou.');
+        } elseif (data_get($entry, 'beneficiary.type') === 'third_party') {
+            abort_if($links->contains(fn ($link) => (int) $link->external_id === $id), 409, 'O vínculo do beneficiário precisa ser distinto.');
+        }
+
+        return $id;
+    }
+
+    private function get(Request $request, Conversation $conversation, string $path, array $query): array
+    {
+        try {
+            return $this->erpro->get($conversation->organization, $request->user(), $path, $query);
+        } catch (SchedulingIntegrationException $exception) {
+            abort($exception->status, $exception->getMessage());
+        }
+    }
+
+    private function lock(Conversation $conversation): Conversation
+    {
+        return Conversation::query()->where('organization_id', $conversation->organization_id)->lockForUpdate()->findOrFail($conversation->id);
+    }
+
+    private function save(Conversation $conversation, array &$state): void
+    {
+        $state['version'] = (int) $state['version'] + 1;
+        $metadata = $conversation->metadata;
+        $metadata['guided_scheduling'] = $state;
+        $conversation->update(['metadata' => $metadata]);
+    }
+}
