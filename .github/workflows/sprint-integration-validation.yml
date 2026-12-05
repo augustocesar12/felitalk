@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           git config user.name "Sprint CI"
           git config user.email "sprint-ci@example.invalid"
-          for sha in ba72320ed61b28e02572803764bd85da4b464a6a c975cf0c5b14101cb12ae9f22cc4e9301aefb0d7 05ea085141fd1fb5fb255b3f01cc925d2ac2fbc2; do
+          for sha in ba72320ed61b28e02572803764bd85da4b464a6a c46c53bf840eddee943ae9cf519d659a518b2130 05ea085141fd1fb5fb255b3f01cc925d2ac2fbc2; do
             git fetch --no-tags origin "$sha"
             git merge --no-edit --no-ff "$sha"
           done
