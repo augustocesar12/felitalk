@@ -54,6 +54,14 @@ class CaptureInboundConversationAttachment implements ShouldQueue
 
             try {
                 $attachment = $service->captureInboundAttachment($message);
+                if ($attachment === null && $message->mediaCaptureStatus() === ConversationAttachmentService::CAPTURE_REJECTED) {
+                    Log::notice('Inbound document rejected by attachment policy.', [
+                        'organization_id' => $this->organizationId,
+                        'message_id' => $this->messageId,
+                    ]);
+
+                    return;
+                }
                 Log::info('Inbound attachment captured.', [
                     'organization_id' => $this->organizationId,
                     'conversation_id' => $message->conversation_id,
