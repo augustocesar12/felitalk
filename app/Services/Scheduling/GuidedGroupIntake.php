@@ -137,6 +137,9 @@ final class GuidedGroupIntake
     {
         $group = &$state['group'];
         $answer = $this->normalize($text);
+        if (in_array($group['status'], ['booking_pending', 'confirmed'], true) || isset($group['booking_attempt'])) {
+            return ['reply' => 'A reserva está em revisão ou já foi registrada. A equipe precisa tratar qualquer alteração.', 'handoff' => true];
+        }
         if (in_array($answer, ['cancelar', 'sair', 'desistir'], true)) {
             $group['status'] = 'cancelled';
             $state['stage'] = 'idle';
@@ -268,6 +271,9 @@ final class GuidedGroupIntake
         }
         $index = array_key_first($matches);
         if (preg_match('/^(?:retirar|remover|tirar)\b/u', $answer)) {
+            if ($this->interpreter->service($text, $group['catalog']) !== null) {
+                return ['reply' => 'Deseja retirar somente o serviço ou toda a solicitação dessa pessoa? Informe explicitamente.', 'handoff' => false];
+            }
             if (count($group['requests']) === 1) {
                 return ['reply' => 'Resta somente uma solicitação. Digite CANCELAR para abandonar o rascunho.', 'handoff' => false];
             }
@@ -299,6 +305,7 @@ final class GuidedGroupIntake
             if ($entry['services'] === [] || empty($entry['date'])) {
                 $group['active_index'] = $i;
                 $group['step'] = $entry['services'] === [] ? 'service' : 'individual_date';
+
                 return ['reply' => 'Atualizei a solicitação. '.$this->prompt(['group' => $group])['reply'], 'handoff' => false];
             }
         }
@@ -346,6 +353,7 @@ final class GuidedGroupIntake
                 if ($entry['services'] === [] || empty($entry['date'])) {
                     $group['active_index'] = $i;
                     $group['step'] = $entry['services'] === [] ? 'service' : 'individual_date';
+
                     return;
                 }
             }
