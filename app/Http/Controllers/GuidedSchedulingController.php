@@ -220,6 +220,7 @@ final class GuidedSchedulingController extends Controller
                 $state = $newGroup;
                 $state['group']['collect_beneficiary_names'] = data_get($conversation->organization->settings, 'services_automation.group_beneficiary_names_enabled') === true;
                 $state['group']['dynamic_edits_enabled'] = data_get($conversation->organization->settings, 'services_automation.group_dynamic_edits_enabled') === true;
+                $state['group']['collect_relationship'] = GuidedGroupCustomerFlow::enabled($conversation);
                 $reply = $groupIntake->prompt($state)['reply'];
             } elseif ($human) {
                 $state = ['stage' => 'idle', 'handoff' => true];
