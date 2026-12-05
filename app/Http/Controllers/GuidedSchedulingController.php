@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\ConfirmGuidedGroupBooking;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
@@ -11,6 +12,7 @@ use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\GuidedAudioInput;
+use App\Services\Scheduling\GuidedGroupCustomerFlow;
 use App\Services\Scheduling\GuidedGroupIntake;
 use App\Services\Scheduling\GuidedGroupSemantics;
 use App\Services\Scheduling\GuidedMessageInterpreter;
@@ -184,7 +186,15 @@ final class GuidedSchedulingController extends Controller
                 && $groupIntake->candidate($semanticText)) {
                 $newGroup = $groupIntake->start($semanticText, $this->options($conversation, 'services'), (int) $message->id);
             }
-            if ($stage === GuidedGroupIntake::STAGE && ($human || ! $groupEnabled)) {
+            if ($stage === GuidedGroupIntake::STAGE && data_get($state, 'group.status') === 'customer_offer') {
+                abort_unless($message->sender_type === 'contact' && $input->isCurrent($message), 409, 'stale_group_confirmation');
+                $turn = app(GuidedGroupCustomerFlow::class)->advance($conversation, $state, $human ? 'ATENDENTE' : $semanticText, (int) $message->id);
+                $reply = $turn['reply'];
+                $handoffAfterReply = $turn['handoff'];
+                if ($turn['dispatch'] ?? false) {
+                    ConfirmGuidedGroupBooking::dispatch((int) $conversation->organization_id, (int) $conversation->id, $state['group']['booking_attempt']['key'])->afterCommit();
+                }
+            } elseif ($stage === GuidedGroupIntake::STAGE && ($human || ! $groupEnabled)) {
                 $state['group']['status'] = 'awaiting_human';
                 $handoffAfterReply = true;
                 $reply = 'Vou encaminhar sua solicitação à equipe, preservando as informações já coletadas.';
