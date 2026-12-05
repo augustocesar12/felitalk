@@ -178,6 +178,21 @@ final class GuidedGroupIntake
             }
             $group['shared_date'] = $date;
             $group['step'] = 'service';
+        } elseif ($group['step'] === 'relationship') {
+            $relationship = match (trim($answer, '!.?')) {
+                '1', 'um depois do outro', 'em sequencia', 'consecutivos' => 'consecutive',
+                '2', 'ao mesmo tempo', 'simultaneos', 'mesmo horario' => 'simultaneous',
+                '3', 'independentes', 'qualquer horario', 'horarios independentes' => 'independent',
+                default => null,
+            };
+            if ($relationship === null) {
+                return $this->prompt($state);
+            }
+            if ($relationship === 'simultaneous' && collect($group['requests'])->contains(fn (array $entry) => count($entry['services']) > 1)) {
+                return ['reply' => 'Há pessoas com mais de um serviço. Para esta consulta, escolha 1 — em sequência, ou 3 — horários independentes.', 'handoff' => false];
+            }
+            $group['time_relationship'] = $relationship;
+            $this->finish($group);
         } elseif ($group['step'] === 'beneficiary_name') {
             $name = trim($text, " \t\n\r\0\x0B.!?");
             if (mb_strlen($name) < 3 || mb_strlen($name) > 150
@@ -229,6 +244,7 @@ final class GuidedGroupIntake
                 : 'Qual serviço ou quais serviços você deseja para '.$request['beneficiary']['label'].'?',
             'individual_date' => 'Qual dia você prefere para '.$request['beneficiary']['label'].'?',
             'beneficiary_name' => 'Qual é o nome de '.$request['beneficiary']['label'].' para a equipe identificar o cadastro correto?',
+            'relationship' => "Como prefere organizar os horários?\n1. Um depois do outro\n2. Ao mesmo tempo (um serviço por pessoa)\n3. Horários independentes",
             'complete' => $this->summary($group),
             default => 'Vou encaminhar sua solicitação para a equipe.',
         };
@@ -360,11 +376,11 @@ final class GuidedGroupIntake
             $group['active_index'] = count($group['requests']);
         }
         if ($group['active_index'] >= count($group['requests'])) {
-            $group['step'] = 'complete';
-            $group['status'] = 'awaiting_human';
             if (($group['collect_beneficiary_names'] ?? false) === true) {
                 $group['active_index'] = -1;
                 $this->nextIdentity($group);
+            } else {
+                $this->finish($group);
             }
         } else {
             $group['step'] = 'service';
@@ -384,6 +400,24 @@ final class GuidedGroupIntake
             }
         }
         $group['active_index'] = count($group['requests']);
+        $this->finish($group);
+    }
+
+    private function finish(array &$group): void
+    {
+        if (($group['collect_relationship'] ?? false) === true && ! isset($group['time_relationship'])) {
+            $dates = array_unique(array_column($group['requests'], 'date'));
+            if (count($dates) > 1) {
+                $group['time_relationship'] = 'independent';
+            } elseif (count($group['requests']) > 1) {
+                $group['step'] = 'relationship';
+                $group['status'] = 'collecting';
+
+                return;
+            } else {
+                $group['time_relationship'] = 'consecutive';
+            }
+        }
         $group['step'] = 'complete';
         $group['status'] = 'awaiting_human';
     }
