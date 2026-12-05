@@ -26,6 +26,44 @@ final class GuidedGroupIntake
         return (bool) preg_match('/\b(?:para|pra) mim\b.*\be\b.*\b(?:meu|minha|meus|minhas|para|pra)\b|\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:cortes|agendamentos|reservas|horarios)\b/u', $text);
     }
 
+    public function startStructured(array $proposal, string $text, array $catalog, int $messageId): ?array
+    {
+        if (! app(GuidedGroupSemantics::class)->supported($proposal, $text)) {
+            return null;
+        }
+        $requests = [];
+        foreach ($proposal['requests'] as $index => $item) {
+            $query = $this->normalize($item['beneficiary_query']);
+            $type = in_array($query, ['mim', 'eu', 'para mim', 'pra mim'], true) ? 'self' : 'unspecified';
+            $label = $type === 'self' ? 'você' : 'pessoa '.($index + 1);
+            $suggested = [];
+            foreach ($item['service_queries'] as $serviceQuery) {
+                $service = $this->interpreter->service($serviceQuery, $catalog);
+                $service = $service ? $this->catalogItem($service) : null;
+                if ($service === null) {
+                    $suggested = [];
+                    break;
+                }
+                $suggested[(string) $service['id']] = $service;
+            }
+            $entry = $this->request($messageId, $index + 1, $type, $label, array_values($suggested));
+            // All semantic hints are unconfirmed. No IDs or dates come from AI.
+            $entry['semantic_hints'] = [
+                'beneficiary_query' => $item['beneficiary_query'],
+                'service_queries' => $item['service_queries'],
+                'professional_query' => $item['professional_query'] ?? null,
+                'date_expression' => $item['date_expression'] ?? null,
+                'period' => $item['period'] ?? null,
+            ];
+            $requests[] = $entry;
+        }
+
+        return $this->draft($requests, $text, $catalog, $messageId, [
+            'same_day' => $proposal['same_day'] ?? null,
+            'time_relationship' => $proposal['time_relationship'] ?? null,
+        ]);
+    }
+
     /** A deliberately bounded intake: no customer creation or appointment writes. */
     public function start(string $text, array $catalog, int $messageId): ?array
     {
@@ -71,6 +109,11 @@ final class GuidedGroupIntake
             return null;
         }
 
+        return $this->draft($requests, $text, $catalog, $messageId);
+    }
+
+    private function draft(array $requests, string $text, array $catalog, int $messageId, array $hints = []): array
+    {
         return [
             'stage' => self::STAGE,
             'group' => [
@@ -78,6 +121,7 @@ final class GuidedGroupIntake
                 'status' => 'collecting',
                 'source_message_id' => $messageId,
                 'source_text' => mb_substr($text, 0, 1000),
+                'semantic_hints' => $hints,
                 'same_day' => count($requests) === 1 ? true : null,
                 'shared_date' => null,
                 'active_index' => 0,
