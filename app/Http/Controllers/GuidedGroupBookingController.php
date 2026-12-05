@@ -169,14 +169,18 @@ final class GuidedGroupBookingController extends Controller
         }
         $appointments = $remote['data'] ?? [];
         abort_unless(is_array($appointments) && count($appointments) === count($attempt['payload']['items']), 502, 'Resultado incompleto; concilie a operação.');
+        abort_unless(array_is_list($appointments), 502, 'Resultado divergente; concilie a operação.');
         $result = [];
         foreach ($appointments as $index => $appointment) {
             $item = $attempt['payload']['items'][$index];
             abort_unless(filled($appointment['id'] ?? null) && (string) ($appointment['customer_id'] ?? '') === (string) $item['customer_id']
                 && (string) data_get($appointment, 'service.id') === (string) $item['service_id']
-                && (string) data_get($appointment, 'professional.id') === (string) $item['professional_id'], 502, 'Resultado divergente; concilie a operação.');
+                && (string) data_get($appointment, 'professional.id') === (string) $item['professional_id']
+                && filled($appointment['starts_at'] ?? null) && CarbonImmutable::parse($appointment['starts_at'])->equalTo(CarbonImmutable::parse($item['starts_at'])), 502, 'Resultado divergente; concilie a operação.');
             $result[] = ['id' => (string) $appointment['id'], 'status' => $appointment['status'] ?? null, 'starts_at' => $appointment['starts_at'] ?? null];
         }
+
+        abort_unless(count(array_unique(array_column($result, 'id'))) === count($result), 502, 'Resultado duplicado; concilie a operação.');
 
         DB::transaction(function () use ($conversation, $attempt, $result) {
             $locked = $this->lock($conversation);
