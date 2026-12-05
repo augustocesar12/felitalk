@@ -6,10 +6,16 @@ use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationEvent;
 use App\Models\ExternalReference;
+use App\Services\Messaging\ConversationHandoffService;
+use App\Services\Messaging\OutboundIntentService;
+use App\Services\Messaging\OutboundMessagePurpose;
+use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\GroupSlotPlanner;
+use App\Services\Scheduling\GuidedGroupCustomerFlow;
 use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
+use App\Services\Scheduling\ServicesAutomationPolicy;
 use App\Services\WhatsApp\ConversationPermissionService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -119,6 +125,59 @@ final class GuidedGroupBookingController extends Controller
         return response()->json(['data' => $result]);
     }
 
+    public function release(Request $request, Conversation $conversation, ServicesAutomationPolicy $automation, OutboundIntentService $outbound, ConversationHandoffService $handoff): JsonResponse
+    {
+        $this->authorizeGroup($request, $conversation);
+        $input = $request->validate([
+            'expected_version' => ['required', 'integer', 'min:0'],
+            'offer_id' => ['required', 'uuid'],
+            'identity_authorized' => ['accepted'],
+        ]);
+        // Independent PR: the conversational consumer must be deployed first.
+        abort_unless(class_exists(GuidedGroupCustomerFlow::class), 409, 'Atualize o motor de confirmação do grupo.');
+        $flow = app(GuidedGroupCustomerFlow::class);
+        abort_unless($flow::enabled($conversation), 403);
+
+        return DB::transaction(function () use ($request, $conversation, $input, $automation, $outbound, $handoff, $flow) {
+            $locked = $this->lock($conversation);
+            $this->authorizeGroup($request, $locked);
+            abort_unless($flow::enabled($locked) && $automation->engine($locked) === ServicesAutomationPolicy::ENGINE_TRADITIONAL
+                && $automation->traditionalEnabled($locked), 409);
+            $state = $this->stateOf($locked);
+            abort_unless($state['version'] === (int) $input['expected_version'] && $state['group']['status'] === 'awaiting_human', 409);
+            $planning = $state['group']['planning'] ?? [];
+            abort_unless(filled($planning['expires_at'] ?? null) && CarbonImmutable::parse($planning['expires_at'])->isFuture(), 409, 'Oferta expirada.');
+            $offer = collect($planning['offers'] ?? [])->firstWhere('id', $input['offer_id']);
+            abort_unless($offer && $flow->currentIdentity($locked, $state['group']['requests']), 409, 'Revise os vínculos.');
+            // Cloud API requires an active conversation window; never bypass template policy.
+            abort_if($locked->whatsappInstance?->isCloudApiProvider()
+                && ! $locked->messages()->where('direction', 'inbound')->where('received_at', '>=', now()->subHours(23))->exists(), 409, 'Janela de mensagem encerrada.');
+            $offer['code'] = strtoupper(bin2hex(random_bytes(4)));
+            $offer['expires_at'] = $planning['expires_at'];
+            $offer['released_by'] = $request->user()->id;
+            $state['group']['customer_offer'] = $offer;
+            $state['group']['status'] = 'customer_offer';
+            $state['stage'] = 'group_intake';
+            $state['handoff'] = false;
+            $state['updated_at'] = now()->toISOString();
+            $state['last_message_id'] = max((int) ($state['last_message_id'] ?? 0), (int) $locked->messages()->where('direction', 'inbound')->max('id'));
+            $locked->forceFill(['requires_human' => false, 'bot_enabled' => true, 'assigned_user_id' => null, 'assigned_at' => null, 'status' => 'waiting']);
+            $this->save($locked, $state);
+            $event = $locked->events()->create(['organization_id' => $locked->organization_id, 'department_id' => $locked->current_department_id,
+                'user_id' => $request->user()->id, 'event_type' => 'conversation.automation_resumed',
+                'description' => 'Oferta de grupo revisada e liberada para confirmação pelo cliente.', 'metadata' => ['offer_id' => $offer['id']]]);
+            $handoff->recordAutomationResumed($locked, 'group_customer_confirmation', $event);
+            $message = $outbound->createSystemText($locked, $flow->offerText($offer, $locked->organization->timezone ?: 'America/Sao_Paulo'),
+                OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation, ['source' => 'guided_group_offer'],
+                idempotencyKey: 'guided-group-offer:'.$offer['id']);
+            if ($message->status === 'pending') {
+                $outbound->request($message);
+            }
+
+            return response()->json(['data' => ['status' => 'customer_offer', 'message_id' => $message->id]]);
+        }, 3);
+    }
+
     public function confirm(Request $request, Conversation $conversation): JsonResponse
     {
         $this->authorizeGroup($request, $conversation);
@@ -176,6 +235,7 @@ final class GuidedGroupBookingController extends Controller
             abort_unless(filled($appointment['id'] ?? null) && (string) ($appointment['customer_id'] ?? '') === (string) $item['customer_id']
                 && (string) data_get($appointment, 'service.id') === (string) $item['service_id']
                 && (string) data_get($appointment, 'professional.id') === (string) $item['professional_id']
+                && in_array($appointment['status'] ?? '', ['agendado', 'confirmado'], true)
                 && filled($appointment['starts_at'] ?? null) && CarbonImmutable::parse($appointment['starts_at'])->equalTo(CarbonImmutable::parse($item['starts_at'])), 502, 'Resultado divergente; concilie a operação.');
             $result[] = ['id' => (string) $appointment['id'], 'status' => $appointment['status'] ?? null, 'starts_at' => $appointment['starts_at'] ?? null];
         }

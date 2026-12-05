@@ -12,6 +12,9 @@
     <div id="groupBookingOffers"></div>
     <label><input type="checkbox" id="groupBookingConsent"> O cliente confirmou a combinação escolhida e autorizou a reserva.</label>
     <button type="button" id="groupBookingConfirm" class="btn-primary-erpro" disabled>Registrar grupo confirmado</button>
+    @if(data_get($conversation->organization->settings, 'services_automation.group_customer_confirmation_enabled') === true)
+        <button type="button" id="groupBookingRelease" class="btn-outline-erpro mt-2" disabled>Enviar proposta e devolver à automação</button>
+    @endif
 </section>
 @push('scripts')
 <script>
@@ -22,6 +25,7 @@
         state: @json(route('conversations.scheduling.group-booking.state', $conversation)),
         plan: @json(route('conversations.scheduling.group-booking.plan', $conversation)),
         confirm: @json(route('conversations.scheduling.group-booking.confirm', $conversation)),
+        release: @json(route('conversations.scheduling.group-booking.release', $conversation)),
         link: @json(route('conversations.scheduling.group-beneficiaries.store', [$conversation, 'beneficiary' => '0-0'])),
         search: @json(route('conversations.scheduling.customers.search', $conversation)),
     };
@@ -37,7 +41,7 @@
     }
     function element(tag, text) { const node=document.createElement(tag);node.textContent=text;return node; }
     function status(text) { el('groupBookingStatus').textContent=text; }
-    function toggle() { el('groupBookingConfirm').disabled=busy||!selected||!el('groupBookingConsent').checked||state?.status==='confirmed'; }
+    function toggle() { el('groupBookingConfirm').disabled=busy||!selected||!el('groupBookingConsent').checked||state?.status==='confirmed'; if(el('groupBookingRelease'))el('groupBookingRelease').disabled=busy||!selected||state?.status!=='awaiting_human'; }
     async function run(action) {
         if(busy)return;busy=true;toggle();el('groupBookingPlan').disabled=true;
         try{await action();}catch(error){status(error.message);}finally{busy=false;el('groupBookingPlan').disabled=state?.status!=='awaiting_human';toggle();}
@@ -89,6 +93,13 @@
     }
     async function load(){state=await call(urls.state);render();}
     el('groupBookingPlan').onclick=()=>run(async()=>{state=await call(urls.plan,{expected_version:state.version,relationship:el('groupBookingRelationship').value});render();});
+    if(el('groupBookingRelease'))el('groupBookingRelease').onclick=()=>run(async()=>{
+        if(!window.confirm('Você validou a identidade e autorização dos beneficiários? O cliente receberá uma proposta e deverá confirmar pelo WhatsApp. Nenhuma reserva será criada agora.'))return;
+        await call(urls.release,{expected_version:state.version,offer_id:selected,identity_authorized:true});
+        status('Proposta registrada para envio ao cliente; atendimento devolvido à automação.');
+        selected=null;
+        window.location.reload();
+    });
     el('groupBookingConsent').onchange=toggle;
     el('groupBookingConfirm').onclick=()=>run(async()=>{try{await call(urls.confirm,{expected_version:state.version,offer_id:selected,customer_confirmed:true});}finally{await load();}});
     document.getElementById('schedulingDrawer')?.addEventListener('show.bs.offcanvas',()=>{root.hidden=true;load().catch(()=>{});});
