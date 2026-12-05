@@ -8,3 +8,6 @@ Não é conclusão autônoma pelo WhatsApp: interface assistida é o primeiro ca
 
 ## Confirmação pelo cliente
 Depois de #90, habilitar separadamente group_customer_confirmation_enabled. O operador pode enviar a proposta revisada e devolver à automação, sem atestar confirmação que não ocorreu. O cliente confirma o código único; a reserva é criada pelo worker somente após confirmação real. A revisão assistida continua disponível. A versão #90 precisa estar publicada antes de habilitar. Uma tentativa pendente não pode ser reiniciada sem conciliação.
+
+## Consulta de conciliação
+O botão Consultar operação no ERPRO consulta a chave imutável via GET sem repetir POST. Se o grupo está committed, valida quantidade, identidade, serviço, profissional, início e status antes de registrar os IDs. not_found mantém a tentativa bloqueada; não cria automaticamente outra operação. A reserva assistida/retry exige consentimento confirmado pelo operador.

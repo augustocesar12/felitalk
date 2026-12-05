@@ -226,7 +226,28 @@ final class GuidedGroupBookingController extends Controller
         } catch (SchedulingIntegrationException $exception) {
             return response()->json(['message' => 'Operação ainda não conciliada. Não crie outra reserva; repita a mesma confirmação ou solicite revisão.', 'status' => 'booking_pending'], 409);
         }
-        $appointments = $remote['data'] ?? [];
+        return $this->finalize($conversation, $attempt, $remote['data'] ?? []);
+    }
+
+    public function reconcile(Request $request, Conversation $conversation): JsonResponse
+    {
+        $this->authorizeGroup($request, $conversation);
+        $input = $request->validate(['expected_version' => ['required', 'integer', 'min:0']]);
+        $state = $this->stateOf($conversation);
+        abort_unless($state['version'] === (int) $input['expected_version'] && $state['group']['status'] === 'booking_pending', 409);
+        $attempt = $state['group']['booking_attempt'];
+        $remote = $this->get($request, $conversation, 'appointment-groups/'.rawurlencode($attempt['key']), []);
+        if (data_get($remote, 'meta.state') === 'not_found') {
+            // A snapshot of absence is not permission to create another operation.
+            return response()->json(['data' => ['status' => 'booking_pending', 'remote_state' => 'not_found']]);
+        }
+        abort_unless(data_get($remote, 'meta.state') === 'committed', 502, 'Resultado não conciliado.');
+
+        return $this->finalize($conversation, $attempt, $remote['data'] ?? []);
+    }
+
+    private function finalize(Conversation $conversation, array $attempt, array $appointments): JsonResponse
+    {
         abort_unless(is_array($appointments) && count($appointments) === count($attempt['payload']['items']), 502, 'Resultado incompleto; concilie a operação.');
         abort_unless(array_is_list($appointments), 502, 'Resultado divergente; concilie a operação.');
         $result = [];
