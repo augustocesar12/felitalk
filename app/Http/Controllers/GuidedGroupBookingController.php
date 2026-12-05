@@ -300,7 +300,7 @@ final class GuidedGroupBookingController extends Controller
     private function publicState(array $state): array
     {
         return ['version' => $state['version'], 'status' => $state['group']['status'], 'requests' => $state['group']['requests'],
-            'planning' => $state['group']['planning'] ?? null, 'pending_offer_id' => data_get($state, 'group.booking_attempt.offer_id'),
+            'relationship' => $state['group']['time_relationship'] ?? null, 'planning' => $state['group']['planning'] ?? null, 'pending_offer_id' => data_get($state, 'group.booking_attempt.offer_id'),
             'result' => data_get($state, 'group.booking_attempt.result')];
     }
 

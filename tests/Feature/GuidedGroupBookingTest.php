@@ -36,7 +36,8 @@ class GuidedGroupBookingTest extends TestCase
             ]],
         ]]]);
         $attempts = [];
-        Http::fake(function ($request) use ($date, &$attempts) {
+        $reconciliations = 0;
+        Http::fake(function ($request) use ($date, &$attempts, &$reconciliations) {
             $path = parse_url($request->url(), PHP_URL_PATH);
             if (str_ends_with($path, '/professionals')) {
                 return Http::response(['data' => [['id' => '20', 'name' => 'Profissional']]]);
@@ -45,6 +46,11 @@ class GuidedGroupBookingTest extends TestCase
                 return Http::response(['data' => [
                     ['starts_at' => $date.'T09:00:00-03:00'], ['starts_at' => $date.'T09:30:00-03:00'],
                 ], 'quote' => ['duration_minutes' => 30, 'price' => '50.00']]);
+            }
+            if (str_contains($path, '/appointment-groups/group:') || str_contains($path, '/appointment-groups/group%3A')) {
+                $reconciliations++;
+
+                return Http::response(['data' => [], 'meta' => ['state' => 'not_found']]);
             }
             if (str_ends_with($path, '/appointment-groups')) {
                 $attempts[] = ['key' => $request->header('Idempotency-Key'), 'payload' => $request->data()];
@@ -70,6 +76,11 @@ class GuidedGroupBookingTest extends TestCase
         $this->actingAs($user)->postJson($confirm, ['expected_version' => 8, 'offer_id' => $offer, 'customer_confirmed' => true])->assertConflict();
         $this->assertSame('booking_pending', data_get($conversation->fresh()->metadata, 'guided_scheduling.group.status'));
         $this->actingAs($user)->postJson($plan, ['expected_version' => 9, 'relationship' => 'consecutive'])->assertConflict();
+        $this->actingAs($user)->postJson(route('conversations.scheduling.group-booking.reconcile', $conversation), ['expected_version' => 9])
+            ->assertOk()->assertJsonPath('data.remote_state', 'not_found');
+        $this->assertSame(1, $reconciliations);
+        $this->assertCount(1, $attempts);
+        $this->assertSame('booking_pending', data_get($conversation->fresh()->metadata, 'guided_scheduling.group.status'));
         $this->actingAs($user)->postJson($confirm, ['expected_version' => 9, 'offer_id' => $offer, 'customer_confirmed' => true])->assertOk()->assertJsonPath('data.1.id', '901');
         $this->assertCount(2, $attempts);
         $this->assertSame($attempts[0], $attempts[1]);
