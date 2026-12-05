@@ -73,7 +73,8 @@ final class GuidedGroupBookingController extends Controller
             $choices = [];
             $serviceKey = 'p:'.$job['service_id'];
             if (! array_key_exists($serviceKey, $cache)) {
-                abort_if(++$calls > 24, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
+                $calls += 1;
+                abort_if($calls > 24, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
                 $cache[$serviceKey] = $this->get($request, $conversation, 'professionals', ['service_id' => $job['service_id']])['data'] ?? [];
             }
             $professionals = $cache[$serviceKey];
@@ -82,7 +83,8 @@ final class GuidedGroupBookingController extends Controller
                 $professionalId = (int) $professional['id'];
                 $key = implode(':', ['a', $job['service_id'], $professionalId, $job['date']]);
                 if (! array_key_exists($key, $cache)) {
-                    abort_if(++$calls > 24, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
+                    $calls += 1;
+                    abort_if($calls > 24, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
                     $cache[$key] = $this->get($request, $conversation, 'availability', ['service_id' => $job['service_id'], 'professional_id' => $professionalId, 'date' => $job['date']]);
                 }
                 $availability = $cache[$key];
@@ -226,6 +228,7 @@ final class GuidedGroupBookingController extends Controller
         } catch (SchedulingIntegrationException $exception) {
             return response()->json(['message' => 'Operação ainda não conciliada. Não crie outra reserva; repita a mesma confirmação ou solicite revisão.', 'status' => 'booking_pending'], 409);
         }
+
         return $this->finalize($conversation, $attempt, $remote['data'] ?? []);
     }
 
