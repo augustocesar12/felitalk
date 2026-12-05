@@ -31,6 +31,13 @@
                         </div>
                         <a href="{{ route('notifications.index') }}" style="font-size:12px;text-decoration:none;">Ver todas</a>
                     </div>
+                    <div class="p-3 border-bottom" id="attendanceAlertPreferences">
+                        <strong>Alertas de atendimento neste navegador</strong>
+                        <label class="d-block"><input type="checkbox" id="attendanceVisualAlerts"> Avisos visuais e contador na aba</label>
+                        <label class="d-block"><input type="checkbox" id="attendanceSoundAlerts"> Som de novas mensagens e atendimentos</label>
+                        <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="attendanceBrowserAlerts">Ativar avisos do navegador</button>
+                        <small class="d-block" id="attendanceAlertHint" role="status"></small>
+                    </div>
                     <div
                         id="portalNotificationsList"
                         data-poll-url="{{ route('notifications.poll') }}"
@@ -57,14 +64,65 @@
             (function () {
                 const list = document.getElementById('portalNotificationsList');
                 const button = document.getElementById('portalNotificationsButton');
-                const badge = document.getElementById('portalNotificationsBadge');
+                let badge = document.getElementById('portalNotificationsBadge');
                 const subtitle = document.getElementById('portalNotificationsSubtitle');
-                const lastPollStorageKey = 'erpro.portalNotificationsLastPollAt';
-                const shownNotificationsStorageKey = 'erpro.portalNotificationsShownIds';
-                const permissionPromptStorageKey = 'erpro.browserNotificationPromptedAt';
+                const accountScope = @json(auth()->user()->organization_id . ':' . auth()->id());
+                const lastPollStorageKey = 'erpro.portalNotificationsLastPollAt:' + accountScope;
+                const shownNotificationsStorageKey = 'erpro.portalNotificationsShownIds:' + accountScope;
+                const permissionPromptStorageKey = 'erpro.browserNotificationPromptedAt:' + accountScope;
+                const preferencesKey = 'felitalk.attendancePreferences:' + accountScope;
+                const readPreference = () => { try { return JSON.parse(localStorage.getItem(preferencesKey)||'{}')||{}; } catch(_) { return {}; } };
+                let preferences = readPreference();
+                let attendanceCursor = null;
+                let polling = false;
+                const visual = document.getElementById('attendanceVisualAlerts');
+                const sound = document.getElementById('attendanceSoundAlerts');
+                const browser = document.getElementById('attendanceBrowserAlerts');
+                const hint = document.getElementById('attendanceAlertHint');
+                let audioContext = null;
+                const savePreferences = () => { try { localStorage.setItem(preferencesKey, JSON.stringify(preferences)); } catch(_) {} };
+                function updatePreferences() {
+                    visual.checked = preferences.visual === true;
+                    sound.checked = preferences.sound === true;
+                    browser.textContent = preferences.browser === true ? 'Desativar avisos do navegador' : 'Ativar avisos do navegador';
+                }
+                async function unlockAudio() {
+                    try {
+                        const Audio = window.AudioContext || window.webkitAudioContext;
+                        if (!Audio) throw new Error('unsupported');
+                        audioContext ||= new Audio();
+                        await audioContext.resume();
+                        hint.textContent = '';
+                    } catch (_) { hint.textContent = 'Som indisponível neste navegador; avisos visuais continuam disponíveis.'; }
+                }
+                function playAlert() {
+                    if (!audioContext || audioContext.state !== 'running') {
+                        hint.textContent = 'Para ouvir sons, interaja com a página ou marque a opção novamente.';
+                        return;
+                    }
+                    try {
+                        const oscillator = audioContext.createOscillator(), gain = audioContext.createGain();
+                        const start = audioContext.currentTime;
+                        oscillator.frequency.value = 620; gain.gain.value = 0.035;
+                        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
+                        oscillator.connect(gain).connect(audioContext.destination);
+                        oscillator.start(start); oscillator.stop(start + 0.16);
+                    } catch (_) {}
+                }
+                visual.onchange = () => { preferences.visual = visual.checked; savePreferences(); if(!visual.checked&&!document.querySelector('.atende-conversation-list')) document.title=document.title.replace(/^\(\d+\)\s+/, ''); };
+                sound.onchange = () => { preferences.sound = sound.checked; savePreferences(); if (sound.checked) unlockAudio(); };
+                browser.onclick = async () => {
+                    if (preferences.browser) { preferences.browser=false;savePreferences();updatePreferences();return; }
+                    if (!('Notification' in window) || !window.isSecureContext) { hint.textContent='Avisos nativos indisponíveis; use os avisos visuais.';return; }
+                    try { preferences.browser=(await Notification.requestPermission())==='granted'; savePreferences();updatePreferences(); if(!preferences.browser)hint.textContent='Permissão não concedida.'; }
+                    catch (_) { hint.textContent='Não foi possível solicitar permissão.'; }
+                };
+                document.addEventListener('pointerdown',()=>{if(preferences.sound===true)unlockAudio();},{once:true});
+                window.addEventListener('storage',event=>{if(event.key===preferencesKey){preferences=readPreference();updatePreferences();}});
+                updatePreferences();
                 const immediateNotificationTest = @json($browserNotificationTest);
                 const notificationChannel = 'BroadcastChannel' in window
-                    ? new BroadcastChannel('felitalk.portal-notifications')
+                    ? new BroadcastChannel('felitalk.portal-notifications:' + accountScope)
                     : null;
 
                 if (!list) {
@@ -103,7 +161,7 @@
                 async function claimNotificationId(id) {
                     if (navigator.locks?.request) {
                         return navigator.locks.request(
-                            'felitalk.portal-notification-claim',
+                            'felitalk.portal-notification-claim:' + accountScope,
                             () => claimNotificationIdLocally(id),
                         );
                     }
@@ -155,6 +213,7 @@
                         badgeElement.className = 'notification-badge';
                         badgeElement.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
                         button.appendChild(badgeElement);
+                        badge = badgeElement;
                     }
 
                     if (subtitle) {
@@ -231,13 +290,16 @@
                     }
 
                     for (const item of items) {
+                        const attendance = ['mensagem', 'atendimento', 'transferencia'].includes(item?.category);
+                        if (attendance && !preferences.visual && !preferences.sound && !preferences.browser) continue;
                         if (!item?.id || !(await claimNotificationId(item.id))) {
                             continue;
                         }
 
-                        if ('Notification' in window && Notification.permission === 'granted' && !forceToastFallback) {
-                            const notification = new Notification(item.title || 'Notificacao', {
-                                body: item.message || '',
+                        if (attendance && preferences.sound) playAlert();
+                        if ('Notification' in window && Notification.permission === 'granted' && !forceToastFallback && (!attendance || preferences.browser)) {
+                            const notification = new Notification(attendance ? 'FeliTalk — novo aviso' : (item.title || 'Notificacao'), {
+                                body: attendance ? 'Abra o FeliTalk para consultar.' : (item.message || ''),
                                 tag: item.id,
                             });
 
@@ -251,14 +313,17 @@
                             continue;
                         }
 
-                        showPortalToast(item.title, item.message, item.direct_url);
+                        if (!attendance || preferences.visual) showPortalToast(item.title, attendance ? 'Abra o atendimento para consultar.' : item.message, item.direct_url);
                     }
                 }
 
                 async function pollNotifications() {
+                    if (polling) return;
+                    polling = true;
                     try {
                         const url = new URL(list.dataset.pollUrl, window.location.origin);
                         url.searchParams.set('since', lastPolledAt);
+                        if (attendanceCursor !== null) url.searchParams.set('attendance_cursor', attendanceCursor);
 
                         const response = await fetch(url.toString(), {
                             headers: {
@@ -275,15 +340,24 @@
                         const data = await response.json();
                         updateBadge(Number(data.unread_count || 0));
                         updateList(data.recent_notifications || []);
-                        showBrowserNotifications(data.new_notifications || []);
+                        const alerts = data.new_notifications || [];
+                        const arrivals = new Set(alerts.filter(i=>['atendimento','transferencia'].includes(i.category)).map(i=>String(i.conversation_id)));
+                        const events = (data.attendance?.events || []).filter(i=>!arrivals.has(String(i.conversation_id)));
+                        attendanceCursor = data.attendance?.cursor ?? attendanceCursor;
+                        if(preferences.visual && !document.querySelector('.atende-conversation-list')){
+                            const count=Number(data.attendance?.unread_count||0);
+                            const clean=document.title.replace(/^\(\d+\)\s+/, '');
+                            document.title=count>0?'('+count+') '+clean:clean;
+                        }
+                        await showBrowserNotifications([...alerts,...events]);
                         lastPolledAt = data.polled_at || new Date().toISOString();
                         sessionStorage.setItem(lastPollStorageKey, lastPolledAt);
                     } catch (error) {
                         console.warn('Falha ao atualizar notificacoes do portal.', error);
-                    }
+                    } finally { polling = false; }
                 }
 
-                maybeAskBrowserPermission();
+                // Native permission is requested only through the explicit preference button.
                 if (immediateNotificationTest?.title) {
                     showBrowserNotifications([{
                         id: `test-${Date.now()}`,
