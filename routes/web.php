@@ -360,6 +360,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
         Route::post('/group-booking/plan', [GuidedGroupBookingController::class, 'plan'])->name('group-booking.plan');
         Route::post('/group-booking/confirm', [GuidedGroupBookingController::class, 'confirm'])->name('group-booking.confirm');
         Route::post('/group-booking/release', [GuidedGroupBookingController::class, 'release'])->name('group-booking.release');
+        Route::post('/group-booking/reconcile', [GuidedGroupBookingController::class, 'reconcile'])->name('group-booking.reconcile');
         Route::post('/group-beneficiaries/{beneficiary}', [GuidedBeneficiaryController::class, 'store'])->where('beneficiary', '[0-9]+-[0-9]+')->name('group-beneficiaries.store');
         Route::get('/services', [ConversationSchedulingController::class, 'services'])->name('services');
         Route::get('/professionals', [ConversationSchedulingController::class, 'professionals'])->name('professionals');

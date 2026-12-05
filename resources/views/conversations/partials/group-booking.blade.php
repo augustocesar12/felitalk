@@ -10,6 +10,7 @@
     </select>
     <button type="button" id="groupBookingPlan" class="btn-outline-erpro">Consultar combinações</button>
     <div id="groupBookingOffers"></div>
+    <button type="button" id="groupBookingReconcile" class="btn-outline-erpro" hidden>Consultar operação no ERPRO sem reservar</button>
     <label><input type="checkbox" id="groupBookingConsent"> O cliente confirmou a combinação escolhida e autorizou a reserva.</label>
     <button type="button" id="groupBookingConfirm" class="btn-primary-erpro" disabled>Registrar grupo confirmado</button>
     @if(data_get($conversation->organization->settings, 'services_automation.group_customer_confirmation_enabled') === true)
@@ -26,6 +27,7 @@
         plan: @json(route('conversations.scheduling.group-booking.plan', $conversation)),
         confirm: @json(route('conversations.scheduling.group-booking.confirm', $conversation)),
         release: @json(route('conversations.scheduling.group-booking.release', $conversation)),
+        reconcile: @json(route('conversations.scheduling.group-booking.reconcile', $conversation)),
         link: @json(route('conversations.scheduling.group-beneficiaries.store', [$conversation, 'beneficiary' => '0-0'])),
         search: @json(route('conversations.scheduling.customers.search', $conversation)),
     };
@@ -48,6 +50,7 @@
     }
     function render() {
         root.hidden=false;
+        el('groupBookingReconcile').hidden=state.status!=='booking_pending';
         const requests=el('groupBookingRequests');requests.replaceChildren();
         const offers=el('groupBookingOffers');offers.replaceChildren();
         selected=state.pending_offer_id||null;
@@ -99,6 +102,11 @@
         status('Proposta registrada para envio ao cliente; atendimento devolvido à automação.');
         selected=null;
         window.location.reload();
+    });
+    el('groupBookingReconcile').onclick=()=>run(async()=>{
+        const result=await call(urls.reconcile,{expected_version:state.version});
+        if(result.remote_state==='not_found'){status('Nenhuma operação localizada neste instante. Tentativa preservada; não crie outra reserva.');return;}
+        await load();
     });
     el('groupBookingConsent').onchange=toggle;
     el('groupBookingConfirm').onclick=()=>run(async()=>{try{await call(urls.confirm,{expected_version:state.version,offer_id:selected,customer_confirmed:true});}finally{await load();}});
