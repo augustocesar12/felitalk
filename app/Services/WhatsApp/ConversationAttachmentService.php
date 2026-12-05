@@ -10,6 +10,7 @@ use App\Models\Conversation;
 use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\User;
+use App\Models\WhatsappInstance;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\Storage\AttachmentStorageService;
@@ -35,6 +36,8 @@ class ConversationAttachmentService
 
     public const CAPTURE_STORAGE_FAILED = 'storage_failed';
 
+    public const CAPTURE_REJECTED = 'rejected_document';
+
     public const STORAGE_DISK = 'local';
 
     /**
@@ -48,7 +51,7 @@ class ConversationAttachmentService
         ],
         'document' => [
             'label' => 'documento',
-            'extensions' => ['pdf', 'doc', 'docx', 'xls', 'xlsx'],
+            'extensions' => ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xml', 'txt'],
             'mime_prefixes' => [
                 'application/pdf',
                 'application/msword',
@@ -78,11 +81,12 @@ class ConversationAttachmentService
         private readonly StorageQuotaService $quotaService,
     ) {}
 
-    public function inputAcceptAttribute(): string
+    public function inputAcceptAttribute(?WhatsappInstance $instance = null): string
     {
         return implode(',', [
             '.jpg', '.jpeg', '.png', '.webp',
-            '.pdf', '.doc', '.docx', '.xls', '.xlsx',
+            '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.txt',
+            ...($instance?->isCloudApiProvider() ? [] : ['.xml']),
             '.mp3', '.ogg', '.m4a',
             '.mp4', '.webm',
         ]);
@@ -111,20 +115,45 @@ class ConversationAttachmentService
         return min(1000, max(1, (int) config('attachments.batch.max_total_mb', 100))) * 1024 * 1024;
     }
 
-    public function validateUploadedAttachment(UploadedFile $file, string $validationKey = 'attachment'): void
+    public function validateUploadedAttachment(UploadedFile $file, string $validationKey = 'attachment', ?WhatsappInstance $instance = null): void
     {
-        $mediaType = $this->detectMediaType(
-            strtolower((string) $file->getClientOriginalExtension()),
-            strtolower((string) $file->getMimeType())
-        );
+        $this->validatedUploadType($file, $validationKey, $instance);
+    }
 
-        if (! $mediaType) {
-            throw ValidationException::withMessages([
-                $validationKey => ['Tipo de anexo nao suportado.'],
-            ]);
+    /** @return array{string, string} */
+    private function validatedUploadType(UploadedFile $file, string $validationKey, ?WhatsappInstance $instance): array
+    {
+        $extension = strtolower((string) $file->getClientOriginalExtension());
+        $mime = strtolower((string) ($file->getMimeType() ?: 'application/octet-stream'));
+        if (FiscalDocumentPolicy::isPrivateKeyFormat($extension, $mime)) {
+            throw ValidationException::withMessages([$validationKey => ['Certificados com chave privada nao podem ser enviados como anexos comuns.']]);
         }
 
+        if (in_array($extension, ['xml', 'txt'], true) || FiscalDocumentPolicy::isXml($mime)) {
+            $this->assertSupportedSize('document', (int) $file->getSize(), $validationKey);
+            $bytes = file_get_contents($file->getPathname());
+            if ($extension === 'xml' && in_array($mime, ['application/xml', 'text/xml', 'text/plain', 'application/octet-stream'], true)
+                && is_string($bytes) && FiscalDocumentPolicy::validXml($bytes)) {
+                if ($instance?->isCloudApiProvider()) {
+                    throw ValidationException::withMessages([$validationKey => ['XML nao consta nos formatos de documento suportados pela WhatsApp Cloud API. Utilize um canal compativel ou outro meio seguro.']]);
+                }
+
+                return ['document', FiscalDocumentPolicy::XML];
+            }
+            if ($extension === 'txt' && $mime === 'text/plain' && is_string($bytes) && FiscalDocumentPolicy::validText($bytes)) {
+                return ['document', FiscalDocumentPolicy::TEXT];
+            }
+
+            throw ValidationException::withMessages([$validationKey => ['Documento XML/TXT invalido. Utilize um arquivo UTF-8 valido, sem DTD ou chaves privadas.']]);
+        }
+
+        $mediaType = $this->detectMediaType($extension, $mime);
+        if (! $mediaType) {
+            throw ValidationException::withMessages([$validationKey => ['Tipo de anexo nao suportado.']]);
+        }
         $this->assertSupportedSize($mediaType, (int) $file->getSize(), $validationKey);
+
+        return [$mediaType, $mime];
     }
 
     public function reserveQuota(int $organizationId, int $bytes): string
@@ -218,21 +247,9 @@ class ConversationAttachmentService
         string $validationKey = 'attachment',
         ?string $storageUuid = null
     ): array {
-        $mediaType = $this->detectMediaType(
-            strtolower((string) $file->getClientOriginalExtension()),
-            strtolower((string) $file->getMimeType())
-        );
-
-        if (! $mediaType) {
-            throw ValidationException::withMessages([
-                $validationKey => ['Tipo de anexo nao suportado.'],
-            ]);
-        }
-
+        [$mediaType, $mimeType] = $this->validatedUploadType($file, $validationKey, $conversation->whatsappInstance);
         $originalName = $file->getClientOriginalName() ?: null;
-        $mimeType = strtolower((string) ($file->getMimeType() ?: 'application/octet-stream'));
         $fileSize = (int) $file->getSize();
-        $this->assertSupportedSize($mediaType, $fileSize, $validationKey);
 
         $displayName = $this->friendlyDisplayName($originalName, $mediaType, $mimeType);
         $reservedHere = $storageUuid === null;
@@ -306,6 +323,9 @@ class ConversationAttachmentService
         }
 
         $existing = $message->attachments()->first();
+        if (! $existing && $message->mediaCaptureStatus() === self::CAPTURE_REJECTED) {
+            return null;
+        }
 
         if ($existing) {
             $this->updateMediaCaptureState($message, self::CAPTURE_CAPTURED, [
@@ -353,6 +373,24 @@ class ConversationAttachmentService
         $originalName = filled($metadata['original_name'] ?? null)
             ? $metadata['original_name']
             : ucfirst(self::DEFINITIONS[$mediaType]['label']).' '.($message->created_at?->format('Ymd-His') ?? $message->id);
+        $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        $isXml = $extension === 'xml' || FiscalDocumentPolicy::isXml($mimeType);
+        $isText = $extension === 'txt';
+        if (FiscalDocumentPolicy::isPrivateKeyFormat($extension, $mimeType)
+            || ($isXml && ($mediaType !== 'document' || ! FiscalDocumentPolicy::validXml($binary)))
+            || ($isText && ! $isXml && ($mediaType !== 'document' || ! FiscalDocumentPolicy::validText($binary)))) {
+            $this->updateMediaCaptureState($message, self::CAPTURE_REJECTED, [
+                'last_error_code' => 'invalid_or_restricted_document',
+                'last_error_at' => now()->toISOString(),
+            ]);
+
+            return null;
+        }
+        if ($isXml) {
+            $mimeType = FiscalDocumentPolicy::XML;
+        } elseif ($isText) {
+            $mimeType = FiscalDocumentPolicy::TEXT;
+        }
         $displayName = $this->friendlyDisplayName($originalName, $mediaType, $mimeType);
         try {
             $storageUuid = $this->quotaService->reserve((int) $message->organization_id, $fileSize);
@@ -498,6 +536,9 @@ class ConversationAttachmentService
         $data = $payload['data'] ?? $payload;
         $innerMessage = $data['message'] ?? $data['Message'] ?? [];
 
+        $cloudDocument = data_get($payload, 'entry.0.changes.0.value.messages.0.document', []);
+        $cloudDocument = is_array($cloudDocument) ? $cloudDocument : [];
+
         $messageNode = match ($message->message_type) {
             'image' => $innerMessage['imageMessage'] ?? [],
             'audio' => $innerMessage['audioMessage'] ?? [],
@@ -512,11 +553,13 @@ class ConversationAttachmentService
                 ?? $data['mimeType']
                 ?? $messageNode['mimetype']
                 ?? $messageNode['mimeType']
+                ?? $cloudDocument['mime_type']
                 ?? null,
             'original_name' => $data['fileName']
                 ?? $data['file_name']
                 ?? $messageNode['fileName']
                 ?? $messageNode['title']
+                ?? $cloudDocument['filename']
                 ?? null,
             'file_size' => $data['fileLength']
                 ?? $data['file_size']
