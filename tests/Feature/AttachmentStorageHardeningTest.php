@@ -23,6 +23,7 @@ use App\Services\Storage\AttachmentStorageService;
 use App\Services\Storage\StorageQuotaService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\FiscalDocumentPolicy;
 use App\Tenancy\TenantContext;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -34,6 +35,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Tests\TestCase;
+use ZipArchive;
 
 class AttachmentStorageHardeningTest extends TestCase
 {
@@ -444,6 +446,127 @@ class AttachmentStorageHardeningTest extends TestCase
 
         $this->assertSame('relatorio.txt', $metadata['original_name']);
         $this->assertSame('text/plain', $metadata['mime_type']);
+    }
+
+    public function test_csv_upload_preserves_text_and_is_provider_scoped(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation('CSV upload');
+        $this->bindQuota(10000);
+        $bytes = "codigo;descricao;valor\n1;Registro sintetico;42,00\n";
+        $file = UploadedFile::fake()->createWithContent('relatorio.csv', $bytes);
+        $service = app(ConversationAttachmentService::class);
+        $message = $this->inboundMedia($conversation, $bytes);
+        $attributes = $service->storeUploadedAttachment($conversation, $message, $file);
+        $attachment = $service->createAttachmentRecord($message, $attributes);
+        $this->assertSame('text/csv', $attachment->mime_type);
+        $this->assertSame('relatorio.csv', $attachment->display_name);
+        $this->assertSame($bytes, Storage::disk('local')->get($attachment->storage_path));
+        $this->assertTrue(FiscalDocumentPolicy::requiresDownload($attachment->mime_type, $attachment->display_name));
+
+        try {
+            $service->validateUploadedAttachment($file, 'attachment', new WhatsappInstance(['provider' => 'whatsapp_cloud_api']));
+            $this->fail('CSV is not listed as a supported Cloud API format.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('Cloud API', $exception->errors()['attachment'][0]);
+        }
+    }
+
+    public function test_zip_metadata_policy_accepts_documents_and_rejects_restricted_members(): void
+    {
+        $this->assertTrue(FiscalDocumentPolicy::available('zip'));
+        $zip = $this->syntheticZip('relatorios/dados.csv');
+        $this->assertTrue(FiscalDocumentPolicy::valid('zip', $zip));
+        $this->assertFalse(FiscalDocumentPolicy::valid('zip', 'not a zip'));
+        foreach (['../dados.csv', '/dados.csv', 'chave.pfx', 'chave.p12', 'programa.exe', 'aninhado.zip'] as $name) {
+            $this->assertFalse(FiscalDocumentPolicy::valid('zip', $this->syntheticZip($name)), $name);
+        }
+        $service = app(ConversationAttachmentService::class);
+        $service->validateUploadedAttachment(UploadedFile::fake()->createWithContent('documentos.zip', $zip), 'attachment', new WhatsappInstance(['provider' => 'evolution_go']));
+    }
+
+    public function test_cer_requires_a_single_public_x509_certificate(): void
+    {
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+        $this->assertNotFalse($key);
+        $csr = openssl_csr_new(['commonName' => 'synthetic-attachment-test.invalid'], $key);
+        $this->assertNotFalse($csr);
+        $cert = openssl_csr_sign($csr, null, $key, 1);
+        $this->assertNotFalse($cert);
+        $this->assertTrue(openssl_x509_export($cert, $pem));
+        $this->assertTrue(openssl_pkey_export($key, $private));
+        $der = base64_decode(preg_replace('/-----[^-]+-----|\s+/', '', $pem), true);
+        $this->assertIsString($der);
+        $this->assertTrue(FiscalDocumentPolicy::valid('cer', $pem));
+        $this->assertTrue(FiscalDocumentPolicy::valid('cer', $der));
+        $this->assertFalse(FiscalDocumentPolicy::valid('cer', $private));
+        $this->assertFalse(FiscalDocumentPolicy::valid('cer', $pem.$private));
+        $this->assertFalse(FiscalDocumentPolicy::valid('cer', $der.'trailing bytes'));
+        app(ConversationAttachmentService::class)->validateUploadedAttachment(
+            UploadedFile::fake()->createWithContent('publico.cer', $der), 'attachment', new WhatsappInstance(['provider' => 'evolution_go']),
+        );
+    }
+
+    public function test_rar_fails_closed_without_inspector_and_malformed_archives_are_rejected(): void
+    {
+        $service = app(ConversationAttachmentService::class);
+        $evolution = new WhatsappInstance(['provider' => 'evolution_go']);
+        $meta = new WhatsappInstance(['provider' => 'whatsapp_cloud_api']);
+        $this->assertStringNotContainsString('.rar', $service->inputAcceptAttribute($meta));
+        $this->assertFalse(FiscalDocumentPolicy::valid('rar', "Rar!\x1a\x07\x00invalid"));
+        if (! FiscalDocumentPolicy::available('rar')) {
+            $this->assertStringNotContainsString('.rar', $service->inputAcceptAttribute($evolution));
+            try {
+                $service->validateUploadedAttachment(UploadedFile::fake()->createWithContent('documentos.rar', 'synthetic'), 'attachment', $evolution);
+                $this->fail('RAR must not be accepted without an inspector.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('indisponivel', $exception->errors()['attachment'][0]);
+            }
+        }
+    }
+
+    public function test_inbound_zip_is_retained_and_restricted_archive_is_rejected(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $conversation = $this->createConversation('ZIP inbound');
+        $this->bindQuota(10000);
+        $service = app(ConversationAttachmentService::class);
+        foreach ([['dados.csv', true], ['certificado.p12', false]] as [$entry, $accepted]) {
+            $bytes = $this->syntheticZip($entry);
+            $message = $this->inboundMedia($conversation, null, 'data:application/zip;base64,'.base64_encode($bytes));
+            $message->update(['media_mime_type' => 'application/zip', 'payload' => [
+                'data' => ['message' => ['documentMessage' => ['fileName' => 'documentos.zip', 'mimetype' => 'application/zip']]],
+            ]]);
+            $attachment = $service->captureInboundAttachment($message);
+            if ($accepted) {
+                $this->assertNotNull($attachment);
+                $this->assertSame('application/zip', $attachment->mime_type);
+                $this->assertSame($bytes, Storage::disk('local')->get($attachment->storage_path));
+            } else {
+                $this->assertNull($attachment);
+                $this->assertSame('rejected_document', $message->fresh()->mediaCaptureStatus());
+                $this->assertSame(0, $message->attachments()->count());
+            }
+        }
+    }
+
+    private function syntheticZip(string $name): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'felitalk-test-zip-');
+        $this->assertIsString($path);
+        try {
+            $zip = new ZipArchive;
+            $this->assertTrue($zip->open($path, ZipArchive::OVERWRITE));
+            $this->assertTrue($zip->addFromString($name, 'conteudo sintetico'));
+            $this->assertTrue($zip->close());
+            $bytes = file_get_contents($path);
+            $this->assertIsString($bytes);
+
+            return $bytes;
+        } finally {
+            @unlink($path);
+        }
     }
 
     private function createConversation(string $name): Conversation
