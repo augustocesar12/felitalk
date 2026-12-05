@@ -24,7 +24,7 @@ final class GuidedGroupCustomerFlow
             .' — R$ '.number_format((float) $item['expected_price'], 2, ',', '.'), $offer['items']);
 
         return "Confira os horários propostos (ainda não reservados):\n\n".implode("\n", $lines)
-            ."\n\nPara reservar todos, responda CONFIRMAR GRUPO ".$offer['code'].". Para desistir, responda CANCELAR.";
+            ."\n\nPara reservar todos, responda CONFIRMAR GRUPO ".$offer['code'].'. Para desistir, responda CANCELAR.';
     }
 
     public function currentIdentity(Conversation $conversation, array $entries): bool
