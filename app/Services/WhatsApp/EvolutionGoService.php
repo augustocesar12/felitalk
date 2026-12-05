@@ -419,6 +419,9 @@ class EvolutionGoService
         ?string $replyBody = null,
     ): array {
         $this->assertOutboundAllowed($instance);
+        if (FiscalDocumentPolicy::isPrivateKeyFormat(strtolower(pathinfo($attachment->display_name, PATHINFO_EXTENSION)), (string) $attachment->mime_type)) {
+            throw new InvalidArgumentException('Certificados com chave privada nao podem ser enviados como anexos comuns.');
+        }
         $attachment->loadMissing('message');
 
         $settings = $instance->settings ?? [];
