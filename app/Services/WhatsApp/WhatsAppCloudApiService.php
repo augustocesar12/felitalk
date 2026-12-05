@@ -239,6 +239,10 @@ class WhatsAppCloudApiService
         ?string $replyToExternalId = null,
     ): array {
         $this->assertOutboundAllowed($instance);
+        if (FiscalDocumentPolicy::isXml((string) $attachment->mime_type)
+            || strtolower(pathinfo($attachment->display_name, PATHINFO_EXTENSION)) === 'xml') {
+            throw new InvalidArgumentException('XML nao consta nos formatos de documento suportados pela WhatsApp Cloud API.');
+        }
         $mediaId = $this->uploadMedia($instance, $attachment);
         $endpoint = $this->messagesEndpoint($instance);
         $normalizedPhone = $this->normalizePhone($phone);

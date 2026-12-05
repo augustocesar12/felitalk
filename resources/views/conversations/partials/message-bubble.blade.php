@@ -100,6 +100,10 @@
             <div role="status" style="margin-top:8px;padding:8px 10px;border:1px solid rgba(180,83,9,.25);border-radius:8px;background:#fffbeb;color:#92400e;font-size:12px;">
                 <i class="bi bi-hourglass-split"></i> A mídia foi recebida e aguarda espaço de armazenamento para ficar disponível.
             </div>
+        @elseif(! $attachment && $mediaCaptureStatus === \App\Services\WhatsApp\ConversationAttachmentService::CAPTURE_REJECTED)
+            <div role="status" style="margin-top:8px;padding:8px 10px;border:1px solid rgba(180,83,9,.25);border-radius:8px;background:#fffbeb;color:#92400e;font-size:12px;">
+                Documento inválido ou restrito. O arquivo não foi armazenado.
+            </div>
         @elseif(! $attachment && in_array($mediaCaptureStatus, [
             \App\Services\WhatsApp\ConversationAttachmentService::CAPTURE_PENDING,
             \App\Services\WhatsApp\ConversationAttachmentService::CAPTURE_PROVIDER_FAILED,

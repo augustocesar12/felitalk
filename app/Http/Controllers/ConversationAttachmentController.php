@@ -13,6 +13,7 @@ use App\Services\Storage\AttachmentStorageService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\DepartmentHierarchyService;
+use App\Services\WhatsApp\FiscalDocumentPolicy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -172,7 +173,8 @@ class ConversationAttachmentController extends Controller
 
         abort_unless($this->storageService->exists($attachment), 404);
 
-        $disposition = $request->boolean('download') ? 'attachment' : 'inline';
+        $disposition = $request->boolean('download') || FiscalDocumentPolicy::requiresDownload($attachment->mime_type, $attachment->display_name)
+            ? 'attachment' : 'inline';
         if ($this->storageService->usesPresignedDelivery($attachment)) {
             $expiresAt = now()->addMinutes(min(5, max(2, (int) config('attachments.temporary_url_minutes', 3))));
             $url = $this->storageService->temporaryUrl($attachment, $expiresAt, [
@@ -189,7 +191,7 @@ class ConversationAttachmentController extends Controller
             return response()->file($disk->path($attachment->storage_path), [
                 'Content-Type' => $attachment->mime_type ?: 'application/octet-stream',
                 'X-Content-Type-Options' => 'nosniff',
-            ])->setContentDisposition($request->boolean('download') ? 'attachment' : 'inline', $attachment->display_name);
+            ])->setContentDisposition($disposition, $attachment->display_name);
         }
 
         $stream = $disk->readStream($attachment->storage_path);
