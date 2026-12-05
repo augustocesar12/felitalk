@@ -26,10 +26,12 @@ use App\Services\WhatsApp\EvolutionGoService;
 use App\Tenancy\TenantContext;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -348,6 +350,100 @@ class AttachmentStorageHardeningTest extends TestCase
         Queue::fake();
         $this->assertSame(0, Artisan::call('attachments:retry-deletions'));
         Queue::assertPushed(DeleteAttachmentObject::class, fn ($job) => $job->outboxId === $outbox->id);
+    }
+
+    public function test_xml_upload_is_stored_as_document_with_original_bytes_and_name(): void
+    {
+        Storage::fake('local');
+        $conversation = $this->createConversation('XML upload');
+        $this->bindQuota(10000);
+        $xml = '<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe/></nfeProc>';
+        $file = UploadedFile::fake()->createWithContent('nota-sintetica.xml', $xml);
+        $service = app(ConversationAttachmentService::class);
+        $service->validateUploadedAttachment($file, 'attachment', $conversation->whatsappInstance);
+        $message = $this->inboundMedia($conversation, $xml);
+        $attributes = $service->storeUploadedAttachment($conversation, $message, $file);
+        $attachment = $service->createAttachmentRecord($message, $attributes);
+
+        $this->assertSame('document', $attachment->media_type);
+        $this->assertSame('application/xml', $attachment->mime_type);
+        $this->assertSame('nota-sintetica.xml', $attachment->original_name);
+        $this->assertSame('nota-sintetica.xml', $attachment->display_name);
+        $this->assertSame($xml, Storage::disk('local')->get($attachment->storage_path));
+        $this->assertSame(strlen($xml), $this->usage($conversation)->used_bytes);
+    }
+
+    public function test_new_document_validation_rejects_unsupported_provider_and_invalid_files(): void
+    {
+        $service = app(ConversationAttachmentService::class);
+        $meta = new WhatsappInstance(['provider' => 'whatsapp_cloud_api']);
+        $evolution = new WhatsappInstance(['provider' => 'evolution_go']);
+        $this->assertStringContainsString('.xml', $service->inputAcceptAttribute($evolution));
+        $this->assertStringNotContainsString('.xml', $service->inputAcceptAttribute($meta));
+        $this->assertStringContainsString('.txt', $service->inputAcceptAttribute($meta));
+        $service->validateUploadedAttachment(UploadedFile::fake()->createWithContent('relatorio.txt', "Registro sintetico\nTotal: 42\n"), 'attachment', $meta);
+
+        $cases = [
+            ['nota.xml', '<NFe/>', $meta],
+            ['nota.xml', '<NFe>', $evolution],
+            ['nota.xml', '<!DOCTYPE NFe><NFe/>', $evolution],
+            ['nota.xml', 'nao e XML', $evolution],
+            ['certificado.pfx', 'fixture sintetica sem certificado', $evolution],
+            ['certificado.p12', 'fixture sintetica sem certificado', $evolution],
+            ['relatorio.txt', "Texto\0binario", $meta],
+            ['relatorio.txt', '-----BEGIN PRIVATE KEY----- fixture -----END PRIVATE KEY-----', $meta],
+        ];
+        foreach ($cases as [$name, $bytes, $instance]) {
+            try {
+                $service->validateUploadedAttachment(UploadedFile::fake()->createWithContent($name, $bytes), 'attachments.0', $instance);
+                $this->fail('Documento deveria ser rejeitado: '.$name);
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('attachments.0', $exception->errors());
+            }
+        }
+    }
+
+    public function test_inbound_xml_is_captured_once_and_invalid_xml_is_not_stored(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $conversation = $this->createConversation('XML inbound');
+        $this->bindQuota(10000);
+        $service = app(ConversationAttachmentService::class);
+        $xml = '<?xml version="1.0"?><NFe/>';
+        $message = $this->inboundMedia($conversation, null, 'data:application/xml;base64,'.base64_encode($xml));
+        $message->update(['media_mime_type' => 'application/xml', 'payload' => [
+            'data' => ['message' => ['documentMessage' => ['fileName' => 'recebido.xml', 'mimetype' => 'application/xml']]],
+        ]]);
+
+        $attachment = $service->captureInboundAttachment($message);
+        $this->assertNotNull($attachment);
+        $this->assertSame('recebido.xml', $attachment->display_name);
+        $this->assertSame('application/xml', $attachment->mime_type);
+        $this->assertSame($xml, Storage::disk('local')->get($attachment->storage_path));
+        $this->assertSame($attachment->id, $service->captureInboundAttachment($message->fresh())?->id);
+
+        $bad = $this->inboundMedia($conversation, null, 'data:application/xml;base64,'.base64_encode('<NFe>'));
+        $bad->update(['media_mime_type' => 'application/xml']);
+        $this->assertNull($service->captureInboundAttachment($bad));
+        $this->assertSame('rejected_document', $bad->fresh()->mediaCaptureStatus());
+        $this->assertSame('received', $bad->fresh()->status);
+        $this->assertSame(0, $bad->attachments()->count());
+        $this->assertNull($service->captureInboundAttachment($bad->fresh()));
+        $this->assertSame(strlen($xml), $this->usage($conversation)->used_bytes);
+    }
+
+    public function test_meta_inbound_filename_is_preserved_in_document_metadata(): void
+    {
+        $conversation = $this->createConversation('Meta filename');
+        $message = $this->inboundMedia($conversation, 'synthetic');
+        $message->update(['payload' => ['entry' => [['changes' => [['value' => ['messages' => [[
+            'document' => ['id' => 'synthetic-media-id', 'filename' => 'relatorio.txt', 'mime_type' => 'text/plain'],
+        ]]]]]]]]]);
+        $metadata = app(ConversationAttachmentService::class)->extractInboundMetadata($message);
+
+        $this->assertSame('relatorio.txt', $metadata['original_name']);
+        $this->assertSame('text/plain', $metadata['mime_type']);
     }
 
     private function createConversation(string $name): Conversation

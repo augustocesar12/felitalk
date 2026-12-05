@@ -247,7 +247,7 @@ class ConversationMessageController extends Controller
         $totalBytes = 0;
         foreach ($files as $index => $file) {
             $validationKey = $isBatch ? 'attachments.'.$index : 'attachment';
-            $this->attachmentService->validateUploadedAttachment($file, $validationKey);
+            $this->attachmentService->validateUploadedAttachment($file, $validationKey, $conversation->whatsappInstance);
             $totalBytes += (int) $file->getSize();
         }
         if ($isBatch && $totalBytes > $this->attachmentService->maximumBatchBytes()) {
