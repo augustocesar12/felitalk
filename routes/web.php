@@ -30,6 +30,7 @@ use App\Http\Controllers\EventManualSaleController;
 use App\Http\Controllers\EvolutionGoWebhookController;
 use App\Http\Controllers\FeliMeetWebhookController;
 use App\Http\Controllers\GuidedBeneficiaryController;
+use App\Http\Controllers\GuidedGroupBookingController;
 use App\Http\Controllers\HelpController;
 use App\Http\Controllers\InternalRequestController;
 use App\Http\Controllers\MeetingController;
@@ -355,9 +356,9 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::prefix('/conversations/{conversation}/scheduling')->name('conversations.scheduling.')->group(function () {
         Route::get('/state', [ConversationSchedulingController::class, 'state'])->name('state');
         Route::get('/group-beneficiaries', [GuidedBeneficiaryController::class, 'index'])->name('group-beneficiaries.index');
-        Route::get('/group-booking', [\App\Http\Controllers\GuidedGroupBookingController::class, 'state'])->name('group-booking.state');
-        Route::post('/group-booking/plan', [\App\Http\Controllers\GuidedGroupBookingController::class, 'plan'])->name('group-booking.plan');
-        Route::post('/group-booking/confirm', [\App\Http\Controllers\GuidedGroupBookingController::class, 'confirm'])->name('group-booking.confirm');
+        Route::get('/group-booking', [GuidedGroupBookingController::class, 'state'])->name('group-booking.state');
+        Route::post('/group-booking/plan', [GuidedGroupBookingController::class, 'plan'])->name('group-booking.plan');
+        Route::post('/group-booking/confirm', [GuidedGroupBookingController::class, 'confirm'])->name('group-booking.confirm');
         Route::post('/group-beneficiaries/{beneficiary}', [GuidedBeneficiaryController::class, 'store'])->where('beneficiary', '[0-9]+-[0-9]+')->name('group-beneficiaries.store');
         Route::get('/services', [ConversationSchedulingController::class, 'services'])->name('services');
         Route::get('/professionals', [ConversationSchedulingController::class, 'professionals'])->name('professionals');

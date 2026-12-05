@@ -8,6 +8,7 @@ use App\Models\ExternalReference;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
+use App\Services\WhatsApp\ConversationPermissionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -94,7 +95,7 @@ final class GuidedBeneficiaryController extends Controller
     private function authorizeReview(Request $request, Conversation $conversation): void
     {
         abort_unless($request->user() && $this->access->enabled($request->user(), $conversation)
-            && app(\App\Services\WhatsApp\ConversationPermissionService::class)->canReply($request->user(), $conversation), 403);
+            && app(ConversationPermissionService::class)->canReply($request->user(), $conversation), 403);
         abort_unless((bool) $conversation->requires_human || $conversation->assigned_user_id !== null, 409);
         abort_unless(data_get($conversation->organization->settings, 'services_automation.group_beneficiary_names_enabled') === true, 403);
     }
