@@ -881,6 +881,7 @@ final class GuidedSchedulingTest extends TestCase
         ])]);
         Http::fake([
             '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte'], ['id' => '11', 'name' => 'Barba']]]),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
         ]);
         $message = $this->incoming($conversation, 'Quero marcar corte para mim e barba para Carlos');
         $payload = [
