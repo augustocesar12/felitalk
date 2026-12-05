@@ -355,6 +355,9 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::prefix('/conversations/{conversation}/scheduling')->name('conversations.scheduling.')->group(function () {
         Route::get('/state', [ConversationSchedulingController::class, 'state'])->name('state');
         Route::get('/group-beneficiaries', [GuidedBeneficiaryController::class, 'index'])->name('group-beneficiaries.index');
+        Route::get('/group-booking', [\App\Http\Controllers\GuidedGroupBookingController::class, 'state'])->name('group-booking.state');
+        Route::post('/group-booking/plan', [\App\Http\Controllers\GuidedGroupBookingController::class, 'plan'])->name('group-booking.plan');
+        Route::post('/group-booking/confirm', [\App\Http\Controllers\GuidedGroupBookingController::class, 'confirm'])->name('group-booking.confirm');
         Route::post('/group-beneficiaries/{beneficiary}', [GuidedBeneficiaryController::class, 'store'])->where('beneficiary', '[0-9]+-[0-9]+')->name('group-beneficiaries.store');
         Route::get('/services', [ConversationSchedulingController::class, 'services'])->name('services');
         Route::get('/professionals', [ConversationSchedulingController::class, 'professionals'])->name('professionals');
