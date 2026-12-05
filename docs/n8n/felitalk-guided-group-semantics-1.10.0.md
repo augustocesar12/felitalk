@@ -8,3 +8,6 @@ Reconciliação do PR #81 sobre main após #88; dependência operacional ERPRO #
 - Importar 1.10.0 inativo; gates AI/backend/operacional false. Não ativar em produção até homologação com fixtures de texto e áudio, flags e credenciais. Não envia diretamente ao WhatsApp.
 - Escopo inicial: criação de rascunho de grupo a partir de interpretação estruturada. Pistas de profissional, data e relação temporal ainda não são executadas. Não implementa edição livre de grupo, reserva, identificação automática ou consulta de disponibilidade combinada. A Fase 2B continua exigindo revisão humana.
 - CI do PR contra main; não fazer merge/deploy automaticamente. Rodar suíte PHP e testes JS isolados antes de liberar.
+
+## 3B — alteração determinística durante coleta
+Flag `services_automation.group_dynamic_edits_enabled=true`, off por padrão. Aceita alteração de data, substituição/adição de serviço ou remoção de beneficiário com alvo inequívoco. Não altera reservas nem rascunhos em handoff; outros campos são preservados. Não é interpretação livre completa; referências ambíguas pedem esclarecimento. Homologar antes de ativar.
