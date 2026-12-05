@@ -89,6 +89,23 @@ final class GuidedGroupIntakeTest extends TestCase
         $this->assertArrayNotHasKey('identity', $state['group']['requests'][1]);
     }
 
+    public function test_targeted_date_edit_does_not_change_other_beneficiary(): void
+    {
+        $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
+        $state = $intake->start('Quero marcar corte para mim e para meu pai', [['id' => 10, 'name' => 'Corte']], 42);
+        $this->assertNotNull($state);
+        $state['group']['dynamic_edits_enabled'] = true;
+        $now = CarbonImmutable::parse('2026-12-04 09:00:00', 'America/Sao_Paulo');
+        $intake->advance($state, 'Sim, amanhã', $now);
+        $intake->advance($state, 'Sim', $now);
+        $intake->advance($state, 'Alterar meu pai para domingo', $now);
+        $this->assertSame('2026-12-05', $state['group']['requests'][0]['date']);
+        $this->assertSame('2026-12-06', $state['group']['requests'][1]['date']);
+        $turn = $intake->advance($state, 'Sim', $now);
+        $this->assertTrue($turn['handoff']);
+        $this->assertSame('2026-12-06', $state['group']['requests'][1]['date']);
+    }
+
     public function test_cancelled_draft_does_not_request_handoff(): void
     {
         $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
