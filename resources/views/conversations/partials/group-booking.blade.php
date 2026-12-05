@@ -54,6 +54,7 @@
         const requests=el('groupBookingRequests');requests.replaceChildren();
         const offers=el('groupBookingOffers');offers.replaceChildren();
         selected=state.pending_offer_id||null;
+        el('groupBookingRelationship').value=state.planning?.relationship||state.relationship||'independent';
         el('groupBookingConsent').checked=false;
         status(state.status==='confirmed'?'Reservas registradas. Consulte os IDs abaixo.':state.status==='booking_pending'?'Resultado pendente: concilie repetindo a mesma operação.':'Valide os cadastros, depois consulte as combinações.');
         for(const entry of state.requests) {
