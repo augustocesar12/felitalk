@@ -87,6 +87,10 @@ final class GuidedSchedulingController extends Controller
             $conversation = Conversation::query()->lockForUpdate()->findOrFail($conversation->id);
             $state = (array) data_get($conversation->metadata, 'guided_scheduling', []);
             $contextVersion = max(0, (int) ($state['version'] ?? 0));
+            if (data_get($state, 'group.status') === 'booking_pending') {
+                return ['status' => 'blocked', 'processed' => false, 'block_reason' => 'group_booking_reconciliation_pending',
+                    'event_id' => $data['event_id'] ?? null];
+            }
             if ($message->id <= (int) ($state['last_message_id'] ?? 0)) {
                 return ['status' => 'duplicate_event', 'processed' => false, 'block_reason' => 'duplicate_event',
                     'stage' => $state['stage'] ?? 'idle', 'event_id' => $data['event_id'] ?? null];
