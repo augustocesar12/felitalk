@@ -51,7 +51,7 @@ class ConversationAttachmentService
         ],
         'document' => [
             'label' => 'documento',
-            'extensions' => ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xml', 'txt'],
+            'extensions' => ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xml', 'txt', 'csv', 'cer', 'zip', 'rar'],
             'mime_prefixes' => [
                 'application/pdf',
                 'application/msword',
@@ -86,7 +86,10 @@ class ConversationAttachmentService
         return implode(',', [
             '.jpg', '.jpeg', '.png', '.webp',
             '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.txt',
-            ...($instance?->isCloudApiProvider() ? [] : ['.xml']),
+            ...($instance?->isCloudApiProvider() ? [] : array_map(
+                fn (string $extension) => '.'.$extension,
+                array_filter(array_keys(FiscalDocumentPolicy::EXTENDED), fn (string $extension) => FiscalDocumentPolicy::available($extension))
+            )),
             '.mp3', '.ogg', '.m4a',
             '.mp4', '.webm',
         ]);
@@ -129,22 +132,20 @@ class ConversationAttachmentService
             throw ValidationException::withMessages([$validationKey => ['Certificados com chave privada nao podem ser enviados como anexos comuns.']]);
         }
 
-        if (in_array($extension, ['xml', 'txt'], true) || FiscalDocumentPolicy::isXml($mime)) {
+        if (isset(FiscalDocumentPolicy::EXTENDED[$extension]) || $extension === 'txt' || FiscalDocumentPolicy::isXml($mime)) {
             $this->assertSupportedSize('document', (int) $file->getSize(), $validationKey);
+            if ($instance?->isCloudApiProvider() && isset(FiscalDocumentPolicy::EXTENDED[$extension])) {
+                throw ValidationException::withMessages([$validationKey => [strtoupper($extension).' nao consta nos formatos de documento suportados pela WhatsApp Cloud API. Utilize um canal compativel ou outro meio seguro.']]);
+            }
+            if (! FiscalDocumentPolicy::available($extension)) {
+                throw ValidationException::withMessages([$validationKey => ['Validacao de '.strtoupper($extension).' indisponivel neste servidor.']]);
+            }
             $bytes = file_get_contents($file->getPathname());
-            if ($extension === 'xml' && in_array($mime, ['application/xml', 'text/xml', 'text/plain', 'application/octet-stream'], true)
-                && is_string($bytes) && FiscalDocumentPolicy::validXml($bytes)) {
-                if ($instance?->isCloudApiProvider()) {
-                    throw ValidationException::withMessages([$validationKey => ['XML nao consta nos formatos de documento suportados pela WhatsApp Cloud API. Utilize um canal compativel ou outro meio seguro.']]);
-                }
-
-                return ['document', FiscalDocumentPolicy::XML];
-            }
-            if ($extension === 'txt' && $mime === 'text/plain' && is_string($bytes) && FiscalDocumentPolicy::validText($bytes)) {
-                return ['document', FiscalDocumentPolicy::TEXT];
+            if (! FiscalDocumentPolicy::acceptedMime($extension, $mime) || ! is_string($bytes) || ! FiscalDocumentPolicy::valid($extension, $bytes)) {
+                throw ValidationException::withMessages([$validationKey => ['Documento invalido ou restrito: '.strtoupper($extension).'.']]);
             }
 
-            throw ValidationException::withMessages([$validationKey => ['Documento XML/TXT invalido. Utilize um arquivo UTF-8 valido, sem DTD ou chaves privadas.']]);
+            return ['document', FiscalDocumentPolicy::EXTENDED[$extension] ?? FiscalDocumentPolicy::TEXT];
         }
 
         $mediaType = $this->detectMediaType($extension, $mime);
@@ -374,11 +375,17 @@ class ConversationAttachmentService
             ? $metadata['original_name']
             : ucfirst(self::DEFINITIONS[$mediaType]['label']).' '.($message->created_at?->format('Ymd-His') ?? $message->id);
         $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-        $isXml = $extension === 'xml' || FiscalDocumentPolicy::isXml($mimeType);
-        $isText = $extension === 'txt';
-        if (FiscalDocumentPolicy::isPrivateKeyFormat($extension, $mimeType)
-            || ($isXml && ($mediaType !== 'document' || ! FiscalDocumentPolicy::validXml($binary)))
-            || ($isText && ! $isXml && ($mediaType !== 'document' || ! FiscalDocumentPolicy::validText($binary)))) {
+        $documentExtension = isset(FiscalDocumentPolicy::EXTENDED[$extension]) || $extension === 'txt'
+            ? $extension
+            : (FiscalDocumentPolicy::isXml($mimeType) || $extension === '' ? FiscalDocumentPolicy::mimeExtension($mimeType) : null);
+        $invalidDocument = false;
+        if ($documentExtension !== null) {
+            $detectedMime = (new \\finfo(FILEINFO_MIME_TYPE))->buffer($binary) ?: 'application/octet-stream';
+            $invalidDocument = $mediaType !== 'document'
+                || ! FiscalDocumentPolicy::acceptedMime($documentExtension, $detectedMime)
+                || ! FiscalDocumentPolicy::valid($documentExtension, $binary);
+        }
+        if (FiscalDocumentPolicy::isPrivateKeyFormat($extension, $mimeType) || $invalidDocument) {
             $this->updateMediaCaptureState($message, self::CAPTURE_REJECTED, [
                 'last_error_code' => 'invalid_or_restricted_document',
                 'last_error_at' => now()->toISOString(),
@@ -386,10 +393,8 @@ class ConversationAttachmentService
 
             return null;
         }
-        if ($isXml) {
-            $mimeType = FiscalDocumentPolicy::XML;
-        } elseif ($isText) {
-            $mimeType = FiscalDocumentPolicy::TEXT;
+        if ($documentExtension !== null) {
+            $mimeType = FiscalDocumentPolicy::EXTENDED[$documentExtension] ?? FiscalDocumentPolicy::TEXT;
         }
         $displayName = $this->friendlyDisplayName($originalName, $mediaType, $mimeType);
         try {
