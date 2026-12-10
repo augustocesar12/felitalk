@@ -326,6 +326,36 @@ class PlatformAdministrationTest extends TestCase
         $this->assertDatabaseHas('platform_audit_logs', ['actor_id' => $operator->id, 'organization_id' => $org->id, 'action' => 'automation.engine_updated']);
     }
 
+    public function test_super_admin_can_select_and_create_a_transcription_receiver(): void
+    {
+        [$operator, $org] = $this->fixture();
+        PlatformSetting::create(['key' => 'automation_webhook_hosts', 'value' => ['n8n.example.com']]);
+
+        $this->actingAs($operator)->get('/platform/organizations/'.$org->id)
+            ->assertOk()
+            ->assertSee('<option>message.transcribed</option>', false);
+
+        $this->post('/platform/organizations/'.$org->id.'/automation-webhooks', [
+            'name' => 'Transcrição de áudio',
+            'event_name' => 'message.transcribed',
+            'environment' => 'testing',
+            'release_status' => 'homologation',
+            'workflow_version' => '1.10.0',
+            'webhook_url' => 'https://n8n.example.com/webhook/audio',
+            'secret' => str_repeat('a', 64),
+            'is_active' => '1',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('automation_webhooks', [
+            'organization_id' => $org->id,
+            'event_name' => 'message.transcribed',
+            'environment' => 'testing',
+            'release_status' => 'homologation',
+            'workflow_version' => '1.10.0',
+            'is_active' => true,
+        ]);
+    }
+
     public function test_super_admin_can_enable_n8n_for_an_essential_customer_without_a_debug_error(): void
     {
         [$operator, $org] = $this->fixture();
