@@ -864,7 +864,7 @@ final class GuidedSchedulingTest extends TestCase
         Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
     }
 
-    public function test_group_intake_flag_is_disabled_by_default(): void
+    public function test_group_intake_flag_is_disabled_by_default_and_explicit_group_requires_review(): void
     {
         [, $conversation, $app] = $this->fixture();
         Http::fake([
@@ -872,8 +872,13 @@ final class GuidedSchedulingTest extends TestCase
             '*/professionals*' => Http::response(['data' => [['id' => '20', 'name' => 'Lucas']]]),
             'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
         ]);
-        $this->step($conversation, $app, 'Queria marcar um corte de cabelo para mim e para o meu pai')->assertJsonPath('stage', 'professional');
+        $response = $this->step($conversation, $app, 'Queria marcar um corte de cabelo para mim e para o meu pai')->assertJsonPath('stage', 'idle');
         $this->assertNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
+        $this->assertNotNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.group_review'));
+        $this->assertTrue((bool) $conversation->fresh()->requires_human);
+        $this->assertFalse((bool) $conversation->fresh()->bot_enabled);
+        $this->assertStringContainsString('Nenhum novo horário foi confirmado', ConversationMessage::findOrFail($response->json('reply_message_id'))->body);
+        Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
     }
 
     public function test_semantic_group_extension_starts_only_a_draft_with_matching_context(): void

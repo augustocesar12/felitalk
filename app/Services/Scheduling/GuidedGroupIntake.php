@@ -36,6 +36,14 @@ final class GuidedGroupIntake
             $query = $this->normalize($item['beneficiary_query']);
             $type = in_array($query, ['mim', 'eu', 'para mim', 'pra mim'], true) ? 'self' : 'unspecified';
             $label = $type === 'self' ? 'você' : 'pessoa '.($index + 1);
+            $relatives = ['meu pai' => 'seu pai', 'minha mae' => 'sua mãe', 'meu irmao' => 'seu irmão',
+                'minha irma' => 'sua irmã', 'meu filho' => 'seu filho', 'minha filha' => 'sua filha',
+                'meu marido' => 'seu marido', 'minha esposa' => 'sua esposa'];
+            $relative = preg_replace('/^(?:(?:para|pra) )?(?:o |a )?/', '', $query);
+            if (isset($relatives[$relative])) {
+                $type = 'third_party';
+                $label = $relatives[$relative];
+            }
             $suggested = [];
             foreach ($item['service_queries'] as $serviceQuery) {
                 $service = $this->interpreter->service($serviceQuery, $catalog);
@@ -424,7 +432,7 @@ final class GuidedGroupIntake
 
     private function summary(array $group): string
     {
-        $lines = array_map(fn (array $request) => '• '.$request['beneficiary']['label'].': '.$this->names($request['services']).' — '.CarbonImmutable::parse($request['date'])->format('d/m/Y'), $group['requests']);
+        $lines = array_map(fn (array $request) => '• '.($request['beneficiary']['declared_name'] ?? $request['beneficiary']['label']).': '.$this->names($request['services']).' — '.CarbonImmutable::parse($request['date'])->format('d/m/Y'), $group['requests']);
 
         return "Anotei as preferências:\n\n".implode("\n", $lines)."\n\nVou encaminhar à equipe para validar os beneficiários e consultar os horários. Nenhum agendamento foi confirmado ainda.";
     }
