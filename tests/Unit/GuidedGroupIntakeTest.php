@@ -87,6 +87,7 @@ final class GuidedGroupIntakeTest extends TestCase
         $this->assertTrue($turn['handoff']);
         $this->assertSame('Carlos Silva', $state['group']['requests'][1]['beneficiary']['declared_name']);
         $this->assertArrayNotHasKey('identity', $state['group']['requests'][1]);
+        $this->assertStringContainsString('Carlos Silva:', $turn['reply']);
     }
 
     public function test_targeted_date_edit_does_not_change_other_beneficiary(): void

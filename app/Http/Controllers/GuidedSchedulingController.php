@@ -205,8 +205,9 @@ final class GuidedSchedulingController extends Controller
                     : $groupIntake->advance($state, $semanticText, $receivedAt);
                 $reply = $turn['reply'];
                 $handoffAfterReply = $turn['handoff'];
-            } elseif ($groupEnabled && ! $human && ! $consult && ! $catalog && $newGroup === null
-                && ($semanticReview || $groupIntake->explicitGroup($semanticText))) {
+            } elseif (! $human && ! $consult && ! $catalog && $newGroup === null
+                && ($semanticReview || $groupIntake->explicitGroup($semanticText)
+                    || count((array) data_get($proposal, 'requests', [])) > 1)) {
                 $state = ['stage' => 'idle', 'group_review' => [
                     'source_message_id' => $message->id,
                     'source_text' => mb_substr($semanticText, 0, 1000),
@@ -455,6 +456,7 @@ final class GuidedSchedulingController extends Controller
             if ($handoffAfterReply && (isset($state['group']) || isset($state['group_review']))) {
                 $state['handoff'] = true;
             }
+            unset($state['handoff_notice']);
             $state['version'] = $contextVersion + 1;
             $state['last_message_id'] = $message->id;
             $state['updated_at'] = $message->created_at->toISOString();
@@ -474,6 +476,19 @@ final class GuidedSchedulingController extends Controller
                 OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
                 $outboundPayload,
                 idempotencyKey: 'guided-scheduling:'.$conversation->id.':'.$message->id);
+            if ($handoffAfterReply && (isset($state['group']) || isset($state['group_review']))) {
+                // Authorize only the persisted terminal notice, never a caller-supplied payload flag.
+                $state['handoff_notice'] = [
+                    'message_id' => (int) $outbound->id,
+                    'incoming_message_id' => (int) $message->id,
+                    'context_version' => (int) $state['version'],
+                    'body_hash' => hash('sha256', $reply),
+                    'expires_at' => now()->addMinutes(5)->timestamp,
+                ];
+                $metadata['guided_scheduling'] = $state;
+                $conversation->metadata = $metadata;
+                $conversation->save();
+            }
             if ($outbound->status === 'pending') {
                 $this->outbound->request($outbound);
             }
