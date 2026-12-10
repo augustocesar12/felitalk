@@ -15,6 +15,7 @@ use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\Storage\AttachmentStorageService;
 use App\Services\Storage\StorageQuotaService;
+use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -380,7 +381,7 @@ class ConversationAttachmentService
             : (FiscalDocumentPolicy::isXml($mimeType) || $extension === '' ? FiscalDocumentPolicy::mimeExtension($mimeType) : null);
         $invalidDocument = false;
         if ($documentExtension !== null) {
-            $detectedMime = (new \\finfo(FILEINFO_MIME_TYPE))->buffer($binary) ?: 'application/octet-stream';
+            $detectedMime = (new finfo(FILEINFO_MIME_TYPE))->buffer($binary) ?: 'application/octet-stream';
             $invalidDocument = $mediaType !== 'document'
                 || ! FiscalDocumentPolicy::acceptedMime($documentExtension, $detectedMime)
                 || ! FiscalDocumentPolicy::valid($documentExtension, $binary);
