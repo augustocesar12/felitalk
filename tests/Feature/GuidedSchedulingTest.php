@@ -217,6 +217,8 @@ final class GuidedSchedulingTest extends TestCase
 
     public function test_customer_weekday_overrides_a_divergent_structured_date(): void
     {
+        $this->travelTo('2026-12-01 12:00:00');
+
         [, $conversation, $app] = $this->fixture();
         Http::fake(function ($request) {
             $path = parse_url($request->url(), PHP_URL_PATH);
