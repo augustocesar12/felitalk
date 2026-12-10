@@ -32,6 +32,7 @@
         search: @json(route('conversations.scheduling.customers.search', $conversation)),
     };
     const csrf = @json(csrf_token());
+    const requesterBeneficiaries = @json(data_get($conversation->organization->settings, 'services_automation.group_requester_beneficiaries_enabled') === true);
     let state = null, selected = null, busy = false;
     async function call(url, payload) {
         const response = await fetch(url, {credentials:'same-origin', method:payload?'POST':'GET',
@@ -56,13 +57,23 @@
         selected=state.pending_offer_id||null;
         el('groupBookingRelationship').value=state.planning?.relationship||state.relationship||'independent';
         el('groupBookingConsent').checked=false;
-        status(state.status==='confirmed'?'Reservas registradas. Consulte os IDs abaixo.':state.status==='booking_pending'?'Resultado pendente: concilie repetindo a mesma operação.':'Valide os cadastros, depois consulte as combinações.');
+        status(state.status==='confirmed'?'Reservas registradas. Consulte os IDs abaixo.':state.status==='booking_pending'?'Resultado pendente: concilie repetindo a mesma operação.':'Valide o solicitante e os vínculos dos beneficiários, depois consulte as combinações.');
         for(const entry of state.requests) {
             const section=element('div',''); section.className='mb-3 border rounded p-2';
             section.append(element('strong',entry.beneficiary.declared_name||entry.beneficiary.label));
             section.append(element('p',(entry.services||[]).map(s=>s.name).join(' + ')+' · '+(entry.date||'Data pendente')));
-            section.append(element('p',entry.identity?.status==='operator_verified'?'Cadastro validado #'+entry.identity.customer_id:'Cadastro pendente'));
+            section.append(element('p',entry.identity?.status==='operator_verified'?(entry.identity?.mode==='requester_beneficiary'?'Beneficiário do solicitante #':'Cadastro validado #')+entry.identity.customer_id:'Vínculo pendente'));
             if(state.status==='awaiting_human'){
+                if(requesterBeneficiaries && entry.beneficiary.type!=='self' && entry.beneficiary.declared_name){
+                    const linked=element('button','Usar como beneficiário do solicitante (sem novo cadastro)');
+                    linked.type='button';linked.className='btn-outline-erpro d-block mb-2';
+                    linked.onclick=()=>run(async()=>{
+                        if(!window.confirm('Você conferiu o nome declarado e a autorização do solicitante para este atendimento?'))return;
+                        const link=urls.link.replace(/0-0$/,encodeURIComponent(entry.id));
+                        await call(link,{link_mode:'requester_beneficiary',expected_version:state.version,identity_confirmed:true});await load();
+                    });
+                    section.append(linked);
+                }
                 const search=element('input','');search.className='form-control-erpro';search.placeholder='Nome, telefone ou e-mail';search.setAttribute('aria-label','Pesquisar cadastro do beneficiário');
                 const button=element('button','Pesquisar');button.type='button';button.className='btn-outline-erpro';
                 const results=element('div','');section.append(search,button,results);
@@ -92,7 +103,7 @@
                 offers.append(choose);
             }
         }
-        for(const item of state.result||[])offers.append(element('p','Reserva #'+item.id+' · '+(item.status||'')));
+        for(const item of state.result||[])offers.append(element('p','Reserva #'+item.id+' · '+(item.beneficiary_name?item.beneficiary_name+' · ':'')+(item.status||'')));
         el('groupBookingPlan').disabled=state.status!=='awaiting_human'||busy;toggle();
     }
     async function load(){state=await call(urls.state);render();}
