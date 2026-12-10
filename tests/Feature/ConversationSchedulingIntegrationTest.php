@@ -54,6 +54,35 @@ class ConversationSchedulingIntegrationTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
     }
 
+    public function test_operator_can_use_requester_for_named_beneficiary_only_with_opt_in(): void
+    {
+        [$conversation, $user] = $this->conversation();
+        $organization = $conversation->organization;
+        $settings = $organization->settings ?? [];
+        data_set($settings, 'services_automation.group_beneficiary_names_enabled', true);
+        $organization->update(['settings' => $settings]);
+        $this->link($conversation, '501');
+        $conversation->update(['requires_human' => true, 'metadata' => ['guided_scheduling' => [
+            'version' => 7, 'stage' => 'group_intake',
+            'group' => ['status' => 'awaiting_human', 'requests' => [
+                ['id' => '42-1', 'beneficiary' => ['type' => 'self'], 'identity' => ['status' => 'operator_verified', 'customer_id' => '501']],
+                ['id' => '42-2', 'beneficiary' => ['type' => 'third_party', 'declared_name' => 'Mario Silva']],
+            ]],
+        ]]]);
+        Http::fake(['*/customers/501' => Http::response(['data' => ['id' => '501', 'name' => 'Solicitante']])]);
+        $endpoint = route('conversations.scheduling.group-beneficiaries.store', [$conversation, 'beneficiary' => '42-2']);
+        $payload = ['link_mode' => 'requester_beneficiary', 'expected_version' => 7, 'identity_confirmed' => true];
+        $this->actingAs($user)->postJson($endpoint, $payload)->assertForbidden();
+        data_set($settings, 'services_automation.group_requester_beneficiaries_enabled', true);
+        $organization->update(['settings' => $settings]);
+        $this->actingAs($user)->postJson($endpoint, $payload + ['customer_id' => 502])->assertConflict();
+        $this->actingAs($user)->postJson($endpoint, $payload)->assertOk()
+            ->assertJsonPath('data.request.identity.customer_id', '501')
+            ->assertJsonPath('data.request.identity.mode', 'requester_beneficiary');
+        $this->assertSame(1, ExternalReference::query()->where('entity_type', Contact::class)->where('entity_id', $conversation->contact_id)->count());
+        Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
+    }
+
     public function test_ui_and_backend_are_blocked_without_entitlement(): void
     {
         [$conversation, $user] = $this->conversation(false);
