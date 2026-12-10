@@ -35,13 +35,18 @@ final class GuidedBeneficiaryController extends Controller
     {
         $this->authorizeReview($request, $conversation);
         $data = $request->validate([
-            'customer_id' => ['required', 'integer', 'min:1'],
+            'link_mode' => ['sometimes', 'in:registered,requester_beneficiary'],
+            'customer_id' => ['required_unless:link_mode,requester_beneficiary', 'nullable', 'integer', 'min:1'],
             'expected_version' => ['required', 'integer', 'min:0'],
             'identity_confirmed' => ['accepted'],
         ]);
         $state = $this->reviewState($conversation);
         abort_unless((int) $state['version'] === (int) $data['expected_version'], 409);
-        $this->requestIndex($state, $beneficiary);
+        $index = $this->requestIndex($state, $beneficiary);
+        $linked = ($data['link_mode'] ?? 'registered') === 'requester_beneficiary';
+        if ($linked) {
+            $data['customer_id'] = $this->requesterCustomer($conversation, $state['group']['requests'][$index], $data['customer_id'] ?? null);
+        }
 
         try {
             $customer = $this->erpro->get($conversation->organization, $request->user(), 'customers/'.$data['customer_id'])['data'] ?? [];
@@ -50,7 +55,7 @@ final class GuidedBeneficiaryController extends Controller
         }
         abort_unless((string) ($customer['id'] ?? '') === (string) $data['customer_id'] && filled($customer['name'] ?? null), 422);
 
-        $result = DB::transaction(function () use ($request, $conversation, $beneficiary, $data) {
+        $result = DB::transaction(function () use ($request, $conversation, $beneficiary, $data, $linked) {
             $locked = Conversation::query()->where('organization_id', $conversation->organization_id)
                 ->lockForUpdate()->findOrFail($conversation->id);
             $this->authorizeReview($request, $locked);
@@ -66,13 +71,22 @@ final class GuidedBeneficiaryController extends Controller
                 'resource_type' => 'customer',
             ])->get();
             $id = (string) $data['customer_id'];
-            if ($entry['beneficiary']['type'] === 'self') {
+            if ($linked) {
+                $this->requesterCustomer($locked, $entry, $id);
+            } elseif ($entry['beneficiary']['type'] === 'self') {
                 abort_unless($links->count() === 1 && (string) $links->first()->external_id === $id, 409, 'Valide primeiro o vínculo do solicitante.');
-            } elseif ($entry['beneficiary']['type'] === 'third_party') {
-                abort_if($links->contains(fn ($link) => (string) $link->external_id === $id), 409, 'O beneficiário precisa de cadastro distinto do solicitante.');
+            } else {
+                abort_if($links->contains(fn ($link) => (string) $link->external_id === $id), 409, 'Selecione um cadastro distinto ou use beneficiário do solicitante.');
             }
             foreach ($state['group']['requests'] as $i => $other) {
-                abort_if($i !== $index && (string) data_get($other, 'identity.customer_id') === $id, 409, 'Cadastro já associado a outra solicitação deste grupo.');
+                if ($i === $index || (string) data_get($other, 'identity.customer_id') !== $id) {
+                    continue;
+                }
+                $sharedRequester = $links->count() === 1 && (string) $links->first()->external_id === $id
+                    && ($linked || data_get($other, 'identity.mode') === 'requester_beneficiary')
+                    && ($linked || data_get($entry, 'beneficiary.type') === 'self')
+                    && (data_get($other, 'beneficiary.type') === 'self' || data_get($other, 'identity.mode') === 'requester_beneficiary');
+                abort_unless($sharedRequester, 409, 'Cadastro já associado a outra solicitação deste grupo.');
             }
             $entry['identity'] = [
                 'status' => 'operator_verified',
@@ -80,6 +94,9 @@ final class GuidedBeneficiaryController extends Controller
                 'verified_by_user_id' => (int) $request->user()->id,
                 'verified_at' => now()->toISOString(),
             ];
+            if ($linked) {
+                $entry['identity']['mode'] = 'requester_beneficiary';
+            }
             unset($state['group']['planning']);
             $state['version'] = (int) $state['version'] + 1;
             $metadata = $locked->metadata;
@@ -90,6 +107,24 @@ final class GuidedBeneficiaryController extends Controller
         }, 3);
 
         return response()->json(['data' => $result]);
+    }
+
+    private function requesterCustomer(Conversation $conversation, array $entry, mixed $providedId): int
+    {
+        abort_unless(data_get($conversation->organization->settings, 'services_automation.group_requester_beneficiaries_enabled') === true, 403);
+        abort_unless(data_get($entry, 'beneficiary.type') !== 'self'
+            && is_string(data_get($entry, 'beneficiary.declared_name'))
+            && preg_match("/^[\\p{L}][\\p{L} .'-]+$/u", data_get($entry, 'beneficiary.declared_name')) === 1
+            && mb_strlen(data_get($entry, 'beneficiary.declared_name')) >= 3
+            && mb_strlen(data_get($entry, 'beneficiary.declared_name')) <= 150, 422, 'Informe o nome declarado do beneficiário.');
+        $links = ExternalReference::query()->where([
+            'organization_id' => $conversation->organization_id, 'entity_type' => Contact::class,
+            'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer',
+        ])->get();
+        $id = $links->count() === 1 ? (int) $links->first()->external_id : 0;
+        abort_unless($id > 0 && ($providedId === null || (int) $providedId === $id), 409, 'Valide primeiro o vínculo do solicitante.');
+
+        return $id;
     }
 
     private function authorizeReview(Request $request, Conversation $conversation): void

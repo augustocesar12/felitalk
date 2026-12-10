@@ -60,6 +60,7 @@ final class ConfirmGuidedGroupBooking implements ShouldQueue
                     foreach ($appointments as $index => $item) {
                         $expected = $attempt['payload']['items'][$index];
                         if (blank($item['id'] ?? null) || (string) ($item['customer_id'] ?? '') !== (string) $expected['customer_id']
+                            || ($item['beneficiary_name'] ?? null) !== ($expected['beneficiary_name'] ?? null)
                             || (string) data_get($item, 'service.id') !== (string) $expected['service_id']
                             || (string) data_get($item, 'professional.id') !== (string) $expected['professional_id']
                             || ! in_array($item['status'] ?? '', ['agendado', 'confirmado'], true)
@@ -67,6 +68,9 @@ final class ConfirmGuidedGroupBooking implements ShouldQueue
                             throw new \RuntimeException('Divergent group result.');
                         }
                         $results[] = ['id' => (string) $item['id'], 'status' => $item['status'], 'starts_at' => $item['starts_at']];
+                        if (isset($expected['beneficiary_name'])) {
+                            $results[array_key_last($results)]['beneficiary_name'] = $expected['beneficiary_name'];
+                        }
                     }
                     if (count(array_unique(array_column($results, 'id'))) !== count($results)) {
                         throw new \RuntimeException('Duplicate group result.');
