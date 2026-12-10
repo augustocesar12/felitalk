@@ -58,6 +58,9 @@ final class GuidedGroupBookingController extends Controller
             foreach ($entry['services'] as $service) {
                 $jobs[] = ['request_id' => $entry['id'], 'customer_id' => $customer, 'service_id' => (int) $service['id'],
                     'service_name' => $service['name'], 'beneficiary' => $entry['beneficiary']['declared_name'] ?? $entry['beneficiary']['label'], 'date' => $date];
+                if (data_get($entry, 'identity.mode') === 'requester_beneficiary') {
+                    $jobs[array_key_last($jobs)]['beneficiary_name'] = $entry['beneficiary']['declared_name'];
+                }
             }
         }
         abort_unless(count($jobs) >= 2 && count($jobs) <= 12, 422, 'Selecione de 2 a 12 serviços. Use a agenda individual para uma única reserva.');
@@ -211,7 +214,7 @@ final class GuidedGroupBookingController extends Controller
             $actor = $request->user();
             $payload = ['confirmed' => true, 'conversation_id' => (string) $locked->id, 'contact_id' => (string) $locked->contact_id,
                 'actor' => ['id' => (string) $actor->id, 'name' => $actor->name, 'role' => $actor->role],
-                'items' => array_map(fn (array $item) => array_intersect_key($item, array_flip(['customer_id', 'service_id', 'professional_id', 'starts_at', 'expected_price', 'expected_duration'])), $offer['items'])];
+                'items' => array_map(fn (array $item) => array_intersect_key($item, array_flip(['customer_id', 'service_id', 'professional_id', 'starts_at', 'expected_price', 'expected_duration', 'beneficiary_name'])), $offer['items'])];
             $attempt = ['offer_id' => $offer['id'], 'key' => 'group:'.hash('sha256', $locked->organization_id.':'.$locked->id.':'.$offer['id']),
                 'payload' => $payload, 'confirmed_by' => $actor->id, 'confirmed_at' => now()->toISOString(), 'result' => null];
             $state['group']['booking_attempt'] = $attempt;
@@ -257,11 +260,15 @@ final class GuidedGroupBookingController extends Controller
         foreach ($appointments as $index => $appointment) {
             $item = $attempt['payload']['items'][$index];
             abort_unless(filled($appointment['id'] ?? null) && (string) ($appointment['customer_id'] ?? '') === (string) $item['customer_id']
+                && ($appointment['beneficiary_name'] ?? null) === ($item['beneficiary_name'] ?? null)
                 && (string) data_get($appointment, 'service.id') === (string) $item['service_id']
                 && (string) data_get($appointment, 'professional.id') === (string) $item['professional_id']
                 && in_array($appointment['status'] ?? '', ['agendado', 'confirmado'], true)
                 && filled($appointment['starts_at'] ?? null) && CarbonImmutable::parse($appointment['starts_at'])->equalTo(CarbonImmutable::parse($item['starts_at'])), 502, 'Resultado divergente; concilie a operação.');
             $result[] = ['id' => (string) $appointment['id'], 'status' => $appointment['status'] ?? null, 'starts_at' => $appointment['starts_at'] ?? null];
+            if (isset($item['beneficiary_name'])) {
+                $result[array_key_last($result)]['beneficiary_name'] = $item['beneficiary_name'];
+            }
         }
 
         abort_unless(count(array_unique(array_column($result, 'id'))) === count($result), 502, 'Resultado duplicado; concilie a operação.');
@@ -313,9 +320,11 @@ final class GuidedGroupBookingController extends Controller
         abort_unless($id > 0 && data_get($entry, 'identity.status') === 'operator_verified', 422, 'Valide todos os beneficiários antes de consultar.');
         $links = ExternalReference::query()->where(['organization_id' => $conversation->organization_id, 'entity_type' => Contact::class,
             'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer'])->get();
-        if (data_get($entry, 'beneficiary.type') === 'self') {
+        if (data_get($entry, 'identity.mode') === 'requester_beneficiary') {
+            abort_unless(app(GuidedGroupCustomerFlow::class)->currentIdentity($conversation, [$entry]), 409, 'Revise o vínculo do beneficiário com o solicitante.');
+        } elseif (data_get($entry, 'beneficiary.type') === 'self') {
             abort_unless($links->count() === 1 && (int) $links->first()->external_id === $id, 409, 'O vínculo do solicitante mudou.');
-        } elseif (data_get($entry, 'beneficiary.type') === 'third_party') {
+        } else {
             abort_if($links->contains(fn ($link) => (int) $link->external_id === $id), 409, 'O vínculo do beneficiário precisa ser distinto.');
         }
 

@@ -38,6 +38,18 @@ final class GuidedGroupCustomerFlow
             if ($id < 1 || data_get($entry, 'identity.status') !== 'operator_verified') {
                 return false;
             }
+            if (data_get($entry, 'identity.mode') === 'requester_beneficiary') {
+                $name = data_get($entry, 'beneficiary.declared_name');
+                if (data_get($conversation->organization->settings, 'services_automation.group_requester_beneficiaries_enabled') !== true
+                    || data_get($entry, 'beneficiary.type') === 'self'
+                    || ! is_string($name) || mb_strlen($name) < 3 || mb_strlen($name) > 150
+                    || preg_match("/^[\\p{L}][\\p{L} .'-]+$/u", $name) !== 1
+                    || $links->count() !== 1 || (int) $links->first()->external_id !== $id) {
+                    return false;
+                }
+
+                continue;
+            }
             if (data_get($entry, 'beneficiary.type') === 'self' && ($links->count() !== 1 || (int) $links->first()->external_id !== $id)) {
                 return false;
             }
@@ -78,7 +90,7 @@ final class GuidedGroupCustomerFlow
         if (! hash_equals('CONFIRMAR GRUPO '.$offer['code'], $answer)) {
             return ['reply' => $this->offerText($offer, $conversation->organization->timezone ?: 'America/Sao_Paulo'), 'handoff' => false];
         }
-        $items = array_map(fn (array $item) => array_intersect_key($item, array_flip(['customer_id', 'service_id', 'professional_id', 'starts_at', 'expected_price', 'expected_duration'])), $offer['items']);
+        $items = array_map(fn (array $item) => array_intersect_key($item, array_flip(['customer_id', 'service_id', 'professional_id', 'starts_at', 'expected_price', 'expected_duration', 'beneficiary_name'])), $offer['items']);
         $group['booking_attempt'] = [
             'offer_id' => $offer['id'],
             'key' => 'group:'.hash('sha256', $conversation->organization_id.':'.$conversation->id.':'.$offer['id']),
