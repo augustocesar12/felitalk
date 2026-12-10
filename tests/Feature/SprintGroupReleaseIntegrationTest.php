@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\ConfirmGuidedGroupBooking;
 use App\Http\Controllers\GuidedGroupBookingController;
+use App\Jobs\ConfirmGuidedGroupBooking;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
@@ -26,7 +26,7 @@ final class SprintGroupReleaseIntegrationTest extends TestCase
 
     public function test_operator_releases_offer_and_customer_confirms_group_through_canonical_event(): void
     {
-        if (! class_exists(GuidedGroupCustomerFlow::class) || ! class_exists(GuidedGroupBookingController::class)) {
+        if (class_exists(GuidedGroupCustomerFlow::class) === false || class_exists(GuidedGroupBookingController::class) === false) {
             $this->markTestSkipped('Requires both sprint scheduling candidates; integrated workflow composes them.');
         }
         Queue::fake();
@@ -67,7 +67,7 @@ final class SprintGroupReleaseIntegrationTest extends TestCase
                     ['starts_at' => $date.'T09:00:00-03:00'], ['starts_at' => $date.'T09:30:00-03:00'],
                 ], 'quote' => ['duration_minutes' => 30, 'price' => '50.00']]),
                 str_ends_with($path, '/appointment-groups') => (function () use ($date, &$calls) {
-                    $calls++;
+                    $calls += 1;
 
                     return Http::response(['data' => [
                         ['id' => '900', 'customer_id' => '501', 'service' => ['id' => '10'], 'professional' => ['id' => '20'], 'starts_at' => $date.'T09:00:00-03:00', 'status' => 'confirmado'],
