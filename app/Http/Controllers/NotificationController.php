@@ -2,6 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Conversation;
+use App\Models\ConversationChange;
+use App\Models\ConversationMessage;
+use App\Services\WhatsApp\ConversationPermissionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -40,6 +44,7 @@ class NotificationController extends Controller
     {
         $validated = $request->validate([
             'since' => ['nullable', 'date'],
+            'attendance_cursor' => ['nullable', 'integer', 'min:0'],
         ]);
 
         $since = isset($validated['since']) ? Carbon::parse($validated['since']) : now()->subMinute();
@@ -54,12 +59,70 @@ class NotificationController extends Controller
             ->reverse()
             ->values();
 
+        $permissions = app(ConversationPermissionService::class);
+        $newNotifications = $newNotifications->filter(function ($notification) use ($request, $permissions) {
+            if (! in_array(data_get($notification->data, 'category'), ['atendimento', 'transferencia'], true) || ! data_get($notification->data, 'meta.conversation_id')) {
+                return true;
+            }
+            $conversation = Conversation::query()->where('organization_id', $request->user()->organization_id)->find(data_get($notification->data, 'meta.conversation_id'));
+
+            return $conversation && $permissions->canReply($request->user(), $conversation);
+        })->values();
+
         return response()->json([
             'unread_count' => $request->user()->unreadNotifications()->count(),
             'recent_notifications' => $recentNotifications->map(fn ($notification) => $this->serializeNotification($notification))->values(),
             'new_notifications' => $newNotifications->map(fn ($notification) => $this->serializeNotification($notification))->values(),
             'polled_at' => now()->toISOString(),
+            'attendance' => $this->attendance($request, $validated['attendance_cursor'] ?? null),
         ]);
+    }
+
+    /** Only generic events for conversations the current user can answer now. */
+    private function attendance(Request $request, ?int $cursor): array
+    {
+        $user = $request->user();
+        $organizationId = (int) $user->organization_id;
+        $permissions = app(ConversationPermissionService::class);
+        $base = ConversationChange::query()->where('organization_id', $organizationId);
+        $latest = (int) (clone $base)->max('id');
+        if (! $user->is_active || $user->isViewer() || ! $user->hasFeature('conversations')) {
+            return ['cursor' => $latest, 'events' => [], 'unread_count' => 0];
+        }
+        $count = (int) $permissions->applyVisibility(Conversation::query()->where('organization_id', $organizationId), $user)->sum('unread_count');
+        if ($cursor === null || $cursor > $latest) {
+            return ['cursor' => $latest, 'events' => [], 'unread_count' => $count];
+        }
+        $changes = (clone $base)->where('id', '>', $cursor)->where('change', 'message.created')
+            ->where('created_at', '>=', now()->subMinutes(2))->orderBy('id')->limit(100)->get();
+        $messages = ConversationMessage::query()->where('organization_id', $organizationId)
+            ->whereIn('id', $changes->pluck('message_id')->filter())->where('direction', 'inbound')
+            ->where('sender_type', 'contact')->whereNull('deleted_at')->get()->keyBy('id');
+        $conversations = Conversation::query()->where('organization_id', $organizationId)
+            ->whereIn('id', $messages->pluck('conversation_id')->unique())->get()->keyBy('id');
+        $events = [];
+        foreach ($changes as $change) {
+            $message = $messages->get($change->message_id);
+            $conversation = $message ? $conversations->get($message->conversation_id) : null;
+            if (! $conversation || (int) $change->conversation_id !== (int) $conversation->id
+                || $conversation->unread_count < 1 || ! $permissions->canReply($user, $conversation)) {
+                continue;
+            }
+            $events[(string) $message->id] = [
+                'id' => 'attendance-message-'.$message->id,
+                'category' => 'mensagem',
+                'conversation_id' => $conversation->id,
+                'direct_url' => route('conversations.show', $conversation),
+                'title' => 'Nova mensagem',
+                'message' => 'Você tem uma nova mensagem no atendimento.',
+            ];
+        }
+
+        return [
+            'cursor' => $changes->count() === 100 ? (int) $changes->last()->id : $latest,
+            'events' => array_values($events),
+            'unread_count' => $count,
+        ];
     }
 
     public function markAllRead(Request $request): RedirectResponse
@@ -80,6 +143,7 @@ class NotificationController extends Controller
             'read_at' => $notification->read_at?->toISOString(),
             'created_at' => $notification->created_at?->toISOString(),
             'category' => $notification->data['category'] ?? 'operacional',
+            'conversation_id' => data_get($notification->data, 'meta.conversation_id'),
             'tone' => $notification->data['tone'] ?? 'blue',
         ];
     }
