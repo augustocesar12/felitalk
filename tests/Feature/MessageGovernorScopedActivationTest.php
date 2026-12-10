@@ -13,12 +13,15 @@ use App\Models\PlatformAuditLog;
 use App\Models\PlatformSetting;
 use App\Models\User;
 use App\Models\WhatsappInstance;
+use App\Services\Messaging\ConversationAutomationState;
 use App\Services\Messaging\DeterministicMessageGovernor;
 use App\Services\Messaging\DomainEventBus;
 use App\Services\Messaging\GovernorConfigurationWriter;
+use App\Services\Messaging\GovernorEvaluationContext;
 use App\Services\Messaging\GovernorMode;
 use App\Services\Messaging\GovernorPolicyId;
 use App\Services\Messaging\GovernorScopeResolver;
+use App\Services\Messaging\HumanPrecedencePolicy;
 use App\Services\Messaging\InboundMessageDTO;
 use App\Services\Messaging\MediaReference;
 use App\Services\Messaging\MessageGovernor;
@@ -27,6 +30,7 @@ use App\Services\Messaging\MessagingProviderRegistry;
 use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessageDTO;
+use App\Services\Messaging\OutboundMessageIntent;
 use App\Services\Messaging\OutboundMessagePriority;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSender;
@@ -43,6 +47,42 @@ use Tests\TestCase;
 class MessageGovernorScopedActivationTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_guided_handoff_notice_is_limited_to_current_unassigned_turn(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Guided handoff notice');
+        $incoming = ConversationMessage::create([
+            'organization_id' => $organization->id, 'conversation_id' => $conversation->id,
+            'department_id' => $conversation->current_department_id, 'whatsapp_instance_id' => $instance->id,
+            'direction' => 'inbound', 'sender_type' => 'contact', 'message_type' => 'text',
+            'contact_phone' => $conversation->contact->phone, 'body' => 'Nome declarado',
+            'status' => 'received', 'received_at' => now(),
+        ]);
+        $outbound = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Resumo para revisão', OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+            ['source' => 'guided_scheduling', 'incoming_message_id' => $incoming->id],
+        );
+        $state = ['stage' => 'group_intake', 'version' => 8, 'last_message_id' => $incoming->id, 'handoff' => true,
+            'group' => ['status' => 'awaiting_human', 'step' => 'complete'],
+            'handoff_notice' => ['message_id' => $outbound->id, 'incoming_message_id' => $incoming->id,
+                'context_version' => 8, 'body_hash' => hash('sha256', $outbound->body), 'expires_at' => now()->addMinutes(5)->timestamp]];
+        $conversation->forceFill(['metadata' => ['guided_scheduling' => $state], 'requires_human' => true, 'bot_enabled' => false])->save();
+        $intent = OutboundMessageIntent::fromMessage($outbound);
+        $policy = app(HumanPrecedencePolicy::class);
+        $context = new GovernorEvaluationContext($conversation->fresh(), ConversationAutomationState::HumanPending);
+        $this->assertTrue($policy->appliesTo($intent));
+        $this->assertNull($policy->evaluate($intent, $context));
+        $this->assertSame('verified_guided_handoff_notice', $context->metadata['policy_exemptions']['human_precedence']);
+        $other = app(OutboundIntentService::class)->createSystemText(
+            $conversation, $outbound->body, OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+            ['source' => 'guided_scheduling', 'human_precedence_exempt' => true],
+        );
+        $this->assertNotNull($policy->evaluate(OutboundMessageIntent::fromMessage($other), $context));
+        $this->assertNotNull($policy->evaluate($intent, new GovernorEvaluationContext($conversation->fresh(), ConversationAutomationState::HumanActive)));
+        $this->assertNotNull($policy->evaluate($intent, new GovernorEvaluationContext($conversation->fresh(), ConversationAutomationState::Closed)));
+        $this->travel(6)->minutes();
+        $this->assertNotNull($policy->evaluate($intent, $context));
+    }
 
     public function test_enforce_evaluation_exception_does_not_send_automation(): void
     {
