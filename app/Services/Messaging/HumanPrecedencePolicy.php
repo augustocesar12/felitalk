@@ -34,6 +34,13 @@ final class HumanPrecedencePolicy implements GovernorPolicy
             );
         }
 
+        if ($context->automationState === ConversationAutomationState::HumanPending
+            && $this->isCurrentGuidedHandoffNotice($intent, $context)) {
+            $context->metadata['policy_exemptions']['human_precedence'] = 'verified_guided_handoff_notice';
+
+            return null;
+        }
+
         if (in_array($context->automationState, [
             ConversationAutomationState::HumanActive,
             ConversationAutomationState::HumanPending,
@@ -46,6 +53,42 @@ final class HumanPrecedencePolicy implements GovernorPolicy
         }
 
         return null;
+    }
+
+    private function isCurrentGuidedHandoffNotice(OutboundMessageIntent $intent, GovernorEvaluationContext $context): bool
+    {
+        $conversation = $context->conversation;
+        $state = (array) data_get($conversation->metadata, 'guided_scheduling', []);
+        $notice = (array) ($state['handoff_notice'] ?? []);
+        $incomingId = (int) ($notice['incoming_message_id'] ?? 0);
+        if ($intent->source !== OutboundMessageSource::Automation
+            || $intent->purpose !== OutboundMessagePurpose::Conversation
+            || ($intent->payload['legacy_source'] ?? null) !== 'guided_scheduling'
+            || $intent->organizationId !== (int) $conversation->organization_id
+            || $intent->conversationId !== (int) $conversation->id
+            || $intent->whatsappInstanceId !== (int) $conversation->whatsapp_instance_id
+            || $conversation->assigned_user_id !== null
+            || $conversation->status === 'closed'
+            || ! $conversation->requires_human || $conversation->bot_enabled
+            || ($state['handoff'] ?? false) !== true
+            || $incomingId < 1
+            || (int) ($state['last_message_id'] ?? 0) !== $incomingId
+            || (int) ($state['version'] ?? 0) !== (int) ($notice['context_version'] ?? -1)
+            || (int) ($notice['message_id'] ?? 0) !== $intent->messageId
+            || (int) ($notice['expires_at'] ?? 0) < now()->timestamp
+            || ! hash_equals((string) ($notice['body_hash'] ?? ''), hash('sha256', (string) $intent->content))) {
+            return false;
+        }
+
+        // Do not interrupt a later customer turn or a human response, even while unassigned.
+        return ! $conversation->messages()
+            ->where('organization_id', $intent->organizationId)
+            ->where('id', '>', $incomingId)
+            ->where(function ($query): void {
+                $query->where('direction', 'inbound')
+                    ->orWhere('outbound_source', OutboundMessageSource::Human->value)
+                    ->orWhere('sender_type', 'attendant');
+            })->exists();
     }
 
     public function appliesTo(OutboundMessageIntent $intent): bool
