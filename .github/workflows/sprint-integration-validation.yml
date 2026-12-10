@@ -1,0 +1,67 @@
+name: Sprint integration validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/sprint-integration-validation.yml'
+      - 'tests/Feature/SprintGroupReleaseIntegrationTest.php'
+      - 'docs/operations/sprint-2026-12-04-closure.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integrated-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      HEALTH_QUEUE_REQUIRED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compose the candidates in the disposable runner (no remote merge)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "Sprint CI"
+          git config user.email "sprint-ci@example.invalid"
+          for sha in ba72320ed61b28e02572803764bd85da4b464a6a c46c53bf840eddee943ae9cf519d659a518b2130 05ea085141fd1fb5fb255b3f01cc925d2ac2fbc2; do
+            git fetch --no-tags origin "$sha"
+            git merge --no-edit --no-ff "$sha"
+          done
+          git log -4 --oneline
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install and configure disposable dependencies
+        run: |
+          composer install --no-interaction --prefer-dist
+          npm ci
+          cp .env.example .env
+          php artisan key:generate
+      - name: Require all integrated scheduling classes
+        run: |
+          test -f app/Services/Scheduling/GuidedGroupCustomerFlow.php
+          test -f app/Http/Controllers/GuidedGroupBookingController.php
+          test -f app/Jobs/ConfirmGuidedGroupBooking.php
+      - name: Integrated regression
+        run: |
+          php artisan test
+          node --test tests/js/*.test.js tests/js/*.test.cjs
+          npm run build
