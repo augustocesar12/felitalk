@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ConfirmGuidedGroupBooking;
 use App\Models\AutomationWebhook;
 use App\Models\Contact;
 use App\Models\Conversation;
@@ -871,6 +872,77 @@ final class GuidedSchedulingTest extends TestCase
         ]);
         $this->step($conversation, $app, 'Queria marcar um corte de cabelo para mim e para o meu pai')->assertJsonPath('stage', 'professional');
         $this->assertNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
+    }
+
+    public function test_semantic_group_extension_starts_only_a_draft_with_matching_context(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['group_intake_enabled' => true, 'group_semantic_v2_enabled' => true],
+        ])]);
+        Http::fake([
+            '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Corte'], ['id' => '11', 'name' => 'Barba']]]),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+        ]);
+        $message = $this->incoming($conversation, 'Quero marcar corte para mim e barba para Carlos');
+        $payload = [
+            'conversation_id' => $conversation->id, 'message_id' => $message->id, 'expected_context_version' => 1,
+            'interpretation' => [
+                'schema_version' => 1, 'intent' => 'scheduling', 'entities' => ['service_query' => 'corte'],
+                'group_semantics' => ['schema_version' => 2, 'requests' => [
+                    ['beneficiary_query' => 'mim', 'service_queries' => ['corte']],
+                    ['beneficiary_query' => 'Carlos', 'service_queries' => ['barba']],
+                ]],
+            ],
+        ];
+        $endpoint = '/api/v1/integrations/guided-scheduling/events';
+        $this->postJson($endpoint, $payload, $this->headers($app))->assertConflict();
+        $payload['expected_context_version'] = 0;
+        $this->postJson($endpoint, $payload, $this->headers($app))->assertOk()->assertJsonPath('stage', 'group_intake');
+        $group = data_get($conversation->fresh()->metadata, 'guided_scheduling.group');
+        $this->assertCount(2, $group['requests']);
+        $this->assertSame('Carlos', $group['requests'][1]['semantic_hints']['beneficiary_query']);
+        $this->assertSame([], $group['requests'][1]['services']);
+        $this->assertArrayNotHasKey('identity', $group['requests'][1]);
+        Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
+    }
+
+    public function test_customer_group_confirmation_requires_exact_code_and_persists_attempt_before_worker(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['group_intake_enabled' => true, 'group_booking_enabled' => true, 'group_customer_confirmation_enabled' => true],
+        ])]);
+        ExternalReference::create(['organization_id' => $organization->id, 'entity_type' => Contact::class,
+            'entity_id' => $conversation->contact_id, 'system' => 'erpro', 'resource_type' => 'customer', 'external_id' => '501']);
+        $starts = now()->addDay()->startOfDay()->addHours(12)->toIso8601String();
+        $items = [
+            ['customer_id' => 501, 'service_id' => 10, 'professional_id' => 20, 'starts_at' => $starts, 'expected_price' => '50.00',
+                'expected_duration' => 30, 'beneficiary' => 'Você', 'service_name' => 'Corte', 'professional_name' => 'A'],
+            ['customer_id' => 502, 'service_id' => 11, 'professional_id' => 21, 'starts_at' => $starts, 'expected_price' => '30.00',
+                'expected_duration' => 30, 'beneficiary' => 'Pai', 'service_name' => 'Barba', 'professional_name' => 'B'],
+        ];
+        $offer = ['id' => (string) Str::uuid(), 'code' => 'AB1234CD', 'released_by' => 7, 'items' => $items, 'expires_at' => now()->addMinutes(5)->toISOString()];
+        $conversation->update(['bot_enabled' => true, 'requires_human' => false, 'metadata' => ['guided_scheduling' => [
+            'stage' => 'group_intake', 'version' => 3, 'updated_at' => now()->toISOString(), 'group' => [
+                'status' => 'customer_offer', 'customer_offer' => $offer, 'requests' => [
+                    ['beneficiary' => ['type' => 'self'], 'identity' => ['status' => 'operator_verified', 'customer_id' => '501']],
+                    ['beneficiary' => ['type' => 'third_party'], 'identity' => ['status' => 'operator_verified', 'customer_id' => '502']],
+                ],
+            ],
+        ]]]);
+        Http::fake(['https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]])]);
+        $this->step($conversation, $app, 'confirmar');
+        Queue::assertNotPushed(ConfirmGuidedGroupBooking::class);
+        $this->assertSame('customer_offer', data_get($conversation->fresh()->metadata, 'guided_scheduling.group.status'));
+        $this->step($conversation, $app, 'CONFIRMAR GRUPO AB1234CD');
+        $state = data_get($conversation->fresh()->metadata, 'guided_scheduling');
+        $this->assertSame('booking_pending', $state['group']['status']);
+        $attempt = $state['group']['booking_attempt'];
+        Queue::assertPushed(ConfirmGuidedGroupBooking::class, fn ($job) => $job->operationKey === $attempt['key']);
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/appointment-groups'));
+        $this->step($conversation, $app, 'CONFIRMAR GRUPO AB1234CD')->assertJsonPath('block_reason', 'group_booking_reconciliation_pending');
+        Queue::assertPushed(ConfirmGuidedGroupBooking::class, 1);
     }
 
     private function structuredPayload(Conversation $conversation, ConversationMessage $message, int $version): array

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\ConfirmGuidedGroupBooking;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
@@ -11,7 +12,9 @@ use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\GuidedAudioInput;
+use App\Services\Scheduling\GuidedGroupCustomerFlow;
 use App\Services\Scheduling\GuidedGroupIntake;
+use App\Services\Scheduling\GuidedGroupSemantics;
 use App\Services\Scheduling\GuidedMessageInterpreter;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use App\Services\Scheduling\ServicesAutomationPolicy;
@@ -68,6 +71,9 @@ final class GuidedSchedulingController extends Controller
             'interpretation.entities.temporal_alternatives.*.period' => ['nullable', 'string', Rule::in(['morning', 'afternoon', 'evening'])],
             'interpretation.entities.temporal_alternatives.*.time' => ['nullable', 'date_format:H:i'],
             'interpretation.entities.temporal_alternatives.*.time_relation' => ['nullable', 'string', Rule::in(['before', 'after', 'exact'])],
+            'expected_context_version' => ['nullable', 'integer', 'min:0'],
+            'interpretation.requires_clarification' => ['nullable', 'boolean'],
+            ...GuidedGroupSemantics::rules(),
         ]);
         abort_if(isset($data['organization_id']) && (int) $data['organization_id'] !== (int) $app->organization_id, 403);
         abort_if(filled($data['event_id'] ?? null) && filled($request->header('Idempotency-Key'))
@@ -83,6 +89,10 @@ final class GuidedSchedulingController extends Controller
             $conversation = Conversation::query()->lockForUpdate()->findOrFail($conversation->id);
             $state = (array) data_get($conversation->metadata, 'guided_scheduling', []);
             $contextVersion = max(0, (int) ($state['version'] ?? 0));
+            if (data_get($state, 'group.status') === 'booking_pending') {
+                return ['status' => 'blocked', 'processed' => false, 'block_reason' => 'group_booking_reconciliation_pending',
+                    'event_id' => $data['event_id'] ?? null];
+            }
             if ($message->id <= (int) ($state['last_message_id'] ?? 0)) {
                 return ['status' => 'duplicate_event', 'processed' => false, 'block_reason' => 'duplicate_event',
                     'stage' => $state['stage'] ?? 'idle', 'event_id' => $data['event_id'] ?? null];
@@ -161,11 +171,30 @@ final class GuidedSchedulingController extends Controller
             $groupIntake = app(GuidedGroupIntake::class);
             $groupEnabled = data_get($conversation->organization->settings, 'services_automation.group_intake_enabled') === true;
             $newGroup = null;
-            if ($groupEnabled && ! $human && ! $consult && ! $catalog && in_array($stage, ['idle', 'home'], true)
+            $proposal = data_get($interpretation, 'group_semantics');
+            $semanticGroupEnabled = $groupEnabled && data_get($conversation->organization->settings, 'services_automation.group_semantic_v2_enabled') === true;
+            $semanticReview = false;
+            if ($semanticGroupEnabled && $proposal !== null && ! $human && ! $consult && ! $catalog
+                && in_array($stage, ['idle', 'home'], true) && $structuredIntent === 'scheduling') {
+                abort_unless(isset($data['expected_context_version']) && (int) $data['expected_context_version'] === $contextVersion, 409, 'stale_context');
+                if (($interpretation['requires_clarification'] ?? false) !== true && app(GuidedGroupSemantics::class)->supported($proposal, $semanticText)) {
+                    $newGroup = $groupIntake->startStructured($proposal, $semanticText, $this->options($conversation, 'services'), (int) $message->id);
+                }
+                $semanticReview = $newGroup === null;
+            }
+            if ($newGroup === null && ! $semanticReview && $groupEnabled && ! $human && ! $consult && ! $catalog && in_array($stage, ['idle', 'home'], true)
                 && $groupIntake->candidate($semanticText)) {
                 $newGroup = $groupIntake->start($semanticText, $this->options($conversation, 'services'), (int) $message->id);
             }
-            if ($stage === GuidedGroupIntake::STAGE && ($human || ! $groupEnabled)) {
+            if ($stage === GuidedGroupIntake::STAGE && data_get($state, 'group.status') === 'customer_offer') {
+                abort_unless($message->sender_type === 'contact' && $input->isCurrent($message), 409, 'stale_group_confirmation');
+                $turn = app(GuidedGroupCustomerFlow::class)->advance($conversation, $state, $human ? 'ATENDENTE' : $semanticText, (int) $message->id);
+                $reply = $turn['reply'];
+                $handoffAfterReply = $turn['handoff'];
+                if ($turn['dispatch'] ?? false) {
+                    ConfirmGuidedGroupBooking::dispatch((int) $conversation->organization_id, (int) $conversation->id, $state['group']['booking_attempt']['key'])->afterCommit();
+                }
+            } elseif ($stage === GuidedGroupIntake::STAGE && ($human || ! $groupEnabled)) {
                 $state['group']['status'] = 'awaiting_human';
                 $handoffAfterReply = true;
                 $reply = 'Vou encaminhar sua solicitação à equipe, preservando as informações já coletadas.';
@@ -177,7 +206,7 @@ final class GuidedSchedulingController extends Controller
                 $reply = $turn['reply'];
                 $handoffAfterReply = $turn['handoff'];
             } elseif ($groupEnabled && ! $human && ! $consult && ! $catalog && $newGroup === null
-                && $groupIntake->explicitGroup($semanticText)) {
+                && ($semanticReview || $groupIntake->explicitGroup($semanticText))) {
                 $state = ['stage' => 'idle', 'group_review' => [
                     'source_message_id' => $message->id,
                     'source_text' => mb_substr($semanticText, 0, 1000),
@@ -190,6 +219,8 @@ final class GuidedSchedulingController extends Controller
                 $conversation->bot_enabled = true;
                 $state = $newGroup;
                 $state['group']['collect_beneficiary_names'] = data_get($conversation->organization->settings, 'services_automation.group_beneficiary_names_enabled') === true;
+                $state['group']['dynamic_edits_enabled'] = data_get($conversation->organization->settings, 'services_automation.group_dynamic_edits_enabled') === true;
+                $state['group']['collect_relationship'] = GuidedGroupCustomerFlow::enabled($conversation);
                 $reply = $groupIntake->prompt($state)['reply'];
             } elseif ($human) {
                 $state = ['stage' => 'idle', 'handoff' => true];

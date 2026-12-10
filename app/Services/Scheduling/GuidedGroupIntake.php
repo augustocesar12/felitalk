@@ -26,6 +26,44 @@ final class GuidedGroupIntake
         return (bool) preg_match('/\b(?:para|pra) mim\b.*\be\b.*\b(?:meu|minha|meus|minhas|para|pra)\b|\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:cortes|agendamentos|reservas|horarios)\b/u', $text);
     }
 
+    public function startStructured(array $proposal, string $text, array $catalog, int $messageId): ?array
+    {
+        if (! app(GuidedGroupSemantics::class)->supported($proposal, $text)) {
+            return null;
+        }
+        $requests = [];
+        foreach ($proposal['requests'] as $index => $item) {
+            $query = $this->normalize($item['beneficiary_query']);
+            $type = in_array($query, ['mim', 'eu', 'para mim', 'pra mim'], true) ? 'self' : 'unspecified';
+            $label = $type === 'self' ? 'você' : 'pessoa '.($index + 1);
+            $suggested = [];
+            foreach ($item['service_queries'] as $serviceQuery) {
+                $service = $this->interpreter->service($serviceQuery, $catalog);
+                $service = $service ? $this->catalogItem($service) : null;
+                if ($service === null) {
+                    $suggested = [];
+                    break;
+                }
+                $suggested[(string) $service['id']] = $service;
+            }
+            $entry = $this->request($messageId, $index + 1, $type, $label, array_values($suggested));
+            // All semantic hints are unconfirmed. No IDs or dates come from AI.
+            $entry['semantic_hints'] = [
+                'beneficiary_query' => $item['beneficiary_query'],
+                'service_queries' => $item['service_queries'],
+                'professional_query' => $item['professional_query'] ?? null,
+                'date_expression' => $item['date_expression'] ?? null,
+                'period' => $item['period'] ?? null,
+            ];
+            $requests[] = $entry;
+        }
+
+        return $this->draft($requests, $text, $catalog, $messageId, [
+            'same_day' => $proposal['same_day'] ?? null,
+            'time_relationship' => $proposal['time_relationship'] ?? null,
+        ]);
+    }
+
     /** A deliberately bounded intake: no customer creation or appointment writes. */
     public function start(string $text, array $catalog, int $messageId): ?array
     {
@@ -71,6 +109,11 @@ final class GuidedGroupIntake
             return null;
         }
 
+        return $this->draft($requests, $text, $catalog, $messageId);
+    }
+
+    private function draft(array $requests, string $text, array $catalog, int $messageId, array $hints = []): array
+    {
         return [
             'stage' => self::STAGE,
             'group' => [
@@ -78,6 +121,7 @@ final class GuidedGroupIntake
                 'status' => 'collecting',
                 'source_message_id' => $messageId,
                 'source_text' => mb_substr($text, 0, 1000),
+                'semantic_hints' => $hints,
                 'same_day' => count($requests) === 1 ? true : null,
                 'shared_date' => null,
                 'active_index' => 0,
@@ -93,6 +137,9 @@ final class GuidedGroupIntake
     {
         $group = &$state['group'];
         $answer = $this->normalize($text);
+        if (in_array($group['status'], ['booking_pending', 'confirmed'], true) || isset($group['booking_attempt'])) {
+            return ['reply' => 'A reserva está em revisão ou já foi registrada. A equipe precisa tratar qualquer alteração.', 'handoff' => true];
+        }
         if (in_array($answer, ['cancelar', 'sair', 'desistir'], true)) {
             $group['status'] = 'cancelled';
             $state['stage'] = 'idle';
@@ -101,6 +148,13 @@ final class GuidedGroupIntake
         }
         if ($group['status'] !== 'collecting') {
             return ['reply' => 'Sua solicitação está com a equipe. Nenhum horário foi confirmado automaticamente.', 'handoff' => true];
+        }
+
+        if (($group['dynamic_edits_enabled'] ?? false) === true) {
+            $edit = $this->edit($group, $text, $receivedAt);
+            if ($edit !== null) {
+                return $edit;
+            }
         }
 
         if ($group['step'] === 'same_day') {
@@ -124,6 +178,21 @@ final class GuidedGroupIntake
             }
             $group['shared_date'] = $date;
             $group['step'] = 'service';
+        } elseif ($group['step'] === 'relationship') {
+            $relationship = match (trim($answer, '!.?')) {
+                '1', 'um depois do outro', 'em sequencia', 'consecutivos' => 'consecutive',
+                '2', 'ao mesmo tempo', 'simultaneos', 'mesmo horario' => 'simultaneous',
+                '3', 'independentes', 'qualquer horario', 'horarios independentes' => 'independent',
+                default => null,
+            };
+            if ($relationship === null) {
+                return $this->prompt($state);
+            }
+            if ($relationship === 'simultaneous' && collect($group['requests'])->contains(fn (array $entry) => count($entry['services']) > 1)) {
+                return ['reply' => 'Há pessoas com mais de um serviço. Para esta consulta, escolha 1 — em sequência, ou 3 — horários independentes.', 'handoff' => false];
+            }
+            $group['time_relationship'] = $relationship;
+            $this->finish($group);
         } elseif ($group['step'] === 'beneficiary_name') {
             $name = trim($text, " \t\n\r\0\x0B.!?");
             if (mb_strlen($name) < 3 || mb_strlen($name) > 150
@@ -144,6 +213,8 @@ final class GuidedGroupIntake
             $request['services'] = $services;
             if ($group['same_day']) {
                 $request['date'] = $group['shared_date'];
+                $this->next($group);
+            } elseif (! empty($request['date']) && ($group['dynamic_edits_enabled'] ?? false) === true) {
                 $this->next($group);
             } else {
                 $group['step'] = 'individual_date';
@@ -173,11 +244,93 @@ final class GuidedGroupIntake
                 : 'Qual serviço ou quais serviços você deseja para '.$request['beneficiary']['label'].'?',
             'individual_date' => 'Qual dia você prefere para '.$request['beneficiary']['label'].'?',
             'beneficiary_name' => 'Qual é o nome de '.$request['beneficiary']['label'].' para a equipe identificar o cadastro correto?',
+            'relationship' => "Como prefere organizar os horários?\n1. Um depois do outro\n2. Ao mesmo tempo (um serviço por pessoa)\n3. Horários independentes",
             'complete' => $this->summary($group),
             default => 'Vou encaminhar sua solicitação para a equipe.',
         };
 
         return ['reply' => $reply, 'handoff' => $group['step'] === 'complete'];
+    }
+
+    /** Explicit, target-scoped edits while collecting; never modifies a booking. */
+    private function edit(array &$group, string $text, CarbonImmutable $receivedAt): ?array
+    {
+        $answer = $this->normalize($text);
+        if (! preg_match('/^(?:alterar|mudar|trocar|retirar|remover|tirar|adicionar|incluir|na verdade|meu pai|minha mae)\b/u', $answer)) {
+            return null;
+        }
+        $matches = [];
+        foreach ($group['requests'] as $index => $entry) {
+            $label = $this->normalize($entry['beneficiary']['label']);
+            $aliases = [$label, $this->normalize((string) ($entry['beneficiary']['declared_name'] ?? ''))];
+            if ($entry['beneficiary']['type'] === 'self') {
+                $aliases = [...$aliases, 'mim', 'para mim'];
+            } else {
+                $aliases[] = preg_replace('/^(seu|sua) /', '', $label);
+            }
+            foreach ($aliases as $alias) {
+                if ($alias !== '' && preg_match('/(?<![a-z0-9])'.preg_quote($alias, '/').'(?![a-z0-9])/u', $answer)) {
+                    $matches[$index] = true;
+                }
+            }
+        }
+        // Explicit ordinal is useful for unnamed requests. Never infer a target from active_index.
+        if (preg_match('/\bpessoa\s+([1-6])\b/u', $answer, $ordinal)) {
+            foreach ($group['requests'] as $index => $entry) {
+                if ($entry['beneficiary']['label'] === 'pessoa '.$ordinal[1]) {
+                    $matches[$index] = true;
+                }
+            }
+        }
+        if (count($matches) !== 1) {
+            return ['reply' => 'Qual pessoa deseja alterar? Informe o beneficiário e a mudança em uma mensagem.', 'handoff' => false];
+        }
+        $index = array_key_first($matches);
+        if (preg_match('/^(?:retirar|remover|tirar)\b/u', $answer)) {
+            if ($this->interpreter->service($text, $group['catalog']) !== null) {
+                return ['reply' => 'Deseja retirar somente o serviço ou toda a solicitação dessa pessoa? Informe explicitamente.', 'handoff' => false];
+            }
+            if (count($group['requests']) === 1) {
+                return ['reply' => 'Resta somente uma solicitação. Digite CANCELAR para abandonar o rascunho.', 'handoff' => false];
+            }
+            array_splice($group['requests'], $index, 1);
+        } elseif ($date = $this->singleDate($text, $receivedAt)) {
+            $group['requests'][$index]['date'] = $date;
+            // A single-person edit must not silently change any other date.
+            $group['same_day'] = false;
+            $group['shared_date'] = null;
+        } elseif (preg_match('/^(?:adicionar|incluir|alterar|mudar|trocar)\b/u', $answer)) {
+            $service = $this->interpreter->service($text, $group['catalog']);
+            $item = $service ? $this->catalogItem($service) : null;
+            if ($item === null) {
+                return ['reply' => 'Qual serviço deseja alterar? Informe um serviço do catálogo e o beneficiário.', 'handoff' => false];
+            }
+            $entry = &$group['requests'][$index];
+            $current = $entry['services'] ?: $entry['suggested_services'];
+            $entry['suggested_services'] = preg_match('/^(?:adicionar|incluir)\b/u', $answer)
+                ? array_values(array_column([...$current, $item], null, 'id'))
+                : [$item];
+            $entry['services'] = [];
+            $entry['status'] = 'pending';
+        } else {
+            return ['reply' => 'Informe uma nova data ou serviço para a pessoa escolhida.', 'handoff' => false];
+        }
+
+        // Revisit only unfinished requests. Already collected fields remain intact.
+        foreach ($group['requests'] as $i => $entry) {
+            if ($entry['services'] === [] || empty($entry['date'])) {
+                $group['active_index'] = $i;
+                $group['step'] = $entry['services'] === [] ? 'service' : 'individual_date';
+
+                return ['reply' => 'Atualizei a solicitação. '.$this->prompt(['group' => $group])['reply'], 'handoff' => false];
+            }
+        }
+        $group['active_index'] = count($group['requests']) - 1;
+        $this->next($group);
+        $turn = $this->prompt(['group' => $group]);
+        $turn['reply'] = 'Atualizei a solicitação. '.$turn['reply'];
+
+        return $turn;
     }
 
     private function requestedQuantity(string $text): ?int
@@ -211,12 +364,23 @@ final class GuidedGroupIntake
     {
         $group['requests'][$group['active_index']]['status'] = 'collected';
         $group['active_index']++;
+        if (($group['dynamic_edits_enabled'] ?? false) === true) {
+            foreach ($group['requests'] as $i => $entry) {
+                if ($entry['services'] === [] || empty($entry['date'])) {
+                    $group['active_index'] = $i;
+                    $group['step'] = $entry['services'] === [] ? 'service' : 'individual_date';
+
+                    return;
+                }
+            }
+            $group['active_index'] = count($group['requests']);
+        }
         if ($group['active_index'] >= count($group['requests'])) {
-            $group['step'] = 'complete';
-            $group['status'] = 'awaiting_human';
             if (($group['collect_beneficiary_names'] ?? false) === true) {
                 $group['active_index'] = -1;
                 $this->nextIdentity($group);
+            } else {
+                $this->finish($group);
             }
         } else {
             $group['step'] = 'service';
@@ -236,6 +400,24 @@ final class GuidedGroupIntake
             }
         }
         $group['active_index'] = count($group['requests']);
+        $this->finish($group);
+    }
+
+    private function finish(array &$group): void
+    {
+        if (($group['collect_relationship'] ?? false) === true && ! isset($group['time_relationship'])) {
+            $dates = array_unique(array_column($group['requests'], 'date'));
+            if (count($dates) > 1) {
+                $group['time_relationship'] = 'independent';
+            } elseif (count($group['requests']) > 1) {
+                $group['step'] = 'relationship';
+                $group['status'] = 'collecting';
+
+                return;
+            } else {
+                $group['time_relationship'] = 'consecutive';
+            }
+        }
         $group['step'] = 'complete';
         $group['status'] = 'awaiting_human';
     }
