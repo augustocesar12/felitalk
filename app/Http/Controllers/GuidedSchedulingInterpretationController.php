@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
 use App\Services\Scheduling\GuidedAudioInput;
+use App\Services\Scheduling\GuidedGroupSemantics;
 use App\Services\Scheduling\ServicesAutomationPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -103,6 +104,7 @@ final class GuidedSchedulingInterpretationController extends Controller
             'interpretation.ambiguities.*' => ['string', 'max:100'],
             'interpretation.reference_date' => ['required', 'date_format:Y-m-d'],
             'interpretation.timezone' => ['required', 'timezone:all'],
+            ...GuidedGroupSemantics::rules(),
         ]);
         abort_unless((int) $data['organization_id'] === (int) $app->organization_id, 403);
         abort_if(filled($request->header('Idempotency-Key'))
@@ -163,6 +165,11 @@ final class GuidedSchedulingInterpretationController extends Controller
                     'stage' => $stage,
                     'context_version' => $version,
                 ]);
+            }
+
+            $proposal = data_get($data, 'interpretation.group_semantics');
+            if ($proposal !== null) {
+                abort_unless(app(GuidedGroupSemantics::class)->supported($proposal, (string) $input->text($message)), 422, 'unsupported_group_evidence');
             }
 
             Log::info('guided_scheduling.shadow_interpretation_validated', [

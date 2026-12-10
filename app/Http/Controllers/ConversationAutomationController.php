@@ -91,6 +91,7 @@ final class ConversationAutomationController extends Controller
             $mode = (string) ($data['mode'] ?? 'continue');
             $key = $engine === ServicesAutomationPolicy::ENGINE_V2 ? 'services_context' : 'guided_scheduling';
             $old = (array) ($metadata[$key] ?? []);
+            abort_if(data_get($metadata, 'guided_scheduling.group.status') === 'booking_pending', 409, 'group_booking_reconciliation_pending');
             abort_unless((int) $data['expected_version'] === (int) ($old['version'] ?? 0), 409, 'stale_context');
             if ($engine === ServicesAutomationPolicy::ENGINE_V2) {
                 abort_unless($automation->enabled($locked), 403);
@@ -176,6 +177,7 @@ final class ConversationAutomationController extends Controller
             $contextKey = $engine === ServicesAutomationPolicy::ENGINE_V2 ? 'services_context' : 'guided_scheduling';
             $metadata = $locked->metadata ?? [];
             $old = (array) ($metadata[$contextKey] ?? []);
+            abort_if($data['mode'] === 'automatic' && data_get($metadata, 'guided_scheduling.group.status') === 'booking_pending', 409, 'group_booking_reconciliation_pending');
             if (isset($data['expected_version'])) {
                 abort_unless((int) $data['expected_version'] === (int) ($old['version'] ?? 0), 409, 'stale_context');
             }
