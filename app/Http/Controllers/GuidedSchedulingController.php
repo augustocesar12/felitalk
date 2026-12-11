@@ -16,6 +16,7 @@ use App\Services\Scheduling\GuidedGroupCustomerFlow;
 use App\Services\Scheduling\GuidedGroupIntake;
 use App\Services\Scheduling\GuidedGroupSemantics;
 use App\Services\Scheduling\GuidedMessageInterpreter;
+use App\Services\Scheduling\GuidedSchedulingConsultation;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use App\Services\Scheduling\ServicesAutomationPolicy;
 use Carbon\Carbon;
@@ -186,7 +187,17 @@ final class GuidedSchedulingController extends Controller
                 && $groupIntake->candidate($semanticText)) {
                 $newGroup = $groupIntake->start($semanticText, $this->options($conversation, 'services'), (int) $message->id);
             }
-            if ($stage === GuidedGroupIntake::STAGE && data_get($state, 'group.status') === 'customer_offer') {
+            $consultation = app(GuidedSchedulingConsultation::class);
+            if (! $human && ! $consult && ($stage !== GuidedGroupIntake::STAGE || $groupEnabled)
+                && $consultation->supports($state, $semanticText)
+                && ! filled(data_get($message->payload, 'interactive_reply.id'))) {
+                try {
+                    $reply = $consultation->answer($state, $semanticText, $this->options($conversation, 'services'));
+                } catch (HttpException $exception) {
+                    $reply = 'Não consegui consultar os valores agora. Suas escolhas continuam preservadas.';
+                }
+                $reply .= "\n\n".$this->resumeAfterConsultation($state);
+            } elseif ($stage === GuidedGroupIntake::STAGE && data_get($state, 'group.status') === 'customer_offer') {
                 abort_unless($message->sender_type === 'contact' && $input->isCurrent($message), 409, 'stale_group_confirmation');
                 $turn = app(GuidedGroupCustomerFlow::class)->advance($conversation, $state, $human ? 'ATENDENTE' : $semanticText, (int) $message->id);
                 $reply = $turn['reply'];
@@ -501,6 +512,21 @@ final class GuidedSchedulingController extends Controller
         }, 3);
 
         return response()->json($result);
+    }
+
+    private function resumeAfterConsultation(array $state): string
+    {
+        return match ($state['stage'] ?? null) {
+            GuidedGroupIntake::STAGE => app(GuidedGroupIntake::class)->prompt($state)['reply'],
+            'service' => $this->menu('Qual serviço você deseja agendar?', (array) ($state['services'] ?? [])),
+            'professional' => $this->menu('Com qual profissional?', (array) ($state['professionals'] ?? [])),
+            'date' => 'Continuando: qual data você prefere?',
+            'date_alternative' => $this->temporalAlternativesMenu((array) ($state['temporal_alternatives'] ?? []), $state['service_query'] ?? null),
+            'slot' => $this->showSlotPage($state, (int) ($state['slot_page'] ?? 0)),
+            'confirm' => 'Sua escolha permanece pendente. Responda CONFIRMAR para reservar o horário selecionado ou CANCELAR para sair.',
+            'resume' => "Você tem um agendamento em andamento.\n1. Continuar\n2. Começar novamente\n3. Falar com a equipe",
+            default => 'Vamos continuar seu agendamento.',
+        };
     }
 
     private function reception(Conversation $conversation, bool $consult): string
