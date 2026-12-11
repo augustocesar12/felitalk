@@ -49,5 +49,24 @@
         <p>Nenhum perfil para este nicho.</p>
     @endforelse
 </section>
+<section class="panel">
+    <h2>Exportar candidato de agendamento para homologação</h2>
+    <p>Versão 1.10.0-homologation.1. Reutiliza o fluxo versionado para barbearia, salão e manicure, com organização e aplicação técnica próprias. Não instala, publica ou ativa o workflow.</p>
+    <form method="POST" action="{{ route('platform.automations.templates.service-scheduling.export') }}" class="stack-form">
+        @csrf
+        <label for="template_organization">Empresa</label>
+        <select id="template_organization" name="organization_id" required>
+            <option value="">Selecione a empresa</option>
+            @foreach($templateOrganizations as $organization)
+                <option value="{{ $organization->id }}" @selected((string) old('organization_id') === (string) $organization->id)>{{ $organization->name }}</option>
+            @endforeach
+        </select>
+        <label for="template_client_id">Client ID da aplicação de integração desta empresa</label>
+        <input id="template_client_id" name="client_id" maxlength="190" required value="{{ old('client_id') }}" autocomplete="off">
+        <small class="field-hint">Use o identificador da aplicação cadastrada em Empresas. Não informe o segredo, token ou chave HMAC neste formulário.</small>
+        <button type="submit">Gerar JSON inativo para homologação</button>
+    </form>
+    <p>Após importar, configure credenciais próprias no n8n, mantenha os gates desligados, teste em homologação e use o cadastro de receptores da empresa. Só publique após validação funcional e aprovação operacional.</p>
+</section>
 <section class="panel"><h2>Próximo passo</h2><p>Depois de autorizar o domínio, abra <a href="{{ route('platform.organizations') }}">Empresas</a>, selecione o cliente e configure módulo, receptor, credenciais e motor. Mantenha o motor interno até concluir a homologação.</p></section>
 @endsection
