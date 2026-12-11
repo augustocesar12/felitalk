@@ -124,6 +124,8 @@ final class OutboundDispatchService
                 'would_decision' => GovernorDecisionType::Suppress->value,
                 'reason' => $shadow['reason'],
                 'governor_policy_version' => $shadow['policy_version'],
+                ...($shadow['policy'] === GovernorPolicyId::AntiLoop->value && isset($decision->metadata['anti_loop_context'])
+                    ? ['anti_loop_context' => $decision->metadata['anti_loop_context']] : []),
                 'configuration' => $decision->metadata['governor_resolution'] ?? null,
             ]);
         }

@@ -99,6 +99,9 @@ final class AntiLoopPolicy implements GovernorPolicy
         return GovernorDecision::suppress(GovernorReasonCode::AntiLoopDetected, self::VERSION, [
             'anti_loop_until' => $now->copy()->addSeconds(self::PAUSE_SECONDS)->toISOString(),
             'window_seconds' => self::WINDOW_SECONDS,
+            'anti_loop_context' => AntiLoopContextClassifier::classify(
+                $context->conversation->metadata ?? [], $intent->payload, $now->timestamp,
+            ),
         ]);
     }
 
