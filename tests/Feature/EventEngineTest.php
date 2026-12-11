@@ -14,8 +14,11 @@ use App\Models\Department;
 use App\Models\DomainEvent;
 use App\Models\EventDelivery;
 use App\Models\IntegrationApplication;
+use App\Models\Opportunity;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
+use App\Models\Pipeline;
+use App\Models\PipelineStage;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Billing\ErproLicenseService;
@@ -127,17 +130,90 @@ class EventEngineTest extends TestCase
     public function test_crm_command_is_idempotent_and_same_conversation_events_are_ordered(): void
     {
         [$org, $conversation, $client] = $this->fixture();
-        $data = ['type' => 'opportunity.create', 'conversation_id' => $conversation->id, 'title' => 'Interesse'];
-        $this->postJson('/api/v1/integrations/commands', $data, $this->headers($client))->assertStatus(202);
-        $this->postJson('/api/v1/integrations/commands', $data, $this->headers($client))->assertStatus(202);
-        $this->assertDatabaseCount('crm_opportunities', 1);
+        $pipeline = Pipeline::query()->create([
+            'organization_id' => $org->id, 'name' => 'Comercial', 'is_default' => true,
+        ]);
+        $stage = PipelineStage::query()->create([
+            'organization_id' => $org->id, 'pipeline_id' => $pipeline->id,
+            'name' => 'Novo', 'key' => 'new', 'default_probability' => 10,
+        ]);
+        $data = [
+            'type' => 'opportunity.create', 'conversation_id' => $conversation->id,
+            'title' => 'Interesse', 'value' => 125000,
+        ];
+        $firstResponse = $this->postJson('/api/v1/integrations/commands', $data, $this->headers($client))->assertStatus(202);
+        $this->postJson('/api/v1/integrations/commands', $data, $this->headers($client))->assertStatus(202)
+            ->assertExactJson($firstResponse->json());
+        $this->assertDatabaseCount('opportunities', 1);
+        $this->assertDatabaseCount('crm_opportunities', 0);
+        $opportunity = Opportunity::query()->sole();
+        $this->assertSame($pipeline->id, $opportunity->pipeline_id);
+        $this->assertSame($stage->id, $opportunity->pipeline_stage_id);
+        $this->assertSame($conversation->id, $opportunity->conversation_id);
+        $this->assertSame(125000, $opportunity->estimated_value);
+        $this->assertSame($client->id, $opportunity->metadata['integration_application_id']);
+        $this->assertDatabaseHas('opportunity_activities', [
+            'opportunity_id' => $opportunity->id, 'actor_id' => null, 'type' => 'created',
+        ]);
+        $this->assertDatabaseHas('audit_trails', [
+            'organization_id' => $org->id, 'entity_id' => $opportunity->id,
+            'action' => 'opportunity.created', 'source' => 'integration',
+        ]);
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        $this->actingAs($user)->get('/opportunities')->assertOk()->assertSee('Interesse');
         $first = DomainEvent::sole();
+        $this->assertSame('opportunities', $first->payload['opportunity_type']);
         $second = app(DomainEventBus::class)->record($org->id, $conversation->id, 'test', [], 'second');
         (new ProcessDomainEvent($second->id))->handle();
         $this->assertSame('pending', $second->fresh()->status);
         (new ProcessDomainEvent($first->id))->handle();
         (new ProcessDomainEvent($second->id))->handle();
         $this->assertSame('completed', $second->fresh()->status);
+    }
+
+    public function test_crm_command_requires_an_active_pipeline_without_writing_legacy_data(): void
+    {
+        [, $conversation, $client] = $this->fixture();
+
+        $this->postJson('/api/v1/integrations/commands', [
+            'type' => 'opportunity.create', 'conversation_id' => $conversation->id, 'title' => 'Sem pipeline',
+        ], $this->headers($client))->assertStatus(422)
+            ->assertSee('Configure um pipeline ativo com ao menos uma etapa ativa.');
+
+        $this->assertDatabaseCount('opportunities', 0);
+        $this->assertDatabaseCount('crm_opportunities', 0);
+        $this->assertDatabaseCount('integration_commands', 0);
+        $this->assertDatabaseCount('domain_events', 0);
+    }
+
+    public function test_crm_command_respects_opportunities_entitlement_and_tenant_boundary(): void
+    {
+        [$org, $conversation, $client] = $this->fixture();
+        $pipeline = Pipeline::query()->create(['organization_id' => $org->id, 'name' => 'Comercial']);
+        PipelineStage::query()->create([
+            'organization_id' => $org->id, 'pipeline_id' => $pipeline->id, 'name' => 'Novo', 'key' => 'new',
+        ]);
+        $client->update(['permissions' => ['read']]);
+        $this->postJson('/api/v1/integrations/commands', [
+            'type' => 'opportunity.create', 'conversation_id' => $conversation->id, 'title' => 'Sem permissao',
+        ], $this->headers($client))->assertForbidden();
+
+        $client->update(['permissions' => ['read', 'crm:write']]);
+        $org->update(['settings' => ['feature_entitlements' => ['opportunities' => false]]]);
+
+        $this->postJson('/api/v1/integrations/commands', [
+            'type' => 'opportunity.create', 'conversation_id' => $conversation->id, 'title' => 'Negada',
+        ], $this->headers($client))->assertForbidden();
+
+        $org->update(['settings' => ['feature_entitlements' => ['opportunities' => true]]]);
+        [$otherOrg, $otherConversation] = $this->fixture();
+        $this->postJson('/api/v1/integrations/commands', [
+            'type' => 'opportunity.create', 'conversation_id' => $otherConversation->id, 'title' => 'Outro tenant',
+        ], $this->headers($client, 'tenant-boundary'))->assertNotFound();
+
+        $this->assertNotSame($org->id, $otherOrg->id);
+        $this->assertDatabaseCount('opportunities', 0);
+        $this->assertDatabaseCount('crm_opportunities', 0);
     }
 
     private function fixture(): array
