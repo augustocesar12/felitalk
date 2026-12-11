@@ -952,6 +952,81 @@ final class GuidedSchedulingTest extends TestCase
         Queue::assertPushed(ConfirmGuidedGroupBooking::class, 1);
     }
 
+    public function test_price_questions_preserve_group_intake_and_do_not_select_services(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['group_intake_enabled' => true],
+        ])]);
+        Http::fake([
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+            '*/services' => Http::response(['data' => [
+                ['id' => '10', 'name' => 'Cabelo', 'price' => '40.00', 'duration_minutes' => 30],
+                ['id' => '11', 'name' => 'Barba', 'price' => '30.00', 'duration_minutes' => 20],
+            ]]),
+        ]);
+        $this->step($conversation, $app, 'Quero marcar cabelo para mim e para meu pai')->assertJsonPath('stage', 'group_intake');
+        $this->step($conversation, $app, 'Dias diferentes');
+        $before = data_get($conversation->fresh()->metadata, 'guided_scheduling.group');
+        $reply = $this->step($conversation, $app, 'Quanto custa a barba?')->assertJsonPath('stage', 'group_intake');
+        $this->assertSame($before, data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
+        $body = ConversationMessage::findOrFail($reply->json('reply_message_id'))->body;
+        $this->assertStringContainsString('Barba — R$ 30,00', $body);
+        $this->assertStringContainsString('20 min', $body);
+        $this->assertStringContainsString('Para você, posso considerar Cabelo?', $body);
+        $this->step($conversation, $app, 'Barba');
+        $before = data_get($conversation->fresh()->metadata, 'guided_scheduling.group');
+        $total = $this->step($conversation, $app, 'Quanto fica tudo?')->assertJsonPath('stage', 'group_intake');
+        $this->assertSame($before, data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
+        $body = ConversationMessage::findOrFail($total->json('reply_message_id'))->body;
+        $this->assertStringContainsString('Subtotal dos beneficiários com valores conhecidos: R$ 30,00', $body);
+        $this->assertStringContainsString('serviços ainda não escolhidos', $body);
+        $this->step($conversation, $app, 'amanhã');
+        $this->assertSame('service', data_get($conversation->fresh()->metadata, 'guided_scheduling.group.step'));
+        $this->assertSame(1, data_get($conversation->fresh()->metadata, 'guided_scheduling.group.active_index'));
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST' && str_contains($request->url(), '/appointments'));
+    }
+
+    public function test_price_question_keeps_individual_service_and_professional_stage_even_if_catalog_intent(): void
+    {
+        [, $conversation, $app] = $this->fixture();
+        Http::fake([
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+            '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Cabelo', 'price' => '45.00']]]),
+            '*/professionals*' => Http::response(['data' => [['id' => '20', 'name' => 'Lucas']]]),
+        ]);
+        $this->step($conversation, $app, 'Quero marcar cabelo')->assertJsonPath('stage', 'professional');
+        $before = data_get($conversation->fresh()->metadata, 'guided_scheduling');
+        $reply = $this->stepWithInterpretation($conversation, $app, 'Qual o valor do cabelo?', [
+            'schema_version' => 1, 'intent' => 'catalog', 'entities' => ['service_query' => 'cabelo'],
+        ])->assertOk()->assertJsonPath('stage', 'professional');
+        $after = data_get($conversation->fresh()->metadata, 'guided_scheduling');
+        $this->assertSame($before['service'], $after['service']);
+        $this->assertSame($before['professionals'], $after['professionals']);
+        $this->assertStringContainsString('R$ 45,00', ConversationMessage::findOrFail($reply->json('reply_message_id'))->body);
+        $this->step($conversation, $app, '1')->assertJsonPath('stage', 'date');
+    }
+
+    public function test_unavailable_catalog_during_price_question_does_not_advance_group(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['group_intake_enabled' => true],
+        ])]);
+        Http::fake([
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+            '*/services' => Http::sequence()
+                ->push(['data' => [['id' => '10', 'name' => 'Cabelo', 'price' => '45.00']]])
+                ->push([], 503),
+        ]);
+        $this->step($conversation, $app, 'Quero marcar cabelo para mim e para meu pai');
+        $this->step($conversation, $app, 'Dias diferentes');
+        $before = data_get($conversation->fresh()->metadata, 'guided_scheduling.group');
+        $reply = $this->step($conversation, $app, 'Quanto custa o cabelo?')->assertJsonPath('stage', 'group_intake');
+        $this->assertSame($before, data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
+        $this->assertStringContainsString('Não consegui consultar os valores agora', ConversationMessage::findOrFail($reply->json('reply_message_id'))->body);
+    }
+
     private function structuredPayload(Conversation $conversation, ConversationMessage $message, int $version): array
     {
         return [
