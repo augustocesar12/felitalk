@@ -19,7 +19,7 @@ final class GuidedSchedulingConsultation
         }
         $text = $this->normalize($text);
 
-        return preg_match('/\b(?:quanto\s+(?:custa|fica|sai|e|vou pagar|tempo\s+(?:leva|demora|dura))|(?:qual|quais)\b[^?!.]{0,60}\b(?:precos?|valores?|duracao)|(?:precos?|valores?|duracao)\s+(?:d[eoas]|para)|tabela\s+de\s+(?:precos|valores))\b/u', $text) === 1
+        return preg_match('/\b(?:quanto\s+(?:custa|fica|sai|e|vou pagar|tempo\s+(?:leva|demora|dura))|(?:qual|quais)\b[^?!.]{0,60}\b(?:precos?|valor(?:es)?|duracao)|(?:precos?|valor(?:es)?|duracao)\s+(?:d[eoas]|para)|tabela\s+de\s+(?:precos|valores))\b/u', $text) === 1
             || in_array(trim($text, ' ?!.:'), ['preco', 'precos', 'valor', 'valores', 'servicos e valores', 'catalogo', 'servicos', 'duracao'], true);
     }
 
