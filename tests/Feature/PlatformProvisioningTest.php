@@ -6,7 +6,6 @@ use App\Jobs\RefreshErproLicense;
 use App\Jobs\SendTenantActivationEmails;
 use App\Mail\TenantActivatedMail;
 use App\Mail\TenantAdminInvitationMail;
-use App\Models\Department;
 use App\Models\Organization;
 use App\Models\OrganizationDomain;
 use App\Models\OrganizationLicense;
@@ -182,7 +181,7 @@ class PlatformProvisioningTest extends TestCase
         $manager = app(OnboardingManager::class);
         $manager->start($organization, $admin);
         // Synthetic channel fixture: no connection to Meta or customer account.
-        Department::query()->create(['organization_id' => $organization->id, 'name' => 'Atendimento', 'slug' => 'atendimento', 'is_active' => true]);
+        $this->assertTrue($organization->departments()->where('is_active', true)->exists());
         WhatsappInstance::query()->create([
             'organization_id' => $organization->id, 'name' => 'Canal sintético',
             'provider' => 'whatsapp_cloud_api', 'instance_key' => 'synthetic-meta',
