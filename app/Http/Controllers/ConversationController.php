@@ -911,7 +911,9 @@ class ConversationController extends Controller
             $query->where('current_department_id', $departmentId);
         }
 
-        if ($search !== '') {
+        if (preg_match('/^#([1-9][0-9]{0,17})$/D', $search, $conversationId)) {
+            $query->whereKey((int) $conversationId[1]);
+        } elseif ($search !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('last_message', 'like', "%{$search}%")
                     ->orWhereHas('contact', function ($contactQuery) use ($search) {
@@ -1099,6 +1101,12 @@ class ConversationController extends Controller
     private function applyDeletedContactSearch(Builder $query, string $search): void
     {
         if ($search === '') {
+            return;
+        }
+
+        if (preg_match('/^#([1-9][0-9]{0,17})$/D', $search, $conversationId)) {
+            $query->whereKey((int) $conversationId[1]);
+
             return;
         }
 
