@@ -3,16 +3,19 @@
 namespace App\Http\Controllers;
 
 use App\Models\Conversation;
-use App\Models\CrmOpportunity;
-use App\Services\Messaging\DomainEventBus;
+use App\Models\Pipeline;
+use App\Models\PipelineStage;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
+use App\Services\Opportunities\OpportunityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class IntegrationCommandController extends Controller
 {
+    public function __construct(private readonly OpportunityService $opportunities) {}
+
     public function capabilities(Request $request)
     {
         $client = $request->attributes->get('integration_application');
@@ -57,7 +60,7 @@ class IntegrationCommandController extends Controller
         $key = (string) $request->header('Idempotency-Key');
         abort_unless(preg_match('/^[A-Za-z0-9_.:-]{1,128}$/D', $key), 422, 'Informe Idempotency-Key.');
         $permission = $data['type'] === 'message.send' ? 'messages:send' : 'crm:write';
-        $feature = $data['type'] === 'message.send' ? 'conversations' : 'crm';
+        $feature = $data['type'] === 'message.send' ? 'conversations' : 'opportunities';
         abort_unless(in_array($permission, $client->permissions ?? [], true), 403);
         abort_unless($client->organization->hasFeature($feature), 403, 'Modulo indisponivel.');
         $hash = hash('sha256', json_encode($data, JSON_THROW_ON_ERROR));
@@ -85,10 +88,22 @@ class IntegrationCommandController extends Controller
                 $event = $intents->request($message);
                 $result = ['message_id' => $message->id, 'event_id' => $event->event_id, 'status' => 'pending'];
             } else {
-                $opportunity = CrmOpportunity::create(['organization_id' => $client->organization_id, 'conversation_id' => $conversation->id,
-                    'contact_id' => $conversation->contact_id, 'title' => $data['title'], 'value' => $data['value'] ?? 0,
-                    'stage' => 'new', 'probability' => 0, 'source' => $client->name]);
-                $event = app(DomainEventBus::class)->record($client->organization_id, $conversation->id, 'opportunity.created', ['opportunity_id' => $opportunity->id], 'opportunity:'.$opportunity->id);
+                $pipeline = Pipeline::query()->where('organization_id', $client->organization_id)
+                    ->where('is_active', true)
+                    ->whereHas('stages', fn ($query) => $query
+                        ->where('organization_id', $client->organization_id)
+                        ->where('is_active', true))
+                    ->orderByDesc('is_default')->orderBy('sort_order')->orderBy('id')->first();
+                abort_unless($pipeline, 422, 'Configure um pipeline ativo com ao menos uma etapa ativa.');
+                $stage = PipelineStage::query()->where('organization_id', $client->organization_id)
+                    ->where('pipeline_id', $pipeline->id)->where('is_active', true)
+                    ->orderBy('sort_order')->orderBy('id')->firstOrFail();
+                $created = $this->opportunities->createFromIntegration($conversation, $stage, [
+                    'title' => $data['title'],
+                    'estimated_value' => $data['value'] ?? 0,
+                ], $client->name, $client->id);
+                $opportunity = $created['opportunity'];
+                $event = $created['event'];
                 $result = ['opportunity_id' => $opportunity->id, 'event_id' => $event->event_id, 'status' => 'created'];
             }
             DB::table('integration_commands')->insert(['integration_application_id' => $client->id, 'idempotency_key' => $key,
