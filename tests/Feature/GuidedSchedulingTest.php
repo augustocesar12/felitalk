@@ -959,6 +959,7 @@ final class GuidedSchedulingTest extends TestCase
             'services_automation' => ['group_intake_enabled' => true],
         ])]);
         Http::fake([
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
             '*/services' => Http::response(['data' => [
                 ['id' => '10', 'name' => 'Cabelo', 'price' => '40.00', 'duration_minutes' => 30],
                 ['id' => '11', 'name' => 'Barba', 'price' => '30.00', 'duration_minutes' => 20],
@@ -990,6 +991,7 @@ final class GuidedSchedulingTest extends TestCase
     {
         [, $conversation, $app] = $this->fixture();
         Http::fake([
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
             '*/services' => Http::response(['data' => [['id' => '10', 'name' => 'Cabelo', 'price' => '45.00']]]),
             '*/professionals*' => Http::response(['data' => [['id' => '20', 'name' => 'Lucas']]]),
         ]);
@@ -1011,9 +1013,12 @@ final class GuidedSchedulingTest extends TestCase
         $organization->update(['settings' => array_merge($organization->settings, [
             'services_automation' => ['group_intake_enabled' => true],
         ])]);
-        Http::fake(['*/services' => Http::sequence()
-            ->push(['data' => [['id' => '10', 'name' => 'Cabelo', 'price' => '45.00']]])
-            ->push([], 503)]);
+        Http::fake([
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+            '*/services' => Http::sequence()
+                ->push(['data' => [['id' => '10', 'name' => 'Cabelo', 'price' => '45.00']]])
+                ->push([], 503),
+        ]);
         $this->step($conversation, $app, 'Quero marcar cabelo para mim e para meu pai');
         $this->step($conversation, $app, 'Dias diferentes');
         $before = data_get($conversation->fresh()->metadata, 'guided_scheduling.group');

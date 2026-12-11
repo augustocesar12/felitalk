@@ -188,7 +188,8 @@ final class GuidedSchedulingController extends Controller
                 $newGroup = $groupIntake->start($semanticText, $this->options($conversation, 'services'), (int) $message->id);
             }
             $consultation = app(GuidedSchedulingConsultation::class);
-            if (! $human && ! $consult && $consultation->supports($state, $semanticText)
+            if (! $human && ! $consult && ($stage !== GuidedGroupIntake::STAGE || $groupEnabled)
+                && $consultation->supports($state, $semanticText)
                 && ! filled(data_get($message->payload, 'interactive_reply.id'))) {
                 try {
                     $reply = $consultation->answer($state, $semanticText, $this->options($conversation, 'services'));
