@@ -9,6 +9,7 @@ use App\Models\Organization;
 use App\Models\PlatformAlert;
 use App\Models\PlatformAuditLog;
 use App\Models\PlatformSetting;
+use App\Services\Automation\AutomationTemplateCatalog;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\AutomationOperationsService;
 use App\Services\Messaging\EventCatalog;
@@ -21,7 +22,7 @@ class PlatformAutomationController extends Controller
 {
     private const PERMISSIONS = ['read', 'messages:send', 'crm:write'];
 
-    public function index(AutomationEndpointPolicy $policy, Request $request, \App\Services\Automation\AutomationTemplateCatalog $catalog)
+    public function index(AutomationEndpointPolicy $policy, Request $request, AutomationTemplateCatalog $catalog)
     {
         $recentDeliveries = EventDelivery::where('created_at', '>=', now()->subDay());
         $delivered = (clone $recentDeliveries)->where('status', 'delivered')->count();
