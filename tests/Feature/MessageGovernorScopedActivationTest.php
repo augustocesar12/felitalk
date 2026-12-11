@@ -649,8 +649,25 @@ class MessageGovernorScopedActivationTest extends TestCase
         $this->assertSame('sent', $candidate->status);
         $this->assertSame('shadow_would_suppress', $candidate->governor_reason_code);
         $this->assertTrue($candidate->payload['governor_anti_loop']['shadow']);
+        $this->assertSame('alternating_sequence', $candidate->payload['governor_anti_loop']['context']['classification']);
         $this->assertCount(1, $this->provider->sent);
         $this->assertDatabaseMissing('conversation_messages', ['governor_reason_code' => 'anti_loop_detected']);
+    }
+
+    public function test_anti_loop_shadow_records_recent_reopen_without_blocking(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Anti-loop reopen shadow');
+        $this->enableAntiLoop($organization, $instance, GovernorMode::Shadow);
+        $conversation->update(['metadata' => ['reopened_after_close_at' => now()->subSeconds(30)->toISOString()]]);
+        $this->seedLoop($conversation);
+
+        $candidate = $this->send($conversation, 'Candidate after reopen')->fresh();
+
+        $this->assertSame('sent', $candidate->status);
+        $this->assertSame('shadow_would_suppress', $candidate->governor_reason_code);
+        $this->assertSame('recent_inbound_reopen', data_get($candidate->payload, 'governor_anti_loop.context.classification'));
+        $this->assertCount(1, $this->provider->sent);
+        $this->assertSame(0, $conversation->events()->where('event_type', 'conversation.anti_loop_paused')->count());
     }
 
     public function test_anti_loop_enforce_pauses_only_automation_and_expires_without_extending(): void

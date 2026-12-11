@@ -68,6 +68,24 @@ class ConversationInterfaceTest extends TestCase
             ->assertSee('Maria Silva');
     }
 
+    public function test_conversation_index_searches_exact_hash_id(): void
+    {
+        $conversation = $this->createConversation();
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+
+        $this->actingAs($user)
+            ->get('/conversations?search=%23'.$conversation->id)
+            ->assertOk()
+            ->assertViewHas('conversations', fn ($results) => $results->pluck('id')->all() === [$conversation->id]);
+
+        $this->get('/conversations?search=%23'.($conversation->id + 10000))
+            ->assertOk()
+            ->assertViewHas('conversations', fn ($results) => $results->isEmpty());
+    }
+
     public function test_new_conversation_contact_list_is_not_limited_and_shows_linked_students(): void
     {
         $conversation = $this->createConversation();

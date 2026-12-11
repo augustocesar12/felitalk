@@ -56,6 +56,7 @@ final class GovernorDecisionRecorder
                         'until' => $decision->metadata['anti_loop_until'],
                         'anchor_id' => $decision->metadata['anti_loop_anchor_id'] ?? null,
                         'shadow' => $decision->type === GovernorDecisionType::Allow,
+                        ...(isset($decision->metadata['anti_loop_context']) ? ['context' => $decision->metadata['anti_loop_context']] : []),
                     ] : null,
                 ], static fn (mixed $value): bool => $value !== null)), JSON_THROW_ON_ERROR)
                 : null,
