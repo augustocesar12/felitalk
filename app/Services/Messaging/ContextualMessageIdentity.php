@@ -19,6 +19,20 @@ final class ContextualMessageIdentity
         }
 
         $conversation = $conversation->fresh();
+        if ($family === 'guided_prompt') {
+            $request = filter_var($payload['incoming_message_id'] ?? null, FILTER_VALIDATE_INT);
+            if ($request === false || $request < 1 || ! $this->isApplicable($conversation, $family)
+                || (int) data_get($conversation->metadata, 'guided_scheduling.last_message_id') !== $request
+                || ! $conversation->messages()->where('organization_id', $conversation->organization_id)
+                    ->where('whatsapp_instance_id', $conversation->whatsapp_instance_id)
+                    ->whereKey($request)->where('direction', 'inbound')->where('sender_type', 'contact')
+                    ->where('status', 'received')->whereIn('message_type', ['text', 'audio'])->exists()) {
+                return null;
+            }
+
+            return ['family' => $family, 'context' => $this->snapshot($conversation, $family),
+                'options' => $this->hash($body), 'request' => $request];
+        }
         $lines = preg_split('/\R/u', $body) ?: [];
         $options = array_values(array_filter($lines, static fn ($line) => preg_match('/^\*?\d+[.)]\*?\s/u', trim($line)) === 1));
 
@@ -45,6 +59,14 @@ final class ContextualMessageIdentity
         $metadata = $conversation->metadata ?? [];
 
         return match ($family) {
+            'guided_prompt' => ! $conversation->requires_human && $conversation->bot_enabled
+                && $conversation->assigned_user_id === null
+                && $conversation->status !== 'closed'
+                && data_get($metadata, 'guided_scheduling.handoff') !== true
+                && (int) data_get($metadata, 'guided_scheduling.version') > 0
+                && (in_array(data_get($metadata, 'guided_scheduling.stage'), ['service', 'professional', 'date', 'date_alternative', 'slot', 'confirm'], true)
+                    || (data_get($metadata, 'guided_scheduling.stage') === 'group_intake'
+                        && data_get($metadata, 'guided_scheduling.group.status') === 'collecting')),
             'public_departments' => (bool) ($metadata['awaiting_department_selection'] ?? false),
             'internal_entry' => (bool) ($metadata['awaiting_internal_menu_choice'] ?? false),
             'internal_departments' => (bool) ($metadata['awaiting_internal_department_selection'] ?? false),
@@ -66,6 +88,8 @@ final class ContextualMessageIdentity
 
         return is_array($identity) && $family !== null && ($identity['family'] ?? null) === $family
             && preg_match('/^[a-f0-9]{64}$/D', (string) ($identity['context'] ?? '')) === 1
+            && ($family !== 'guided_prompt' || (is_int($identity['request'] ?? null)
+                && $identity['request'] > 0 && $identity['request'] === (int) ($intent->payload['incoming_message_id'] ?? 0)))
             && preg_match('/^[a-f0-9]{64}$/D', (string) ($identity['options'] ?? '')) === 1
             ? $identity : null;
     }
@@ -77,6 +101,7 @@ final class ContextualMessageIdentity
         }
 
         return match ([$payload['source'] ?? null, $payload['event_type'] ?? null]) {
+            ['guided_scheduling', null] => 'guided_prompt',
             ['department_selection', 'department_selection.prompted'],
             ['department_selection', 'department_selection.invalid'] => 'public_departments',
             ['internal_service', 'internal_service.menu_prompted'],
@@ -101,6 +126,21 @@ final class ContextualMessageIdentity
     private function snapshot(Conversation $conversation, string $family): string
     {
         $metadata = $conversation->metadata ?? [];
+        if ($family === 'guided_prompt') {
+            $state = (array) data_get($metadata, 'guided_scheduling', []);
+
+            return $this->hash([
+                'v' => 1, 'organization' => $conversation->organization_id,
+                'instance' => $conversation->whatsapp_instance_id, 'conversation' => $conversation->id,
+                'department' => $conversation->current_department_id, 'status' => $conversation->status,
+                'assigned_user' => $conversation->assigned_user_id, 'bot_enabled' => $conversation->bot_enabled,
+                'requires_human' => $conversation->requires_human,
+                'stage' => $state['stage'] ?? null, 'version' => $state['version'] ?? null,
+                'generation' => $state['generation'] ?? null, 'last_message_id' => $state['last_message_id'] ?? null,
+                'handoff' => $state['handoff'] ?? null, 'group_status' => data_get($state, 'group.status'),
+                'group_step' => data_get($state, 'group.step'), 'active_index' => data_get($state, 'group.active_index'),
+            ]);
+        }
         $flow = [];
         if ($family !== 'department_greeting') {
             foreach (['awaiting_department_selection', 'awaiting_internal_menu_choice',
