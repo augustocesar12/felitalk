@@ -8,7 +8,12 @@ use Illuminate\Support\Str;
 /** Shared bounded read-only availability search for assisted and automated offers. */
 final class GroupAvailabilitySearch
 {
-    public function __construct(private readonly GroupSlotPlanner $planner) {}
+    private readonly GroupSlotPlanner $planner;
+
+    public function __construct(GroupSlotPlanner $planner)
+    {
+        $this->planner = $planner;
+    }
 
     /**
      * @param callable(string, array): array $get Tenant-scoped, authorized ERPRO reader.
