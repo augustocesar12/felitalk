@@ -30,7 +30,7 @@ final class GroupAvailabilitySearch
         foreach ($jobs as $job) {
             $choices = [];
             $serviceKey = 'p:'.$job['service_id'];
-            if (! array_key_exists($serviceKey, $cache)) {
+            if (array_key_exists($serviceKey, $cache) === false) {
                 $calls += 1;
                 abort_if($calls > $maxCalls, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
                 $cache[$serviceKey] = $get('professionals', ['service_id' => $job['service_id']])['data'] ?? [];
@@ -40,7 +40,7 @@ final class GroupAvailabilitySearch
             foreach (array_slice($professionals, 0, 4) as $professional) {
                 $professionalId = (int) $professional['id'];
                 $key = implode(':', ['a', $job['service_id'], $professionalId, $job['date']]);
-                if (! array_key_exists($key, $cache)) {
+                if (array_key_exists($key, $cache) === false) {
                     $calls += 1;
                     abort_if($calls > $maxCalls, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
                     $cache[$key] = $get('availability', ['service_id' => $job['service_id'], 'professional_id' => $professionalId, 'date' => $job['date']]);
@@ -48,7 +48,7 @@ final class GroupAvailabilitySearch
                 $availability = $cache[$key];
                 $duration = (int) data_get($availability, 'quote.duration_minutes');
                 $price = data_get($availability, 'quote.price');
-                if ($duration < 1 || $duration > 480 || ! is_numeric($price) || $price < 0) {
+                if ($duration < 1 || $duration > 480 || is_numeric($price) === false || $price < 0) {
                     continue;
                 }
                 $slots = $availability['data'] ?? [];
@@ -70,6 +70,7 @@ final class GroupAvailabilitySearch
         }
         $search = $this->planner->combine($candidates, $relationship);
         $offers = array_map(fn (array $items) => ['id' => (string) Str::uuid(), 'items' => $items], $search['plans']);
+
         return ['offers' => $offers, 'limited' => $limited || $search['limited']];
     }
 }
