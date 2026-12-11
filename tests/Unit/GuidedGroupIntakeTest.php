@@ -27,6 +27,42 @@ final class GuidedGroupIntakeTest extends TestCase
         $this->assertSame([11], array_column($state['group']['requests'][1]['services'], 'id'));
     }
 
+    public function test_service_rejection_with_comma_selects_replacement_only_for_current_beneficiary(): void
+    {
+        $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
+        $catalog = [['id' => 10, 'name' => 'Cabelo'], ['id' => 11, 'name' => 'Barba']];
+        $now = CarbonImmutable::parse('2026-12-11 09:00:00', 'America/Sao_Paulo');
+        foreach (['Não, barba', 'não, só barba', 'Não: barba', 'Não; barba'] as $answer) {
+            $state = $intake->start('Quero marcar cabelo para mim e para meu pai', $catalog, 42);
+            $this->assertNotNull($state);
+            $intake->advance($state, 'Dias diferentes', $now);
+            $turn = $intake->advance($state, $answer, $now);
+            $this->assertFalse($turn['handoff'], $answer);
+            $this->assertSame('individual_date', $state['group']['step'], $answer);
+            $this->assertSame([11], array_column($state['group']['requests'][0]['services'], 'id'), $answer);
+            $this->assertSame([], $state['group']['requests'][1]['services'], $answer);
+            $this->assertSame([10], array_column($state['group']['requests'][1]['suggested_services'], 'id'), $answer);
+        }
+    }
+
+    public function test_service_rejection_preserves_unknown_parts_and_multiple_services(): void
+    {
+        $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
+        $catalog = [['id' => 10, 'name' => 'Cabelo'], ['id' => 11, 'name' => 'Barba']];
+        $now = CarbonImmutable::parse('2026-12-11 09:00:00', 'America/Sao_Paulo');
+        $state = $intake->start('Quero marcar cabelo para mim e para meu pai', $catalog, 42);
+        $this->assertNotNull($state);
+        $intake->advance($state, 'Dias diferentes', $now);
+        foreach (['Não', 'Não,', 'Não, barba e serviço inexistente'] as $answer) {
+            $intake->advance($state, $answer, $now);
+            $this->assertSame('service', $state['group']['step'], $answer);
+            $this->assertSame([], $state['group']['requests'][0]['services'], $answer);
+        }
+        $intake->advance($state, 'Não, cabelo e barba', $now);
+        $this->assertSame('individual_date', $state['group']['step']);
+        $this->assertSame([10, 11], array_column($state['group']['requests'][0]['services'], 'id'));
+    }
+
     public function test_single_person_with_multiple_services_and_unrecognized_part(): void
     {
         $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);

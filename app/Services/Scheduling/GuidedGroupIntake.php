@@ -212,9 +212,12 @@ final class GuidedGroupIntake
             $this->nextIdentity($group);
         } elseif ($group['step'] === 'service') {
             $request = &$group['requests'][$group['active_index']];
+            // A standalone rejection before a comma is conversational, not a service.
+            // Keep the remaining text intact so unknown services still block selection.
+            $serviceAnswer = preg_replace('/^nao\s*[,;:]\s*/u', '', $answer, 1);
             $services = in_array(trim($answer, '!.?'), ['sim', 'isso', 'confirmo', 'pode ser'], true)
                 ? $request['suggested_services']
-                : $this->services($text, $group['catalog']);
+                : $this->services($serviceAnswer, $group['catalog']);
             if ($services === []) {
                 return $this->prompt($state);
             }
