@@ -6,6 +6,7 @@ use App\Models\Department;
 use App\Models\User;
 use App\Services\Onboarding\OnboardingManager;
 use App\Services\Onboarding\OnboardingSetupService;
+use App\Services\Onboarding\ProductReadiness;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -24,6 +25,7 @@ class OnboardingController extends Controller
             'organization' => $organization,
             'state' => $state,
             'diagnostics' => $manager->diagnostics($organization),
+            'readiness' => app(ProductReadiness::class)->forUser($user, $state),
             'metaAllowed' => $organization->licensing_status === 'licensed' && $manager->providerAllowed($organization, 'whatsapp_meta'),
             'evolutionAllowed' => $organization->licensing_status === 'licensed' && $manager->providerAllowed($organization, 'evolution'),
             'instances' => $organization->whatsappInstances()->where('is_active', true)->latest()->get(),

@@ -11,19 +11,21 @@ use App\Models\OrganizationLicense;
 use App\Models\OrganizationOnboarding;
 use App\Models\PlatformRegistration;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
-use Illuminate\Support\Carbon;
 use RuntimeException;
 
 final class TenantActivationService
 {
-    /** @param array<string, mixed> $payload */
+    /** @param  array<string, mixed>  $payload */
     public function provision(array $payload, string $eventId): Organization
     {
         $customerId = trim((string) data_get($payload, 'customer.external_id'));
-        if ($customerId === '') throw new RuntimeException('CUSTOMER_ID_REQUIRED');
+        if ($customerId === '') {
+            throw new RuntimeException('CUSTOMER_ID_REQUIRED');
+        }
 
         [$organization, $license, $administrator, $sendInvitation] = DB::transaction(function () use ($payload, $eventId, $customerId) {
             $organization = Organization::query()->where('erpro_customer_external_id', $customerId)->lockForUpdate()->first();
@@ -96,7 +98,9 @@ final class TenantActivationService
         $attributes = [];
         foreach ($map as $field => $path) {
             $incoming = $this->nonBlank(data_get($payload, $path));
-            if ($incoming !== null && ($isNew || blank($organization->{$field}))) $attributes[$field] = $incoming;
+            if ($incoming !== null && ($isNew || blank($organization->{$field}))) {
+                $attributes[$field] = $incoming;
+            }
         }
 
         return $attributes;
@@ -117,6 +121,8 @@ final class TenantActivationService
             'credentials' => [],
             'status' => (string) data_get($payload, 'license.status', 'pending'),
             'snapshot' => [
+                'schema_version' => is_array(data_get($payload, 'commercial_contract.entitlements')) ? 2 : 1,
+                'commercial_contract' => $active && is_array($payload['commercial_contract'] ?? null) ? $payload['commercial_contract'] : [],
                 'valid' => $active, 'reason' => $active ? 'provisioned' : 'license_denied',
                 'deployment_type' => 'saas_multitenant', 'status' => data_get($payload, 'license.status'),
                 'customer' => data_get($payload, 'customer'), 'tenant' => ['external_id' => $organization->licensing_external_id],
@@ -134,11 +140,17 @@ final class TenantActivationService
     {
         $email = strtolower(trim((string) data_get($payload, 'administrator.email')));
         $name = trim((string) data_get($payload, 'administrator.name'));
-        if ($email === '' && $name === '') return null;
-        if ($email === '' || $name === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) throw new RuntimeException('ADMINISTRATOR_INVALID');
+        if ($email === '' && $name === '') {
+            return null;
+        }
+        if ($email === '' || $name === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new RuntimeException('ADMINISTRATOR_INVALID');
+        }
 
         $existing = User::query()->where('email', $email)->first();
-        if ($existing && $existing->organization_id !== $organization->id) throw new RuntimeException('ADMIN_EMAIL_CONFLICT');
+        if ($existing && $existing->organization_id !== $organization->id) {
+            throw new RuntimeException('ADMIN_EMAIL_CONFLICT');
+        }
 
         if (! $existing) {
             $existing = User::query()->create([
@@ -157,12 +169,18 @@ final class TenantActivationService
     {
         $type = (string) data_get($payload, 'access_domain.type', 'canonical');
         $host = strtolower(trim((string) data_get($payload, 'access_domain.hostname')));
-        if ($type === 'canonical' || $host === '') return;
+        if ($type === 'canonical' || $host === '') {
+            return;
+        }
         if (! in_array($type, ['managed_subdomain', 'custom'], true)
-            || ! filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) throw new RuntimeException('DOMAIN_INVALID');
+            || ! filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+            throw new RuntimeException('DOMAIN_INVALID');
+        }
 
         $conflict = OrganizationDomain::query()->where('domain', $host)->where('organization_id', '!=', $organization->id)->exists();
-        if ($conflict) throw new RuntimeException('DOMAIN_ALREADY_ASSIGNED');
+        if ($conflict) {
+            throw new RuntimeException('DOMAIN_ALREADY_ASSIGNED');
+        }
         OrganizationDomain::query()->where('organization_id', $organization->id)->update(['is_primary' => false]);
         OrganizationDomain::query()->updateOrCreate(['organization_id' => $organization->id, 'domain' => $host], [
             'type' => $type, 'verification_token' => Str::random(48), 'status' => 'pending_verification',
@@ -173,11 +191,17 @@ final class TenantActivationService
     private function nonBlank(mixed $value): ?string
     {
         $value = trim((string) $value);
+
         return $value !== '' ? $value : null;
     }
 
     private function licenseStatus(string $status): string
     {
-        return match ($status) { 'active', 'trial' => 'licensed', 'suspended' => 'suspended', 'revoked', 'cancelled', 'expired' => 'revoked', default => 'pending_activation' };
+        return match ($status) {
+            'active', 'trial' => 'licensed',
+            'suspended' => 'suspended',
+            'revoked', 'cancelled', 'expired' => 'revoked',
+            default => 'pending_activation',
+        };
     }
 }

@@ -9,6 +9,7 @@ use App\Models\PlatformAuditLog;
 use App\Models\WhatsappInstance;
 use App\Services\Mobile\MobileAccessPolicy;
 use App\Services\Onboarding\OnboardingManager;
+use App\Services\Onboarding\ProductReadiness;
 use App\Services\WhatsApp\ConversationPermissionService;
 use App\Services\WhatsApp\MetaEmbeddedSignupService;
 use Illuminate\Http\JsonResponse;
@@ -59,7 +60,7 @@ final class MobileOperationsController extends Controller
         return response()->json($this->onboardingPayload(
             $onboarding->state($organization),
             $onboarding->diagnostics($organization),
-        ));
+        ) + ['readiness' => app(ProductReadiness::class)->forUser($request->user(), $onboarding->state($organization))]);
     }
 
     public function startOnboarding(Request $request, OnboardingManager $onboarding): JsonResponse
