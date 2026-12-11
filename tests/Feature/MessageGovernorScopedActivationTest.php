@@ -48,6 +48,50 @@ class MessageGovernorScopedActivationTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_guided_prompts_are_distinct_by_turn_and_obsolete_after_progress(): void
+    {
+        [$organization, $instance, $conversation] = $this->fixture('Guided repeated prompt');
+        $this->enableDuplicate($organization, $instance);
+        $create = function (int $version) use ($organization, $instance, $conversation): array {
+            $incoming = ConversationMessage::create([
+                'organization_id' => $organization->id, 'conversation_id' => $conversation->id,
+                'department_id' => $conversation->current_department_id, 'whatsapp_instance_id' => $instance->id,
+                'direction' => 'inbound', 'sender_type' => 'contact', 'message_type' => 'text',
+                'contact_phone' => $conversation->contact->phone, 'body' => 'Resposta incompleta',
+                'status' => 'received', 'received_at' => now(),
+            ]);
+            $conversation->forceFill(['requires_human' => false, 'bot_enabled' => true, 'metadata' => [
+                'guided_scheduling' => ['stage' => 'group_intake', 'version' => $version,
+                    'last_message_id' => $incoming->id, 'group' => ['status' => 'collecting', 'step' => 'service', 'active_index' => 0]],
+            ]])->save();
+            $outbound = app(OutboundIntentService::class);
+            $make = fn () => $outbound->createSystemText($conversation, 'Para você, posso considerar Cabelo?',
+                OutboundMessageSource::Automation, OutboundMessagePurpose::Conversation,
+                ['source' => 'guided_scheduling', 'incoming_message_id' => $incoming->id],
+                idempotencyKey: 'guided-scheduling:'.$conversation->id.':'.$incoming->id);
+
+            return [$make(), $make()];
+        };
+        [$first, $replay] = $create(1);
+        $this->assertSame($first->id, $replay->id);
+        $this->assertSame('guided_prompt', data_get($first->payload, 'contextual_identity.family'));
+        $dispatch = fn ($message) => app(TenantContext::class)->run($organization->id,
+            fn () => app(OutboundDispatchService::class)->dispatch($message));
+        $dispatch($first);
+        $this->assertSame('sent', $first->fresh()->status);
+        [$second] = $create(2);
+        $dispatch($second);
+        $this->assertSame('sent', $second->fresh()->status);
+        [$obsolete] = $create(3);
+        [$current] = $create(4);
+        $dispatch($obsolete);
+        $this->assertSame('suppressed', $obsolete->fresh()->status);
+        $this->assertSame('context_obsolete', $obsolete->fresh()->governor_reason_code);
+        $dispatch($current);
+        $this->assertSame('sent', $current->fresh()->status);
+        $this->assertCount(3, $this->provider->sent);
+    }
+
     public function test_guided_handoff_notice_is_limited_to_current_unassigned_turn(): void
     {
         [$organization, $instance, $conversation] = $this->fixture('Guided handoff notice');

@@ -61,6 +61,7 @@ final readonly class OutboundMessageIntent
                 'event_type' => data_get($message->payload, 'event_type'),
                 'payment_id' => data_get($message->payload, 'payment_id'),
                 'appointment_id' => data_get($message->payload, 'appointment_id'),
+                'incoming_message_id' => data_get($message->payload, 'incoming_message_id'),
                 'contextual_identity' => data_get($message->payload, 'contextual_identity'),
                 'has_media' => $message->message_type !== 'text',
                 // Only the internal closing-message producer may request this
