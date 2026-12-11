@@ -142,6 +142,64 @@ class PlatformProvisioningTest extends TestCase
         $this->actingAs($admin)->get(route('onboarding.show'))->assertOk()->assertSee('Vamos preparar o FeliTalk');
     }
 
+    public function test_mobile_customer_can_use_invited_account_after_web_onboarding_without_agenda(): void
+    {
+        Mail::fake();
+        config()->set('app.url', 'https://atendimento.erpro.cloud');
+        $this->signedPost($this->applicationPayload())->assertOk();
+        $payload = $this->tenantPayload('active');
+        $payload['entitlements'] = ['attendance' => true, 'mobile.access' => true, 'whatsapp_meta' => true, 'scheduling.enabled' => false, 'automation' => false];
+        $payload['commercial_contract'] = ['schema_version' => 2, 'entitlements' => $payload['entitlements']];
+        $this->signedPost($payload)->assertOk();
+        $organization = Organization::query()->sole();
+        $admin = User::query()->where('email', 'admin@cliente.test')->sole();
+        (new SendTenantActivationEmails($organization->id, $admin->id, $organization->email))->handle(app(PlatformBrevoMailService::class));
+        $setupUrl = null;
+        Mail::assertSent(TenantAdminInvitationMail::class, function ($mail) use (&$setupUrl) {
+            $setupUrl = $mail->setupUrl;
+            return $mail->user->email === 'admin@cliente.test';
+        });
+        $this->assertNotNull($setupUrl);
+        $password = 'SyntheticPassword-2026!';
+        $this->post('/reset-password', [
+            'token' => rawurldecode(basename(parse_url($setupUrl, PHP_URL_PATH))),
+            'email' => $admin->email, 'password' => $password, 'password_confirmation' => $password,
+        ])->assertSessionHasNoErrors();
+        $admin->refresh();
+        $this->assertTrue($admin->hasVerifiedEmail());
+
+        $manager = app(\App\Services\Onboarding\OnboardingManager::class);
+        $manager->start($organization, $admin);
+        // Synthetic channel fixture: no connection to Meta or customer account.
+        \App\Models\WhatsappInstance::query()->create([
+            'organization_id' => $organization->id, 'name' => 'Canal sintético',
+            'provider' => 'whatsapp_cloud_api', 'instance_key' => 'synthetic-meta',
+            'base_url' => 'https://graph.facebook.com', 'api_key' => '', 'status' => 'connected', 'is_active' => true,
+            'settings' => ['cloud_api_phone_number_id' => '123', 'cloud_api_webhook_url' => 'https://example.test/webhook'],
+        ]);
+        $state = $manager->state($organization);
+        $state->forceFill(['metadata' => array_merge($state->metadata ?? [], ['operations_saved_at' => now()->toIso8601String()])])->save();
+        foreach (['organization', 'channel', 'departments', 'team', 'operations'] as $step) {
+            $manager->completeStep($organization, $admin, $step);
+        }
+        $this->actingAs($admin)->post(route('onboarding.complete'))->assertSessionHasNoErrors();
+        $this->assertSame('completed', $manager->state($organization)->status);
+        \Illuminate\Support\Facades\Auth::guard('web')->logout();
+        $this->app['auth']->forgetGuards();
+        $token = $this->postJson('/api/v1/mobile/login', [
+            'email' => $admin->email, 'password' => $password, 'device_name' => 'Homologação',
+        ])->assertOk()->json('token');
+        $this->assertNotEmpty($token);
+        $headers = ['Authorization' => 'Bearer '.$token];
+        $this->getJson('/api/v1/mobile/onboarding', $headers)->assertOk()
+            ->assertJsonPath('readiness.base_setup_completed', true)
+            ->assertJsonPath('readiness.capabilities.mobile.status', 'ready')
+            ->assertJsonPath('readiness.capabilities.scheduling.status', 'unavailable');
+        $this->getJson('/api/v1/mobile/home', $headers)->assertOk();
+        $this->getJson('/api/v1/mobile/scheduling/professionals', $headers)->assertForbidden();
+        Queue::assertPushed(SendTenantActivationEmails::class, 1);
+    }
+
     private function applicationPayload(): array
     {
         return ['schema_version' => 1, 'event_type' => 'application.register', 'occurred_at' => now()->toIso8601String(),
