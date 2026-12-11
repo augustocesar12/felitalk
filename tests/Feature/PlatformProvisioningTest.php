@@ -173,7 +173,8 @@ class PlatformProvisioningTest extends TestCase
         // Synthetic channel fixture: no connection to Meta or customer account.
         \App\Models\WhatsappInstance::query()->create([
             'organization_id' => $organization->id, 'name' => 'Canal sintético',
-            'provider' => 'whatsapp_cloud_api', 'status' => 'connected', 'is_active' => true,
+            'provider' => 'whatsapp_cloud_api', 'instance_key' => 'synthetic-meta',
+            'base_url' => 'https://graph.facebook.com', 'api_key' => '', 'status' => 'connected', 'is_active' => true,
             'settings' => ['cloud_api_phone_number_id' => '123', 'cloud_api_webhook_url' => 'https://example.test/webhook'],
         ]);
         $state = $manager->state($organization);
