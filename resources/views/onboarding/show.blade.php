@@ -84,6 +84,20 @@
     @if(session('error'))<div class="alert alert-danger">{{ session('error') }}</div>@endif
     @if($errors->any())<div class="alert alert-danger"><ul style="margin:0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
 
+    <section class="erpro-card" style="margin:18px 0;padding:20px">
+        <h2>Recursos contratados e próximos passos</h2>
+        <p>A configuração básica da empresa é independente da ativação de agenda e automações. Uma licença ativa não confirma que esses recursos estão operacionais.</p>
+        <div class="ob-list">
+            @foreach($readiness['capabilities'] as $item)
+                <div class="ob-row">
+                    <div><strong>{{ $item['label'] }}</strong><p style="margin:4px 0;color:#64748b">{{ $item['detail'] }}</p></div>
+                    <span>{{ $item['status_label'] }}</span>
+                </div>
+            @endforeach
+        </div>
+        <p>Clientes existentes podem configurar novos recursos sem refazer o cadastro inicial. A configuração e a ativação da automação permanecem sob controle da administração autorizada.</p>
+    </section>
+
     <div class="ob-stepper" aria-label="Progresso do onboarding">
         @foreach($steps as $key => $label)
             @php $index = array_search($key, array_keys($steps), true); @endphp

@@ -15,6 +15,7 @@ use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Mobile\ErproMobileIdentityProvisioner;
+use App\Services\Mobile\MobileAccessPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -269,6 +270,33 @@ class MobilePilotApiTest extends TestCase
         $this->postJson('/api/v1/mobile/login', [
             'email' => $inactive->email, 'password' => 'password', 'device_name' => 'Teste',
         ])->assertUnprocessable();
+    }
+
+    public function test_explicit_mobile_denial_does_not_revoke_attendance_and_legacy_absence_is_compatible(): void
+    {
+        $organization = Organization::create([
+            'name' => 'Empresa sintética', 'is_active' => true, 'licensing_status' => 'licensed',
+            'provisioning_status' => 'provisioned', 'licensing_external_id' => (string) Str::uuid(),
+        ]);
+        $snapshot = [
+            'schema_version' => 2, 'valid' => true, 'status' => 'licensed',
+            'commercial_contract' => ['entitlements' => ['attendance' => true, 'automation' => true, 'scheduling.enabled' => false]],
+        ];
+        $license = OrganizationLicense::create([
+            'organization_id' => $organization->id, 'erpro_tenant_id' => $organization->licensing_external_id,
+            'credentials' => [], 'checked_at' => now(), 'last_validated_at' => now(),
+            'valid_until' => now()->addDay(), 'snapshot' => $snapshot,
+        ]);
+        $policy = app(MobileAccessPolicy::class);
+        $this->assertTrue($policy->allowsOrganization($organization->fresh()));
+        $snapshot['commercial_contract']['entitlements']['mobile.access'] = false;
+        $license->update(['snapshot' => $snapshot]);
+        $this->assertFalse($policy->allowsOrganization($organization->fresh()));
+        $this->assertTrue($organization->fresh()->hasFeature('attendance'));
+        $snapshot['commercial_contract']['entitlements']['mobile.access'] = true;
+        $license->update(['snapshot' => $snapshot]);
+        $this->assertTrue($policy->allowsOrganization($organization->fresh()));
+        $this->assertFalse($organization->fresh()->hasFeature('scheduling.enabled'));
     }
 
     public function test_licensed_company_without_attendance_entitlement_cannot_use_mobile(): void
@@ -703,7 +731,7 @@ class MobilePilotApiTest extends TestCase
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/appointments')
             && $request->hasHeader('Idempotency-Key', 'booking-test-123')
             && $request['actor']['id'] === (string) $admin->id
-            && ! isset($request['customer_id']));
+            && isset($request['customer_id']) === false);
         $selected = array_replace($payload, ['customer_id' => 2, 'client_name' => 'Maria',
             'idempotency_key' => 'booking-test-456']);
         $this->postJson('/api/v1/mobile/scheduling/appointments', $selected, $adminHeaders)
