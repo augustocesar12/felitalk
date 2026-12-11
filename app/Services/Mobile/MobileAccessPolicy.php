@@ -4,6 +4,7 @@ namespace App\Services\Mobile;
 
 use App\Models\Organization;
 use App\Models\User;
+use App\Services\Billing\CommercialEntitlementService;
 use App\Services\Features\EntitlementService;
 use App\Services\Onboarding\OnboardingManager;
 
@@ -19,7 +20,24 @@ final readonly class MobileAccessPolicy
         return $organization->is_active
             && $organization->isCommerciallyAuthorized()
             && $this->onboarding->isProvisioned($organization)
-            && $this->entitlements->allows($organization, 'attendance');
+            && $this->entitlements->allows($organization, 'attendance')
+            && $this->mobileGranted($organization);
+    }
+
+    private function mobileGranted(Organization $organization): bool
+    {
+        $organization->loadMissing('license');
+        $local = (array) data_get($organization->settings, 'feature_entitlements', []);
+        if (($local['mobile.access'] ?? null) === false) {
+            return false;
+        }
+        if ($organization->license === null) {
+            return $organization->usesLegacyLocalLicensing();
+        }
+        // Absence preserves the previous contract. Explicit false is authoritative.
+        $grant = app(CommercialEntitlementService::class)->entitlement($organization->license, 'mobile.access');
+
+        return $grant === null || ($grant && $this->entitlements->allows($organization, 'mobile.access'));
     }
 
     public function allows(User $user): bool
@@ -51,6 +69,6 @@ final readonly class MobileAccessPolicy
             'evolution',
         ])->mapWithKeys(fn (string $capability): array => [
             $capability => $this->entitlements->allows($organization, $capability),
-        ])->all();
+        ])->all() + ['mobile.access' => true];
     }
 }

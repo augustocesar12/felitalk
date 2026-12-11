@@ -117,6 +117,8 @@ final class TenantActivationService
             'credentials' => [],
             'status' => (string) data_get($payload, 'license.status', 'pending'),
             'snapshot' => [
+                'schema_version' => is_array(data_get($payload, 'commercial_contract.entitlements')) ? 2 : 1,
+                'commercial_contract' => $active && is_array($payload['commercial_contract'] ?? null) ? $payload['commercial_contract'] : [],
                 'valid' => $active, 'reason' => $active ? 'provisioned' : 'license_denied',
                 'deployment_type' => 'saas_multitenant', 'status' => data_get($payload, 'license.status'),
                 'customer' => data_get($payload, 'customer'), 'tenant' => ['external_id' => $organization->licensing_external_id],

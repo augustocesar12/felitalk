@@ -271,6 +271,33 @@ class MobilePilotApiTest extends TestCase
         ])->assertUnprocessable();
     }
 
+    public function test_explicit_mobile_denial_does_not_revoke_attendance_and_legacy_absence_is_compatible(): void
+    {
+        $organization = Organization::create([
+            'name' => 'Empresa sintética', 'is_active' => true, 'licensing_status' => 'licensed',
+            'provisioning_status' => 'provisioned', 'licensing_external_id' => (string) Str::uuid(),
+        ]);
+        $snapshot = [
+            'schema_version' => 2, 'valid' => true, 'status' => 'licensed',
+            'commercial_contract' => ['entitlements' => ['attendance' => true, 'automation' => true, 'scheduling.enabled' => false]],
+        ];
+        $license = OrganizationLicense::create([
+            'organization_id' => $organization->id, 'erpro_tenant_id' => $organization->licensing_external_id,
+            'credentials' => [], 'checked_at' => now(), 'last_validated_at' => now(),
+            'valid_until' => now()->addDay(), 'snapshot' => $snapshot,
+        ]);
+        $policy = app(\App\Services\Mobile\MobileAccessPolicy::class);
+        $this->assertTrue($policy->allowsOrganization($organization->fresh()));
+        $snapshot['commercial_contract']['entitlements']['mobile.access'] = false;
+        $license->update(['snapshot' => $snapshot]);
+        $this->assertFalse($policy->allowsOrganization($organization->fresh()));
+        $this->assertTrue($organization->fresh()->hasFeature('attendance'));
+        $snapshot['commercial_contract']['entitlements']['mobile.access'] = true;
+        $license->update(['snapshot' => $snapshot]);
+        $this->assertTrue($policy->allowsOrganization($organization->fresh()));
+        $this->assertFalse($organization->fresh()->hasFeature('scheduling.enabled'));
+    }
+
     public function test_licensed_company_without_attendance_entitlement_cannot_use_mobile(): void
     {
         $organization = Organization::create([
