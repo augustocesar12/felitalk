@@ -9,6 +9,7 @@ use App\Models\Organization;
 use App\Models\PlatformAlert;
 use App\Models\PlatformAuditLog;
 use App\Models\PlatformSetting;
+use App\Services\Automation\AutomationTemplateCatalog;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\AutomationOperationsService;
 use App\Services\Messaging\EventCatalog;
@@ -21,13 +22,18 @@ class PlatformAutomationController extends Controller
 {
     private const PERMISSIONS = ['read', 'messages:send', 'crm:write'];
 
-    public function index(AutomationEndpointPolicy $policy)
+    public function index(AutomationEndpointPolicy $policy, Request $request, AutomationTemplateCatalog $catalog)
     {
         $recentDeliveries = EventDelivery::where('created_at', '>=', now()->subDay());
         $delivered = (clone $recentDeliveries)->where('status', 'delivered')->count();
         $finished = $delivered + (clone $recentDeliveries)->where('status', 'failed')->count();
 
+        $niche = $request->query('niche');
+        $niche = is_string($niche) && in_array($niche, ['barbearia', 'salao', 'manicure', 'contabilidade', 'escola', 'servicos'], true) ? $niche : null;
+
         return view('platform.automations', [
+            'automationProfiles' => $catalog->profiles($niche),
+            'automationNiche' => $niche,
             'databaseHosts' => PlatformSetting::where('key', 'automation_webhook_hosts')->value('value') ?? [],
             'environmentHosts' => config('event_engine.webhook_hosts', []),
             'effectiveHosts' => $policy->allowedHosts(),
