@@ -1070,6 +1070,51 @@ class MobilePilotApiTest extends TestCase
             && $request->hasHeader('X-ERPRO-TENANT-ID', $externalId));
     }
 
+    public function test_erpro_exchange_and_local_invite_account_can_use_mobile_without_agenda(): void
+    {
+        $externalId = (string) Str::uuid();
+        $organization = Organization::create([
+            'name' => 'Atendimento sintético', 'is_active' => true, 'licensing_status' => 'licensed',
+            'provisioning_status' => 'provisioned', 'licensing_external_id' => $externalId,
+        ]);
+        $license = OrganizationLicense::create([
+            'organization_id' => $organization->id, 'erpro_tenant_id' => $externalId,
+            'credentials' => [], 'checked_at' => now(), 'last_validated_at' => now(),
+            'valid_until' => now()->addDay(), 'snapshot' => [
+                'schema_version' => 2, 'valid' => true, 'status' => 'licensed',
+                'commercial_contract' => ['entitlements' => [
+                    'attendance' => true, 'mobile.access' => true, 'scheduling.enabled' => false,
+                ]],
+            ],
+        ]);
+        $admin = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ADMIN, 'is_active' => true]);
+        config()->set('scheduling.base_url', 'https://erpro.example.test');
+        config()->set('event_engine.erpro_saas_client_id', 'test-client');
+        config()->set('event_engine.erpro_saas_client_secret', 'test-secret');
+        Http::fake(['*/mobile/exchange' => Http::response([
+            'tenant_external_id' => $externalId,
+            'user' => ['id' => '88', 'name' => 'Gestor sintético', 'email' => 'owner@example.test', 'role' => 'admin'],
+        ])]);
+
+        $local = $this->postJson('/api/v1/mobile/login', [
+            'email' => $admin->email, 'password' => 'password', 'device_name' => 'Teste',
+        ])->assertOk();
+        $this->assertFalse($local->json('user.capabilities')['scheduling.enabled']);
+        $remote = $this->postJson('/api/v1/mobile/erpro-exchange', [
+            'ticket' => str_repeat('a', 80), 'tenant_external_id' => $externalId, 'device_name' => 'Teste',
+        ])->assertOk();
+        $headers = ['Authorization' => 'Bearer '.$remote->json('token')];
+        $this->getJson('/api/v1/mobile/onboarding', $headers)->assertOk()
+            ->assertJsonPath('readiness.capabilities.scheduling.status', 'unavailable');
+        $this->getJson('/api/v1/mobile/scheduling/professionals', $headers)->assertForbidden();
+        $snapshot = $license->snapshot;
+        $snapshot['commercial_contract']['entitlements']['mobile.access'] = false;
+        $license->update(['snapshot' => $snapshot]);
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/mobile/me', $headers)->assertForbidden();
+        Http::assertSentCount(1);
+    }
+
     private function conversation(Organization $organization, string $name): Conversation
     {
         $department = Department::create([

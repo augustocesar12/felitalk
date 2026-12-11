@@ -8,7 +8,6 @@ use App\Models\User;
 use App\Services\Mobile\ErproMobileIdentityProvisioner;
 use App\Services\Mobile\MobileAccessPolicy;
 use App\Services\Scheduling\ErproSchedulingClient;
-use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +18,7 @@ use Illuminate\Validation\ValidationException;
 
 class MobileAuthController extends Controller
 {
-    public function erproExchange(Request $request, ErproSchedulingClient $erpro, SchedulingAccess $access,
+    public function erproExchange(Request $request, ErproSchedulingClient $erpro,
         MobileAccessPolicy $mobileAccess, ErproMobileIdentityProvisioner $provisioner): JsonResponse
     {
         $data = $request->validate([
@@ -36,7 +35,7 @@ class MobileAuthController extends Controller
         }
         abort_unless(($remote['tenant_external_id'] ?? null) === $data['tenant_external_id'], 403);
         $user = $provisioner->provision($organization, $remote['user'] ?? []);
-        abort_unless($access->enabledForOrganization($user), 403);
+        abort_unless($mobileAccess->allows($user) && ! $user->isViewer(), 403);
         $token = $user->createToken('mobile:erpro:'.$data['device_name'], ['mobile'], now()->addHours(8));
 
         return response()->json(['token' => $token->plainTextToken,
