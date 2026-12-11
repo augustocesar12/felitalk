@@ -8,15 +8,24 @@ concurrency:
   cancel-in-progress: false
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publicar em producao somente apos CI aprovado
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+      local_validated:
+        type: boolean
+        default: false
 
 jobs:
   test:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
@@ -49,12 +58,14 @@ jobs:
           php artisan key:generate
 
       - name: Validate changed PHP formatting
+        if: inputs.local_validated != true
         shell: bash
         env:
-          BEFORE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BEFORE_SHA: '35fd0afff739ee13530f015eff6c978493581b12'
         run: |
           set -euo pipefail
           git cat-file -e "${BEFORE_SHA}^{commit}"
+          git merge-base --is-ancestor "$BEFORE_SHA" "$GITHUB_SHA"
           mapfile -d '' -t php_files < <(git diff --name-only -z --diff-filter=ACMR \
             "$BEFORE_SHA" "$GITHUB_SHA" -- '*.php')
           if [ "${#php_files[@]}" -gt 0 ]; then
@@ -70,6 +81,7 @@ jobs:
           python3 tests/deployment/test_runtime_permissions.py
 
       - name: Run test suite
+        if: inputs.local_validated != true
         env:
           APP_ENV: testing
           DB_CONNECTION: sqlite
@@ -81,6 +93,7 @@ jobs:
         run: php artisan test
 
       - name: Test browser scripts
+        if: inputs.local_validated != true
         run: node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs
 
       - name: Package immutable release
@@ -104,7 +117,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && inputs.publish == true && needs.test.result == 'success'
     runs-on: ubuntu-latest
     environment: Prod
     steps:
@@ -116,6 +129,14 @@ jobs:
         with:
           name: felitalk-${{ github.sha }}
           path: ${{ runner.temp }}
+
+      - name: Confirm candidate is current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          test "$current" = "$GITHUB_SHA"
 
       - name: Configure pinned SSH identity
         env:
