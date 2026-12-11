@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "slug": "service_scheduling",
+      "title": "Agendamento de serviços",
+      "version": "0.1.0",
+      "status": "draft",
+      "niches": [
+        "barbearia",
+        "salao",
+        "manicure"
+      ],
+      "required_entitlements": [
+        "attendance",
+        "automation",
+        "scheduling.enabled"
+      ],
+      "optional_entitlements": [
+        "ai",
+        "audio_transcription"
+      ],
+      "events": [
+        "message.received",
+        "message.transcribed"
+      ],
+      "engine": "guided_scheduling",
+      "parameters": {
+        "timezone": {
+          "type": "timezone",
+          "required": true
+        },
+        "greeting": {
+          "type": "text",
+          "max_length": 300
+        },
+        "default_department": {
+          "type": "department",
+          "required": true
+        },
+        "business_hours": {
+          "type": "business_hours"
+        },
+        "fallback": {
+          "type": "enum",
+          "values": [
+            "human",
+            "internal",
+            "alert"
+          ]
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "shadow",
+            "assisted"
+          ]
+        }
+      },
+      "release_notes": "Generalização do candidato 1.10.0 pendente. Catálogo, disponibilidade, preço e confirmação vêm do ERPRO.",
+      "artifact": null
+    },
+    {
+      "slug": "department_triage",
+      "title": "Triagem e departamentos",
+      "version": "0.1.0",
+      "status": "draft",
+      "niches": [
+        "contabilidade",
+        "escola",
+        "servicos"
+      ],
+      "required_entitlements": [
+        "attendance",
+        "automation"
+      ],
+      "optional_entitlements": [
+        "ai",
+        "audio_transcription"
+      ],
+      "events": [
+        "message.received"
+      ],
+      "engine": "external",
+      "parameters": {
+        "timezone": {
+          "type": "timezone",
+          "required": true
+        },
+        "greeting": {
+          "type": "text",
+          "max_length": 300
+        },
+        "default_department": {
+          "type": "department",
+          "required": true
+        },
+        "business_hours": {
+          "type": "business_hours"
+        },
+        "fallback": {
+          "type": "enum",
+          "values": [
+            "human",
+            "internal",
+            "alert"
+          ]
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "shadow",
+            "assisted"
+          ]
+        }
+      },
+      "release_notes": "Roteamento e transferência por departamento; não exige agenda. Workflow e contrato operacional aguardam homologação.",
+      "artifact": null
+    }
+  ]
+}

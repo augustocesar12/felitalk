@@ -22,5 +22,32 @@
     <section class="panel"><h2>Política efetiva</h2><p>Lista combinada entre a plataforma e a configuração do ambiente.</p><p class="tag-list">@forelse($effectiveHosts as $host)<span class="badge neutral">{{ $host }}</span>@empty Nenhum host autorizado. @endforelse</p></section>
     <section class="panel"><h2>Definidos no ambiente</h2><p>Estes hosts continuam válidos e só podem ser removidos alterando <code>AUTOMATION_WEBHOOK_HOSTS</code>.</p><p class="tag-list">@forelse($environmentHosts as $host)<span class="badge neutral">{{ $host }}</span>@empty Nenhum host adicional no ambiente. @endforelse</p></section>
 </div>
+
+<section class="panel">
+    <h2>Catálogo de perfis de automação</h2>
+    <p>Modelos versionados, reutilizáveis por empresa. Nesta etapa os perfis são rascunhos de revisão: não instalam, publicam ou ativam workflows.</p>
+    <form method="GET" action="{{ route('platform.automations') }}" class="stack-form">
+        <label for="niche">Nicho</label>
+        <select id="niche" name="niche">
+            <option value="">Todos</option>
+            @foreach(['barbearia'=>'Barbearia','salao'=>'Salão','manicure'=>'Manicure','contabilidade'=>'Contabilidade','escola'=>'Escola','servicos'=>'Serviços'] as $value => $label)
+                <option value="{{ $value }}" @selected($automationNiche === $value)>{{ $label }}</option>
+            @endforeach
+        </select>
+        <button type="submit">Filtrar perfis</button>
+    </form>
+    @forelse($automationProfiles as $profile)
+        <div style="border-top:1px solid #e5e7eb;padding:16px 0">
+            <h3>{{ $profile['title'] }} <span class="badge neutral">Rascunho · {{ $profile['version'] }}</span></h3>
+            <p>{{ $profile['release_notes'] }}</p>
+            <p><strong>Nichos:</strong> {{ implode(', ', $profile['niches']) }}</p>
+            <p><strong>Recursos necessários:</strong> {{ implode(', ', $profile['required_entitlements']) }}</p>
+            <p><strong>Eventos:</strong> {{ implode(', ', $profile['events']) }}</p>
+            <p><strong>Parâmetros previstos:</strong> {{ implode(', ', array_keys($profile['parameters'])) }}</p>
+        </div>
+    @empty
+        <p>Nenhum perfil para este nicho.</p>
+    @endforelse
+</section>
 <section class="panel"><h2>Próximo passo</h2><p>Depois de autorizar o domínio, abra <a href="{{ route('platform.organizations') }}">Empresas</a>, selecione o cliente e configure módulo, receptor, credenciais e motor. Mantenha o motor interno até concluir a homologação.</p></section>
 @endsection
