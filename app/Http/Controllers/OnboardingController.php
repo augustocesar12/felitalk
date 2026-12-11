@@ -24,6 +24,7 @@ class OnboardingController extends Controller
             'organization' => $organization,
             'state' => $state,
             'diagnostics' => $manager->diagnostics($organization),
+            'readiness' => app(\App\Services\Onboarding\ProductReadiness::class)->forUser($user, $state),
             'metaAllowed' => $organization->licensing_status === 'licensed' && $manager->providerAllowed($organization, 'whatsapp_meta'),
             'evolutionAllowed' => $organization->licensing_status === 'licensed' && $manager->providerAllowed($organization, 'evolution'),
             'instances' => $organization->whatsappInstances()->where('is_active', true)->latest()->get(),

@@ -59,7 +59,7 @@ final class MobileOperationsController extends Controller
         return response()->json($this->onboardingPayload(
             $onboarding->state($organization),
             $onboarding->diagnostics($organization),
-        ));
+        ) + ['readiness' => app(\App\Services\Onboarding\ProductReadiness::class)->forUser($request->user(), $onboarding->state($organization))]);
     }
 
     public function startOnboarding(Request $request, OnboardingManager $onboarding): JsonResponse
