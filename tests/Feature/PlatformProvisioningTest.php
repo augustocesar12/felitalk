@@ -2,26 +2,33 @@
 
 namespace Tests\Feature;
 
-use App\Models\Organization;
-use App\Models\PlatformRegistration;
-use App\Models\User;
-use App\Models\OrganizationLicense;
-use App\Models\OrganizationDomain;
-use App\Jobs\SendTenantActivationEmails;
 use App\Jobs\RefreshErproLicense;
+use App\Jobs\SendTenantActivationEmails;
 use App\Mail\TenantActivatedMail;
 use App\Mail\TenantAdminInvitationMail;
+use App\Models\Organization;
+use App\Models\OrganizationDomain;
+use App\Models\OrganizationLicense;
+use App\Models\PlatformRegistration;
+use App\Models\User;
+use App\Models\WhatsappInstance;
 use App\Services\Mail\PlatformBrevoMailService;
+use App\Services\Onboarding\OnboardingManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class PlatformProvisioningTest extends TestCase
 {
     use RefreshDatabase;
+
     private string $privateKey;
+
     private string $appUuid;
 
     protected function setUp(): void
@@ -38,10 +45,10 @@ class PlatformProvisioningTest extends TestCase
 
     public function test_application_registration_requires_valid_signature_and_encrypts_credentials(): void
     {
-        $response = $this->signedPost($this->applicationPayload())->assertOk()->assertJson(['success' => true, 'status' => 'registered']);
+        $this->signedPost($this->applicationPayload())->assertOk()->assertJson(['success' => true, 'status' => 'registered']);
         $registration = PlatformRegistration::query()->sole();
         $this->assertSame('control-secret-'.str_repeat('x', 32), $registration->client_secret);
-        $raw = \DB::table('platform_registrations')->value('client_secret');
+        $raw = DB::table('platform_registrations')->value('client_secret');
         $this->assertStringNotContainsString('control-secret', $raw);
     }
 
@@ -145,7 +152,9 @@ class PlatformProvisioningTest extends TestCase
     public function test_mobile_customer_can_use_invited_account_after_web_onboarding_without_agenda(): void
     {
         Mail::fake();
-        config()->set('app.url', 'https://atendimento.erpro.cloud');
+        config()->set('app.url', 'https://atendimento.felitalk.test');
+        URL::forceRootUrl(config('app.url'));
+        URL::forceScheme('https');
         $this->signedPost($this->applicationPayload())->assertOk();
         $payload = $this->tenantPayload('active');
         $payload['entitlements'] = ['attendance' => true, 'mobile.access' => true, 'whatsapp_meta' => true, 'scheduling.enabled' => false, 'automation' => false];
@@ -157,6 +166,7 @@ class PlatformProvisioningTest extends TestCase
         $setupUrl = null;
         Mail::assertSent(TenantAdminInvitationMail::class, function ($mail) use (&$setupUrl) {
             $setupUrl = $mail->setupUrl;
+
             return $mail->user->email === 'admin@cliente.test';
         });
         $this->assertNotNull($setupUrl);
@@ -168,10 +178,11 @@ class PlatformProvisioningTest extends TestCase
         $admin->refresh();
         $this->assertTrue($admin->hasVerifiedEmail());
 
-        $manager = app(\App\Services\Onboarding\OnboardingManager::class);
+        $manager = app(OnboardingManager::class);
         $manager->start($organization, $admin);
         // Synthetic channel fixture: no connection to Meta or customer account.
-        \App\Models\WhatsappInstance::query()->create([
+        $this->assertTrue($organization->departments()->where('is_active', true)->exists());
+        WhatsappInstance::query()->create([
             'organization_id' => $organization->id, 'name' => 'Canal sintético',
             'provider' => 'whatsapp_cloud_api', 'instance_key' => 'synthetic-meta',
             'base_url' => 'https://graph.facebook.com', 'api_key' => '', 'status' => 'connected', 'is_active' => true,
@@ -182,9 +193,9 @@ class PlatformProvisioningTest extends TestCase
         foreach (['organization', 'channel', 'departments', 'team', 'operations'] as $step) {
             $manager->completeStep($organization, $admin, $step);
         }
-        $this->actingAs($admin)->post(route('onboarding.complete'))->assertSessionHasNoErrors();
+        $this->actingAs($admin)->post(route('onboarding.complete'))->assertSessionHas('success')->assertSessionHasNoErrors();
         $this->assertSame('completed', $manager->state($organization)->status);
-        \Illuminate\Support\Facades\Auth::guard('web')->logout();
+        Auth::guard('web')->logout();
         $this->app['auth']->forgetGuards();
         $token = $this->postJson('/api/v1/mobile/login', [
             'email' => $admin->email, 'password' => $password, 'device_name' => 'Homologação',
@@ -224,8 +235,12 @@ class PlatformProvisioningTest extends TestCase
         $eventId ??= (string) Str::uuid();
         $timestamp ??= now()->timestamp;
         $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        if ($signature === null) { openssl_sign($timestamp.'.'.$eventId.'.'.$body, $raw, $this->privateKey, OPENSSL_ALGO_SHA256); $signature = base64_encode($raw); }
-        return $this->call('POST', '/api/platform/v1/provision', [], [], [], [
+        if ($signature === null) {
+            openssl_sign($timestamp.'.'.$eventId.'.'.$body, $raw, $this->privateKey, OPENSSL_ALGO_SHA256);
+            $signature = base64_encode($raw);
+        }
+
+        return $this->call('POST', rtrim((string) config('app.url'), '/').'/api/platform/v1/provision', [], [], [], [
             'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json', 'HTTP_X_ERPRO_EVENT_ID' => $eventId,
             'HTTP_X_ERPRO_TIMESTAMP' => (string) $timestamp, 'HTTP_X_ERPRO_SIGNATURE' => $signature,
         ], $body);
