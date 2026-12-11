@@ -15,6 +15,7 @@ use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Mobile\ErproMobileIdentityProvisioner;
+use App\Services\Mobile\MobileAccessPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -286,7 +287,7 @@ class MobilePilotApiTest extends TestCase
             'credentials' => [], 'checked_at' => now(), 'last_validated_at' => now(),
             'valid_until' => now()->addDay(), 'snapshot' => $snapshot,
         ]);
-        $policy = app(\App\Services\Mobile\MobileAccessPolicy::class);
+        $policy = app(MobileAccessPolicy::class);
         $this->assertTrue($policy->allowsOrganization($organization->fresh()));
         $snapshot['commercial_contract']['entitlements']['mobile.access'] = false;
         $license->update(['snapshot' => $snapshot]);
@@ -730,7 +731,7 @@ class MobilePilotApiTest extends TestCase
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/appointments')
             && $request->hasHeader('Idempotency-Key', 'booking-test-123')
             && $request['actor']['id'] === (string) $admin->id
-            && ! isset($request['customer_id']));
+            && isset($request['customer_id']) === false);
         $selected = array_replace($payload, ['customer_id' => 2, 'client_name' => 'Maria',
             'idempotency_key' => 'booking-test-456']);
         $this->postJson('/api/v1/mobile/scheduling/appointments', $selected, $adminHeaders)
