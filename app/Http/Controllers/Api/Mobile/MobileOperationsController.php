@@ -57,10 +57,7 @@ final class MobileOperationsController extends Controller
     {
         $organization = $request->user()->organization;
 
-        return response()->json($this->onboardingPayload(
-            $onboarding->state($organization),
-            $onboarding->diagnostics($organization),
-        ) + ['readiness' => app(ProductReadiness::class)->forUser($request->user(), $onboarding->state($organization))]);
+        return response()->json($this->onboardingResponse($request, $onboarding, $onboarding->state($organization)));
     }
 
     public function startOnboarding(Request $request, OnboardingManager $onboarding): JsonResponse
@@ -68,7 +65,7 @@ final class MobileOperationsController extends Controller
         try {
             $state = $onboarding->start($request->user()->organization, $request->user());
 
-            return response()->json($this->onboardingPayload($state, $onboarding->diagnostics($request->user()->organization)));
+            return response()->json($this->onboardingResponse($request, $onboarding, $state));
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 403);
         }
@@ -79,7 +76,7 @@ final class MobileOperationsController extends Controller
         try {
             $state = $onboarding->completeStep($request->user()->organization, $request->user(), $step);
 
-            return response()->json($this->onboardingPayload($state, $onboarding->diagnostics($request->user()->organization)));
+            return response()->json($this->onboardingResponse($request, $onboarding, $state));
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
@@ -90,7 +87,7 @@ final class MobileOperationsController extends Controller
         try {
             $state = $onboarding->revisit($request->user()->organization, $request->user(), $step);
 
-            return response()->json($this->onboardingPayload($state, $onboarding->diagnostics($request->user()->organization)));
+            return response()->json($this->onboardingResponse($request, $onboarding, $state));
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
@@ -164,6 +161,13 @@ final class MobileOperationsController extends Controller
             'state' => 'disabled',
             'message' => 'Conexão local removida. Revogue também o aplicativo nas Integrações Comerciais da Meta, quando aplicável.',
         ]);
+    }
+
+    /** Keep readiness consistent for reads and legacy transition clients. */
+    private function onboardingResponse(Request $request, OnboardingManager $onboarding, OrganizationOnboarding $state): array
+    {
+        return $this->onboardingPayload($state, $onboarding->diagnostics($request->user()->organization))
+            + ['readiness' => app(ProductReadiness::class)->forUser($request->user(), $state)];
     }
 
     /** @return array<string, mixed> */
