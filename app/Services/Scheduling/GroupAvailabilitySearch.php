@@ -16,7 +16,7 @@ final class GroupAvailabilitySearch
     }
 
     /**
-     * @param callable(string, array): array $get Tenant-scoped, authorized ERPRO reader.
+     * @param  callable(string, array): array  $get  Tenant-scoped, authorized ERPRO reader.
      * @return array{offers: array, limited: bool}
      */
     public function search(array $jobs, string $relationship, callable $get, int $maxCalls = 24): array
