@@ -11,7 +11,7 @@ use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
-use App\Services\Scheduling\GroupSlotPlanner;
+use App\Services\Scheduling\GroupAvailabilitySearch;
 use App\Services\Scheduling\GuidedGroupCustomerFlow;
 use App\Services\Scheduling\SchedulingAccess;
 use App\Services\Scheduling\SchedulingIntegrationException;
@@ -21,7 +21,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 final class GuidedGroupBookingController extends Controller
 {
@@ -29,7 +28,7 @@ final class GuidedGroupBookingController extends Controller
         private readonly SchedulingAccess $access,
         private readonly ConversationPermissionService $permissions,
         private readonly ErproSchedulingClient $erpro,
-        private readonly GroupSlotPlanner $planner,
+        private readonly GroupAvailabilitySearch $availability,
     ) {}
 
     public function state(Request $request, Conversation $conversation): JsonResponse
@@ -68,60 +67,16 @@ final class GuidedGroupBookingController extends Controller
             abort_unless(count(array_unique(array_column($jobs, 'customer_id'))) === count($jobs), 422, 'Para atendimento simultâneo, escolha um serviço por beneficiário.');
         }
 
-        $cache = [];
-        $calls = 0;
-        $limited = false;
-        $candidates = [];
-        foreach ($jobs as $job) {
-            $choices = [];
-            $serviceKey = 'p:'.$job['service_id'];
-            if (! array_key_exists($serviceKey, $cache)) {
-                $calls += 1;
-                abort_if($calls > 24, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
-                $cache[$serviceKey] = $this->get($request, $conversation, 'professionals', ['service_id' => $job['service_id']])['data'] ?? [];
-            }
-            $professionals = $cache[$serviceKey];
-            $limited = $limited || count($professionals) > 4;
-            foreach (array_slice($professionals, 0, 4) as $professional) {
-                $professionalId = (int) $professional['id'];
-                $key = implode(':', ['a', $job['service_id'], $professionalId, $job['date']]);
-                if (! array_key_exists($key, $cache)) {
-                    $calls += 1;
-                    abort_if($calls > 24, 422, 'Consulta de grupo excedeu o limite; divida as solicitações.');
-                    $cache[$key] = $this->get($request, $conversation, 'availability', ['service_id' => $job['service_id'], 'professional_id' => $professionalId, 'date' => $job['date']]);
-                }
-                $availability = $cache[$key];
-                $duration = (int) data_get($availability, 'quote.duration_minutes');
-                $price = data_get($availability, 'quote.price');
-                if ($duration < 1 || $duration > 480 || ! is_numeric($price) || $price < 0) {
-                    continue;
-                }
-                $slots = $availability['data'] ?? [];
-                $limited = $limited || count($slots) > 40;
-                foreach (array_slice($slots, 0, 40) as $slot) {
-                    $start = CarbonImmutable::parse($slot['starts_at']);
-                    if ($start->isPast()) {
-                        continue;
-                    }
-                    $choices[] = $job + [
-                        'professional_id' => $professionalId, 'professional_name' => $professional['name'],
-                        'starts_at' => $start->toIso8601String(), 'start' => $start->timestamp, 'end' => $start->addMinutes($duration)->timestamp,
-                        'expected_duration' => $duration, 'expected_price' => (string) $price,
-                    ];
-                }
-            }
-            usort($choices, fn (array $a, array $b) => $a['start'] <=> $b['start']);
-            $candidates[] = $choices;
-        }
-        $search = $this->planner->combine($candidates, $input['relationship']);
-        $offers = array_map(fn (array $items) => ['id' => (string) Str::uuid(), 'items' => $items], $search['plans']);
-        $result = DB::transaction(function () use ($request, $conversation, $state, $offers, $limited, $search, $input) {
+        $search = $this->availability->search($jobs, $input['relationship'],
+            fn (string $path, array $query): array => $this->get($request, $conversation, $path, $query));
+        $offers = $search['offers'];
+        $result = DB::transaction(function () use ($request, $conversation, $state, $offers, $search, $input) {
             $locked = $this->lock($conversation);
             $this->authorizeGroup($request, $locked);
             $current = $this->stateOf($locked);
             abort_unless($current['version'] === $state['version'] && $current['group']['status'] === 'awaiting_human', 409);
             $current['group']['planning'] = ['offers' => $offers, 'expires_at' => now()->addMinutes(5)->toISOString(),
-                'limited' => $limited || $search['limited'], 'relationship' => $input['relationship']];
+                'limited' => $search['limited'], 'relationship' => $input['relationship']];
             $this->save($locked, $current);
 
             return $this->publicState($current);
