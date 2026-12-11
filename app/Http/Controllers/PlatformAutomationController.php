@@ -10,6 +10,8 @@ use App\Models\PlatformAlert;
 use App\Models\PlatformAuditLog;
 use App\Models\PlatformSetting;
 use App\Services\Automation\AutomationTemplateCatalog;
+use App\Services\Automation\ServiceSchedulingTemplateRenderer;
+use App\Services\Features\EntitlementService;
 use App\Services\Messaging\AutomationEndpointPolicy;
 use App\Services\Messaging\AutomationOperationsService;
 use App\Services\Messaging\EventCatalog;
@@ -34,6 +36,7 @@ class PlatformAutomationController extends Controller
         return view('platform.automations', [
             'automationProfiles' => $catalog->profiles($niche),
             'automationNiche' => $niche,
+            'templateOrganizations' => Organization::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'databaseHosts' => PlatformSetting::where('key', 'automation_webhook_hosts')->value('value') ?? [],
             'environmentHosts' => config('event_engine.webhook_hosts', []),
             'effectiveHosts' => $policy->allowedHosts(),
@@ -44,6 +47,38 @@ class PlatformAutomationController extends Controller
                 'event_worker' => PlatformSetting::where('key', 'event_worker_heartbeat')->value('value')['at'] ?? null,
                 'automation_worker' => PlatformSetting::where('key', 'automation_worker_heartbeat')->value('value')['at'] ?? null,
             ],
+        ]);
+    }
+
+    public function exportSchedulingTemplate(Request $request, ServiceSchedulingTemplateRenderer $renderer, EntitlementService $entitlements)
+    {
+        $data = $request->validate([
+            'organization_id' => ['required', 'integer'],
+            'client_id' => ['required', 'string', 'max:190'],
+        ]);
+        $organization = Organization::query()->findOrFail($data['organization_id']);
+        abort_unless($organization->is_active && $organization->isCommerciallyAuthorized(), 403);
+        foreach (['attendance', 'automation', 'scheduling.enabled'] as $feature) {
+            abort_unless($entitlements->allows($organization, $feature), 403, 'A organização não possui os recursos exigidos pelo template.');
+        }
+        $application = IntegrationApplication::query()->where('organization_id', $organization->id)
+            ->where('client_id', $data['client_id'])->where('is_active', true)
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->firstOrFail();
+        abort_unless(in_array('read', $application->permissions ?? [], true), 422, 'A aplicação precisa de permissão de leitura.');
+        $workflow = $renderer->render($organization->id, (string) ($organization->timezone ?: config('app.timezone')),
+            $application->client_id, (string) config('app.url'));
+        $content = json_encode($workflow, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->audit($request, $organization, 'automation.template_exported', [
+            'application_id' => $application->id, 'profile' => 'service_scheduling',
+            'version' => ServiceSchedulingTemplateRenderer::VERSION, 'checksum' => hash('sha256', $content),
+            'status' => 'homologation',
+        ]);
+
+        return response($content, 200, [
+            'Content-Type' => 'application/json',
+            'Content-Disposition' => 'attachment; filename="felitalk-services-'.$organization->id.'-homologation.json"',
+            'Cache-Control' => 'no-store',
         ]);
     }
 
