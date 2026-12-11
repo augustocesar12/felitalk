@@ -6,8 +6,8 @@ use App\Models\Organization;
 use App\Models\OrganizationOnboarding;
 use App\Models\User;
 use App\Services\Features\EntitlementService;
-use App\Services\Mobile\MobileAccessPolicy;
 use App\Services\Messaging\AutomationEndpointPolicy;
+use App\Services\Mobile\MobileAccessPolicy;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\SchedulingIntegrationException;
 
@@ -129,5 +129,4 @@ final readonly class ProductReadiness
 
         return $configured ? 'receiver_configured' : 'setup_required';
     }
-
 }
