@@ -82,6 +82,37 @@ class PlatformAutomationController extends Controller
         ]);
     }
 
+    public function updateSharedGuided(Request $request)
+    {
+        $data = $request->validate([
+            'organization_id' => ['required', 'integer'],
+            'client_id' => ['nullable', 'string', 'max:190'],
+            'mode' => ['required', Rule::in(['disabled', 'shadow', 'operational'])],
+        ]);
+        $organization = Organization::query()->findOrFail($data['organization_id']);
+        $application = null;
+        if ($data['mode'] !== 'disabled') {
+            $application = IntegrationApplication::query()->where('organization_id', $organization->id)
+                ->where('client_id', $data['client_id'] ?? '')->where('is_active', true)
+                ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+                ->firstOrFail();
+            abort_unless(in_array('messages:send', $application->permissions ?? [], true), 422);
+        }
+        if ($data['mode'] === 'operational') {
+            $url = (string) config('event_engine.shared_guided_webhook_url');
+            abort_unless($url !== '' && app(AutomationEndpointPolicy::class)->accepts($url)
+                && $organization->automationWebhooks()->where('webhook_url', $url)->where('event_name', 'message.received')
+                    ->where('is_active', true)->where('environment', 'production')->where('release_status', 'production')
+                    ->where('last_test_status', 'success')->exists(), 422, 'Homologue e publique o receptor compartilhado primeiro.');
+        }
+        $settings = $organization->settings ?? [];
+        $settings['shared_guided_scheduling'] = ['application_id' => $application?->id, 'mode' => $data['mode']];
+        $organization->update(['settings' => $settings]);
+        $this->audit($request, $organization, 'automation.shared_guided_updated', $settings['shared_guided_scheduling']);
+
+        return back()->with('success', 'Vínculo de automação compartilhada atualizado. O motor atual não foi alterado.');
+    }
+
     public function guide()
     {
         return view('platform.automation-guide', [

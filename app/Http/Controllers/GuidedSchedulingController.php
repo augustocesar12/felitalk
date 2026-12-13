@@ -98,6 +98,9 @@ final class GuidedSchedulingController extends Controller
                 return ['status' => 'duplicate_event', 'processed' => false, 'block_reason' => 'duplicate_event',
                     'stage' => $state['stage'] ?? 'idle', 'event_id' => $data['event_id'] ?? null];
             }
+            if (request()->routeIs('shared-guided.events')) {
+                abort_unless((int) $data['expected_context_version'] === $contextVersion, 409, 'stale_context');
+            }
             $stage = (string) ($state['stage'] ?? 'idle');
             if ($this->automation->engine($conversation) !== ServicesAutomationPolicy::ENGINE_TRADITIONAL) {
                 return ['status' => 'blocked', 'processed' => false, 'block_reason' => 'automation_engine_mismatch',
