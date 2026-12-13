@@ -36,6 +36,16 @@ Route::prefix('v1/integrations')->middleware(['throttle:60,1', 'integration'])->
     Route::post('/guided-scheduling/interpretations', [GuidedSchedulingInterpretationController::class, 'store']);
 });
 
+// Shared n8n access is limited to an authenticated event's guided turn.
+Route::prefix('v1/automation/shared-guided')->middleware('throttle:120,1')->group(function () {
+    Route::post('/resolve', [\App\Http\Controllers\SharedGuidedGatewayController::class, 'resolve']);
+    Route::middleware(\App\Http\Middleware\AuthenticateSharedGuidedTurn::class)->group(function () {
+        Route::get('/conversations/{conversation}/context', [GuidedSchedulingInterpretationController::class, 'context'])->whereNumber('conversation');
+        Route::post('/interpretations', [GuidedSchedulingInterpretationController::class, 'store']);
+        Route::post('/events', [GuidedSchedulingController::class, 'store'])->name('shared-guided.events');
+    });
+});
+
 Route::post('/v1/embed/sessions', [EmbeddedSessionController::class, 'store'])
     ->middleware(['throttle:60,1', 'integration'])->name('api.embed.sessions.store');
 
