@@ -9,6 +9,9 @@ return [
     'queue' => 'events',
     // Explicit administrative allowlist. No arbitrary URLs supplied by clients.
     'webhook_hosts' => array_filter(explode(',', env('AUTOMATION_WEBHOOK_HOSTS', ''))),
+    // Opt-in exact destination and SHA-256 of the central n8n bearer.
+    'shared_guided_webhook_url' => env('FELITALK_SHARED_GUIDED_WEBHOOK_URL'),
+    'shared_guided_bearer_hash' => env('FELITALK_SHARED_GUIDED_BEARER_HASH'),
     'replay_window_seconds' => (int) env('AUTOMATION_REPLAY_WINDOW_SECONDS', 300),
     'delivery_max_attempts' => (int) env('AUTOMATION_DELIVERY_MAX_ATTEMPTS', 6),
     'erpro_url' => env('ERPRO_LICENSING_URL'),

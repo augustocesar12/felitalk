@@ -11,6 +11,7 @@ use App\Models\ConversationAttachmentTranscription;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\DomainEvent;
+use App\Models\EventDelivery;
 use App\Models\ExternalReference;
 use App\Models\IntegrationApplication;
 use App\Models\Organization;
@@ -1114,10 +1115,108 @@ final class GuidedSchedulingTest extends TestCase
         ], $this->headers($app) + ['Idempotency-Key' => $eventId]);
     }
 
-    private function fixture(): array
+    public function test_shared_gateway_binds_grant_to_event_and_tenant_and_preserves_shadow(): void
+    {
+        [$organization, $conversation, $application] = $this->fixture();
+        $message = $this->incoming($conversation, 'agendar');
+        $url = 'https://n8n.example.test/webhook/shared';
+        $bearer = str_repeat('g', 64);
+        $secret = str_repeat('h', 64);
+        config([
+            'event_engine.webhook_hosts' => ['n8n.example.test'],
+            'event_engine.shared_guided_webhook_url' => $url,
+            'event_engine.shared_guided_bearer_hash' => hash('sha256', $bearer),
+        ]);
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'shared_guided_scheduling' => ['application_id' => $application->id, 'mode' => 'shadow'],
+        ])]);
+        $hook = AutomationWebhook::create([
+            'organization_id' => $organization->id, 'event_name' => 'message.received',
+            'webhook_url' => $url, 'secret' => $secret, 'is_active' => true,
+            'environment' => 'production', 'release_status' => 'production',
+        ]);
+        $event = DomainEvent::create([
+            'event_id' => (string) Str::uuid(), 'organization_id' => $organization->id,
+            'conversation_id' => $conversation->id, 'type' => 'message.received',
+            'deduplication_key' => 'shared-test-'.$message->id, 'payload' => ['message_id' => $message->id],
+            'status' => 'completed',
+        ]);
+        EventDelivery::create(['domain_event_id' => $event->id, 'automation_webhook_id' => $hook->id]);
+        $raw = json_encode(app(EventEnvelopeFactory::class)->make($event), JSON_THROW_ON_ERROR);
+        $timestamp = (string) time();
+        $payload = ['raw_body' => $raw, 'event_id' => $event->event_id, 'timestamp' => $timestamp,
+            'signature' => hash_hmac('sha256', $timestamp.'.'.$raw, $secret), 'signature_version' => 'v1'];
+        $headers = ['Authorization' => 'Bearer '.$bearer];
+        $prefix = '/api/v1/automation/shared-guided';
+        $this->postJson($prefix.'/resolve', $payload)->assertUnauthorized();
+        $this->postJson($prefix.'/resolve', array_replace($payload, ['signature' => str_repeat('0', 64)]), $headers)->assertForbidden();
+        $grant = $this->postJson($prefix.'/resolve', $payload, $headers)->assertOk()
+            ->assertJsonPath('operational', false)->json('grant');
+        $headers += ['X-FeliTalk-Event-Grant' => $grant, 'Idempotency-Key' => $event->event_id];
+        $this->getJson($prefix.'/conversations/'.$conversation->id.'/context', $headers)
+            ->assertOk()->assertJsonPath('organization_id', $organization->id);
+        $this->getJson($prefix.'/conversations/'.($conversation->id + 100).'/context', $headers)->assertForbidden();
+        $this->postJson($prefix.'/events', [
+            'organization_id' => $organization->id, 'conversation_id' => $conversation->id,
+            'message_id' => $message->id, 'event_id' => $event->event_id, 'expected_context_version' => 0,
+        ], $headers)->assertForbidden();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'shared_guided_scheduling' => ['application_id' => $application->id, 'mode' => 'operational'],
+        ])]);
+        $hook->update(['last_test_status' => 'success']);
+        $this->postJson($prefix.'/events', [
+            'organization_id' => $organization->id, 'conversation_id' => $conversation->id,
+            'message_id' => $message->id, 'event_id' => $event->event_id, 'expected_context_version' => 0,
+        ], $headers)->assertForbidden();
+        [$second, $secondConversation, $secondApplication] = $this->fixture('-second');
+        $secondMessage = $this->incoming($secondConversation, 'agendar');
+        $second->update(['settings' => array_merge($second->settings, [
+            'shared_guided_scheduling' => ['application_id' => $secondApplication->id, 'mode' => 'shadow'],
+        ])]);
+        $secondSecret = str_repeat('i', 64);
+        $secondHook = AutomationWebhook::create([
+            'organization_id' => $second->id, 'event_name' => 'message.received',
+            'webhook_url' => $url, 'secret' => $secondSecret, 'is_active' => true,
+            'environment' => 'testing', 'release_status' => 'homologation',
+        ]);
+        $secondEvent = DomainEvent::create([
+            'event_id' => (string) Str::uuid(), 'organization_id' => $second->id,
+            'conversation_id' => $secondConversation->id, 'type' => 'message.received',
+            'deduplication_key' => 'shared-test-'.$secondMessage->id, 'payload' => ['message_id' => $secondMessage->id],
+            'status' => 'completed',
+        ]);
+        EventDelivery::create(['domain_event_id' => $secondEvent->id, 'automation_webhook_id' => $secondHook->id]);
+        $secondRaw = json_encode(app(EventEnvelopeFactory::class)->make($secondEvent), JSON_THROW_ON_ERROR);
+        $secondPayload = ['raw_body' => $secondRaw, 'event_id' => $secondEvent->event_id, 'timestamp' => $timestamp,
+            'signature' => hash_hmac('sha256', $timestamp.'.'.$secondRaw, $secondSecret), 'signature_version' => 'v1'];
+        $central = ['Authorization' => 'Bearer '.$bearer];
+        $this->postJson($prefix.'/resolve', array_replace($secondPayload, [
+            'signature' => hash_hmac('sha256', $timestamp.'.'.$secondRaw, $secret),
+        ]), $central)->assertForbidden();
+        $secondGrant = $this->postJson($prefix.'/resolve', $secondPayload, $central)->assertOk()->json('grant');
+        $this->getJson($prefix.'/conversations/'.$secondConversation->id.'/context', $central + [
+            'X-FeliTalk-Event-Grant' => $secondGrant,
+        ])->assertOk()->assertJsonPath('organization_id', $second->id);
+        $this->getJson($prefix.'/conversations/'.$secondConversation->id.'/context', $headers)->assertForbidden();
+        $this->getJson($prefix.'/conversations/'.$conversation->id.'/context', $central + [
+            'X-FeliTalk-Event-Grant' => $secondGrant,
+        ])->assertForbidden();
+
+        $secondMessage->update(['message_type' => 'image']);
+        $imageRaw = json_encode(app(EventEnvelopeFactory::class)->make($secondEvent), JSON_THROW_ON_ERROR);
+        $this->postJson($prefix.'/resolve', array_replace($secondPayload, [
+            'raw_body' => $imageRaw,
+            'signature' => hash_hmac('sha256', $timestamp.'.'.$imageRaw, $secondSecret),
+        ]), $central)->assertOk()->assertJsonPath('ignored', true)->assertJsonMissingPath('grant');
+        $hook->update(['is_active' => false]);
+        $this->getJson($prefix.'/conversations/'.$conversation->id.'/context', $headers)->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    private function fixture(string $suffix = ''): array
     {
         $organization = Organization::create([
-            'name' => 'Piloto',
+            'name' => 'Piloto'.$suffix,
             'is_active' => true,
             'plan' => 'pro',
             'settings' => [
@@ -1133,7 +1232,7 @@ final class GuidedSchedulingTest extends TestCase
         $department = Department::create(['organization_id' => $organization->id, 'name' => 'Atendimento',
             'slug' => 'atendimento', 'is_default' => true, 'is_active' => true]);
         $instance = WhatsappInstance::create(['organization_id' => $organization->id, 'name' => 'Canal',
-            'provider' => 'evolution_go', 'instance_key' => 'pilot', 'base_url' => 'https://example.test',
+            'provider' => 'evolution_go', 'instance_key' => 'pilot'.$suffix, 'base_url' => 'https://example.test',
             'api_key' => 'test', 'settings' => ['interactive_buttons_enabled' => false],
             'status' => 'connected', 'is_active' => true]);
         $contact = Contact::create(['organization_id' => $organization->id, 'name' => 'Cliente',
@@ -1142,7 +1241,7 @@ final class GuidedSchedulingTest extends TestCase
             'whatsapp_instance_id' => $instance->id, 'contact_id' => $contact->id,
             'current_department_id' => $department->id, 'status' => 'waiting', 'origin' => 'whatsapp']);
         $app = IntegrationApplication::create(['organization_id' => $organization->id, 'name' => 'n8n',
-            'client_id' => 'pilot', 'secret_hash' => hash('sha256', 'test-secret'),
+            'client_id' => 'pilot'.$suffix, 'secret_hash' => hash('sha256', 'test-secret'),
             'allowed_origins' => [],
             'permissions' => ['messages:send'], 'is_active' => true]);
 

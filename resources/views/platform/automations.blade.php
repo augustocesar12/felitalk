@@ -50,6 +50,30 @@
     @endforelse
 </section>
 <section class="panel">
+    <h2>Agendamento compartilhado — homologação</h2>
+    <p>Cadastre o mesmo receptor nas empresas, mantenha segredos HMAC individuais e use uma única credencial Bearer no n8n. O vínculo abaixo não altera o motor nem ativa o receptor.</p>
+    <p>Receptor global: <code>{{ config('event_engine.shared_guided_webhook_url') ?: 'Não configurado no ambiente' }}</code></p>
+    <form method="POST" action="{{ route('platform.automations.shared-guided') }}" class="stack-form">
+        @csrf
+        <label for="shared_organization">Empresa</label>
+        <select id="shared_organization" name="organization_id" required>
+            <option value="">Selecione a empresa</option>
+            @foreach($templateOrganizations as $organization)
+                <option value="{{ $organization->id }}">{{ $organization->name }}</option>
+            @endforeach
+        </select>
+        <label for="shared_client">Client ID da aplicação da empresa (não o segredo)</label>
+        <input id="shared_client" name="client_id" maxlength="190" autocomplete="off">
+        <label for="shared_mode">Modo</label>
+        <select id="shared_mode" name="mode">
+            <option value="disabled">Desabilitado</option>
+            <option value="shadow">Shadow — somente interpretação</option>
+            <option value="operational">Operacional — após homologação</option>
+        </select>
+        <button type="submit">Salvar vínculo compartilhado</button>
+    </form>
+</section>
+<section class="panel">
     <h2>Exportar candidato de agendamento para homologação</h2>
     <p>Versão 1.10.0-homologation.1. Reutiliza o fluxo versionado para barbearia, salão e manicure, com organização e aplicação técnica próprias. Não instala, publica ou ativa o workflow.</p>
     <form method="POST" action="{{ route('platform.automations.templates.service-scheduling.export') }}" class="stack-form">

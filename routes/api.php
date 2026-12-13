@@ -16,7 +16,9 @@ use App\Http\Controllers\GuidedSchedulingController;
 use App\Http\Controllers\GuidedSchedulingInterpretationController;
 use App\Http\Controllers\IntegrationCommandController;
 use App\Http\Controllers\MetaWhatsAppOnboardingController;
+use App\Http\Controllers\SharedGuidedGatewayController;
 use App\Http\Controllers\WhatsAppOnboardingController;
+use App\Http\Middleware\AuthenticateSharedGuidedTurn;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('platform/v1/provision')->middleware(['throttle:60,1', 'canonical.technical'])->group(function () {
@@ -34,6 +36,16 @@ Route::prefix('v1/integrations')->middleware(['throttle:60,1', 'integration'])->
     Route::get('/guided-scheduling/conversations/{conversation}/context', [GuidedSchedulingInterpretationController::class, 'context'])
         ->whereNumber('conversation');
     Route::post('/guided-scheduling/interpretations', [GuidedSchedulingInterpretationController::class, 'store']);
+});
+
+// Shared n8n access is limited to an authenticated event's guided turn.
+Route::prefix('v1/automation/shared-guided')->middleware('throttle:120,1')->group(function () {
+    Route::post('/resolve', [SharedGuidedGatewayController::class, 'resolve']);
+    Route::middleware(AuthenticateSharedGuidedTurn::class)->group(function () {
+        Route::get('/conversations/{conversation}/context', [GuidedSchedulingInterpretationController::class, 'context'])->whereNumber('conversation');
+        Route::post('/interpretations', [GuidedSchedulingInterpretationController::class, 'store']);
+        Route::post('/events', [GuidedSchedulingController::class, 'store'])->name('shared-guided.events');
+    });
 });
 
 Route::post('/v1/embed/sessions', [EmbeddedSessionController::class, 'store'])

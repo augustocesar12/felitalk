@@ -45,6 +45,7 @@ Route::prefix('platform')->name('platform.')->middleware(['auth', 'platform.admi
     Route::post('/billing/subscriptions/{subscription}/invoice', [PlatformBillingController::class, 'issue'])->name('billing.invoices.issue');
     Route::get('/automations', [PlatformAutomationController::class, 'index'])->name('automations');
     Route::post('/automations/templates/service-scheduling/export', [PlatformAutomationController::class, 'exportSchedulingTemplate'])->middleware('throttle:10,1')->name('automations.templates.service-scheduling.export');
+    Route::post('/automations/shared-guided', [PlatformAutomationController::class, 'updateSharedGuided'])->name('automations.shared-guided');
     Route::get('/automations/guide', [PlatformAutomationController::class, 'guide'])->name('automations.guide');
     Route::get('/automations/deliveries', [PlatformAutomationController::class, 'deliveries'])->name('automations.deliveries');
     Route::post('/automations/deliveries/{delivery}/retry', [PlatformAutomationController::class, 'retryDelivery'])->name('automations.deliveries.retry');
