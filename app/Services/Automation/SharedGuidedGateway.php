@@ -57,12 +57,16 @@ final class SharedGuidedGateway
                 && $this->signatureMatches($delivery->webhook, $data));
         abort_unless($matches->count() === 1, 403);
         $delivery = $matches->first();
+        if (! $this->eligibleMessage($event)) {
+            return ['test' => false, 'ignored' => true, 'body' => $body];
+        }
         [$organization, $application, $mode] = $this->binding($request, $event, $delivery);
+        $operational = $this->operational($delivery, $mode);
         $expires = min(time() + 300, (int) $data['timestamp'] + min(300, (int) config('event_engine.replay_window_seconds', 300)));
         abort_unless($expires > time(), 403);
         $grant = Crypt::encryptString(json_encode([
             'purpose' => 'shared-guided-v1', 'delivery_id' => $delivery->id, 'event_id' => $event->event_id,
-            'application_id' => $application->id, 'expires' => $expires,
+            'application_id' => $application->id, 'expires' => $expires, 'operational' => $operational,
             'receiver_hash' => hash('sha256', (string) $delivery->webhook->secret),
             'application_hash' => $application->secret_hash,
         ], JSON_THROW_ON_ERROR));
@@ -70,7 +74,7 @@ final class SharedGuidedGateway
         return [
             'test' => false, 'body' => $body, 'grant' => $grant,
             'timezone' => $organization->timezone ?: 'America/Sao_Paulo',
-            'operational' => $mode === 'operational' && $delivery->webhook->environment === 'production',
+            'operational' => $operational,
         ];
     }
 
@@ -89,7 +93,7 @@ final class SharedGuidedGateway
         $delivery = EventDelivery::query()->with(['event', 'webhook'])->find($grant['delivery_id'] ?? null);
         $event = $delivery?->event;
         abort_unless($event && $event->event_id === ($grant['event_id'] ?? null)
-            && $this->eligibleReceiver($delivery->webhook, $event), 403);
+            && $this->eligibleReceiver($delivery->webhook, $event) && $this->eligibleMessage($event), 403);
         [$organization, $application, $mode] = $this->binding($request, $event, $delivery);
         abort_unless((int) $application->id === (int) ($grant['application_id'] ?? 0)
             && hash_equals($application->secret_hash, (string) ($grant['application_hash'] ?? ''))
@@ -103,8 +107,7 @@ final class SharedGuidedGateway
                 && $request->input('event_id') === $event->event_id
                 && $request->header('Idempotency-Key') === $event->event_id, 403);
             if ($request->routeIs('shared-guided.events')) {
-                abort_unless($mode === 'operational' && $delivery->webhook->environment === 'production'
-                    && $delivery->webhook->release_status === 'production', 403);
+                abort_unless(($grant['operational'] ?? false) === true && $this->operational($delivery, $mode), 403);
                 abort_unless(is_int($request->input('expected_context_version')) && $request->input('expected_context_version') >= 0, 422);
             }
         }
@@ -131,6 +134,24 @@ final class SharedGuidedGateway
             && $hook->webhook_url === config('event_engine.shared_guided_webhook_url');
     }
 
+    private function operational(EventDelivery $delivery, string $mode): bool
+    {
+        return $mode === 'operational'
+            && $delivery->webhook->environment === 'production'
+            && $delivery->webhook->release_status === 'production'
+            && $delivery->webhook->last_test_status === 'success';
+    }
+
+    private function eligibleMessage(DomainEvent $event): bool
+    {
+        $message = ConversationMessage::query()->where('organization_id', $event->organization_id)
+            ->where('conversation_id', $event->conversation_id)->find(data_get($event->payload, 'message_id'));
+
+        return $message && $message->direction === 'inbound' && $message->sender_type === 'contact'
+            && $message->status === 'received'
+            && $message->message_type === ($event->type === 'message.transcribed' ? 'audio' : 'text');
+    }
+
     private function signatureMatches(AutomationWebhook $hook, array $data): bool
     {
         return filled($hook->secret) && app(WebhookSignature::class)->verify(
@@ -155,11 +176,6 @@ final class SharedGuidedGateway
         abort_unless($application?->is_active && ! $application->expires_at?->isPast()
             && in_array('messages:send', $application->permissions ?? [], true)
             && (($application->allowed_ips ?? []) === [] || in_array($request->ip(), $application->allowed_ips, true)), 403);
-        $message = ConversationMessage::query()->where('organization_id', $organization->id)
-            ->where('conversation_id', $event->conversation_id)->find(data_get($event->payload, 'message_id'));
-        abort_unless($message && $message->direction === 'inbound' && $message->sender_type === 'contact'
-            && $message->status === 'received'
-            && $message->message_type === ($event->type === 'message.transcribed' ? 'audio' : 'text'), 403);
         $rateKey = 'integration:'.$application->id;
         abort_if(RateLimiter::tooManyAttempts($rateKey, max(1, min(600, (int) ($application->rate_limit_per_minute ?? 60)))), 429);
         RateLimiter::hit($rateKey, 60);

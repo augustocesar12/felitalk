@@ -618,7 +618,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const b=$json.body; const test=$json.test===true; if(!b || (!test && (typeof $json.grant!=='string' || typeof $json.timezone!=='string'))) throw new Error('Shared gateway authorization missing'); return [{json:{body:b,felitalk:{hmacValid:true,isTest:test,eventId:b.id??b.event_id},gateway:{grant:$json.grant??null,timezone:$json.timezone??'America/Sao_Paulo',operational:$json.operational===true}}}];"
+        "jsCode": "const b=$json.body; const test=$json.test===true; const ignored=$json.ignored===true; if(!b || (!test && !ignored && (typeof $json.grant!=='string' || typeof $json.timezone!=='string'))) throw new Error('Shared gateway authorization missing'); return [{json:{body:b,felitalk:{hmacValid:true,isTest:test,eventId:b.id??b.event_id},gateway:{grant:$json.grant??null,timezone:$json.timezone??'America/Sao_Paulo',operational:$json.operational===true}}}];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
