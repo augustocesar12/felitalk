@@ -4,3 +4,6 @@ Preferências opt-in por conta e organização no navegador (não sincronizadas 
 
 ## Teste local pelo sino
 Ative os tipos desejados (visual, som e/ou navegador), autorize notificações nativas e clique em **Testar alertas em 5 segundos**. Minimize a janela ou troque de aplicativo. O teste usa a mesma rotina de exibição/áudio dos alertas, com conteúdo sintético, sem mensagem WhatsApp, alteração de contador ou registro de atendimento. Não confirma recebimento pelo sistema operacional nem substitui teste real de mensagem/transferência. Timers, Web Audio e notificações podem ser limitados pelo navegador, modo Não Perturbe ou suspensão da aba. Testar também com permissão negada, som desabilitado e nenhuma preferência ativa.
+
+### Diagnóstico do popup nativo
+O sino diferencia permissão do navegador de opt-in local por usuário/organização. **Testar popup nativo agora** solicita um aviso sintético mesmo sem opt-in persistente, sem alterar preferências. Verificar retorno show/error e confirmar visualmente no SO; a criação do objeto Notification não comprova exibição. O teste em cinco segundos respeita preferências e evita deduplicação de eventos reais. Em erro síncrono ou assíncrono, preservar fallback visual quando habilitado. Executar `node --test tests/js/attendance-native-alerts.test.cjs`; testes com mocks não substituem a homologação no Chrome/Edge/Firefox.
