@@ -109,7 +109,7 @@ jobs:
       - name: Test browser scripts
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
-          node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs
+          node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs tests/js/attendance-native-alerts.test.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   publish:
