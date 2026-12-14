@@ -28,18 +28,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Compose the candidates in the disposable runner (no remote merge)
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "Sprint CI"
-          git config user.email "sprint-ci@example.invalid"
-          for sha in ba72320ed61b28e02572803764bd85da4b464a6a c46c53bf840eddee943ae9cf519d659a518b2130 05ea085141fd1fb5fb255b3f01cc925d2ac2fbc2; do
-            git fetch --no-tags origin "$sha"
-            git merge --no-edit --no-ff "$sha"
-          done
-          git log -4 --oneline
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -55,6 +43,8 @@ jobs:
           npm ci
           cp .env.example .env
           php artisan key:generate
+      # The former sprint candidates are already ancestors of main.
+      # Validate the checked-out candidate directly; never fetch pre-rewrite commits.
       - name: Require all integrated scheduling classes
         run: |
           test -f app/Services/Scheduling/GuidedGroupCustomerFlow.php
