@@ -45,6 +45,7 @@ class PlanFeatureService
     public function enabledFeatureLabels(Organization $organization): array
     {
         $labels = array_merge(config('product.feature_labels', []), config('product.addons', []));
+        $labels['scheduling.enabled'] = config('features.catalog')['scheduling.enabled']['label'] ?? 'Agenda Integrada';
         $known = array_unique(array_merge(
             array_keys($labels),
             config('product.plans.essential.features', []),
