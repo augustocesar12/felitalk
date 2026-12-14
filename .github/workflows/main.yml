@@ -59,18 +59,9 @@ jobs:
 
       - name: Validate changed PHP formatting
         if: inputs.local_validated != true
-        shell: bash
-        env:
-          BEFORE_SHA: '35fd0afff739ee13530f015eff6c978493581b12'
         run: |
-          set -euo pipefail
-          git cat-file -e "${BEFORE_SHA}^{commit}"
-          git merge-base --is-ancestor "$BEFORE_SHA" "$GITHUB_SHA"
-          mapfile -d '' -t php_files < <(git diff --name-only -z --diff-filter=ACMR \
-            "$BEFORE_SHA" "$GITHUB_SHA" -- '*.php')
-          if [ "${#php_files[@]}" -gt 0 ]; then
-            vendor/bin/pint --test "${php_files[@]}"
-          fi
+          node --test tests/js/ci-php-format.test.cjs
+          node scripts/ci/validate-php-format.cjs
 
       - name: Build frontend
         run: npm run build
