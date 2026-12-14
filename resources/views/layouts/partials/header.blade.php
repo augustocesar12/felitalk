@@ -36,7 +36,8 @@
                         <label class="d-block"><input type="checkbox" id="attendanceVisualAlerts"> Avisos visuais e contador na aba</label>
                         <label class="d-block"><input type="checkbox" id="attendanceSoundAlerts"> Som de novas mensagens e atendimentos</label>
                         <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="attendanceBrowserAlerts">Ativar avisos do navegador</button>
-                        <small class="d-block" id="attendanceAlertHint" role="status"></small>
+                        <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="attendanceTestAlerts">Testar alertas em 5 segundos</button>
+                        <small class="d-block" id="attendanceAlertHint" role="status" aria-live="polite"></small>
                     </div>
                     <div
                         id="portalNotificationsList"
@@ -79,6 +80,7 @@
                 const sound = document.getElementById('attendanceSoundAlerts');
                 const browser = document.getElementById('attendanceBrowserAlerts');
                 const hint = document.getElementById('attendanceAlertHint');
+                const testAlerts = document.getElementById('attendanceTestAlerts');
                 let audioContext = null;
                 const savePreferences = () => { try { localStorage.setItem(preferencesKey, JSON.stringify(preferences)); } catch(_) {} };
                 function updatePreferences() {
@@ -116,6 +118,36 @@
                     if (!('Notification' in window) || !window.isSecureContext) { hint.textContent='Avisos nativos indisponíveis; use os avisos visuais.';return; }
                     try { preferences.browser=(await Notification.requestPermission())==='granted'; savePreferences();updatePreferences(); if(!preferences.browser)hint.textContent='Permissão não concedida.'; }
                     catch (_) { hint.textContent='Não foi possível solicitar permissão.'; }
+                };
+                testAlerts.onclick = async () => {
+                    if (!preferences.visual && !preferences.sound && !preferences.browser) {
+                        hint.textContent = 'Ative pelo menos um tipo de alerta antes do teste.';
+                        return;
+                    }
+                    testAlerts.disabled = true;
+                    if (preferences.sound) await unlockAudio();
+                    hint.textContent = 'Teste em 5 segundos. Você pode minimizar a janela agora.';
+                    window.setTimeout(async () => {
+                        try {
+                            const nativeReady = preferences.browser && 'Notification' in window
+                                && window.isSecureContext && Notification.permission === 'granted';
+                            await showBrowserNotifications([{
+                                id: 'attendance-preview-' + Date.now(),
+                                category: 'mensagem',
+                                title: 'Teste de alertas FeliTalk',
+                                preview: true,
+                            }]);
+                            hint.textContent = preferences.browser && !nativeReady
+                                ? 'Teste concluído. Aviso nativo indisponível: verifique a permissão do navegador.'
+                                : preferences.sound && audioContext?.state !== 'running'
+                                    ? 'Teste concluído. Som indisponível: interaja com a página e tente novamente.'
+                                    : 'Teste disparado. Confirme se viu e ouviu os alertas habilitados.';
+                        } catch (_) {
+                            hint.textContent = 'Não foi possível concluir o teste de alertas.';
+                        } finally {
+                            testAlerts.disabled = false;
+                        }
+                    }, 5000);
                 };
                 document.addEventListener('pointerdown',()=>{if(preferences.sound===true)unlockAudio();},{once:true});
                 window.addEventListener('storage',event=>{if(event.key===preferencesKey){preferences=readPreference();updatePreferences();}});
@@ -298,8 +330,8 @@
 
                         if (attendance && preferences.sound) playAlert();
                         if ('Notification' in window && Notification.permission === 'granted' && !forceToastFallback && (!attendance || preferences.browser)) {
-                            const notification = new Notification(attendance ? 'FeliTalk — novo aviso' : (item.title || 'Notificacao'), {
-                                body: attendance ? 'Abra o FeliTalk para consultar.' : (item.message || ''),
+                            const notification = new Notification(item.preview === true ? 'FeliTalk — teste de alerta' : (attendance ? 'FeliTalk — novo aviso' : (item.title || 'Notificacao')), {
+                                body: item.preview === true ? 'Este é um teste de notificação.' : (attendance ? 'Abra o FeliTalk para consultar.' : (item.message || '')),
                                 tag: item.id,
                             });
 
