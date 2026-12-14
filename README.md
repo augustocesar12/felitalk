@@ -170,3 +170,14 @@ EVOLUTION_WEBHOOK_SECRET=defina_um_segredo_forte
 Configure também credenciais do RabbitMQ e workers. O modo AJAX não remove filas
 assíncronas. Consulte `docs/operations/phase25-homologacao.md` e
 `deployment/production-ajax.env.example`. Não use `sync` como padrão produtivo.
+
+## Licença
+
+O código próprio do FeliTalk é disponibilizado publicamente apenas para consulta e
+avaliação, sob licença proprietária. Todos os direitos são reservados; não é
+permitido usar, modificar, redistribuir, sublicenciar, comercializar ou oferecer o
+software como serviço sem autorização prévia e expressa do titular.
+
+Consulte `LICENSE` para os termos aplicáveis ao código próprio e
+`THIRD_PARTY_NOTICES.md` para componentes de terceiros, que permanecem sujeitos às
+suas respectivas licenças.

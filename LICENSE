@@ -1,0 +1,57 @@
+FeliTalk Proprietary Source-Available License
+Version 1.0 — 14 December 2026
+
+Copyright © 2026 Felício Soluções Integradas. All rights reserved.
+
+1. Ownership
+
+The FeliTalk source code, documentation, visual identity, original assets and other
+materials created specifically for this project (collectively, the "Software") are
+proprietary. Except for the limited permission stated below, no rights are granted
+by implication, estoppel or otherwise.
+
+2. Limited permission to view
+
+You may access, view, download and keep a local copy of the publicly available
+source code solely for evaluation, security review, interoperability analysis and
+educational inspection. Technical copies made by the hosting platform solely to
+provide repository access are also permitted.
+
+3. Restrictions
+
+Without prior express written authorization from the copyright holder, you may not:
+
+- use or execute the Software in production or for commercial purposes;
+- copy the Software beyond the limited evaluation permission above, or redistribute it;
+- modify, adapt, translate or create derivative works;
+- sublicense, sell, rent, lease or otherwise transfer the Software;
+- host the Software or offer it, or a derivative, as a service;
+- remove or alter copyright, attribution or proprietary notices;
+- use the FeliTalk name, trademarks or visual identity.
+
+4. Third-party components
+
+This license does not replace or restrict licenses that apply to third-party
+components. Those components remain governed exclusively by their respective
+licenses. See THIRD_PARTY_NOTICES.md and the dependency lock files.
+
+5. Contributions
+
+No license to incorporate a contribution is created merely by opening an issue or
+pull request. Contributions may be accepted only under terms expressly agreed by
+the project owner.
+
+6. No warranty
+
+THE SOFTWARE IS PROVIDED FOR INSPECTION "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY
+LAW, THE COPYRIGHT HOLDER IS NOT LIABLE FOR ANY CLAIM, DAMAGE OR OTHER LIABILITY
+ARISING FROM ACCESS TO OR RELIANCE ON THE SOFTWARE.
+
+7. Permission requests
+
+Requests for use, licensing, distribution, partnership or commercial authorization
+must be submitted to the copyright holder through an official contact channel.
+
+This is a proprietary, source-available license. It is not an open-source license.

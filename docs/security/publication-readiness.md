@@ -4,7 +4,7 @@
 
 **NO-GO. A visibilidade deve permanecer privada.**
 
-O candidato local foi saneado e validado, mas o histórico remoto ainda não foi substituído. A publicação depende de uma janela autorizada para force-push, limpeza das referências/caches do GitHub, exclusões destrutivas de Actions, endurecimento das configurações do repositório e decisão formal sobre propriedade intelectual.
+O candidato local foi saneado e validado, mas o histórico remoto ainda não foi substituído. A publicação depende de uma janela autorizada para force-push, limpeza das referências/caches do GitHub, exclusões destrutivas de Actions, endurecimento das configurações do repositório e validação jurídica final da propriedade intelectual.
 
 Nenhuma visibilidade, deploy, dado ou configuração de produção foi alterado durante esta auditoria. Nenhum valor de credencial foi registrado neste documento.
 
@@ -107,13 +107,11 @@ Inventário de licenças instalado:
 
 Não foi identificado componente declarado como licença comercial. LGPL e MPL exigem revisão de obrigações de distribuição/avisos. Os manuais DOCX/RTF permanecem na árvore e devem ter autoria e autorização confirmadas pelo titular.
 
-Existe conflito jurídico objetivo: `composer.json` declara o projeto como `MIT`, mas não existe `LICENSE`/`NOTICE` na raiz e o objetivo informado é licença proprietária. A auditoria não alterou automaticamente a licença.
+A decisão do titular em 14/12/2026 foi disponibilizar o código para consulta pública, mantendo-o proprietário. O candidato agora declara `proprietary` no `composer.json`, contém `LICENSE`, apresenta o aviso no `README.md` e separa as licenças de dependências em `THIRD_PARTY_NOTICES.md`.
 
-Proposta, sujeita à confirmação do titular e revisão jurídica:
+Os termos reservam o uso, modificação, redistribuição, sublicenciamento, exploração comercial e oferta como serviço, permitindo apenas acesso e avaliação do código. Componentes de terceiros permanecem sujeitos às próprias licenças.
 
-> Copyright © 2026 Felício Soluções Integradas. Todos os direitos reservados. Este software e sua documentação são proprietários e confidenciais. Nenhuma permissão de uso, cópia, modificação, distribuição, sublicenciamento ou exploração comercial é concedida sem autorização prévia e expressa do titular, exceto quanto aos componentes de terceiros regidos por suas próprias licenças.
-
-Antes da publicação, decidir formalmente o titular, retirar ou confirmar a declaração MIT, criar `LICENSE` e `THIRD_PARTY_NOTICES`, e validar a autorização dos assets/documentos.
+Antes da publicação, ainda é necessário confirmar juridicamente o nome do titular, a suficiência dos termos, as obrigações LGPL/MPL e a autorização dos assets/documentos.
 
 ## Dados pessoais
 
@@ -137,7 +135,7 @@ Não foram criadas migrations nem alterados endpoints. Nenhum teste, migration o
 
 ## Autorizações e sequência obrigatória
 
-1. Resolver licença do projeto, avisos de terceiros, autoria dos assets e dados pessoais remanescentes.
+1. Validar juridicamente a licença proprietária aplicada, os avisos de terceiros, a autoria dos assets e os dados pessoais remanescentes.
 2. Autorizar uma janela de freeze e o force-push coordenado das branches/tags saneadas. Não tentar enviar `refs/pull/*`.
 3. Executar CI GitHub-hosted no candidato final e manter a publicação desmarcada.
 4. Solicitar e aguardar confirmação do GitHub Support para purge de objetos, refs de PR e caches antigos.
