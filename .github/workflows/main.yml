@@ -85,7 +85,7 @@ jobs:
 
       - name: Test browser scripts
         if: inputs.local_validated != true
-        run: node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs
+        run: node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs tests/js/attendance-native-alerts.test.cjs
 
       - name: Package immutable release
         run: |
