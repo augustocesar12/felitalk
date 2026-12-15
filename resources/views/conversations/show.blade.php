@@ -145,7 +145,9 @@
             @endif
             <input type="hidden" id="replyTemplateId" name="message_template_id" value="">
             @if(app(\App\Services\Storage\TemporaryAttachmentLinkService::class)->supports($conversation->whatsappInstance))
-                <div class="small text-muted">Documentos nao aceitos pela Meta serao enviados por link temporario de 24h. Use somente para arquivos autorizados para compartilhamento externo.</div>
+                <div class="small text-muted">
+                    {{ $conversation->whatsappInstance->isCloudApiProvider() ? 'Documentos não aceitos pela Meta' : 'Arquivos XML e JSON' }} serão enviados por link temporário de 24h. Use somente para arquivos autorizados para compartilhamento externo.
+                </div>
             @endif
             <input type="file" id="replyAttachment" name="attachments[]" accept="{{ $attachmentAccept }}" multiple style="display:none;" @disabled(! $canReply)>
             <div class="atende-composer-wrap">

@@ -24,13 +24,18 @@ final readonly class TemporaryAttachmentLinkService
 
     public function supports(?WhatsappInstance $instance): bool
     {
-        return $instance?->isCloudApiProvider() === true && $this->enabledFor((int) $instance->organization_id);
+        return $instance !== null
+            && ($instance->isCloudApiProvider() || $instance->isEvolutionProvider())
+            && $this->enabledFor((int) $instance->organization_id);
     }
 
     public function requiredFor(UploadedFile $file, ?WhatsappInstance $instance): bool
     {
+        $extension = strtolower($file->getClientOriginalExtension());
+
         return $this->supports($instance)
-            && isset(FiscalDocumentPolicy::EXTENDED[strtolower($file->getClientOriginalExtension())]);
+            && isset(FiscalDocumentPolicy::EXTENDED[$extension])
+            && ($instance->isCloudApiProvider() || in_array($extension, ['xml', 'json'], true));
     }
 
     public function issue(ConversationAttachment $attachment): string
