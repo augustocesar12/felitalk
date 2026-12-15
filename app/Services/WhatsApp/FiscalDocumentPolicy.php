@@ -14,8 +14,11 @@ final class FiscalDocumentPolicy
 
     public const TEXT = 'text/plain';
 
+    public const JSON = 'application/json';
+
     public const EXTENDED = [
         'xml' => self::XML,
+        'json' => self::JSON,
         'csv' => 'text/csv',
         'cer' => 'application/pkix-cert',
         'zip' => 'application/zip',
@@ -28,6 +31,7 @@ final class FiscalDocumentPolicy
 
         return match ($mime) {
             self::XML, 'text/xml' => 'xml',
+            self::JSON, 'text/json' => 'json',
             'text/csv', 'application/csv', 'text/x-csv' => 'csv',
             'application/pkix-cert', 'application/x-x509-ca-cert', 'application/x-x509-user-cert' => 'cer',
             'application/zip', 'application/x-zip-compressed' => 'zip',
@@ -52,6 +56,7 @@ final class FiscalDocumentPolicy
 
         return match ($extension) {
             'xml' => in_array($mime, [self::XML, 'text/xml', self::TEXT, 'application/octet-stream'], true),
+            'json' => in_array($mime, [self::JSON, 'text/json', self::TEXT, 'application/octet-stream'], true),
             'txt' => $mime === self::TEXT,
             'csv' => in_array($mime, [self::TEXT, 'text/csv', 'application/csv', 'text/x-csv', 'application/vnd.ms-excel'], true),
             'cer' => in_array($mime, ['application/pkix-cert', 'application/x-x509-ca-cert', 'application/x-x509-user-cert', self::TEXT, 'application/octet-stream'], true),
@@ -69,6 +74,7 @@ final class FiscalDocumentPolicy
 
         return match ($extension) {
             'xml' => self::validXml($bytes),
+            'json' => self::validText($bytes) && json_validate($bytes, 128),
             'txt', 'csv' => self::validText($bytes),
             'cer' => self::validPublicCertificate($bytes),
             'zip', 'rar' => self::validArchive($extension, $bytes),
@@ -214,6 +220,11 @@ final class FiscalDocumentPolicy
         return in_array(strtolower(trim(explode(';', $mime, 2)[0])), [self::XML, 'text/xml'], true);
     }
 
+    public static function isJson(string $mime): bool
+    {
+        return in_array(strtolower(trim(explode(';', $mime, 2)[0])), [self::JSON, 'text/json'], true);
+    }
+
     public static function isPrivateKeyFormat(string $extension, string $mime): bool
     {
         return in_array(strtolower($extension), ['pfx', 'p12', 'key', 'pem', 'p8'], true)
@@ -250,7 +261,7 @@ final class FiscalDocumentPolicy
 
     public static function requiresDownload(string $mime, string $filename): bool
     {
-        return self::isXml($mime)
-            || in_array(strtolower(pathinfo($filename, PATHINFO_EXTENSION)), ['xml', 'txt', 'csv', 'cer', 'zip', 'rar'], true);
+        return self::isXml($mime) || self::isJson($mime)
+            || in_array(strtolower(pathinfo($filename, PATHINFO_EXTENSION)), ['xml', 'json', 'txt', 'csv', 'cer', 'zip', 'rar'], true);
     }
 }

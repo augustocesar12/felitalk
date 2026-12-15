@@ -53,9 +53,11 @@ class ConversationAttachmentService
         ],
         'document' => [
             'label' => 'documento',
-            'extensions' => ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xml', 'txt', 'csv', 'cer', 'zip', 'rar'],
+            'extensions' => ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xml', 'json', 'txt', 'csv', 'cer', 'zip', 'rar'],
             'mime_prefixes' => [
                 'application/pdf',
+                FiscalDocumentPolicy::JSON,
+                'text/json',
                 'application/msword',
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                 'application/vnd.ms-excel',
@@ -132,6 +134,10 @@ class ConversationAttachmentService
         $mime = strtolower((string) ($file->getMimeType() ?: 'application/octet-stream'));
         if (FiscalDocumentPolicy::isPrivateKeyFormat($extension, $mime)) {
             throw ValidationException::withMessages([$validationKey => ['Certificados com chave privada nao podem ser enviados como anexos comuns.']]);
+        }
+
+        if (FiscalDocumentPolicy::isJson($mime) && $extension !== 'json') {
+            throw ValidationException::withMessages([$validationKey => ['Documento JSON deve utilizar a extensao .json.']]);
         }
 
         if (isset(FiscalDocumentPolicy::EXTENDED[$extension]) || $extension === 'txt' || FiscalDocumentPolicy::isXml($mime)) {
@@ -381,7 +387,7 @@ class ConversationAttachmentService
         $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
         $documentExtension = isset(FiscalDocumentPolicy::EXTENDED[$extension]) || $extension === 'txt'
             ? $extension
-            : (FiscalDocumentPolicy::isXml($mimeType) || $extension === '' ? FiscalDocumentPolicy::mimeExtension($mimeType) : null);
+            : (FiscalDocumentPolicy::isXml($mimeType) || FiscalDocumentPolicy::isJson($mimeType) || $extension === '' ? FiscalDocumentPolicy::mimeExtension($mimeType) : null);
         $invalidDocument = false;
         if ($documentExtension !== null) {
             $detectedMime = (new finfo(FILEINFO_MIME_TYPE))->buffer($binary) ?: 'application/octet-stream';

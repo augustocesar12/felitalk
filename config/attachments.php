@@ -26,6 +26,8 @@ return [
         'image/webp' => 'webp',
         'application/pdf' => 'pdf',
         'application/xml' => 'xml',
+        'application/json' => 'json',
+        'text/json' => 'json',
         'text/xml' => 'xml',
         'text/csv' => 'csv',
         'application/pkix-cert' => 'cer',

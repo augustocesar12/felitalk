@@ -242,7 +242,8 @@ class WhatsAppCloudApiService
         $extension = strtolower(pathinfo($attachment->display_name, PATHINFO_EXTENSION));
         if (FiscalDocumentPolicy::isPrivateKeyFormat($extension, (string) $attachment->mime_type)
             || isset(FiscalDocumentPolicy::EXTENDED[$extension])
-            || FiscalDocumentPolicy::isXml((string) $attachment->mime_type)) {
+            || FiscalDocumentPolicy::isXml((string) $attachment->mime_type)
+            || FiscalDocumentPolicy::isJson((string) $attachment->mime_type)) {
             throw new InvalidArgumentException('Formato de documento nao suportado pela WhatsApp Cloud API.');
         }
         $mediaId = $this->uploadMedia($instance, $attachment);
