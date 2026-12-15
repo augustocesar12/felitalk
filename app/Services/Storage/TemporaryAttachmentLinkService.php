@@ -38,6 +38,9 @@ final readonly class TemporaryAttachmentLinkService
         if (! $this->enabledFor((int) $attachment->organization_id)
             || $attachment->storage_disk !== 'r2'
             || $attachment->direction !== 'outbound'
+            || $attachment->message?->direction !== 'outbound'
+            || (int) $attachment->message?->organization_id !== (int) $attachment->organization_id
+            || (int) $attachment->message?->conversation_id !== (int) $attachment->conversation_id
             || $attachment->media_type !== 'document'
             || ! isset(FiscalDocumentPolicy::EXTENDED[strtolower(pathinfo($attachment->original_name ?? '', PATHINFO_EXTENSION))])) {
             throw ValidationException::withMessages(['attachment' => ['Compartilhamento temporario indisponivel.']]);
@@ -71,6 +74,7 @@ final readonly class TemporaryAttachmentLinkService
             || $attachment->media_type !== 'document'
             || ! $attachment->organization?->is_active
             || ! $attachment->message
+            || $attachment->message->direction !== 'outbound'
             || $attachment->message->isDeletedFromPanel()
             || (int) $attachment->message->organization_id !== (int) $attachment->organization_id
             || (int) $attachment->message->conversation_id !== (int) $attachment->conversation_id

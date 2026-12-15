@@ -605,6 +605,7 @@ class AttachmentStorageHardeningTest extends TestCase
         config()->set('attachments.temporary_links.organizations', (string) $conversation->organization_id);
         $this->bindQuota(1024 * 1024);
         $attachment = $this->storedAttachment($conversation, '<NFe/>');
+        $attachment->message->forceFill(['direction' => 'outbound', 'sender_type' => 'attendant'])->save();
         $attachment->forceFill(['direction' => 'outbound', 'original_name' => 'nota.xml', 'display_name' => 'nota.xml', 'mime_type' => 'application/xml'])->save();
         $links = app(\App\Services\Storage\TemporaryAttachmentLinkService::class);
         $url = $links->issue($attachment);
