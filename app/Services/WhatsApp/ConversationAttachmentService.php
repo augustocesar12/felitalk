@@ -82,12 +82,12 @@ class ConversationAttachmentService
         private readonly StorageQuotaService $quotaService,
     ) {}
 
-    public function inputAcceptAttribute(?WhatsappInstance $instance = null): string
+    public function inputAcceptAttribute(?WhatsappInstance $instance = null, bool $allowTemporaryLink = false): string
     {
         return implode(',', [
             '.jpg', '.jpeg', '.png', '.webp',
             '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.txt',
-            ...($instance?->isCloudApiProvider() ? [] : array_map(
+            ...($instance?->isCloudApiProvider() && ! ($allowTemporaryLink && app(\App\Services\Storage\TemporaryAttachmentLinkService::class)->supports($instance)) ? [] : array_map(
                 fn (string $extension) => '.'.$extension,
                 array_filter(array_keys(FiscalDocumentPolicy::EXTENDED), fn (string $extension) => FiscalDocumentPolicy::available($extension))
             )),
@@ -119,13 +119,13 @@ class ConversationAttachmentService
         return min(1000, max(1, (int) config('attachments.batch.max_total_mb', 100))) * 1024 * 1024;
     }
 
-    public function validateUploadedAttachment(UploadedFile $file, string $validationKey = 'attachment', ?WhatsappInstance $instance = null): void
+    public function validateUploadedAttachment(UploadedFile $file, string $validationKey = 'attachment', ?WhatsappInstance $instance = null, bool $allowTemporaryLink = false): void
     {
-        $this->validatedUploadType($file, $validationKey, $instance);
+        $this->validatedUploadType($file, $validationKey, $instance, $allowTemporaryLink);
     }
 
     /** @return array{string, string} */
-    private function validatedUploadType(UploadedFile $file, string $validationKey, ?WhatsappInstance $instance): array
+    private function validatedUploadType(UploadedFile $file, string $validationKey, ?WhatsappInstance $instance, bool $allowTemporaryLink = false): array
     {
         $extension = strtolower((string) $file->getClientOriginalExtension());
         $mime = strtolower((string) ($file->getMimeType() ?: 'application/octet-stream'));
@@ -135,7 +135,8 @@ class ConversationAttachmentService
 
         if (isset(FiscalDocumentPolicy::EXTENDED[$extension]) || $extension === 'txt' || FiscalDocumentPolicy::isXml($mime)) {
             $this->assertSupportedSize('document', (int) $file->getSize(), $validationKey);
-            if ($instance?->isCloudApiProvider() && isset(FiscalDocumentPolicy::EXTENDED[$extension])) {
+            if ($instance?->isCloudApiProvider() && isset(FiscalDocumentPolicy::EXTENDED[$extension])
+                && ! ($allowTemporaryLink && app(\App\Services\Storage\TemporaryAttachmentLinkService::class)->requiredFor($file, $instance))) {
                 throw ValidationException::withMessages([$validationKey => [strtoupper($extension).' nao consta nos formatos de documento suportados pela WhatsApp Cloud API. Utilize um canal compativel ou outro meio seguro.']]);
             }
             if (! FiscalDocumentPolicy::available($extension)) {
@@ -247,9 +248,10 @@ class ConversationAttachmentService
         ConversationMessage $message,
         UploadedFile $file,
         string $validationKey = 'attachment',
-        ?string $storageUuid = null
+        ?string $storageUuid = null,
+        bool $allowTemporaryLink = false
     ): array {
-        [$mediaType, $mimeType] = $this->validatedUploadType($file, $validationKey, $conversation->whatsappInstance);
+        [$mediaType, $mimeType] = $this->validatedUploadType($file, $validationKey, $conversation->whatsappInstance, $allowTemporaryLink);
         $originalName = $file->getClientOriginalName() ?: null;
         $fileSize = (int) $file->getSize();
 

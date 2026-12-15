@@ -8,6 +8,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\ConversationAIController;
 use App\Http\Controllers\ConversationAttachmentController;
+use App\Http\Controllers\TemporaryAttachmentLinkController;
 use App\Http\Controllers\ConversationAutomationController;
 use App\Http\Controllers\ConversationCompanyController;
 use App\Http\Controllers\ConversationContactController;
@@ -137,6 +138,9 @@ Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::c
     ->middleware('canonical.technical')
     ->name('webhooks.whatsapp-cloud-api');
 Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle'])->middleware('canonical.technical');
+
+Route::get('/d', [TemporaryAttachmentLinkController::class, 'show'])->middleware(['canonical.technical', 'throttle:30,1'])->name('attachments.temporary.show');
+Route::post('/d', [TemporaryAttachmentLinkController::class, 'download'])->middleware(['canonical.technical', 'throttle:10,1'])->name('attachments.temporary.download');
 
 Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.')->group(function () {
     Route::get('/', [OnboardingController::class, 'show'])->name('show');

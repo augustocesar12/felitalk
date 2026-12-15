@@ -38,11 +38,14 @@ class ConversationAttachment extends Model
         'metadata',
     ];
 
+    protected $hidden = ['temporary_link_digest'];
+
     protected function casts(): array
     {
         return [
             'file_size' => 'integer',
             'metadata' => 'array',
+            'temporary_link_expires_at' => 'datetime',
         ];
     }
 

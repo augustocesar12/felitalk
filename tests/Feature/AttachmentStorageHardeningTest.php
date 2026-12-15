@@ -569,6 +569,57 @@ class AttachmentStorageHardeningTest extends TestCase
         }
     }
 
+    public function test_temporary_link_validation_is_opt_in_and_preserves_fiscal_checks(): void
+    {
+        $conversation = $this->createConversation('Link pilot');
+        config()->set('attachments.disk', 'r2');
+        config()->set('app.url', 'https://example.test');
+        config()->set('attachments.temporary_links.organizations', (string) $conversation->organization_id);
+        $meta = new WhatsappInstance(['provider' => 'whatsapp_cloud_api', 'organization_id' => $conversation->organization_id]);
+        $service = app(ConversationAttachmentService::class);
+        $valid = UploadedFile::fake()->createWithContent('nota.xml', '<NFe/>');
+        $service->validateUploadedAttachment($valid, 'attachment', $meta, true);
+        $this->assertStringContainsString('.xml', $service->inputAcceptAttribute($meta, true));
+        $this->assertStringNotContainsString('.xml', $service->inputAcceptAttribute($meta));
+
+        foreach ([
+            [UploadedFile::fake()->createWithContent('nota.xml', '<NFe>'), true],
+            [UploadedFile::fake()->createWithContent('cert.pfx', 'synthetic'), true],
+            [$valid, false],
+        ] as [$file, $allow]) {
+            try {
+                $service->validateUploadedAttachment($file, 'attachment', $meta, $allow);
+                $this->fail('Invalid or non-opt-in upload accepted.');
+            } catch (ValidationException) {
+                $this->assertTrue(true);
+            }
+        }
+    }
+
+    public function test_temporary_link_is_opaque_expires_and_is_disabled_with_pilot(): void
+    {
+        Storage::fake('r2');
+        config()->set('attachments.disk', 'r2');
+        config()->set('app.url', 'https://example.test');
+        $conversation = $this->createConversation('Temporary link');
+        config()->set('attachments.temporary_links.organizations', (string) $conversation->organization_id);
+        $this->bindQuota(1024 * 1024);
+        $attachment = $this->storedAttachment($conversation, '<NFe/>');
+        $attachment->forceFill(['direction' => 'outbound', 'original_name' => 'nota.xml', 'display_name' => 'nota.xml', 'mime_type' => 'application/xml'])->save();
+        $links = app(\App\Services\Storage\TemporaryAttachmentLinkService::class);
+        $url = $links->issue($attachment);
+        $token = parse_url($url, PHP_URL_FRAGMENT);
+        $this->assertSame(48, strlen($token));
+        $this->assertSame(hash('sha256', $token), $attachment->fresh()->temporary_link_digest);
+        $this->assertSame($attachment->id, $links->resolve($token)?->id);
+        $this->assertNull($links->resolve(str_repeat('0', 48)));
+        config()->set('attachments.temporary_links.organizations', '');
+        $this->assertNull($links->resolve($token));
+        config()->set('attachments.temporary_links.organizations', (string) $conversation->organization_id);
+        $attachment->forceFill(['temporary_link_expires_at' => now()->subSecond()])->save();
+        $this->assertNull($links->resolve($token));
+    }
+
     private function createConversation(string $name): Conversation
     {
         $organization = Organization::query()->create(['name' => $name, 'is_active' => true]);

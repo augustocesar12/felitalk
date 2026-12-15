@@ -11,6 +11,7 @@ use App\Services\Messaging\ConversationHandoffService;
 use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Payments\PaymentFlowService;
+use App\Services\Storage\TemporaryAttachmentLinkService;
 use App\Services\Templates\MessageTemplateService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationPermissionService;
@@ -247,7 +248,7 @@ class ConversationMessageController extends Controller
         $totalBytes = 0;
         foreach ($files as $index => $file) {
             $validationKey = $isBatch ? 'attachments.'.$index : 'attachment';
-            $this->attachmentService->validateUploadedAttachment($file, $validationKey, $conversation->whatsappInstance);
+            $this->attachmentService->validateUploadedAttachment($file, $validationKey, $conversation->whatsappInstance, true);
             $totalBytes += (int) $file->getSize();
         }
         if ($isBatch && $totalBytes > $this->attachmentService->maximumBatchBytes()) {
@@ -306,7 +307,8 @@ class ConversationMessageController extends Controller
                     $message,
                     $validated['attachment'],
                     'attachment',
-                    $storageUuid
+                    $storageUuid,
+                    true
                 );
                 $storedAttachment = $fileAttributes;
 
@@ -317,6 +319,7 @@ class ConversationMessageController extends Controller
                 ])->save();
 
                 $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
+                $this->applyTemporaryLinkIfRequired($conversation, $message, $attachment, $validated['attachment'], $caption);
 
                 $this->recordSendEvent($conversation, $message);
 
@@ -522,7 +525,8 @@ class ConversationMessageController extends Controller
                     $message,
                     $file,
                     $validationKey,
-                    $storageUuid
+                    $storageUuid,
+                    true
                 );
                 $storedAttributes = $fileAttributes;
                 $message->forceFill([
@@ -531,6 +535,7 @@ class ConversationMessageController extends Controller
                     'body' => $caption,
                 ])->save();
                 $attachment = $this->attachmentService->createAttachmentRecord($message, $fileAttributes);
+                $this->applyTemporaryLinkIfRequired($conversation, $message, $attachment, $file, $caption);
                 $this->recordSendEvent($conversation, $message);
 
                 return [$message, $attachment, false];
@@ -545,6 +550,22 @@ class ConversationMessageController extends Controller
             }
             throw $exception;
         }
+    }
+
+    private function applyTemporaryLinkIfRequired(Conversation $conversation, ConversationMessage $message, ConversationAttachment $attachment, UploadedFile $file, ?string $caption): void
+    {
+        $links = app(TemporaryAttachmentLinkService::class);
+        if (! $links->requiredFor($file, $conversation->whatsappInstance)) {
+            return;
+        }
+
+        $url = $links->issue($attachment);
+        $message->forceFill([
+            'message_type' => 'text',
+            'media_mime_type' => null,
+            'body' => trim((string) $caption."\n\nDocumento disponivel para download (valido por 24 horas):\n".$url),
+            'payload' => array_merge($message->payload ?? [], ['temporary_attachment_link' => true]),
+        ])->save();
     }
 
     public function retry(Request $request, Conversation $conversation, ConversationMessage $message): JsonResponse|RedirectResponse
