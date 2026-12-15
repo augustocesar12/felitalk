@@ -49,6 +49,69 @@ class TemporaryAttachmentLinkTest extends TestCase
         }
     }
 
+    public function test_json_and_xml_are_selectable_and_validated_for_supported_delivery(): void
+    {
+        $conversation = $this->createConversation('JSON and XML');
+        config()->set('attachments.disk', 'r2');
+        config()->set('app.url', 'https://example.test');
+        config()->set('attachments.temporary_links.organizations', (string) $conversation->organization_id);
+        $meta = new WhatsappInstance(['provider' => 'whatsapp_cloud_api', 'organization_id' => $conversation->organization_id]);
+        $evolution = new WhatsappInstance(['provider' => 'evolution_go', 'organization_id' => $conversation->organization_id]);
+        $service = app(ConversationAttachmentService::class);
+        $links = app(TemporaryAttachmentLinkService::class);
+
+        foreach (['dados.json' => '{"tipo":"teste","itens":[1,2]}', 'nota.xml' => '<NFe/>'] as $name => $bytes) {
+            $file = UploadedFile::fake()->createWithContent($name, $bytes);
+            $extension = '.'.pathinfo($name, PATHINFO_EXTENSION);
+            $this->assertStringContainsString($extension, $service->inputAcceptAttribute($evolution));
+            $this->assertStringContainsString($extension, $service->inputAcceptAttribute($meta, true));
+            $this->assertStringNotContainsString($extension, $service->inputAcceptAttribute($meta));
+            $service->validateUploadedAttachment($file, 'attachment', $evolution);
+            $service->validateUploadedAttachment($file, 'attachment', $meta, true);
+            $this->assertTrue($links->requiredFor($file, $meta));
+            $this->assertFalse($links->requiredFor($file, $evolution));
+        }
+
+        foreach ([
+            UploadedFile::fake()->createWithContent('dados.json', '{"incompleto":'),
+            UploadedFile::fake()->createWithContent('dados.json', '<html>teste</html>'),
+            UploadedFile::fake()->createWithContent('dados.json', '{"chave":"-----BEGIN PRIVATE KEY----- fixture"}'),
+        ] as $invalid) {
+            try {
+                $service->validateUploadedAttachment($invalid, 'attachment', $meta, true);
+                $this->fail('Invalid JSON accepted.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('attachment', $exception->errors());
+            }
+        }
+
+        config()->set('attachments.temporary_links.organizations', '');
+        $this->assertStringNotContainsString('.json', $service->inputAcceptAttribute($meta, true));
+        $this->assertStringNotContainsString('.xml', $service->inputAcceptAttribute($meta, true));
+    }
+
+    public function test_json_temporary_link_preserves_document_and_resolves(): void
+    {
+        Storage::fake('r2');
+        config()->set('attachments.disk', 'r2');
+        config()->set('app.url', 'https://example.test');
+        $conversation = $this->createConversation('JSON link');
+        config()->set('attachments.temporary_links.organizations', (string) $conversation->organization_id);
+        config()->set('storage_quota.enabled', true);
+        $resolver = $this->mock(StorageQuotaResolver::class);
+        $resolver->shouldReceive('quotaBytes')->andReturn(1024 * 1024);
+        $bytes = '{"documento":"teste","valor":123}';
+        $attachment = $this->storedAttachment($conversation, $bytes);
+        $attachment->message->forceFill(['direction' => 'outbound', 'sender_type' => 'attendant'])->save();
+        $attachment->forceFill(['direction' => 'outbound', 'original_name' => 'dados.json', 'display_name' => 'dados.json', 'mime_type' => 'application/json'])->save();
+        $links = app(TemporaryAttachmentLinkService::class);
+        $token = parse_url($links->issue($attachment), PHP_URL_FRAGMENT);
+
+        $this->assertSame($attachment->id, $links->resolve($token)?->id);
+        $this->assertSame($bytes, Storage::disk('r2')->get($attachment->storage_path));
+        $this->assertSame('dados.json', $links->resolve($token)?->display_name);
+    }
+
     public function test_temporary_link_is_opaque_expires_and_is_disabled_with_pilot(): void
     {
         Storage::fake('r2');
