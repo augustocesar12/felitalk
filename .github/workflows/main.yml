@@ -33,6 +33,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: PHP 8.3
         uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea # v2
@@ -58,7 +59,7 @@ jobs:
           php artisan key:generate
 
       - name: Validate changed PHP formatting
-        if: inputs.local_validated != true
+        if: inputs.local_validated != true || github.event.repository.private != true
         run: |
           node --test tests/js/ci-php-format.test.cjs
           node scripts/ci/validate-php-format.cjs
@@ -72,7 +73,7 @@ jobs:
           python3 tests/deployment/test_runtime_permissions.py
 
       - name: Run test suite
-        if: inputs.local_validated != true
+        if: inputs.local_validated != true || github.event.repository.private != true
         env:
           APP_ENV: testing
           DB_CONNECTION: sqlite
@@ -84,10 +85,11 @@ jobs:
         run: php artisan test
 
       - name: Test browser scripts
-        if: inputs.local_validated != true
+        if: inputs.local_validated != true || github.event.repository.private != true
         run: node --test tests/js/conversation-sync.test.js tests/js/meta-embedded-signup.test.cjs tests/js/attendance-native-alerts.test.cjs
 
       - name: Package immutable release
+        if: inputs.publish == true
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/felitalk-release"
@@ -99,6 +101,7 @@ jobs:
             -C "$RUNNER_TEMP/felitalk-release" .
 
       - name: Upload release artifact
+        if: inputs.publish == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: felitalk-${{ github.sha }}
