@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   validate:
-    if: github.ref == 'refs/heads/main'
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Windows, X64, local-ci, php83, node22]
     timeout-minutes: 45
     defaults:
@@ -114,7 +114,7 @@ jobs:
 
   publish:
     needs: validate
-    if: github.ref == 'refs/heads/main' && inputs.publish == true && needs.validate.result == 'success'
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main' && inputs.publish == true && needs.validate.result == 'success'
     uses: ./.github/workflows/main.yml
     with:
       publish: true
