@@ -396,7 +396,7 @@ class ConversationController extends Controller
                 'body' => $this->messageTemplateService->renderText($template->body, $conversation, $request->user()),
             ])
             ->values();
-        $attachmentAccept = $this->attachmentService->inputAcceptAttribute($conversation->whatsappInstance);
+        $attachmentAccept = $this->attachmentService->inputAcceptAttribute($conversation->whatsappInstance, ! $request->attributes->has('platform_view'));
         $attachmentBatchMaxFiles = $this->attachmentService->maximumBatchFiles();
         $attachmentBatchMaxBytes = $this->attachmentService->maximumBatchBytes();
         $legacyContactOptions = $this->schoolCompatibility->options($conversation->organization_id);

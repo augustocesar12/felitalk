@@ -53,6 +53,7 @@ use App\Http\Controllers\RegistrationController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StaffMemberSettingsController;
 use App\Http\Controllers\StudentSettingsController;
+use App\Http\Controllers\TemporaryAttachmentLinkController;
 use App\Http\Controllers\TicketController;
 use App\Http\Controllers\TutorialProgressController;
 use App\Http\Controllers\WhatsAppCloudApiWebhookController;
@@ -66,14 +67,14 @@ require __DIR__.'/embed.php';
 require __DIR__.'/platform.php';
 
 Route::get('/', function () {
-    if (! auth()->check()) {
+    if (auth()->guest()) {
         return redirect()->route('login');
     }
     if (auth()->user()->isSuperAdmin()) {
         return redirect()->route('platform.dashboard');
     }
     $organization = auth()->user()->organization;
-    if ($organization && ! $organization->usesLegacyLocalLicensing()
+    if ($organization && $organization->usesLegacyLocalLicensing() === false
         && app(OnboardingManager::class)->state($organization)->status !== 'completed') {
         return redirect()->route('onboarding.show');
     }
@@ -137,6 +138,9 @@ Route::get('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::c
     ->middleware('canonical.technical')
     ->name('webhooks.whatsapp-cloud-api');
 Route::post('/webhooks/whatsapp-cloud-api', [WhatsAppCloudApiWebhookController::class, 'handle'])->middleware('canonical.technical');
+
+Route::get('/d', [TemporaryAttachmentLinkController::class, 'show'])->middleware(['canonical.technical', 'throttle:30,1'])->name('attachments.temporary.show');
+Route::post('/d', [TemporaryAttachmentLinkController::class, 'download'])->middleware(['canonical.technical', 'throttle:10,1'])->name('attachments.temporary.download');
 
 Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.')->group(function () {
     Route::get('/', [OnboardingController::class, 'show'])->name('show');

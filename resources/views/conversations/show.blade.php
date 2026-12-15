@@ -144,6 +144,9 @@
                 <button id="replyTemplateButton" type="button" class="d-none" disabled>Respostas rapidas</button>
             @endif
             <input type="hidden" id="replyTemplateId" name="message_template_id" value="">
+            @if(app(\App\Services\Storage\TemporaryAttachmentLinkService::class)->supports($conversation->whatsappInstance))
+                <div class="small text-muted">Documentos nao aceitos pela Meta serao enviados por link temporario de 24h. Use somente para arquivos autorizados para compartilhamento externo.</div>
+            @endif
             <input type="file" id="replyAttachment" name="attachments[]" accept="{{ $attachmentAccept }}" multiple style="display:none;" @disabled(! $canReply)>
             <div class="atende-composer-wrap">
                 <button type="button" class="atende-icon-button" aria-label="Emoji" title="Emoji"><i class="bi bi-emoji-smile"></i></button>
