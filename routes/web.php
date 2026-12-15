@@ -227,6 +227,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
         Route::post('/{event}/carts/{cart}/cancel', [EventController::class, 'cancelCart'])->name('carts.cancel');
     });
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::view('/settings/notifications', 'settings.notifications.edit')->name('settings.notifications.edit');
     Route::get('/notifications/poll', [NotificationController::class, 'poll'])->name('notifications.poll');
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
     Route::get('/notifications/{notification}/open', [NotificationController::class, 'open'])->name('notifications.open');

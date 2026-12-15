@@ -93,7 +93,8 @@ class NotificationController extends Controller
         if ($cursor === null || $cursor > $latest) {
             return ['cursor' => $latest, 'events' => [], 'unread_count' => $count];
         }
-        $changes = (clone $base)->where('id', '>', $cursor)->where('change', 'message.created')
+        // A new authorized inbound message remains an event if another tab marks it read.
+        $changes = (clone $base)->where('id', '>', $cursor)->where('id', '<=', $latest)->where('change', 'message.created')
             ->where('created_at', '>=', now()->subMinutes(2))->orderBy('id')->limit(100)->get();
         $messages = ConversationMessage::query()->where('organization_id', $organizationId)
             ->whereIn('id', $changes->pluck('message_id')->filter())->where('direction', 'inbound')
@@ -105,7 +106,7 @@ class NotificationController extends Controller
             $message = $messages->get($change->message_id);
             $conversation = $message ? $conversations->get($message->conversation_id) : null;
             if (! $conversation || (int) $change->conversation_id !== (int) $conversation->id
-                || $conversation->unread_count < 1 || ! $permissions->canReply($user, $conversation)) {
+                || ! $permissions->canReply($user, $conversation)) {
                 continue;
             }
             $events[(string) $message->id] = [

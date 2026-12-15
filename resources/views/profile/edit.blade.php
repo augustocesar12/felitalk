@@ -12,6 +12,7 @@
     </a>
 </div>
 
+<div class="erpro-card mb-3"><a href="{{ route('settings.notifications.edit') }}" class="btn-outline-erpro"><i class="bi bi-bell"></i> Configurações de notificações</a></div>
 <div class="erpro-card">
     <form id="profileSettingsForm" method="POST" action="{{ route('profile.update') }}">
         @csrf
