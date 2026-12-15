@@ -71,7 +71,7 @@ test('async browser errors retain visual fallback; preview bypasses real-event d
 
 test('hidden tab with no available presentation channel does not claim a real event', async () => {
     const f = fixture({ browser: false, audioState: 'suspended', visibility: 'hidden' });
-    await f.showBrowserNotifications([event]);
+    assert.equal((await f.showBrowserNotifications([event])).deferred, true);
     assert.equal(f.claims(), 0);
     assert.equal(f.plays(), 0);
     assert.equal(f.toasts.length, 0);

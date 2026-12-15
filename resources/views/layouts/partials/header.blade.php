@@ -415,6 +415,7 @@
 
                 async function showBrowserNotifications(items, forceToastFallback = false) {
                     let nativeStarted = false;
+                    let deferred = false;
                     if (!Array.isArray(items)) {
                         return;
                     }
@@ -422,7 +423,10 @@
                     for (const item of items) {
                         const attendance = ['mensagem', 'atendimento', 'transferencia'].includes(item?.category);
                         if (attendance && !preferences.visual && !preferences.sound && !preferences.browser) continue;
-                        if (attendance && item.preview !== true && !canPresentAttendance()) continue;
+                        if (attendance && item.preview !== true && !canPresentAttendance()) {
+                            deferred = true;
+                            continue;
+                        }
                         if (!item?.id || (item.preview !== true && !(await claimNotificationId(item.id)))) {
                             continue;
                         }
@@ -436,7 +440,7 @@
 
                         if (!attendance || preferences.visual) showPortalToast(item.title, attendance ? 'Abra o atendimento para consultar.' : item.message, item.direct_url);
                     }
-                    return { nativeStarted };
+                    return { nativeStarted, deferred };
                 }
 
                 async function pollNotifications() {
@@ -471,15 +475,19 @@
                             const clean=document.title.replace(/^\(\d+\)\s+/, '');
                             document.title=count>0?'('+count+') '+clean:clean;
                         }
-                        await showBrowserNotifications([...alerts,...events]);
-                        attendanceCursor = data.attendance?.cursor ?? attendanceCursor;
-                        lastPolledAt = data.polled_at || new Date().toISOString();
-                        try {
-                            sessionStorage.setItem(lastPollStorageKey, lastPolledAt);
-                            if (attendanceCursor !== null) sessionStorage.setItem(attendanceCursorKey, String(attendanceCursor));
-                        } catch (_) {}
+                        const presentation = await showBrowserNotifications([...alerts,...events]);
+                        // Retry recent events on focus/next poll when no enabled channel could present them.
+                        if (!presentation?.deferred) {
+                            attendanceCursor = data.attendance?.cursor ?? attendanceCursor;
+                            lastPolledAt = data.polled_at || new Date().toISOString();
+                            try {
+                                sessionStorage.setItem(lastPollStorageKey, lastPolledAt);
+                                if (attendanceCursor !== null) sessionStorage.setItem(attendanceCursorKey, String(attendanceCursor));
+                            } catch (_) {}
+                        }
                         pollStatus.textContent = 'Última consulta: ' + new Date().toLocaleTimeString('pt-BR')
-                            + ' · eventos recebidos: ' + (alerts.length + events.length);
+                            + ' · eventos recebidos: ' + (alerts.length + events.length)
+                            + (presentation?.deferred ? ' · aguardando canal de alerta disponível' : '');
                     } catch (error) {
                         pollStatus.textContent = 'Falha ao consultar/processar alertas. Nova tentativa automática.';
                         console.warn('Falha ao atualizar notificacoes do portal.', error);
