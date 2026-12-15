@@ -4,9 +4,9 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 const blade = readFileSync(join(__dirname, '../../resources/views/layouts/partials/header.blade.php'), 'utf8');
-const source = blade.slice(blade.indexOf('                function showNativeNotification('), blade.indexOf('                async function pollNotifications()'));
+const source = blade.slice(blade.indexOf('                function canPresentAttendance('), blade.indexOf('                async function pollNotifications()'));
 
-function fixture({ permission = 'granted', secure = true, browser = true, visual = true, sound = true, fails = false } = {}) {
+function fixture({ permission = 'granted', secure = true, browser = true, visual = true, sound = true, fails = false, audioState = 'running', visibility = 'visible' } = {}) {
     const notices = [], toasts = [], hint = {};
     let plays = 0, claims = 0;
     class Notification {
@@ -19,9 +19,9 @@ function fixture({ permission = 'granted', secure = true, browser = true, visual
     }
     const preferences = { browser, visual, sound };
     const window = { isSecureContext: secure, Notification, focus() {} };
-    const routines = new Function('window', 'Notification', 'preferences', 'hint', 'showPortalToast', 'playAlert', 'claimNotificationId',
+    const routines = new Function('window', 'Notification', 'preferences', 'hint', 'showPortalToast', 'playAlert', 'claimNotificationId', 'audioContext', 'document',
         source + '\nreturn { showNativeNotification, showBrowserNotifications };')(
-        window, Notification, preferences, hint, (...args) => toasts.push(args), () => plays++, async () => { claims++; return true; });
+        window, Notification, preferences, hint, (...args) => toasts.push(args), () => plays++, async () => { claims++; return true; }, { state: audioState }, { visibilityState: visibility });
     return { ...routines, notices, toasts, hint, preferences, plays: () => plays, claims: () => claims };
 }
 
@@ -67,4 +67,42 @@ test('async browser errors retain visual fallback; preview bypasses real-event d
     assert.equal(f.toasts.length, 1);
     await f.showBrowserNotifications([{ ...event, preview: true }]);
     assert.equal(f.claims(), 1);
+});
+
+test('hidden tab with no available presentation channel does not claim a real event', async () => {
+    const f = fixture({ browser: false, audioState: 'suspended', visibility: 'hidden' });
+    assert.equal((await f.showBrowserNotifications([event])).deferred, true);
+    assert.equal(f.claims(), 0);
+    assert.equal(f.plays(), 0);
+    assert.equal(f.toasts.length, 0);
+});
+test('signature contains four bounded notes and volume is adjustable', () => {
+    const source = blade.slice(blade.indexOf('                function soundVolume()'), blade.indexOf('                const savePreferences'))
+        + blade.slice(blade.indexOf('                function playAlert('), blade.indexOf('                visual.onchange'));
+    const starts = [], levels = [];
+    const audioContext = { state: 'running', currentTime: 10, destination: {},
+        createOscillator: () => ({ frequency: {}, connect() {}, start(t) { starts.push([this.frequency.value, t]); }, stop() {} }),
+        createGain: () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime(v) { levels.push(v); }, exponentialRampToValueAtTime() {} }, connect() {} }),
+    };
+    const preferences = { volume: 65 };
+    const play = new Function('audioContext', 'preferences', 'hint', 'let lastSoundAt = -Infinity;\n' + source + '\nreturn playAlert;')(audioContext, preferences, {});
+    assert.equal(play(), true);
+    assert.deepEqual(starts.map(x => x[0]), [587.33,739.99,880,739.99]);
+    assert.ok(levels.every(x => x > 0.035 && x <= 0.28));
+    play();
+    assert.equal(starts.length, 4);
+    audioContext.currentTime += 1;
+    preferences.volume = 100;
+    play();
+    assert.equal(starts.length, 8);
+    assert.equal(levels[4], 0.28);
+});
+test('delayed preview schedules even when audio resume is pending', () => {
+    const handler = blade.slice(blade.indexOf('                testAlerts.onclick = () => {'), blade.indexOf("                document.addEventListener('pointerdown'"));
+    let scheduled = 0;
+    const testAlerts = {}, hint = {};
+    new Function('testAlerts','preferences','unlockAudio','hint','window','let previewTimer = null;\n' + handler + '\ntestAlerts.onclick();')(
+        testAlerts, { sound: true }, () => new Promise(() => {}), hint, { setTimeout(fn, delay) { scheduled = delay; return 1; } });
+    assert.equal(scheduled, 5000);
+    assert.equal(testAlerts.disabled, true);
 });

@@ -17,7 +17,7 @@
     <div class="topbar-actions">
         @auth
             <div class="dropdown">
-                <button id="portalNotificationsButton" class="topbar-btn position-relative" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notificacoes">
+                <button id="portalNotificationsButton" class="topbar-btn position-relative" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Notificacoes">
                     <i class="bi bi-bell"></i>
                     @if($unreadNotificationsCount > 0)
                         <span id="portalNotificationsBadge" class="notification-badge">{{ $unreadNotificationsCount > 99 ? '99+' : $unreadNotificationsCount }}</span>
@@ -35,8 +35,12 @@
                         <strong>Alertas de atendimento neste navegador</strong>
                         <label class="d-block"><input type="checkbox" id="attendanceVisualAlerts"> Avisos visuais e contador na aba</label>
                         <label class="d-block"><input type="checkbox" id="attendanceSoundAlerts"> Som de novas mensagens e atendimentos</label>
+                        <label class="d-block mt-2" for="attendanceSoundVolume">Volume do FeliTalk: <span id="attendanceVolumeValue">65%</span></label>
+                        <input type="range" class="form-range" id="attendanceSoundVolume" min="10" max="100" step="5" value="65">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="attendanceSoundTest">Testar som FeliTalk</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="attendanceBrowserAlerts">Ativar avisos do navegador</button>
                         <small class="d-block mt-1" id="attendanceNativeStatus" role="status"></small>
+                        <small class="d-block" id="attendancePollStatus" role="status">Aguardando consulta de alertas…</small>
                         <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="attendanceNativeTest">Testar popup nativo agora</button>
                         <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="attendanceTestAlerts">Testar alertas em 5 segundos</button>
                         <small class="d-block" id="attendanceAlertHint" role="status" aria-live="polite"></small>
@@ -77,6 +81,8 @@
                 const readPreference = () => { try { return JSON.parse(localStorage.getItem(preferencesKey)||'{}')||{}; } catch(_) { return {}; } };
                 let preferences = readPreference();
                 let attendanceCursor = null;
+                const attendanceCursorKey = 'felitalk.attendanceCursor:' + accountScope;
+                try { const saved = sessionStorage.getItem(attendanceCursorKey); if (saved !== null && /^\d+$/.test(saved)) attendanceCursor = Number(saved); } catch (_) {}
                 let polling = false;
                 const visual = document.getElementById('attendanceVisualAlerts');
                 const sound = document.getElementById('attendanceSoundAlerts');
@@ -85,11 +91,23 @@
                 const testAlerts = document.getElementById('attendanceTestAlerts');
                 const nativeStatus = document.getElementById('attendanceNativeStatus');
                 const nativeTest = document.getElementById('attendanceNativeTest');
+                const volume = document.getElementById('attendanceSoundVolume');
+                const volumeValue = document.getElementById('attendanceVolumeValue');
+                const soundTest = document.getElementById('attendanceSoundTest');
+                const pollStatus = document.getElementById('attendancePollStatus');
                 let audioContext = null;
+                let lastSoundAt = -Infinity;
+                let previewTimer = null;
+                function soundVolume() {
+                    const value = Number(preferences.volume ?? 65);
+                    return Number.isFinite(value) ? Math.min(100, Math.max(10, value)) : 65;
+                }
                 const savePreferences = () => { try { localStorage.setItem(preferencesKey, JSON.stringify(preferences)); } catch(_) {} };
                 function updatePreferences() {
                     visual.checked = preferences.visual === true;
                     sound.checked = preferences.sound === true;
+                    volume.value = String(soundVolume());
+                    volumeValue.textContent = soundVolume() + '%';
                     browser.textContent = preferences.browser === true ? 'Desativar avisos do navegador' : 'Ativar avisos do navegador';
                     const permission = !window.isSecureContext || !('Notification' in window) ? 'indisponível' :
                         ({ granted: 'concedida', denied: 'bloqueada', default: 'não concedida' }[Notification.permission] || 'desconhecida');
@@ -101,36 +119,52 @@
                         if (!Audio) throw new Error('unsupported');
                         audioContext ||= new Audio();
                         await audioContext.resume();
-                        hint.textContent = '';
-                    } catch (_) { hint.textContent = 'Som indisponível neste navegador; avisos visuais continuam disponíveis.'; }
+                        return audioContext.state === 'running';
+                    } catch (_) { hint.textContent = 'Som indisponível neste navegador; avisos visuais continuam disponíveis.'; return false; }
                 }
-                function playAlert() {
+                function playAlert(preview = false) {
                     if (!audioContext || audioContext.state !== 'running') {
                         hint.textContent = 'Para ouvir sons, interaja com a página ou marque a opção novamente.';
-                        return;
+                        return false;
                     }
                     try {
-                        const oscillator = audioContext.createOscillator(), gain = audioContext.createGain();
                         const start = audioContext.currentTime;
-                        oscillator.frequency.value = 620; gain.gain.value = 0.035;
-                        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
-                        oscillator.connect(gain).connect(audioContext.destination);
-                        oscillator.start(start); oscillator.stop(start + 0.16);
-                    } catch (_) {}
+                        // Original FeliTalk mnemonic, smooth envelope, no overlapping bursts.
+                        if (!preview && start - lastSoundAt < 0.9) return true;
+                        if (start - lastSoundAt < 0.75) return false;
+                        const level = 0.28 * soundVolume() / 100;
+                        const notes = [[587.33, 0, 0.13], [739.99, 0.15, 0.13], [880, 0.30, 0.16], [739.99, 0.48, 0.25]];
+                        for (const [frequency, offset, duration] of notes) {
+                            const oscillator = audioContext.createOscillator(), gain = audioContext.createGain();
+                            const at = start + offset;
+                            oscillator.type = 'triangle';
+                            oscillator.frequency.value = frequency;
+                            gain.gain.setValueAtTime(0.0001, at);
+                            gain.gain.linearRampToValueAtTime(level, at + 0.018);
+                            gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+                            oscillator.connect(gain);
+                            gain.connect(audioContext.destination);
+                            oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+                            oscillator.start(at); oscillator.stop(at + duration + 0.01);
+                        }
+                        lastSoundAt = start;
+                        return true;
+                    } catch (_) { hint.textContent = 'Não foi possível reproduzir o som FeliTalk.'; return false; }
                 }
                 visual.onchange = () => { preferences.visual = visual.checked; savePreferences(); if(!visual.checked&&!document.querySelector('.atende-conversation-list')) document.title=document.title.replace(/^\(\d+\)\s+/, ''); };
-                sound.onchange = () => { preferences.sound = sound.checked; savePreferences(); if (sound.checked) unlockAudio(); };
+                sound.onchange = () => { preferences.sound = sound.checked; savePreferences(); if (sound.checked) void unlockAudio(); };
+                volume.oninput = () => { preferences.volume = Number(volume.value); savePreferences(); volumeValue.textContent = soundVolume() + '%'; };
+                soundTest.onclick = () => {
+                    void unlockAudio().then(ready => { if (ready && playAlert(true)) hint.textContent = 'Som FeliTalk solicitado. Ajuste o volume como desejar.'; });
+                };
                 browser.onclick = async () => {
                     if (preferences.browser) { preferences.browser=false;savePreferences();updatePreferences();return; }
                     if (!('Notification' in window) || !window.isSecureContext) { hint.textContent='Avisos nativos indisponíveis; use os avisos visuais.';return; }
                     try { preferences.browser=(await Notification.requestPermission())==='granted'; savePreferences();updatePreferences(); if(!preferences.browser)hint.textContent='Permissão não concedida.'; }
                     catch (_) { hint.textContent='Não foi possível solicitar permissão.'; }
                 };
-                nativeTest.onclick = async () => {
-                    if (preferences.sound) {
-                        await unlockAudio();
-                        playAlert();
-                    }
+                nativeTest.onclick = () => {
+                    if (preferences.sound) void unlockAudio().then(ready => { if (ready) playAlert(true); });
                     // Explicit, local diagnostic; never grants persistent opt-in.
                     const started = showNativeNotification({
                         id: 'attendance-native-preview-' + Date.now(),
@@ -140,15 +174,16 @@
                     if (!started) hint.textContent = 'Popup não iniciado. Verifique a permissão e o contexto seguro do navegador.';
                 };
                 window.addEventListener('focus', updatePreferences);
-                testAlerts.onclick = async () => {
+                testAlerts.onclick = () => {
                     if (!preferences.visual && !preferences.sound && !preferences.browser) {
                         hint.textContent = 'Ative pelo menos um tipo de alerta antes do teste.';
                         return;
                     }
+                    if (previewTimer !== null) return;
                     testAlerts.disabled = true;
-                    if (preferences.sound) await unlockAudio();
-                    hint.textContent = 'Teste em 5 segundos. Você pode minimizar a janela agora.';
-                    window.setTimeout(async () => {
+                    if (preferences.sound) void unlockAudio();
+                    hint.textContent = 'Teste agendado. Minimize a janela agora; o navegador pode atrasar o timer em segundo plano.';
+                    previewTimer = window.setTimeout(async () => {
                         try {
                             const nativeReady = preferences.browser && 'Notification' in window
                                 && window.isSecureContext && Notification.permission === 'granted';
@@ -158,6 +193,7 @@
                                 title: 'Teste de alertas FeliTalk',
                                 preview: true,
                             }]);
+                            if (result?.nativeStarted === true) return;
                             hint.textContent = preferences.browser && !nativeReady
                                 ? 'Teste concluído. Aviso nativo indisponível: verifique a permissão do navegador.'
                                 : preferences.browser && result?.nativeStarted !== true
@@ -168,11 +204,13 @@
                         } catch (_) {
                             hint.textContent = 'Não foi possível concluir o teste de alertas.';
                         } finally {
+                            previewTimer = null;
                             testAlerts.disabled = false;
                         }
                     }, 5000);
                 };
-                document.addEventListener('pointerdown',()=>{if(preferences.sound===true)unlockAudio();},{once:true});
+                document.addEventListener('pointerdown', () => { if (preferences.sound === true && audioContext?.state !== 'running') void unlockAudio(); });
+                document.addEventListener('keydown', () => { if (preferences.sound === true && audioContext?.state !== 'running') void unlockAudio(); });
                 window.addEventListener('storage',event=>{if(event.key===preferencesKey){preferences=readPreference();updatePreferences();}});
                 updatePreferences();
                 const immediateNotificationTest = @json($browserNotificationTest);
@@ -339,12 +377,19 @@
                     });
                 }
 
+                function canPresentAttendance() {
+                    return (preferences.browser === true && window.isSecureContext && 'Notification' in window && Notification.permission === 'granted')
+                        || (preferences.sound === true && audioContext?.state === 'running')
+                        || (preferences.visual === true && document.visibilityState !== 'hidden');
+                }
+
                 function showNativeNotification(item, attendance, diagnostic = false) {
                     if (!window.isSecureContext || !('Notification' in window) || Notification.permission !== 'granted') return false;
                     try {
                         const notification = new Notification(item.preview === true ? 'FeliTalk — teste de alerta' : (attendance ? 'FeliTalk — novo aviso' : (item.title || 'Notificacao')), {
                             body: item.preview === true ? 'Este é um teste de notificação.' : (attendance ? 'Abra o FeliTalk para consultar.' : (item.message || '')),
                             tag: String(item.id),
+                            icon: '/favicon.ico',
                         });
                         notification.onclick = function () {
                             window.focus();
@@ -370,6 +415,7 @@
 
                 async function showBrowserNotifications(items, forceToastFallback = false) {
                     let nativeStarted = false;
+                    let deferred = false;
                     if (!Array.isArray(items)) {
                         return;
                     }
@@ -377,11 +423,15 @@
                     for (const item of items) {
                         const attendance = ['mensagem', 'atendimento', 'transferencia'].includes(item?.category);
                         if (attendance && !preferences.visual && !preferences.sound && !preferences.browser) continue;
+                        if (attendance && item.preview !== true && !canPresentAttendance()) {
+                            deferred = true;
+                            continue;
+                        }
                         if (!item?.id || (item.preview !== true && !(await claimNotificationId(item.id)))) {
                             continue;
                         }
 
-                        if (attendance && preferences.sound) playAlert();
+                        if (attendance && preferences.sound) playAlert(item.preview === true);
                         if (!forceToastFallback && (!attendance || preferences.browser === true)
                             && showNativeNotification(item, attendance)) {
                             nativeStarted = true;
@@ -390,7 +440,7 @@
 
                         if (!attendance || preferences.visual) showPortalToast(item.title, attendance ? 'Abra o atendimento para consultar.' : item.message, item.direct_url);
                     }
-                    return { nativeStarted };
+                    return { nativeStarted, deferred };
                 }
 
                 async function pollNotifications() {
@@ -410,6 +460,7 @@
                         });
 
                         if (!response.ok) {
+                            pollStatus.textContent = 'Consulta de alertas falhou (HTTP ' + response.status + ').';
                             return;
                         }
 
@@ -419,16 +470,26 @@
                         const alerts = data.new_notifications || [];
                         const arrivals = new Set(alerts.filter(i=>['atendimento','transferencia'].includes(i.category)).map(i=>String(i.conversation_id)));
                         const events = (data.attendance?.events || []).filter(i=>!arrivals.has(String(i.conversation_id)));
-                        attendanceCursor = data.attendance?.cursor ?? attendanceCursor;
                         if(preferences.visual && !document.querySelector('.atende-conversation-list')){
                             const count=Number(data.attendance?.unread_count||0);
                             const clean=document.title.replace(/^\(\d+\)\s+/, '');
                             document.title=count>0?'('+count+') '+clean:clean;
                         }
-                        await showBrowserNotifications([...alerts,...events]);
-                        lastPolledAt = data.polled_at || new Date().toISOString();
-                        sessionStorage.setItem(lastPollStorageKey, lastPolledAt);
+                        const presentation = await showBrowserNotifications([...alerts,...events]);
+                        // Retry recent events on focus/next poll when no enabled channel could present them.
+                        if (!presentation?.deferred) {
+                            attendanceCursor = data.attendance?.cursor ?? attendanceCursor;
+                            lastPolledAt = data.polled_at || new Date().toISOString();
+                            try {
+                                sessionStorage.setItem(lastPollStorageKey, lastPolledAt);
+                                if (attendanceCursor !== null) sessionStorage.setItem(attendanceCursorKey, String(attendanceCursor));
+                            } catch (_) {}
+                        }
+                        pollStatus.textContent = 'Última consulta: ' + new Date().toLocaleTimeString('pt-BR')
+                            + ' · eventos recebidos: ' + (alerts.length + events.length)
+                            + (presentation?.deferred ? ' · aguardando canal de alerta disponível' : '');
                     } catch (error) {
+                        pollStatus.textContent = 'Falha ao consultar/processar alertas. Nova tentativa automática.';
                         console.warn('Falha ao atualizar notificacoes do portal.', error);
                     } finally { polling = false; }
                 }
@@ -444,6 +505,9 @@
                 }
                 pollNotifications();
                 window.setInterval(pollNotifications, 20000);
+                window.addEventListener('focus', pollNotifications);
+                window.addEventListener('online', pollNotifications);
+                document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollNotifications(); });
             })();
         </script>
     @endpush
