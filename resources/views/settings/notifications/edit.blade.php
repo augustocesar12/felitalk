@@ -11,6 +11,8 @@
             <h2 class="h5">Alertas de atendimento</h2>
             <div class="form-check form-switch my-3"><input type="checkbox" class="form-check-input" id="attendanceVisualAlerts"><label class="form-check-label" for="attendanceVisualAlerts">Avisos visuais e contador na aba</label></div>
             <div class="form-check form-switch my-3"><input type="checkbox" class="form-check-input" id="attendanceSoundAlerts"><label class="form-check-label" for="attendanceSoundAlerts">Som de novas mensagens e atendimentos</label></div>
+            <p class="text-muted small">O toque é silenciado enquanto a central de atendimento está visível e em foco. Em outra tela, aba ou aplicação, o toque é solicitado para novos eventos. Os avisos visuais continuam independentes.</p>
+            <div id="attendanceSoundStatus" class="small mb-3" role="status">Aguardando eventos sonoros.</div>
             <label class="form-label-erpro" for="attendanceSoundTone">Toque de notificação</label>
             <select class="form-control-erpro" id="attendanceSoundTone"><option value="felitalk">FeliTalk — assinatura melódica</option><option value="suave">FeliTalk — suave</option><option value="pulso">FeliTalk — pulso duplo</option></select>
             <label class="form-label-erpro mt-3" for="attendanceSoundVolume">Volume: <span id="attendanceVolumeValue">65%</span></label>

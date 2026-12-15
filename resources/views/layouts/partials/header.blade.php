@@ -5,7 +5,7 @@
     $browserNotificationTest = session('browser_notification_test');
 @endphp
 
-<div id="topbar">
+<div id="topbar" data-attendance-screen="{{ request()->routeIs('conversations.index', 'conversations.show') ? '1' : '0' }}">
     <button class="topbar-btn sidebar-toggle-btn" onclick="toggleSidebar()" type="button" aria-label="Exibir ou ocultar menu lateral" aria-controls="sidebar" aria-expanded="false" title="Exibir ou ocultar menu lateral">
         <i class="bi bi-layout-sidebar-inset"></i>
     </button>
@@ -81,6 +81,7 @@
                 const volumeValue = document.getElementById('attendanceVolumeValue');
                 const soundTest = document.getElementById('attendanceSoundTest');
                 const pollStatus = document.getElementById('attendancePollStatus') || { textContent: '' };
+                const soundStatus = document.getElementById('attendanceSoundStatus') || { textContent: '' };
                 let audioContext = null;
                 let soundBusyUntil = -Infinity;
                 const toneSelect = document.getElementById('attendanceSoundTone');
@@ -113,9 +114,16 @@
                     try {
                         const Audio = window.AudioContext || window.webkitAudioContext;
                         if (!Audio) throw new Error('unsupported');
-                        audioContext ||= new Audio();
+                        if (!audioContext || audioContext.state === 'closed') {
+                            audioContext = new Audio();
+                            soundBusyUntil = -Infinity;
+                        }
                         await audioContext.resume();
-                        return audioContext.state === 'running';
+                        if (audioContext.state === 'running') {
+                            void flushSoundQueue();
+                            return true;
+                        }
+                        return false;
                     } catch (_) { hint.textContent = 'Som indisponível neste navegador; avisos visuais continuam disponíveis.'; return false; }
                 }
                 function playAlert(preview = false) {
@@ -129,7 +137,7 @@
                         if (start < soundBusyUntil) return !preview;
                         const level = 0.32 * soundVolume() / 100;
                         const { type, notes } = soundPattern();
-                        soundBusyUntil = start + Math.max(...notes.map(([, offset, duration]) => offset + duration)) + 0.10;
+                        const busyUntil = start + Math.max(...notes.map(([, offset, duration]) => offset + duration)) + 0.10;
                         for (const [frequency, offset, duration] of notes) {
                             const oscillator = audioContext.createOscillator(), gain = audioContext.createGain();
                             const at = start + offset;
@@ -144,8 +152,9 @@
                             oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
                             oscillator.start(at); oscillator.stop(at + duration + 0.01);
                         }
+                        soundBusyUntil = busyUntil;
                         return true;
-                    } catch (_) { hint.textContent = 'Não foi possível reproduzir o som FeliTalk.'; return false; }
+                    } catch (_) { soundBusyUntil = -Infinity; hint.textContent = 'Não foi possível reproduzir o som FeliTalk.'; return false; }
                 }
                 if (visual) visual.onchange = () => { preferences.visual = visual.checked; savePreferences(); if(!visual.checked&&!document.querySelector('.atende-conversation-list')) document.title=document.title.replace(/^\(\d+\)\s+/, ''); };
                 if (sound) sound.onchange = () => { preferences.sound = sound.checked; savePreferences(); if (sound.checked) void unlockAudio(); };
@@ -349,9 +358,97 @@
                     });
                 }
 
+                // Focus is not the same as visibility: another application can cover a visible tab.
+                const attentionKey = 'felitalk.attendanceAttention:' + accountScope;
+                const tabToken = Date.now() + '-' + Math.random().toString(36).slice(2);
+                const attendanceScreen = document.getElementById('topbar')?.dataset.attendanceScreen === '1';
+                function localAttendanceInFocus() {
+                    return attendanceScreen && document.visibilityState === 'visible' && document.hasFocus();
+                }
+                function readAttention() {
+                    try { return JSON.parse(localStorage.getItem(attentionKey) || 'null'); } catch (_) { return null; }
+                }
+                function publishAttention(release = false) {
+                    try {
+                        if (!release && localAttendanceInFocus()) {
+                            localStorage.setItem(attentionKey, JSON.stringify({ tab: tabToken, until: Date.now() + 15000 }));
+                        } else if (readAttention()?.tab === tabToken) {
+                            localStorage.removeItem(attentionKey);
+                        }
+                    } catch (_) {}
+                }
+                function isAttendanceInFocus() {
+                    if (localAttendanceInFocus()) return true;
+                    const other = readAttention();
+                    return Boolean(other && other.tab !== tabToken && other.until > Date.now());
+                }
+
+                // Audio acknowledgements are independent of popup/toast acknowledgements.
+                const soundSeenKey = 'felitalk.attendanceSoundSeen:' + accountScope;
+                const soundSeenMemory = new Set();
+                const pendingSounds = new Map();
+                let flushingSounds = false;
+                function soundSeenIds() {
+                    try {
+                        const ids = JSON.parse(localStorage.getItem(soundSeenKey) || '[]');
+                        return [...new Set([...(Array.isArray(ids) ? ids.map(String) : []), ...soundSeenMemory])];
+                    } catch (_) { return [...soundSeenMemory]; }
+                }
+                function rememberSound(id) {
+                    const ids = soundSeenIds();
+                    soundSeenMemory.add(id);
+                    if (soundSeenMemory.size > 500) soundSeenMemory.delete(soundSeenMemory.values().next().value);
+                    try { localStorage.setItem(soundSeenKey, JSON.stringify([...new Set([...ids, id])].slice(-500))); } catch (_) {}
+                }
+                function settleSound(id, queuedAt) {
+                    if (soundSeenIds().includes(id)) return true;
+                    if (isAttendanceInFocus()) {
+                        rememberSound(id);
+                        soundStatus.textContent = 'Último aviso: som dispensado — atendimento em foco.';
+                        return true;
+                    }
+                    if (Date.now() - queuedAt > 45000 || preferences.sound !== true) {
+                        rememberSound(id);
+                        soundStatus.textContent = 'Aviso sonoro expirado ou desativado.';
+                        return true;
+                    }
+                    if (audioContext?.state !== 'running' || !playAlert()) {
+                        soundStatus.textContent = 'Áudio aguardando liberação do navegador. Interaja com o FeliTalk.';
+                        return false;
+                    }
+                    rememberSound(id);
+                    soundStatus.textContent = 'Último som solicitado: ' + new Date().toLocaleTimeString('pt-BR');
+                    return true;
+                }
+                async function flushSoundQueue() {
+                    if (flushingSounds) return;
+                    flushingSounds = true;
+                    try {
+                        for (const [id, queuedAt] of pendingSounds) {
+                            let done;
+                            if (navigator.locks?.request) {
+                                done = await navigator.locks.request('felitalk.attendance-sound:' + accountScope, () => settleSound(id, queuedAt));
+                            } else {
+                                done = settleSound(id, queuedAt);
+                            }
+                            if (done) pendingSounds.delete(id);
+                        }
+                    } catch (_) {
+                        soundStatus.textContent = 'Não foi possível coordenar o áudio; nova tentativa automática.';
+                    } finally { flushingSounds = false; }
+                }
+                async function enqueueAttendanceSound(item) {
+                    const id = String(item.id);
+                    if (soundSeenIds().includes(id)) return;
+                    if (!pendingSounds.has(id)) {
+                        if (pendingSounds.size >= 100) pendingSounds.delete(pendingSounds.keys().next().value);
+                        pendingSounds.set(id, Date.now());
+                    }
+                    await flushSoundQueue();
+                }
+
                 function canPresentAttendance() {
                     return (preferences.browser === true && window.isSecureContext && 'Notification' in window && Notification.permission === 'granted')
-                        || (preferences.sound === true && audioContext?.state === 'running')
                         || (preferences.visual === true && document.visibilityState !== 'hidden');
                 }
 
@@ -362,6 +459,8 @@
                             body: item.preview === true ? 'Este é um teste de notificação.' : (attendance ? 'Abra o FeliTalk para consultar.' : (item.message || '')),
                             tag: String(item.id),
                             icon: '/favicon.ico',
+                            // The custom sound is the only attendance audio; respect the focus policy.
+                            ...(attendance ? { silent: true } : {}),
                         });
                         notification.onclick = function () {
                             window.focus();
@@ -395,15 +494,16 @@
                     for (const item of items) {
                         const attendance = ['mensagem', 'atendimento', 'transferencia'].includes(item?.category);
                         if (attendance && !preferences.visual && !preferences.sound && !preferences.browser) continue;
+                        if (!item?.id) continue;
+                        if (attendance && preferences.sound === true) {
+                            if (item.preview === true) playAlert(true);
+                            else await enqueueAttendanceSound(item);
+                        }
                         if (attendance && item.preview !== true && !canPresentAttendance()) {
-                            deferred = true;
+                            if (preferences.sound !== true) deferred = true;
                             continue;
                         }
-                        if (!item?.id || (item.preview !== true && !(await claimNotificationId(item.id)))) {
-                            continue;
-                        }
-
-                        if (attendance && preferences.sound) playAlert(item.preview === true);
+                        if (item.preview !== true && !(await claimNotificationId(item.id))) continue;
                         if (!forceToastFallback && (!attendance || preferences.browser === true)
                             && showNativeNotification(item, attendance)) {
                             nativeStarted = true;
@@ -419,6 +519,8 @@
                     if (polling) return;
                     polling = true;
                     try {
+                        if (preferences.sound === true && !isAttendanceInFocus() && audioContext?.state !== 'running') void unlockAudio();
+                        if (pendingSounds.size) await flushSoundQueue();
                         const url = new URL(list.dataset.pollUrl, window.location.origin);
                         url.searchParams.set('since', lastPolledAt);
                         if (attendanceCursor !== null) url.searchParams.set('attendance_cursor', attendanceCursor);
@@ -476,11 +578,22 @@
                         direct_url: immediateNotificationTest.url || null,
                     }], !window.isSecureContext || !('Notification' in window));
                 }
+                function refreshAttention() {
+                    publishAttention();
+                    void flushSoundQueue();
+                }
+                publishAttention();
+                window.setInterval(publishAttention, 4000);
+                window.addEventListener('focus', () => { refreshAttention(); if (preferences.sound === true && audioContext?.state !== 'running') void unlockAudio(); pollNotifications(); });
+                window.addEventListener('blur', () => { publishAttention(true); });
+                window.addEventListener('pagehide', () => publishAttention(true));
+                window.addEventListener('online', pollNotifications);
+                document.addEventListener('visibilitychange', () => {
+                    refreshAttention();
+                    if (document.visibilityState === 'visible') pollNotifications();
+                });
                 pollNotifications();
                 window.setInterval(pollNotifications, 10000);
-                window.addEventListener('focus', pollNotifications);
-                window.addEventListener('online', pollNotifications);
-                document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollNotifications(); });
             })();
         </script>
     @endpush
