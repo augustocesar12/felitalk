@@ -38,6 +38,30 @@ final class AttendanceAlertsTest extends TestCase
         $this->actingAs($viewer)->getJson(route('notifications.poll', ['attendance_cursor' => $baseline]))->assertOk()->assertJsonCount(0, 'attendance.events');
     }
 
+    public function test_recent_authorized_message_is_not_lost_when_conversation_has_been_read(): void
+    {
+        [, $user, $conversation] = $this->fixture();
+        $cursor = $this->actingAs($user)->getJson(route('notifications.poll'))->assertOk()->json('attendance.cursor');
+        $message = $this->message($conversation, 'inbound', 'contact');
+        $conversation->forceFill(['unread_count' => 0])->save();
+
+        $this->getJson(route('notifications.poll', ['attendance_cursor' => $cursor]))
+            ->assertOk()
+            ->assertJsonCount(1, 'attendance.events')
+            ->assertJsonPath('attendance.events.0.id', 'attendance-message-'.$message->id);
+    }
+
+    public function test_attendant_can_access_personal_notification_settings(): void
+    {
+        [$organization] = $this->fixture();
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => User::ROLE_ATTENDANT, 'is_active' => true]);
+        $this->get(route('settings.notifications.edit'))->assertRedirect();
+        $this->actingAs($user)->get(route('settings.notifications.edit'))
+            ->assertOk()
+            ->assertSee('id="attendanceSoundTone"', false);
+        $this->get(route('profile.edit'))->assertOk()->assertDontSee('id="attendanceSoundTone"', false);
+    }
+
     private function fixture(): array
     {
         $organization = Organization::create(['name' => 'Empresa '.Str::random(6), 'plan' => 'pro', 'is_active' => true,

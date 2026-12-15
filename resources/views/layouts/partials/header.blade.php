@@ -17,7 +17,7 @@
     <div class="topbar-actions">
         @auth
             <div class="dropdown">
-                <button id="portalNotificationsButton" class="topbar-btn position-relative" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Notificacoes">
+                <button id="portalNotificationsButton" class="topbar-btn position-relative" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notificacoes">
                     <i class="bi bi-bell"></i>
                     @if($unreadNotificationsCount > 0)
                         <span id="portalNotificationsBadge" class="notification-badge">{{ $unreadNotificationsCount > 99 ? '99+' : $unreadNotificationsCount }}</span>
@@ -31,20 +31,7 @@
                         </div>
                         <a href="{{ route('notifications.index') }}" style="font-size:12px;text-decoration:none;">Ver todas</a>
                     </div>
-                    <div class="p-3 border-bottom" id="attendanceAlertPreferences">
-                        <strong>Alertas de atendimento neste navegador</strong>
-                        <label class="d-block"><input type="checkbox" id="attendanceVisualAlerts"> Avisos visuais e contador na aba</label>
-                        <label class="d-block"><input type="checkbox" id="attendanceSoundAlerts"> Som de novas mensagens e atendimentos</label>
-                        <label class="d-block mt-2" for="attendanceSoundVolume">Volume do FeliTalk: <span id="attendanceVolumeValue">65%</span></label>
-                        <input type="range" class="form-range" id="attendanceSoundVolume" min="10" max="100" step="5" value="65">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="attendanceSoundTest">Testar som FeliTalk</button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="attendanceBrowserAlerts">Ativar avisos do navegador</button>
-                        <small class="d-block mt-1" id="attendanceNativeStatus" role="status"></small>
-                        <small class="d-block" id="attendancePollStatus" role="status">Aguardando consulta de alertas…</small>
-                        <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="attendanceNativeTest">Testar popup nativo agora</button>
-                        <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="attendanceTestAlerts">Testar alertas em 5 segundos</button>
-                        <small class="d-block" id="attendanceAlertHint" role="status" aria-live="polite"></small>
-                    </div>
+                    <a href="{{ route('settings.notifications.edit') }}" class="dropdown-item py-2 border-bottom"><i class="bi bi-gear me-2"></i> Configurar notificações</a>
                     <div
                         id="portalNotificationsList"
                         data-poll-url="{{ route('notifications.poll') }}"
@@ -76,7 +63,6 @@
                 const accountScope = @json(auth()->user()->organization_id . ':' . auth()->id());
                 const lastPollStorageKey = 'erpro.portalNotificationsLastPollAt:' + accountScope;
                 const shownNotificationsStorageKey = 'erpro.portalNotificationsShownIds:' + accountScope;
-                const permissionPromptStorageKey = 'erpro.browserNotificationPromptedAt:' + accountScope;
                 const preferencesKey = 'felitalk.attendancePreferences:' + accountScope;
                 const readPreference = () => { try { return JSON.parse(localStorage.getItem(preferencesKey)||'{}')||{}; } catch(_) { return {}; } };
                 let preferences = readPreference();
@@ -87,31 +73,41 @@
                 const visual = document.getElementById('attendanceVisualAlerts');
                 const sound = document.getElementById('attendanceSoundAlerts');
                 const browser = document.getElementById('attendanceBrowserAlerts');
-                const hint = document.getElementById('attendanceAlertHint');
+                const hint = document.getElementById('attendanceAlertHint') || { textContent: '' };
                 const testAlerts = document.getElementById('attendanceTestAlerts');
                 const nativeStatus = document.getElementById('attendanceNativeStatus');
                 const nativeTest = document.getElementById('attendanceNativeTest');
                 const volume = document.getElementById('attendanceSoundVolume');
                 const volumeValue = document.getElementById('attendanceVolumeValue');
                 const soundTest = document.getElementById('attendanceSoundTest');
-                const pollStatus = document.getElementById('attendancePollStatus');
+                const pollStatus = document.getElementById('attendancePollStatus') || { textContent: '' };
                 let audioContext = null;
-                let lastSoundAt = -Infinity;
+                let soundBusyUntil = -Infinity;
+                const toneSelect = document.getElementById('attendanceSoundTone');
                 let previewTimer = null;
                 function soundVolume() {
                     const value = Number(preferences.volume ?? 65);
                     return Number.isFinite(value) ? Math.min(100, Math.max(10, value)) : 65;
                 }
+                function soundPattern() {
+                    const patterns = {
+                        felitalk: { type: 'triangle', notes: [[523.25,0,0.20],[659.25,0.22,0.19],[783.99,0.43,0.22],[659.25,0.68,0.17],[1046.50,0.87,0.34]] },
+                        suave: { type: 'sine', notes: [[659.25,0,0.30],[880,0.34,0.42]] },
+                        pulso: { type: 'triangle', notes: [[587.33,0,0.18],[880,0.20,0.20],[587.33,0.52,0.18],[880,0.72,0.28]] },
+                    };
+                    return ['felitalk', 'suave', 'pulso'].includes(preferences.tone) ? patterns[preferences.tone] : patterns.felitalk;
+                }
                 const savePreferences = () => { try { localStorage.setItem(preferencesKey, JSON.stringify(preferences)); } catch(_) {} };
                 function updatePreferences() {
-                    visual.checked = preferences.visual === true;
-                    sound.checked = preferences.sound === true;
-                    volume.value = String(soundVolume());
-                    volumeValue.textContent = soundVolume() + '%';
-                    browser.textContent = preferences.browser === true ? 'Desativar avisos do navegador' : 'Ativar avisos do navegador';
+                    if (visual) visual.checked = preferences.visual === true;
+                    if (sound) sound.checked = preferences.sound === true;
+                    if (volume) volume.value = String(soundVolume());
+                    if (volumeValue) volumeValue.textContent = soundVolume() + '%';
+                    if (browser) browser.textContent = preferences.browser === true ? 'Desativar avisos do navegador' : 'Ativar avisos do navegador';
+                    if (toneSelect) toneSelect.value = ['felitalk','suave','pulso'].includes(preferences.tone) ? preferences.tone : 'felitalk';
                     const permission = !window.isSecureContext || !('Notification' in window) ? 'indisponível' :
                         ({ granted: 'concedida', denied: 'bloqueada', default: 'não concedida' }[Notification.permission] || 'desconhecida');
-                    nativeStatus.textContent = 'Permissão do navegador: ' + permission + ' · Avisos no FeliTalk: ' + (preferences.browser === true ? 'ativados' : 'desativados');
+                    if (nativeStatus) nativeStatus.textContent = 'Permissão do navegador: ' + permission + ' · Avisos no FeliTalk: ' + (preferences.browser === true ? 'ativados' : 'desativados');
                 }
                 async function unlockAudio() {
                     try {
@@ -130,40 +126,41 @@
                     try {
                         const start = audioContext.currentTime;
                         // Original FeliTalk mnemonic, smooth envelope, no overlapping bursts.
-                        if (!preview && start - lastSoundAt < 0.9) return true;
-                        if (start - lastSoundAt < 0.75) return false;
-                        const level = 0.28 * soundVolume() / 100;
-                        const notes = [[587.33, 0, 0.13], [739.99, 0.15, 0.13], [880, 0.30, 0.16], [739.99, 0.48, 0.25]];
+                        if (start < soundBusyUntil) return !preview;
+                        const level = 0.32 * soundVolume() / 100;
+                        const { type, notes } = soundPattern();
+                        soundBusyUntil = start + Math.max(...notes.map(([, offset, duration]) => offset + duration)) + 0.10;
                         for (const [frequency, offset, duration] of notes) {
                             const oscillator = audioContext.createOscillator(), gain = audioContext.createGain();
                             const at = start + offset;
-                            oscillator.type = 'triangle';
+                            oscillator.type = type;
                             oscillator.frequency.value = frequency;
                             gain.gain.setValueAtTime(0.0001, at);
                             gain.gain.linearRampToValueAtTime(level, at + 0.018);
+                            gain.gain.linearRampToValueAtTime(level * 0.55, at + duration * 0.55);
                             gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
                             oscillator.connect(gain);
                             gain.connect(audioContext.destination);
                             oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
                             oscillator.start(at); oscillator.stop(at + duration + 0.01);
                         }
-                        lastSoundAt = start;
                         return true;
                     } catch (_) { hint.textContent = 'Não foi possível reproduzir o som FeliTalk.'; return false; }
                 }
-                visual.onchange = () => { preferences.visual = visual.checked; savePreferences(); if(!visual.checked&&!document.querySelector('.atende-conversation-list')) document.title=document.title.replace(/^\(\d+\)\s+/, ''); };
-                sound.onchange = () => { preferences.sound = sound.checked; savePreferences(); if (sound.checked) void unlockAudio(); };
-                volume.oninput = () => { preferences.volume = Number(volume.value); savePreferences(); volumeValue.textContent = soundVolume() + '%'; };
-                soundTest.onclick = () => {
-                    void unlockAudio().then(ready => { if (ready && playAlert(true)) hint.textContent = 'Som FeliTalk solicitado. Ajuste o volume como desejar.'; });
+                if (visual) visual.onchange = () => { preferences.visual = visual.checked; savePreferences(); if(!visual.checked&&!document.querySelector('.atende-conversation-list')) document.title=document.title.replace(/^\(\d+\)\s+/, ''); };
+                if (sound) sound.onchange = () => { preferences.sound = sound.checked; savePreferences(); if (sound.checked) void unlockAudio(); };
+                if (volume) volume.oninput = () => { preferences.volume = Number(volume.value); savePreferences(); volumeValue.textContent = soundVolume() + '%'; };
+                if (toneSelect) toneSelect.onchange = () => { preferences.tone = toneSelect.value; savePreferences(); };
+                if (soundTest) soundTest.onclick = () => {
+                    void unlockAudio().then(ready => { if (ready) hint.textContent = playAlert(true) ? 'Prévia do toque iniciada.' : 'Aguarde o toque atual terminar e tente novamente.'; });
                 };
-                browser.onclick = async () => {
+                if (browser) browser.onclick = async () => {
                     if (preferences.browser) { preferences.browser=false;savePreferences();updatePreferences();return; }
                     if (!('Notification' in window) || !window.isSecureContext) { hint.textContent='Avisos nativos indisponíveis; use os avisos visuais.';return; }
                     try { preferences.browser=(await Notification.requestPermission())==='granted'; savePreferences();updatePreferences(); if(!preferences.browser)hint.textContent='Permissão não concedida.'; }
                     catch (_) { hint.textContent='Não foi possível solicitar permissão.'; }
                 };
-                nativeTest.onclick = () => {
+                if (nativeTest) nativeTest.onclick = () => {
                     if (preferences.sound) void unlockAudio().then(ready => { if (ready) playAlert(true); });
                     // Explicit, local diagnostic; never grants persistent opt-in.
                     const started = showNativeNotification({
@@ -174,7 +171,7 @@
                     if (!started) hint.textContent = 'Popup não iniciado. Verifique a permissão e o contexto seguro do navegador.';
                 };
                 window.addEventListener('focus', updatePreferences);
-                testAlerts.onclick = () => {
+                if (testAlerts) testAlerts.onclick = () => {
                     if (!preferences.visual && !preferences.sound && !preferences.browser) {
                         hint.textContent = 'Ative pelo menos um tipo de alerta antes do teste.';
                         return;
@@ -222,17 +219,18 @@
                     return;
                 }
 
-                const storedLastPollAt = sessionStorage.getItem(lastPollStorageKey);
+                let storedLastPollAt = null;
+                try { storedLastPollAt = sessionStorage.getItem(lastPollStorageKey); } catch (_) {}
                 let lastPolledAt = storedLastPollAt || new Date(Date.now() - 30000).toISOString();
-                let permissionPrompted = localStorage.getItem(permissionPromptStorageKey) === '1';
 
+                const memoryShownIds = new Set();
                 function readShownNotificationIds() {
                     try {
                         const parsed = JSON.parse(localStorage.getItem(shownNotificationsStorageKey) || '[]');
 
-                        return Array.isArray(parsed) ? parsed.map(String) : [];
+                        return [...new Set([...(Array.isArray(parsed) ? parsed.map(String) : []), ...memoryShownIds])];
                     } catch (error) {
-                        return [];
+                        return [...memoryShownIds];
                     }
                 }
 
@@ -245,8 +243,10 @@
                     }
 
                     ids.push(normalizedId);
-                    localStorage.setItem(shownNotificationsStorageKey, JSON.stringify(ids.slice(-50)));
-                    notificationChannel?.postMessage({ type: 'shown', id: normalizedId });
+                    memoryShownIds.add(normalizedId);
+                    if (memoryShownIds.size > 500) memoryShownIds.delete(memoryShownIds.values().next().value);
+                    try { localStorage.setItem(shownNotificationsStorageKey, JSON.stringify(ids.slice(-500))); } catch (_) {}
+                    try { notificationChannel?.postMessage({ type: 'shown', id: normalizedId }); } catch (_) {}
 
                     return true;
                 }
@@ -272,7 +272,9 @@
 
                     if (!ids.includes(normalizedId)) {
                         ids.push(normalizedId);
-                        localStorage.setItem(shownNotificationsStorageKey, JSON.stringify(ids.slice(-50)));
+                        memoryShownIds.add(normalizedId);
+                        if (memoryShownIds.size > 500) memoryShownIds.delete(memoryShownIds.values().next().value);
+                        try { localStorage.setItem(shownNotificationsStorageKey, JSON.stringify(ids.slice(-500))); } catch (_) {}
                     }
                 });
 
@@ -323,36 +325,6 @@
                     }
 
                     list.innerHTML = items.map(renderNotificationItem).join('');
-                }
-
-                function maybeAskBrowserPermission() {
-                    if (!('Notification' in window) || permissionPrompted || Notification.permission !== 'default') {
-                        return;
-                    }
-
-                    if (typeof Swal === 'undefined') {
-                        permissionPrompted = true;
-                        localStorage.setItem(permissionPromptStorageKey, '1');
-                        Notification.requestPermission();
-                        return;
-                    }
-
-                    Swal.fire({
-                        icon: 'info',
-                        title: 'Ativar notificacoes do navegador?',
-                        text: 'Assim voce recebe aviso quando um novo atendimento ou transferencia chegar ao seu setor.',
-                        showCancelButton: true,
-                        confirmButtonText: 'Ativar',
-                        cancelButtonText: 'Agora nao',
-                        confirmButtonColor: '#2563eb',
-                        cancelButtonColor: '#94a3b8',
-                    }).then((result) => {
-                        if (result.isConfirmed) {
-                            permissionPrompted = true;
-                            localStorage.setItem(permissionPromptStorageKey, '1');
-                            Notification.requestPermission();
-                        }
-                    });
                 }
 
                 function showPortalToast(title, message, url) {
@@ -452,6 +424,7 @@
                         if (attendanceCursor !== null) url.searchParams.set('attendance_cursor', attendanceCursor);
 
                         const response = await fetch(url.toString(), {
+                            cache: 'no-store',
                             headers: {
                                 'X-Requested-With': 'XMLHttpRequest',
                                 'Accept': 'application/json',
@@ -504,7 +477,7 @@
                     }], !window.isSecureContext || !('Notification' in window));
                 }
                 pollNotifications();
-                window.setInterval(pollNotifications, 20000);
+                window.setInterval(pollNotifications, 10000);
                 window.addEventListener('focus', pollNotifications);
                 window.addEventListener('online', pollNotifications);
                 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollNotifications(); });
