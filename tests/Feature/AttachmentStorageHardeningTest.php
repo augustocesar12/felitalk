@@ -21,6 +21,7 @@ use App\Services\Payments\PaymentFlowService;
 use App\Services\Storage\AttachmentDeletionService;
 use App\Services\Storage\AttachmentStorageService;
 use App\Services\Storage\StorageQuotaService;
+use App\Services\Storage\TemporaryAttachmentLinkService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\EvolutionGoService;
 use App\Services\WhatsApp\FiscalDocumentPolicy;
@@ -607,7 +608,7 @@ class AttachmentStorageHardeningTest extends TestCase
         $attachment = $this->storedAttachment($conversation, '<NFe/>');
         $attachment->message->forceFill(['direction' => 'outbound', 'sender_type' => 'attendant'])->save();
         $attachment->forceFill(['direction' => 'outbound', 'original_name' => 'nota.xml', 'display_name' => 'nota.xml', 'mime_type' => 'application/xml'])->save();
-        $links = app(\App\Services\Storage\TemporaryAttachmentLinkService::class);
+        $links = app(TemporaryAttachmentLinkService::class);
         $url = $links->issue($attachment);
         $token = parse_url($url, PHP_URL_FRAGMENT);
         $this->assertSame(48, strlen($token));
@@ -749,8 +750,7 @@ class AttachmentStorageHardeningTest extends TestCase
     private function bindQuota(int $bytes): void
     {
         config()->set('storage_quota.enabled', true);
-        app()->bind(StorageQuotaResolver::class, fn () => new class($bytes) implements StorageQuotaResolver
-        {
+        app()->bind(StorageQuotaResolver::class, fn () => new class($bytes) implements StorageQuotaResolver {
             public function __construct(private readonly int $bytes) {}
 
             public function quotaBytes(Organization $organization): int

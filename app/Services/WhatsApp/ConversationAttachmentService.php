@@ -15,6 +15,7 @@ use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
 use App\Services\Storage\AttachmentStorageService;
 use App\Services\Storage\StorageQuotaService;
+use App\Services\Storage\TemporaryAttachmentLinkService;
 use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
@@ -87,7 +88,7 @@ class ConversationAttachmentService
         return implode(',', [
             '.jpg', '.jpeg', '.png', '.webp',
             '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.txt',
-            ...($instance?->isCloudApiProvider() && ! ($allowTemporaryLink && app(\App\Services\Storage\TemporaryAttachmentLinkService::class)->supports($instance)) ? [] : array_map(
+            ...($instance?->isCloudApiProvider() && ! ($allowTemporaryLink && app(TemporaryAttachmentLinkService::class)->supports($instance)) ? [] : array_map(
                 fn (string $extension) => '.'.$extension,
                 array_filter(array_keys(FiscalDocumentPolicy::EXTENDED), fn (string $extension) => FiscalDocumentPolicy::available($extension))
             )),
@@ -136,7 +137,7 @@ class ConversationAttachmentService
         if (isset(FiscalDocumentPolicy::EXTENDED[$extension]) || $extension === 'txt' || FiscalDocumentPolicy::isXml($mime)) {
             $this->assertSupportedSize('document', (int) $file->getSize(), $validationKey);
             if ($instance?->isCloudApiProvider() && isset(FiscalDocumentPolicy::EXTENDED[$extension])
-                && ! ($allowTemporaryLink && app(\App\Services\Storage\TemporaryAttachmentLinkService::class)->requiredFor($file, $instance))) {
+                && ! ($allowTemporaryLink && app(TemporaryAttachmentLinkService::class)->requiredFor($file, $instance))) {
                 throw ValidationException::withMessages([$validationKey => [strtoupper($extension).' nao consta nos formatos de documento suportados pela WhatsApp Cloud API. Utilize um canal compativel ou outro meio seguro.']]);
             }
             if (! FiscalDocumentPolicy::available($extension)) {

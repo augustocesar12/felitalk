@@ -8,7 +8,6 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ContactSettingsController;
 use App\Http\Controllers\ConversationAIController;
 use App\Http\Controllers\ConversationAttachmentController;
-use App\Http\Controllers\TemporaryAttachmentLinkController;
 use App\Http\Controllers\ConversationAutomationController;
 use App\Http\Controllers\ConversationCompanyController;
 use App\Http\Controllers\ConversationContactController;
@@ -54,6 +53,7 @@ use App\Http\Controllers\RegistrationController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\StaffMemberSettingsController;
 use App\Http\Controllers\StudentSettingsController;
+use App\Http\Controllers\TemporaryAttachmentLinkController;
 use App\Http\Controllers\TicketController;
 use App\Http\Controllers\TutorialProgressController;
 use App\Http\Controllers\WhatsAppCloudApiWebhookController;
@@ -67,14 +67,14 @@ require __DIR__.'/embed.php';
 require __DIR__.'/platform.php';
 
 Route::get('/', function () {
-    if (! auth()->check()) {
+    if (auth()->guest()) {
         return redirect()->route('login');
     }
     if (auth()->user()->isSuperAdmin()) {
         return redirect()->route('platform.dashboard');
     }
     $organization = auth()->user()->organization;
-    if ($organization && ! $organization->usesLegacyLocalLicensing()
+    if ($organization && $organization->usesLegacyLocalLicensing() === false
         && app(OnboardingManager::class)->state($organization)->status !== 'completed') {
         return redirect()->route('onboarding.show');
     }
