@@ -431,15 +431,33 @@ final class GuidedSchedulingController extends Controller
                     'entity_type' => Contact::class, 'entity_id' => $conversation->contact_id,
                     'system' => 'erpro', 'resource_type' => 'customer',
                 ])->first();
-                if (! $link) {
+                $guest = null;
+                $guestEnabled = data_get($conversation->organization->settings, 'services_automation.guest_booking_enabled') === true;
+                if (! $link && $guestEnabled) {
+                    $contact = Contact::query()->where('organization_id', $conversation->organization_id)
+                        ->find($conversation->contact_id);
+                    $rawPhone = trim((string) $contact?->phone);
+                    $phone = preg_replace('/[^0-9]/', '', $rawPhone);
+                    if ($contact && $message->sender_type === 'contact' && $message->status === 'received'
+                        && preg_match('/^\+?[0-9().\s-]+$/D', $rawPhone)
+                        && preg_match('/^[1-9][0-9]{7,14}$/D', $phone)) {
+                        $guest = [
+                            'client_name' => Str::limit(trim((string) $contact->name) ?: 'Cliente WhatsApp', 150, ''),
+                            'client_phone' => $phone,
+                        ];
+                    }
+                }
+                if (! $link && $guest === null) {
                     $conversation->requires_human = true;
                     $conversation->bot_enabled = false;
-                    $state = ['stage' => 'idle'];
+                    if (! $guestEnabled) {
+                        $state = ['stage' => 'idle'];
+                    }
                     $reply = "👤 *Precisamos confirmar seu cadastro*\n\nPara concluir, um atendente precisa vincular seu cadastro à agenda. Seu atendimento já foi encaminhado.";
                 } else {
                     try {
                         $booking = $this->erpro->postForAutomation($conversation->organization, 'appointments', [
-                            'customer_id' => (int) $link->external_id,
+                            ...($link ? ['customer_id' => (int) $link->external_id] : $guest),
                             'service_id' => (int) $state['service']['id'],
                             'professional_id' => (int) $state['professional']['id'],
                             'starts_at' => $state['slot']['id'],
@@ -448,12 +466,23 @@ final class GuidedSchedulingController extends Controller
                             'actor' => ['id' => 'n8n', 'name' => 'Atendimento guiado', 'role' => 'attendant'],
                         ], 'guided:'.$conversation->id.':'.$message->id);
                         $appointment = (array) $booking['data'];
+                        // A stale ERPRO may accept the old contract while ignoring
+                        // the guest phone. Never confirm an incompatible response.
+                        if ($guest !== null) {
+                            abort_unless(filled($appointment['id'] ?? null)
+                                && ($appointment['customer_link_pending'] ?? false) === true
+                                && ($appointment['status'] ?? null) === 'agendado', 502, 'guest_booking_requires_reconciliation');
+                        }
                         $state = ['stage' => 'idle', 'appointment_id' => $appointment['id']];
-                        $reply = sprintf("✅ *Agendamento confirmado!*\n\n• *Serviço:* %s\n• *Data:* %s às %s\n• *Profissional:* %s\n• *Valor:* R$ %s%s",
+                        $reply = sprintf("✅ *%s*\n\n• *Serviço:* %s\n• *Data:* %s às %s\n• *Profissional:* %s\n• *Valor:* R$ %s%s",
+                            $guest !== null ? 'Horário reservado!' : 'Agendamento confirmado!',
                             $appointment['service']['name'], Carbon::parse($appointment['starts_at_local'])->format('d/m/Y'),
                             Carbon::parse($appointment['starts_at_local'])->format('H:i'), $appointment['professional']['name'],
                             number_format((float) $appointment['price'], 2, ',', '.'),
                             filled($appointment['establishment_address'] ?? null) ? "\n\n📍 *Endereço*\n".$appointment['establishment_address'] : '');
+                        if ($guest !== null) {
+                            $reply .= "\n\nSeu horário está reservado. A equipe poderá completar seu cadastro depois.";
+                        }
                     } catch (SchedulingIntegrationException $exception) {
                         if ($exception->status !== 409) {
                             throw $exception;
