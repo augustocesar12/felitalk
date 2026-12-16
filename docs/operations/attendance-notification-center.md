@@ -1,0 +1,7 @@
+# Notification center — issue 83
+
+Attendance alerts are transient ConversationChange events; the old bell only listed persistent portal notifications. The center now combines the existing personal portal notification count with unread messages in conversations the current user is permitted to answer. Two separate sections identify the two sources. Counts are of messages and internal notices, not unique conversations. Attendance rows are grouped by conversation and limited to six; the attendance list with unread filter shows the remaining conversations. Read state remains the existing conversation read state; it is not a new per-user history of popup delivery. Mark all read on the notification page applies only to portal notices. Opening a conversation uses existing permissions and read handling.
+
+The same menu is included once on dashboard/settings and within the full-screen attendance workspace (list header on index, chat header on show). Fixed Popper strategy avoids clipping inside the workspace; the link falls back to the notification page if Bootstrap is unavailable. Poll on open in addition to existing ten-second polling. No changes to sound, preferences, native notifications, focus policy, deduplication, or attendance cursor semantics.
+
+Homologate in desktop/mobile browser: existing unread count on initial load, new messages, multiple conversations, switching tabs, opening a conversation and clearing count, access isolation, portal notices, scrolling and clicking menu, and sound regression. No migrations or new flags.
