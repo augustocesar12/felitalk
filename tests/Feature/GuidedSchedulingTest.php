@@ -117,6 +117,7 @@ final class GuidedSchedulingTest extends TestCase
                 'service' => ['name' => 'Corte'], 'professional' => ['name' => 'Ana'],
                 'starts_at_local' => $date.' 09:30', 'price' => '25.00',
             ]], 201),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
         ]);
 
         $confirm = $this->step($conversation, $app, 'CONFIRMAR')->assertJsonPath('stage', 'idle');
@@ -148,7 +149,10 @@ final class GuidedSchedulingTest extends TestCase
             'slot' => ['id' => $date.'T09:30:00-03:00', 'name' => '09:30'],
         ];
         $conversation->update(['metadata' => ['guided_scheduling' => $state]]);
-        Http::fake(['*/appointments' => Http::response(['message' => 'Ocupado'], 409)]);
+        Http::fake([
+            '*/appointments' => Http::response(['message' => 'Ocupado'], 409),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+        ]);
         $this->step($conversation, $app, 'CONFIRMAR')->assertJsonPath('stage', 'idle');
         $this->assertTrue((bool) $conversation->fresh()->requires_human);
         Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/appointments'));
