@@ -104,7 +104,7 @@ final class GuidedSchedulingTest extends TestCase
             'services_automation' => ['guest_booking_enabled' => true],
         ])]);
         $date = now('America/Sao_Paulo')->addDays(2)->format('Y-m-d');
-        $conversation->update(['metadata' => ['guided_scheduling' => [
+        $conversation->update(['requires_human' => false, 'bot_enabled' => true, 'metadata' => ['guided_scheduling' => [
             'stage' => 'confirm',
             'service' => ['id' => '10', 'name' => 'Corte'],
             'professional' => ['id' => '20', 'name' => 'Ana'],
@@ -148,7 +148,7 @@ final class GuidedSchedulingTest extends TestCase
             'professional' => ['id' => '20', 'name' => 'Ana'], 'date' => $date,
             'slot' => ['id' => $date.'T09:30:00-03:00', 'name' => '09:30'],
         ];
-        $conversation->update(['metadata' => ['guided_scheduling' => $state]]);
+        $conversation->update(['requires_human' => false, 'bot_enabled' => true, 'metadata' => ['guided_scheduling' => $state]]);
         Http::fake([
             '*/appointments' => Http::response(['message' => 'Ocupado'], 409),
             'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
@@ -160,7 +160,8 @@ final class GuidedSchedulingTest extends TestCase
         $organization->update(['settings' => array_merge($organization->settings, [
             'services_automation' => ['guest_booking_enabled' => true],
         ])]);
-        $conversation->update(['metadata' => ['guided_scheduling' => $state], 'requires_human' => false, 'bot_enabled' => true]);
+        // The previous HTTP request saved the handoff using a separate model instance.
+        $conversation->refresh()->update(['metadata' => ['guided_scheduling' => $state], 'requires_human' => false, 'bot_enabled' => true]);
         $reply = $this->step($conversation, $app, 'CONFIRMAR')->assertJsonPath('stage', 'date');
         $this->assertStringContainsString('Horário indisponível', ConversationMessage::findOrFail($reply->json('reply_message_id'))->body);
         $this->assertNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.appointment_id'));
