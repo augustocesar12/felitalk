@@ -44,6 +44,9 @@
             @unless($embeddedGrant)
             <button type="button" class="atende-icon-button" data-bs-toggle="modal" data-bs-target="#conversationAttachmentsModal" aria-label="Anexos da conversa" title="Anexos da conversa"><i class="bi bi-paperclip"></i></button>
             @endunless
+            @unless($embeddedGrant)
+                @include('layouts.partials.notifications-menu')
+            @endunless
             @if(! $embeddedGrant)
             <button type="button" id="mobileContextToggle" class="atende-icon-button atende-mobile-only" aria-label="Abrir contexto" aria-expanded="false"><i class="bi bi-person-lines-fill"></i></button>
             @else

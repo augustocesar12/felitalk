@@ -1,7 +1,4 @@
 @php
-    $topbarUser = auth()->user();
-    $recentNotifications = $topbarUser?->notifications()->latest()->limit(6)->get() ?? collect();
-    $unreadNotificationsCount = $topbarUser?->unreadNotifications()->count() ?? 0;
     $browserNotificationTest = session('browser_notification_test');
 @endphp
 
@@ -16,38 +13,9 @@
     </div>
     <div class="topbar-actions">
         @auth
-            <div class="dropdown">
-                <button id="portalNotificationsButton" class="topbar-btn position-relative" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notificacoes">
-                    <i class="bi bi-bell"></i>
-                    @if($unreadNotificationsCount > 0)
-                        <span id="portalNotificationsBadge" class="notification-badge">{{ $unreadNotificationsCount > 99 ? '99+' : $unreadNotificationsCount }}</span>
-                    @endif
-                </button>
-                <div class="dropdown-menu dropdown-menu-end p-0" style="width:min(420px, calc(100vw - 32px));border-radius:18px;overflow:hidden;">
-                    <div style="padding:16px 18px;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;gap:12px;">
-                        <div>
-                            <div style="font-size:15px;font-weight:700;">Notificacoes</div>
-                            <div id="portalNotificationsSubtitle" style="font-size:12px;color:#64748b;">Avisos internos do portal</div>
-                        </div>
-                        <a href="{{ route('notifications.index') }}" style="font-size:12px;text-decoration:none;">Ver todas</a>
-                    </div>
-                    <a href="{{ route('settings.notifications.edit') }}" class="dropdown-item py-2 border-bottom"><i class="bi bi-gear me-2"></i> Configurar notificações</a>
-                    <div
-                        id="portalNotificationsList"
-                        data-poll-url="{{ route('notifications.poll') }}"
-                        data-index-url="{{ route('notifications.index') }}"
-                    >
-                        @forelse($recentNotifications as $notification)
-                            <a href="{{ route('notifications.open', $notification->id) }}" class="dropdown-item" style="padding:14px 18px;white-space:normal;border-bottom:1px solid #eef2f7;background:{{ $notification->read_at ? '#fff' : '#f8fbff' }};">
-                                <div style="font-size:13px;font-weight:700;">{{ $notification->data['title'] ?? 'Notificacao' }}</div>
-                                <div style="font-size:12px;color:#64748b;line-height:1.5;margin-top:4px;">{{ $notification->data['message'] ?? '' }}</div>
-                            </a>
-                        @empty
-                            <div style="padding:18px;color:#64748b;font-size:13px;">Nenhuma notificacao no momento.</div>
-                        @endforelse
-                    </div>
-                </div>
-            </div>
+            @unless(request()->routeIs('conversations.index', 'conversations.show'))
+                @include('layouts.partials.notifications-menu')
+            @endunless
         @endauth
     </div>
 </div>
@@ -60,6 +28,12 @@
                 const button = document.getElementById('portalNotificationsButton');
                 let badge = document.getElementById('portalNotificationsBadge');
                 const subtitle = document.getElementById('portalNotificationsSubtitle');
+                const attendanceList = document.getElementById('portalAttendanceList');
+                if (button && window.bootstrap?.Dropdown) {
+                    window.bootstrap.Dropdown.getOrCreateInstance(button, {
+                        popperConfig: config => ({ ...config, strategy: 'fixed' }),
+                    });
+                }
                 const accountScope = @json(auth()->user()->organization_id . ':' . auth()->id());
                 const lastPollStorageKey = 'erpro.portalNotificationsLastPollAt:' + accountScope;
                 const shownNotificationsStorageKey = 'erpro.portalNotificationsShownIds:' + accountScope;
@@ -307,7 +281,8 @@
                     `;
                 }
 
-                function updateBadge(unreadCount) {
+                function updateBadge(portalCount, attendanceCount = 0) {
+                    const unreadCount = portalCount + attendanceCount;
                     if (badge) {
                         badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
                         badge.style.display = unreadCount > 0 ? '' : 'none';
@@ -321,9 +296,7 @@
                     }
 
                     if (subtitle) {
-                        subtitle.textContent = unreadCount > 0
-                            ? `Voce tem ${unreadCount} notificacao${unreadCount > 1 ? 'es' : ''} nao lida${unreadCount > 1 ? 's' : ''}.`
-                            : 'Avisos internos do portal';
+                        subtitle.textContent = `${attendanceCount} mensagens não lidas · ${portalCount} avisos não lidos`;
                     }
                 }
 
@@ -334,6 +307,13 @@
                     }
 
                     list.innerHTML = items.map(renderNotificationItem).join('');
+                }
+
+                function updateAttendanceList(items) {
+                    if (!attendanceList) return;
+                    attendanceList.innerHTML = Array.isArray(items) && items.length
+                        ? items.map(renderNotificationItem).join('')
+                        : '<div class="px-3 py-2 small text-muted">Nenhuma mensagem não lida.</div>';
                 }
 
                 function showPortalToast(title, message, url) {
@@ -540,8 +520,9 @@
                         }
 
                         const data = await response.json();
-                        updateBadge(Number(data.unread_count || 0));
+                        updateBadge(Number(data.unread_count || 0), Number(data.attendance_inbox?.unread_count || 0));
                         updateList(data.recent_notifications || []);
+                        updateAttendanceList(data.attendance_inbox?.items || []);
                         const alerts = data.new_notifications || [];
                         const arrivals = new Set(alerts.filter(i=>['atendimento','transferencia'].includes(i.category)).map(i=>String(i.conversation_id)));
                         const events = (data.attendance?.events || []).filter(i=>!arrivals.has(String(i.conversation_id)));
@@ -592,6 +573,7 @@
                     refreshAttention();
                     if (document.visibilityState === 'visible') pollNotifications();
                 });
+                button?.addEventListener('shown.bs.dropdown', pollNotifications);
                 pollNotifications();
                 window.setInterval(pollNotifications, 10000);
             })();

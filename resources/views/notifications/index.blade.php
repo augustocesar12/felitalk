@@ -21,6 +21,23 @@
     </form>
 </div>
 
+<div class="erpro-card mb-3">
+    <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+        <strong>Mensagens não lidas ({{ $attendanceInbox['unread_count'] }})</strong>
+        @if($attendanceInbox['unread_count'] > 0)
+            <a href="{{ route('conversations.index', ['filter' => 'unread']) }}">Ver atendimentos</a>
+        @endif
+    </div>
+    @forelse($attendanceInbox['items'] as $item)
+        <a href="{{ $item['url'] }}" class="d-block py-2 border-bottom text-decoration-none">
+            <strong>{{ $item['title'] }}</strong>
+            <div class="small text-muted">{{ $item['message'] }}</div>
+        </a>
+    @empty
+        <p class="small text-muted mb-0">Nenhuma mensagem não lida.</p>
+    @endforelse
+</div>
+<h2 class="h6">Avisos internos</h2>
 <div id="notificationsListBlock" class="erpro-card" style="padding:0;">
     @forelse($notifications as $notification)
         @php

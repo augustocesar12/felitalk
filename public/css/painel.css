@@ -1734,3 +1734,8 @@ body:is(.conversation-workspace,.conversation-index-workspace) .sidebar-settings
     .ft-inventory-edit-form .form-control-erpro { min-width: 0; }
     .ft-inventory-edit-form button { min-height: 44px; }
 }
+
+/* Keep the shared notification bell accessible in the full-screen attendance workspace. */
+.ft-notifications-menu { flex-shrink: 0; }
+.ft-notifications-menu .topbar-btn { text-decoration: none; }
+.ft-notifications-menu .dropdown-menu { z-index: 1050; }
