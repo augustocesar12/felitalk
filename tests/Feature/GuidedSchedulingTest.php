@@ -97,6 +97,76 @@ final class GuidedSchedulingTest extends TestCase
             && $request->hasHeader('Idempotency-Key') && $request['customer_id'] === 501);
     }
 
+    public function test_opted_in_guest_booking_reserves_with_contact_data_and_replay_is_safe(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['guest_booking_enabled' => true],
+        ])]);
+        $date = now('America/Sao_Paulo')->addDays(2)->format('Y-m-d');
+        $conversation->update(['requires_human' => false, 'bot_enabled' => true, 'metadata' => ['guided_scheduling' => [
+            'stage' => 'confirm',
+            'service' => ['id' => '10', 'name' => 'Corte'],
+            'professional' => ['id' => '20', 'name' => 'Ana'],
+            'date' => $date,
+            'slot' => ['id' => $date.'T09:30:00-03:00', 'name' => '09:30'],
+        ]]]);
+        Http::fake([
+            '*/appointments' => Http::response(['data' => [
+                'id' => '901', 'customer_id' => null, 'customer_link_pending' => true, 'status' => 'agendado',
+                'service' => ['name' => 'Corte'], 'professional' => ['name' => 'Ana'],
+                'starts_at_local' => $date.' 09:30', 'price' => '25.00',
+            ]], 201),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+        ]);
+
+        $confirm = $this->step($conversation, $app, 'CONFIRMAR')->assertJsonPath('stage', 'idle');
+        $reply = ConversationMessage::findOrFail($confirm->json('reply_message_id'));
+        $this->assertStringContainsString('Horário reservado', $reply->body);
+        $this->assertSame('901', data_get($conversation->fresh()->metadata, 'guided_scheduling.appointment_id'));
+        $this->assertFalse((bool) $conversation->fresh()->requires_human);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/appointments')
+            && $request->hasHeader('Idempotency-Key')
+            && ! array_key_exists('customer_id', $request->data())
+            && $request['client_name'] === 'Cliente'
+            && $request['client_phone'] === '5517997461609'
+            && $request['contact_id'] === (string) $conversation->contact_id);
+        $this->assertDatabaseMissing('external_references', ['organization_id' => $organization->id, 'entity_id' => $conversation->contact_id, 'resource_type' => 'customer']);
+        $this->postJson('/api/v1/integrations/guided-scheduling/events', [
+            'conversation_id' => $conversation->id,
+            'message_id' => (int) data_get($conversation->fresh()->metadata, 'guided_scheduling.last_message_id'),
+        ], $this->headers($app))->assertJsonPath('status', 'duplicate_event');
+        $this->assertSame(1, Http::recorded(fn ($request) => str_ends_with($request->url(), '/appointments'))->count());
+    }
+
+    public function test_guest_booking_is_disabled_by_default_and_conflict_does_not_confirm(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $date = now('America/Sao_Paulo')->addDays(2)->format('Y-m-d');
+        $state = [
+            'stage' => 'confirm', 'service' => ['id' => '10', 'name' => 'Corte'],
+            'professional' => ['id' => '20', 'name' => 'Ana'], 'date' => $date,
+            'slot' => ['id' => $date.'T09:30:00-03:00', 'name' => '09:30'],
+        ];
+        $conversation->update(['requires_human' => false, 'bot_enabled' => true, 'metadata' => ['guided_scheduling' => $state]]);
+        Http::fake([
+            '*/appointments' => Http::response(['message' => 'Ocupado'], 409),
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+        ]);
+        $this->step($conversation, $app, 'CONFIRMAR')->assertJsonPath('stage', 'idle');
+        $this->assertTrue((bool) $conversation->fresh()->requires_human);
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/appointments'));
+
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['guest_booking_enabled' => true],
+        ])]);
+        // The previous HTTP request saved the handoff using a separate model instance.
+        $conversation->refresh()->update(['metadata' => ['guided_scheduling' => $state], 'requires_human' => false, 'bot_enabled' => true]);
+        $reply = $this->step($conversation, $app, 'CONFIRMAR')->assertJsonPath('stage', 'date');
+        $this->assertStringContainsString('Horário indisponível', ConversationMessage::findOrFail($reply->json('reply_message_id'))->body);
+        $this->assertNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.appointment_id'));
+    }
+
     public function test_other_tenant_is_rejected_and_sender_is_not_restricted_by_pilot_number(): void
     {
         [$organization, $conversation, $app] = $this->fixture();
