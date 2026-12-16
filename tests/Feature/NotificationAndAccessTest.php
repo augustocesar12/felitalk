@@ -498,7 +498,8 @@ class NotificationAndAccessTest extends TestCase
         $this->actingAs($recipient)
             ->get('/conversations')
             ->assertOk()
-            ->assertSee('Notificacoes')
+            ->assertSee('id="portalNotificationsButton"', false)
+            ->assertSee('Notificações')
             ->assertSee('Nova solicitacao interna');
     }
 

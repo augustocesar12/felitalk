@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\ConversationChange;
 use App\Models\ConversationMessage;
+use App\Services\Notifications\AttendanceNotificationInbox;
 use App\Services\WhatsApp\ConversationPermissionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -21,7 +22,9 @@ class NotificationController extends Controller
             ->latest()
             ->paginate(20);
 
-        return view('notifications.index', compact('notifications'));
+        $attendanceInbox = app(AttendanceNotificationInbox::class)->forUser($request->user());
+
+        return view('notifications.index', compact('notifications', 'attendanceInbox'));
     }
 
     public function open(Request $request, string $notification): RedirectResponse
@@ -75,6 +78,7 @@ class NotificationController extends Controller
             'new_notifications' => $newNotifications->map(fn ($notification) => $this->serializeNotification($notification))->values(),
             'polled_at' => now()->toISOString(),
             'attendance' => $this->attendance($request, $validated['attendance_cursor'] ?? null),
+            'attendance_inbox' => app(AttendanceNotificationInbox::class)->forUser($request->user()),
         ]);
     }
 

@@ -28,6 +28,9 @@
             <span id="realtimeStatus" class="atende-realtime-status" role="status" aria-live="polite">Sincronizando…</span>
         </div>
         <div class="atende-header-actions">
+            @if(request()->routeIs('conversations.index'))
+                @include('layouts.partials.notifications-menu')
+            @endif
             @if($canStartConversation)
                 <button type="button" class="atende-icon-button" data-bs-toggle="modal" data-bs-target="#startConversationModal" aria-label="Novo atendimento" title="Novo atendimento">
                     <i class="bi bi-plus-lg"></i>
