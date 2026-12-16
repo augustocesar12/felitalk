@@ -9,11 +9,13 @@ use App\Models\ConversationAttachment;
 use App\Models\ConversationMessage;
 use App\Models\Department;
 use App\Models\Organization;
+use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Services\Storage\TemporaryAttachmentLinkService;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -69,7 +71,7 @@ class TemporaryAttachmentLinkTest extends TestCase
             $service->validateUploadedAttachment($file, 'attachment', $evolution);
             $service->validateUploadedAttachment($file, 'attachment', $meta, true);
             $this->assertTrue($links->requiredFor($file, $meta));
-            $this->assertFalse($links->requiredFor($file, $evolution));
+            $this->assertTrue($links->requiredFor($file, $evolution));
         }
 
         foreach ([
@@ -85,7 +87,16 @@ class TemporaryAttachmentLinkTest extends TestCase
             }
         }
 
+        $csv = UploadedFile::fake()->createWithContent('dados.csv', "id,nome\n1,Teste\n");
+        $this->assertFalse($links->requiredFor($csv, $evolution));
+        $this->assertTrue($links->requiredFor($csv, $meta));
+        $pdf = UploadedFile::fake()->create('documento.pdf', 1, 'application/pdf');
+        $this->assertFalse($links->requiredFor($pdf, $evolution));
+        $this->assertFalse($links->requiredFor($pdf, $meta));
+
         config()->set('attachments.temporary_links.organizations', '');
+        $this->assertFalse($links->supports($evolution));
+        $this->assertFalse($links->requiredFor(UploadedFile::fake()->createWithContent('nota.xml', '<NFe/>'), $evolution));
         $this->assertStringNotContainsString('.json', $service->inputAcceptAttribute($meta, true));
         $this->assertStringNotContainsString('.xml', $service->inputAcceptAttribute($meta, true));
     }
@@ -137,6 +148,66 @@ class TemporaryAttachmentLinkTest extends TestCase
         config()->set('attachments.temporary_links.organizations', (string) $conversation->organization_id);
         $attachment->forceFill(['temporary_link_expires_at' => now()->subSecond()])->save();
         $this->assertNull($links->resolve($token));
+    }
+
+    public function test_evolution_sends_xml_and_json_as_text_links_and_keeps_pdf_native(): void
+    {
+        Storage::fake('r2');
+        config([
+            'attachments.disk' => 'r2',
+            'app.url' => 'https://example.test',
+            'event_engine.enabled' => false,
+            'storage_quota.enabled' => true,
+        ]);
+        $conversation = $this->createConversation('Evolution link delivery');
+        config()->set('attachments.temporary_links.organizations', (string) $conversation->organization_id);
+        $resolver = $this->mock(StorageQuotaResolver::class);
+        $resolver->shouldReceive('quotaBytes')->andReturn(1024 * 1024);
+        $user = User::factory()->create([
+            'organization_id' => $conversation->organization_id,
+            'role' => User::ROLE_ADMIN,
+        ]);
+        $baseUrl = 'https://evolution.example.test/message/';
+        $instanceKey = $conversation->whatsappInstance->instance_key;
+        Http::preventStrayRequests();
+        Http::fake([
+            $baseUrl.'sendText/'.$instanceKey => Http::sequence()
+                ->push(['key' => ['id' => 'xml-link']], 200)
+                ->push(['key' => ['id' => 'json-link']], 200),
+            $baseUrl.'sendMedia/'.$instanceKey => Http::response(['key' => ['id' => 'pdf-native']], 200),
+        ]);
+
+        $xml = '<NFe/>';
+        $json = '{"documento":"teste"}';
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachment' => UploadedFile::fake()->createWithContent('nota.xml', $xml),
+        ])->assertOk()->assertJsonPath('success', true);
+
+        $this->actingAs($user)->postJson(route('conversations.attachments.store', $conversation), [
+            'attachments' => [
+                UploadedFile::fake()->createWithContent('dados.json', $json),
+                UploadedFile::fake()->create('documento.pdf', 1, 'application/pdf'),
+            ],
+        ])->assertOk()->assertJsonPath('success', true);
+
+        $messages = $conversation->messages()->where('direction', 'outbound')->orderBy('id')->with('attachments')->get();
+        $this->assertSame(['text', 'text', 'document'], $messages->pluck('message_type')->all());
+        $this->assertSame(['xml-link', 'json-link', 'pdf-native'], $messages->pluck('external_message_id')->all());
+        $links = app(TemporaryAttachmentLinkService::class);
+
+        foreach ([$xml, $json] as $index => $bytes) {
+            $message = $messages[$index];
+            $attachment = $message->attachments->sole();
+            $this->assertTrue($message->payload['temporary_attachment_link']);
+            $this->assertMatchesRegularExpression('~https://example\\.test/d#[a-f0-9]{48}$~', $message->body);
+            $token = substr($message->body, -48);
+            $this->assertSame($attachment->id, $links->resolve($token)?->id);
+            $this->assertSame($bytes, Storage::disk('r2')->get($attachment->storage_path));
+        }
+
+        $this->assertNull($messages[2]->attachments->sole()->temporary_link_digest);
+        Http::assertSentCount(3);
+        Http::assertSent(fn ($request) => $request->url() === $baseUrl.'sendText/'.$instanceKey && str_contains($request['text'], 'https://example.test/d#'));
     }
 
     private function createConversation(string $name): Conversation
