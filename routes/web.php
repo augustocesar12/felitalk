@@ -4,6 +4,7 @@ use App\Http\Controllers\AbacatePayWebhookController;
 use App\Http\Controllers\AdminServerMetricsController;
 use App\Http\Controllers\AsaasWebhookController;
 use App\Http\Controllers\AssistantController;
+use App\Http\Controllers\AssistantSetupController;
 use App\Http\Controllers\AttendantSettingsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ContactSettingsController;
@@ -161,6 +162,10 @@ Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.
 
 Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/assistant', [AssistantController::class, 'index'])->name('assistant.index');
+    Route::get('/assistant/setup', [AssistantSetupController::class, 'show'])->name('assistant.setup');
+    Route::post('/assistant/setup/select', [AssistantSetupController::class, 'select'])->middleware('throttle:10,1')->name('assistant.select');
+    Route::post('/assistant/setup/dedicated', [AssistantSetupController::class, 'dedicated'])->middleware('throttle:4,1')->name('assistant.dedicated');
+    Route::post('/assistant/setup/configure', [AssistantSetupController::class, 'configure'])->middleware('throttle:30,1')->name('assistant.configure');
     Route::post('/assistant/records/{record}/review', [AssistantController::class, 'review'])
         ->whereNumber('record')->name('assistant.review');
     Route::get('/assistant/export', [AssistantController::class, 'export'])->name('assistant.export');

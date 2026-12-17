@@ -1,6 +1,7 @@
 @extends('layouts.painel')
 @section('title', 'Assistente FeliTalk')
 @section('content')
+<div class="mb-3"><a class="btn btn-outline-primary" href="{{ route('assistant.setup') }}">Configurar assistente</a></div>
 <div class="container-fluid py-3">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div><h1 class="h4 mb-1">Assistente FeliTalk</h1><p class="text-muted mb-0">{{ $configuration?->workspace_name ?? 'Configure sua operação' }}</p></div>

@@ -2,6 +2,9 @@
 @section('title', 'Configuração inicial')
 
 @section('content')
+@if(auth()->user()?->isAdmin() && auth()->user()->organization && app(\App\Services\Assistant\AssistantAccess::class)->entitled(auth()->user()->organization))
+    <div class="alert alert-info">O Assistente FeliTalk possui configuração independente. <a href="{{ route('assistant.setup') }}">Configurar assistente</a></div>
+@endif
 @php
     $steps = ['organization' => 'Organização', 'channel' => 'WhatsApp', 'departments' => 'Departamentos', 'team' => 'Equipe', 'operations' => 'Configuração', 'review' => 'Finalização'];
     $currentIndex = array_search($state->current_step, array_keys($steps), true);
