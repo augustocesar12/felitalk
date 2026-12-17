@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\AssistantChannel;
 use App\Models\AssistantMessage;
 use App\Services\Assistant\AssistantAccess;
 use App\Services\Assistant\AssistantLedger;
@@ -92,6 +91,7 @@ final class AssistantController extends Controller
         $organization = $this->organization($request, $access);
         $config = $this->configuration($organization);
         abort_unless($config, 404);
+
         return response()->streamDownload(function () use ($organization, $config, $ledger): void {
             $out = fopen('php://output', 'wb');
             fputcsv($out, ['ID', 'Tipo', 'Estado', 'Referência', 'Valor em centavos', 'Quantidade', 'Data'], ';', '"', '');

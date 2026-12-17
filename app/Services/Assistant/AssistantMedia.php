@@ -33,7 +33,9 @@ final class AssistantMedia
         // Borrow the provider's existing download implementation, without creating attendance rows.
         $reference = new ConversationMessage([
             'external_message_id' => $message->provider_message_id,
-            'message_type' => match ($kind) {'imageMessage' => 'image', 'audioMessage' => 'audio', default => 'document'},
+            'message_type' => match ($kind) {
+                'imageMessage' => 'image', 'audioMessage' => 'audio', default => 'document'
+            },
             'payload' => ['data' => ['Message' => $descriptor]],
         ]);
         $binary = $this->evolution->fetchInboundMediaBinary($channel->providerInstance(), $reference);

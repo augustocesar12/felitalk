@@ -3,6 +3,7 @@
 namespace App\Services\Assistant;
 
 use App\Models\AssistantChannel;
+use App\Models\AssistantMessage;
 use App\Models\Organization;
 use App\Models\WhatsappInstance;
 use App\Services\Billing\CommercialEntitlementService;
@@ -71,7 +72,7 @@ final class AssistantAccess
         ])->exists();
     }
 
-    public function actor(\App\Models\AssistantMessage $message, AssistantChannel $channel): ?object
+    public function actor(AssistantMessage $message, AssistantChannel $channel): ?object
     {
         if ((int) $message->assistant_channel_id !== (int) $channel->id || ! $message->organization_id) {
             return null;
