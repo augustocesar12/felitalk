@@ -17,6 +17,7 @@ final class CommercialEntitlementService
         'processes' => ['processes'],
         'audio_transcription' => ['audio_transcription', 'audio-transcription'],
         'scheduling.enabled' => ['scheduling.enabled'],
+        'assistant.enabled' => ['assistant.enabled'],
     ];
 
     /** @var array<string, list<string>> */
