@@ -254,6 +254,7 @@ final class AssistantLedger
     {
         $data = $this->summary($organization, $workspace);
         $money = static fn ($cents) => 'R$ '.number_format($cents / 100, 2, ',', '.');
+
         // Group response contains totals only, no customer/member identities, account details or individual balances.
         return implode("\n", [
             'Resumo da operação', 'Pizzas: '.$data['quantity'], 'Pedidos: '.$money($data['orders']),

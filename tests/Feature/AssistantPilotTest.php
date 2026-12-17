@@ -4,8 +4,11 @@ namespace Tests\Feature;
 
 use App\Jobs\ProcessAssistantMessage;
 use App\Models\AssistantChannel;
+use App\Models\AssistantMessage;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
+use App\Services\Assistant\AssistantAccess;
+use App\Services\Assistant\AssistantLedger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -86,9 +89,9 @@ final class AssistantPilotTest extends TestCase
         $payload['data']['Info']['ID'] = 'QUERY';
         $payload['data']['Message']['conversation'] = 'resumo';
         $this->postJson($endpoint, $payload)->assertOk();
-        $message = \App\Models\AssistantMessage::query()->where('provider_message_id', 'QUERY')->firstOrFail();
+        $message = AssistantMessage::query()->where('provider_message_id', 'QUERY')->firstOrFail();
         $this->assertSame((int) $other->id, (int) $message->organization_id);
-        $access = app(\App\Services\Assistant\AssistantAccess::class);
+        $access = app(AssistantAccess::class);
         $this->assertNotNull($access->actor($message, $channel));
         DB::table('assistant_user_links')->where('organization_id', $other->id)->update(['is_active' => false]);
         $this->assertNull($access->actor($message, $channel));
@@ -100,8 +103,8 @@ final class AssistantPilotTest extends TestCase
         config(['app.url' => 'http://localhost']);
         [$organization, $channel] = $this->fixture();
         $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
-        $message = \App\Models\AssistantMessage::query()->firstOrFail();
-        $ledger = app(\App\Services\Assistant\AssistantLedger::class);
+        $message = AssistantMessage::query()->firstOrFail();
+        $ledger = app(AssistantLedger::class);
         $candidate = ['kind' => 'order', 'subject' => 'Pedro', 'items' => [['flavor' => 'Calabresa', 'quantity' => 2, 'unit_price_cents' => 4000]]];
         $ledger->ingest($message, [$candidate], true);
         $ledger->ingest($message, [$candidate], true);
@@ -126,6 +129,7 @@ final class AssistantPilotTest extends TestCase
         DB::table('assistant_configurations')->insert(['organization_id' => $organization->id, 'assistant_channel_id' => $channel->id, 'assistant_workspace_id' => $workspace, 'enabled' => true]);
         DB::table('assistant_groups')->insert(['organization_id' => $organization->id, 'assistant_channel_id' => $channel->id, 'chat_jid' => '120363000000000@g.us']);
         DB::table('assistant_user_links')->insert(['organization_id' => $organization->id, 'assistant_channel_id' => $channel->id, 'sender_jid' => '5511999999999@s.whatsapp.net']);
+
         return [$organization, $channel];
     }
 
