@@ -21,6 +21,9 @@ use App\Http\Controllers\WhatsAppOnboardingController;
 use App\Http\Middleware\AuthenticateSharedGuidedTurn;
 use Illuminate\Support\Facades\Route;
 
+Route::post('webhooks/assistant/{channel}', \App\Http\Controllers\AssistantWebhookController::class)
+    ->whereUuid('channel')->middleware(['throttle:240,1', 'canonical.technical'])->name('webhooks.assistant');
+
 Route::prefix('platform/v1/provision')->middleware(['throttle:60,1', 'canonical.technical'])->group(function () {
     Route::post('/', [PlatformProvisioningController::class, 'provision']);
     Route::get('/status', [PlatformProvisioningController::class, 'status']);
