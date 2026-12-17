@@ -4,11 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
-use App\Services\Scheduling\GuidedAudioInput;
 use App\Services\Scheduling\ErproSchedulingClient;
+use App\Services\Scheduling\GuidedAudioInput;
 use App\Services\Scheduling\GuidedCatalogSuggestions;
-use App\Services\Scheduling\SchedulingIntegrationException;
 use App\Services\Scheduling\GuidedGroupSemantics;
+use App\Services\Scheduling\SchedulingIntegrationException;
 use App\Services\Scheduling\ServicesAutomationPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -49,9 +49,8 @@ final class GuidedSchedulingInterpretationController extends Controller
         $catalog = [];
         if ($catalogEnabled) {
             try {
-                $catalog = GuidedCatalogSuggestions::context(
-                    (array) (app(ErproSchedulingClient::class)->getForAutomation($conversation->organization, 'services')['data'] ?? [])
-                );
+                $response = app(ErproSchedulingClient::class)->getForAutomation($conversation->organization, 'services');
+                $catalog = GuidedCatalogSuggestions::context((array) ($response['data'] ?? []));
             } catch (SchedulingIntegrationException $exception) {
                 // Context remains usable by deterministic rules if the catalog is unavailable.
                 Log::warning('guided_scheduling.ai_catalog_unavailable', ['organization_id' => $conversation->organization_id]);
