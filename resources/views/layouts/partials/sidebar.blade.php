@@ -43,6 +43,9 @@
 
     <nav class="sidebar-nav" aria-label="Navegacao principal">
         <div class="nav-section-label">Trabalho</div>
+        @if($user?->isAdmin() && $organization && app(\App\Services\Assistant\AssistantAccess::class)->entitled($organization))
+            <a href="{{ route('assistant.index') }}" class="sidebar-link {{ request()->routeIs('assistant.*') ? 'active' : '' }}"><i class="bi bi-robot"></i><span>Assistente</span></a>
+        @endif
         @if($user?->isAdmin() && $user->hasFeature('attendance'))
             <a href="{{ route('dashboard') }}" class="sidebar-link {{ request()->routeIs('dashboard') ? 'active' : '' }}"><i class="bi bi-grid"></i><span>Dashboard</span></a>
         @endif

@@ -159,6 +159,10 @@ Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.
 });
 
 Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
+    Route::get('/assistant', [\App\Http\Controllers\AssistantController::class, 'index'])->name('assistant.index');
+    Route::post('/assistant/records/{record}/review', [\App\Http\Controllers\AssistantController::class, 'review'])
+        ->whereNumber('record')->name('assistant.review');
+    Route::get('/assistant/export', [\App\Http\Controllers\AssistantController::class, 'export'])->name('assistant.export');
     Route::prefix('customer-companies')->name('customer-companies.')->group(function () {
         Route::get('/', [CustomerCompanyController::class, 'index'])->name('index');
         Route::get('/create', [CustomerCompanyController::class, 'create'])->name('create');
