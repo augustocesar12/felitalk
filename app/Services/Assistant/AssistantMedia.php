@@ -6,9 +6,10 @@ use App\Models\ApiUsageLog;
 use App\Models\AssistantChannel;
 use App\Models\AssistantMessage;
 use App\Models\ConversationMessage;
+use App\Services\Messaging\MediaReference;
+use App\Services\Messaging\MessagingProviderRegistry;
 use App\Services\Storage\AttachmentStorageService;
 use App\Services\Storage\StorageQuotaService;
-use App\Services\WhatsApp\EvolutionGoService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -17,7 +18,7 @@ use Throwable;
 
 final class AssistantMedia
 {
-    public function __construct(private EvolutionGoService $evolution, private AttachmentStorageService $storage, private StorageQuotaService $quota) {}
+    public function __construct(private MessagingProviderRegistry $providers, private AttachmentStorageService $storage, private StorageQuotaService $quota) {}
 
     public function extract(AssistantMessage $message, AssistantChannel $channel): string
     {
@@ -38,7 +39,8 @@ final class AssistantMedia
             },
             'payload' => ['data' => ['Message' => $descriptor]],
         ]);
-        $binary = $this->evolution->fetchInboundMediaBinary($channel->providerInstance(), $reference);
+        $instance = $channel->providerInstance();
+        $binary = $this->providers->forInstance($instance)->download(new MediaReference(inboundMessage: $reference, instance: $instance));
         if (! is_string($binary) || $binary === '' || strlen($binary) > config('assistant.max_media_bytes')) {
             throw new RuntimeException('assistant_media_download');
         }
