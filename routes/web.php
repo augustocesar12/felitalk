@@ -160,6 +160,10 @@ Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.
 
 Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
     Route::get('/assistant', [\App\Http\Controllers\AssistantController::class, 'index'])->name('assistant.index');
+    Route::get('/assistant/setup', [\App\Http\Controllers\AssistantSetupController::class, 'show'])->name('assistant.setup');
+    Route::post('/assistant/setup/select', [\App\Http\Controllers\AssistantSetupController::class, 'select'])->middleware('throttle:10,1')->name('assistant.select');
+    Route::post('/assistant/setup/dedicated', [\App\Http\Controllers\AssistantSetupController::class, 'dedicated'])->middleware('throttle:4,1')->name('assistant.dedicated');
+    Route::post('/assistant/setup/configure', [\App\Http\Controllers\AssistantSetupController::class, 'configure'])->middleware('throttle:30,1')->name('assistant.configure');
     Route::post('/assistant/records/{record}/review', [\App\Http\Controllers\AssistantController::class, 'review'])
         ->whereNumber('record')->name('assistant.review');
     Route::get('/assistant/export', [\App\Http\Controllers\AssistantController::class, 'export'])->name('assistant.export');

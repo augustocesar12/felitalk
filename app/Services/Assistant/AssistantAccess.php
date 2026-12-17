@@ -82,6 +82,19 @@ final class AssistantAccess
             return null;
         }
 
+        if (! $message->is_group) {
+            $choices = app(AssistantIngress::class)->choices($channel, $message->sender_jid);
+            if (! isset($choices[(int) $message->organization_id])) {
+                return null;
+            }
+            if (count($choices) > 1 && ! DB::table('assistant_sessions')->where([
+                'assistant_channel_id' => $channel->id, 'sender_jid' => $message->sender_jid,
+                'organization_id' => $message->organization_id,
+            ])->where('expires_at', '>', now())->exists()) {
+                return null;
+            }
+        }
+
         return $this->link((int) $message->organization_id, $channel->id, $message->sender_jid);
     }
 }

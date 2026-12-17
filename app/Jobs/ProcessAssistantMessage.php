@@ -82,7 +82,7 @@ class ProcessAssistantMessage implements ShouldQueue
                 if ($message->mentions_bot) {
                     $body = trim((string) preg_replace('/@\d+\s*/', '', $body));
                 }
-                if (preg_match('/^(resumo|pend[eê]ncias|como estamos)[?!. ]*$/iuD', $body) && (! $message->is_group || $message->mentions_bot)) {
+                if (preg_match('/^(resumo(?: de hoje| da operação)?|gera(?:r)? um resumo|pend[eê]ncias|como estamos(?: at[eé] agora)?)[?!. ]*$/iuD', $body) && (! $message->is_group || $message->mentions_bot)) {
                     $transport->reply($message, $ledger->report((int) $message->organization_id, (int) $message->assistant_workspace_id));
                 } elseif (preg_match('/^(conferir|fornecedor pago|reembolsar)\s+#(\d+)$/iuD', $body, $command)) {
                     if (in_array($actor->role, ['reviewer', 'admin'], true)) {
@@ -102,7 +102,7 @@ class ProcessAssistantMessage implements ShouldQueue
                             return;
                         }
                         // All attachment-derived records require review in this initial release.
-                        $posted = $ledger->ingest($message, $candidates, $trusted && ! $message->media);
+                        $posted = $ledger->ingest($message, $candidates, $trusted && ! $message->media && config('assistant.auto_post_enabled'));
                         if ($message->mentions_bot || ! $message->is_group) {
                             $transport->reply($message, $candidates === [] ? 'Não identifiquei informações de registro. Use resumo para consultar a operação.'
                                 : sprintf('%d registro(s) gravado(s), %d pendente(s).', $posted, count($candidates) - $posted));

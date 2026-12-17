@@ -19,6 +19,7 @@ final class AssistantPilotTest extends TestCase
     public function test_authorized_group_ingestion_is_idempotent_and_does_not_create_attendance(): void
     {
         Queue::fake();
+        config(['app.url' => 'http://localhost']);
         [$organization, $channel] = $this->fixture();
         $payload = $this->payload($channel);
         $endpoint = '/api/webhooks/assistant/'.$channel->public_id;
@@ -56,6 +57,59 @@ final class AssistantPilotTest extends TestCase
         $payload['data']['Info']['Sender'] = '5511777777777@s.whatsapp.net';
         $this->postJson($endpoint, $payload)->assertOk();
         $this->assertDatabaseCount('assistant_messages', 0);
+    }
+
+    public function test_private_multi_company_requires_selection_and_revocation_blocks_actor(): void
+    {
+        Queue::fake();
+        config(['app.url' => 'http://localhost']);
+        [$organization, $channel] = $this->fixture();
+        $other = Organization::query()->create(['name' => 'Other company', 'is_active' => true,
+            'licensing_status' => 'licensed', 'provisioning_status' => 'legacy_provisioned']);
+        OrganizationLicense::query()->create(['organization_id' => $other->id, 'status' => 'active', 'credentials' => [], 'erpro_tenant_id' => 'assistant-other',
+            'snapshot' => ['valid' => true, 'schema_version' => 2, 'commercial_contract' => ['entitlements' => ['assistant.enabled' => true]]],
+            'valid_until' => now()->addDay()]);
+        config(['assistant.allowed_organizations' => [$organization->id, $other->id]]);
+        $workspace = DB::table('assistant_workspaces')->insertGetId(['organization_id' => $other->id, 'name' => 'Other workspace']);
+        DB::table('assistant_configurations')->insert(['organization_id' => $other->id, 'assistant_channel_id' => $channel->id, 'assistant_workspace_id' => $workspace, 'enabled' => true]);
+        DB::table('assistant_user_links')->insert(['organization_id' => $other->id, 'assistant_channel_id' => $channel->id, 'sender_jid' => '5511999999999@s.whatsapp.net']);
+
+        $payload = $this->payload($channel);
+        $payload['data']['Info']['Chat'] = '5511999999999@s.whatsapp.net';
+        $payload['data']['Info']['IsGroup'] = false;
+        $endpoint = '/api/webhooks/assistant/'.$channel->public_id;
+        $this->postJson($endpoint, $payload)->assertOk();
+        $this->assertDatabaseHas('assistant_messages', ['state' => 'choice_required', 'organization_id' => null, 'body' => null]);
+        $payload['data']['Info']['ID'] = 'CHOOSE';
+        $payload['data']['Message']['conversation'] = 'empresa '.$other->id;
+        $this->postJson($endpoint, $payload)->assertOk();
+        $payload['data']['Info']['ID'] = 'QUERY';
+        $payload['data']['Message']['conversation'] = 'resumo';
+        $this->postJson($endpoint, $payload)->assertOk();
+        $message = \App\Models\AssistantMessage::query()->where('provider_message_id', 'QUERY')->firstOrFail();
+        $this->assertSame((int) $other->id, (int) $message->organization_id);
+        $access = app(\App\Services\Assistant\AssistantAccess::class);
+        $this->assertNotNull($access->actor($message, $channel));
+        DB::table('assistant_user_links')->where('organization_id', $other->id)->update(['is_active' => false]);
+        $this->assertNull($access->actor($message, $channel));
+    }
+
+    public function test_ledger_deduplicates_and_keeps_amounts_scoped(): void
+    {
+        Queue::fake();
+        config(['app.url' => 'http://localhost']);
+        [$organization, $channel] = $this->fixture();
+        $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
+        $message = \App\Models\AssistantMessage::query()->firstOrFail();
+        $ledger = app(\App\Services\Assistant\AssistantLedger::class);
+        $candidate = ['kind' => 'order', 'subject' => 'Pedro', 'items' => [['flavor' => 'Calabresa', 'quantity' => 2, 'unit_price_cents' => 4000]]];
+        $ledger->ingest($message, [$candidate], true);
+        $ledger->ingest($message, [$candidate], true);
+        $this->assertDatabaseCount('assistant_records', 1);
+        $summary = $ledger->summary($organization->id, $message->assistant_workspace_id);
+        $this->assertSame(8000, $summary['receivable']);
+        $this->assertEquals(2, $summary['quantity']);
+        $this->assertSame(0, $ledger->summary($organization->id + 1, $message->assistant_workspace_id)['orders']);
     }
 
     private function fixture(): array

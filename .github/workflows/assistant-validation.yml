@@ -1,0 +1,51 @@
+name: Assistant pilot validation
+on:
+  pull_request:
+    branches: [main, 'feat/assistant-*']
+    paths:
+      - 'app/**'
+      - 'routes/**'
+      - 'config/**'
+      - 'database/migrations/**'
+      - 'tests/**'
+      - 'resources/views/**'
+      - '.github/workflows/assistant-validation.yml'
+permissions:
+  contents: read
+jobs:
+  assistant-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      HEALTH_QUEUE_REQUIRED: 'false'
+      ASSISTANT_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, openssl, fileinfo
+          coverage: none
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Disposable environment
+        run: |
+          composer install --no-interaction --prefer-dist
+          cp .env.example .env
+          php artisan key:generate
+          npm ci
+          npm run build
+      - name: Focused tests
+        run: |
+          php artisan test --filter 'Assistant|EvolutionGoWebhookTest|GuidedSchedulingTest|GuidedGroupBookingTest|MessageGovernorScopedActivationTest|AttachmentStorageHardeningTest|TenantContextTest'
