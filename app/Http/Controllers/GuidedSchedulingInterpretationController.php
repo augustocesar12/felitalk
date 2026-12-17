@@ -4,8 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\GuidedAudioInput;
+use App\Services\Scheduling\GuidedCatalogSuggestions;
 use App\Services\Scheduling\GuidedGroupSemantics;
+use App\Services\Scheduling\SchedulingIntegrationException;
 use App\Services\Scheduling\ServicesAutomationPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,8 +40,28 @@ final class GuidedSchedulingInterpretationController extends Controller
         $automationBlockReason = $this->automation->blockReason($conversation, $app);
         $shadowBlockReason = $this->automation->shadowBlockReason($conversation, $app);
 
+        $catalogEnabled = $shadowBlockReason === null
+            && $this->automation->engine($conversation) === ServicesAutomationPolicy::ENGINE_TRADITIONAL
+            && GuidedCatalogSuggestions::enabled((array) $conversation->organization->settings)
+            && (in_array($stage, ['idle', 'home', 'service'], true)
+                || ($stage === 'group_intake' && data_get($state, 'group.status') === 'collecting'
+                    && data_get($state, 'group.step') === 'service'));
+        $catalog = [];
+        if ($catalogEnabled) {
+            try {
+                $response = app(ErproSchedulingClient::class)->getForAutomation($conversation->organization, 'services');
+                $catalog = GuidedCatalogSuggestions::context((array) ($response['data'] ?? []));
+            } catch (SchedulingIntegrationException $exception) {
+                // Context remains usable by deterministic rules if the catalog is unavailable.
+                Log::warning('guided_scheduling.ai_catalog_unavailable', ['organization_id' => $conversation->organization_id]);
+            }
+        }
+
         return response()->json([
             'schema_version' => 1,
+            'ai_catalog_enabled' => $catalogEnabled && $catalog !== [],
+            'service_catalog' => $catalog,
+            'group_step' => $stage === 'group_intake' ? $this->boundedString(data_get($state, 'group.step')) : null,
             'organization_id' => (int) $conversation->organization_id,
             'conversation_id' => (int) $conversation->id,
             'context_version' => max(0, (int) ($state['version'] ?? 0)),
@@ -104,6 +127,7 @@ final class GuidedSchedulingInterpretationController extends Controller
             'interpretation.ambiguities.*' => ['string', 'max:100'],
             'interpretation.reference_date' => ['required', 'date_format:Y-m-d'],
             'interpretation.timezone' => ['required', 'timezone:all'],
+            ...GuidedCatalogSuggestions::rules(),
             ...GuidedGroupSemantics::rules(),
         ]);
         abort_unless((int) $data['organization_id'] === (int) $app->organization_id, 403);

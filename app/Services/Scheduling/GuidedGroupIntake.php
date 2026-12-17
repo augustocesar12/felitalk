@@ -141,7 +141,7 @@ final class GuidedGroupIntake
     }
 
     /** @return array{reply:string,handoff:bool} */
-    public function advance(array &$state, string $text, CarbonImmutable $receivedAt): array
+    public function advance(array &$state, string $text, CarbonImmutable $receivedAt, array $catalogSuggestions = []): array
     {
         $group = &$state['group'];
         $answer = $this->normalize($text);
@@ -219,6 +219,12 @@ final class GuidedGroupIntake
                 ? $request['suggested_services']
                 : $this->services($serviceAnswer, $group['catalog']);
             if ($services === []) {
+                // Suggestions are explicitly confirmed by the customer on a later turn.
+                if ($catalogSuggestions !== [] && ! in_array(trim($answer, '!.?'), ['sim', 'isso', 'confirmo', 'pode ser', 'nao'], true)) {
+                    $request['suggested_services'] = $catalogSuggestions;
+                    $request['ai_catalog_suggested'] = true;
+                }
+
                 return $this->prompt($state);
             }
             $request['services'] = $services;

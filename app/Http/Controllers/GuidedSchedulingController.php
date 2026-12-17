@@ -12,6 +12,7 @@ use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\Scheduling\ErproSchedulingClient;
 use App\Services\Scheduling\GuidedAudioInput;
+use App\Services\Scheduling\GuidedCatalogSuggestions;
 use App\Services\Scheduling\GuidedGroupCustomerFlow;
 use App\Services\Scheduling\GuidedGroupIntake;
 use App\Services\Scheduling\GuidedGroupSemantics;
@@ -74,6 +75,7 @@ final class GuidedSchedulingController extends Controller
             'interpretation.entities.temporal_alternatives.*.time_relation' => ['nullable', 'string', Rule::in(['before', 'after', 'exact'])],
             'expected_context_version' => ['nullable', 'integer', 'min:0'],
             'interpretation.requires_clarification' => ['nullable', 'boolean'],
+            ...GuidedCatalogSuggestions::rules(),
             ...GuidedGroupSemantics::rules(),
         ]);
         abort_if(isset($data['organization_id']) && (int) $data['organization_id'] !== (int) $app->organization_id, 403);
@@ -171,6 +173,13 @@ final class GuidedSchedulingController extends Controller
                 return ['status' => 'ignored', 'processed' => false, 'block_reason' => 'not_scheduling',
                     'event_id' => $data['event_id'] ?? null];
             }
+            $catalogIds = GuidedCatalogSuggestions::enabled((array) $conversation->organization->settings)
+                && isset($data['expected_context_version']) && (int) $data['expected_context_version'] === $contextVersion
+                && $structuredScheduling && ! $human && ! $consult && ! $catalog
+                && ! filled(data_get($message->payload, 'interactive_reply.id'))
+                && ($structuredEntities['option_index'] ?? null) === null
+                && ($interpretation['requires_clarification'] ?? false) !== true
+                ? ($structuredEntities['catalog_service_ids'] ?? []) : [];
             $handoffAfterReply = false;
             $groupIntake = app(GuidedGroupIntake::class);
             $groupEnabled = data_get($conversation->organization->settings, 'services_automation.group_intake_enabled') === true;
@@ -191,8 +200,11 @@ final class GuidedSchedulingController extends Controller
                 $newGroup = $groupIntake->start($semanticText, $this->options($conversation, 'services'), (int) $message->id);
             }
             $consultation = app(GuidedSchedulingConsultation::class);
+            $aiCatalogQuestion = GuidedCatalogSuggestions::enabled((array) $conversation->organization->settings)
+                && $structuredIntent === 'catalog' && in_array($stage, ['service', 'professional', 'date', 'date_alternative', 'slot', 'confirm', 'resume', 'group_intake'], true)
+                && ($stage !== GuidedGroupIntake::STAGE || data_get($state, 'group.status') === 'collecting');
             if (! $human && ! $consult && ($stage !== GuidedGroupIntake::STAGE || $groupEnabled)
-                && $consultation->supports($state, $semanticText)
+                && ($consultation->supports($state, $semanticText) || $aiCatalogQuestion)
                 && ! filled(data_get($message->payload, 'interactive_reply.id'))) {
                 try {
                     $reply = $consultation->answer($state, $semanticText, $this->options($conversation, 'services'));
@@ -214,9 +226,24 @@ final class GuidedSchedulingController extends Controller
                 $reply = 'Vou encaminhar sua solicitação à equipe, preservando as informações já coletadas.';
             } elseif ($stage === GuidedGroupIntake::STAGE) {
                 $receivedAt = CarbonImmutable::parse($message->created_at)->setTimezone($conversation->organization->timezone ?: 'America/Sao_Paulo');
+                $suggestions = [];
+                $activeRequest = data_get($state, 'group.active_index');
+                if (data_get($state, 'group.step') === 'service'
+                    && data_get($state, 'group.requests.'.$activeRequest.'.ai_catalog_suggested') === true
+                    && in_array(trim(Str::ascii($body), '!.?'), ['sim', 'isso', 'confirmo', 'pode ser'], true)) {
+                    $entry = &$state['group']['requests'][$activeRequest];
+                    $entry['suggested_services'] = GuidedCatalogSuggestions::resolve(
+                        $this->options($conversation, 'services'), array_map('strval', array_column($entry['suggested_services'], 'id'))
+                    );
+                    unset($entry);
+                }
+                if ($catalogIds !== [] && data_get($state, 'group.status') === 'collecting'
+                    && data_get($state, 'group.step') === 'service') {
+                    $suggestions = GuidedCatalogSuggestions::resolve($this->options($conversation, 'services'), $catalogIds);
+                }
                 $turn = filled(data_get($message->payload, 'interactive_reply.id'))
                     ? $groupIntake->prompt($state)
-                    : $groupIntake->advance($state, $semanticText, $receivedAt);
+                    : $groupIntake->advance($state, $semanticText, $receivedAt, $suggestions);
                 $reply = $turn['reply'];
                 $handoffAfterReply = $turn['handoff'];
             } elseif (! $human && ! $consult && ! $catalog && $newGroup === null
@@ -281,7 +308,7 @@ final class GuidedSchedulingController extends Controller
                 } else {
                     $state['stage'] = 'service';
                     $state['services'] = $services;
-                    $reply = $this->menu('Qual serviço você deseja agendar?', $services);
+                    $reply = $this->catalogMenu($services, $catalogIds);
                 }
             } elseif ($stage === 'date_alternative') {
                 $optionIndex = $structuredEntities['option_index'] ?? filter_var($body, FILTER_VALIDATE_INT);
@@ -345,13 +372,18 @@ final class GuidedSchedulingController extends Controller
                     unset($state['services']);
                     $reply = $this->menu('Entendi: '.$selected['name'].'. Com qual profissional?', $professionals);
                 } else {
-                    $reply = $this->menu('Qual serviço você deseja agendar?', $services);
+                    $reply = $this->catalogMenu($services, $catalogIds);
                 }
             } elseif ($stage === 'service') {
                 $selected = $this->choose($body, $state['services'] ?? [])
                     ?? $this->interpreter->service($body, $state['services'] ?? []);
                 if (! $selected) {
-                    $reply = $this->menu('Escolha o número de um serviço:', $state['services'] ?? []);
+                    $services = $state['services'] ?? [];
+                    if ($catalogIds !== []) {
+                        $services = $this->options($conversation, 'services');
+                        $state['services'] = $services;
+                    }
+                    $reply = $this->catalogMenu($services, $catalogIds, 'Escolha o número de um serviço:');
                 } else {
                     if (! empty($state['temporal_alternatives'])) {
                         $state['service'] = $selected;
@@ -630,6 +662,16 @@ final class GuidedSchedulingController extends Controller
         }
 
         return null;
+    }
+
+    private function catalogMenu(array $services, array $ids, string $fallback = 'Qual serviço você deseja agendar?'): string
+    {
+        $suggestions = GuidedCatalogSuggestions::resolve($services, $ids, 1);
+        $title = $suggestions === []
+            ? $fallback
+            : 'Você quis dizer '.$suggestions[0]['name'].'? Confirme escolhendo a opção';
+
+        return $this->menu($title, $services);
     }
 
     private function menu(string $title, array $options): string
