@@ -1058,6 +1058,31 @@ final class GuidedSchedulingTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->method() === 'POST' && str_contains($request->url(), '/appointments'));
     }
 
+    public function test_catalog_question_preserves_group_and_resumes_current_beneficiary(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['group_intake_enabled' => true],
+        ])]);
+        Http::fake([
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+            '*/services' => Http::response(['data' => [
+                ['id' => '10', 'name' => 'Cabelo', 'price' => '40.00', 'duration_minutes' => 30],
+                ['id' => '11', 'name' => 'Barba', 'price' => '30.00', 'duration_minutes' => 20],
+            ]]),
+        ]);
+        $this->step($conversation, $app, 'Quero marcar cabelo para mim e para meu pai')->assertJsonPath('stage', 'group_intake');
+        $this->step($conversation, $app, 'Dias diferentes');
+        $before = data_get($conversation->fresh()->metadata, 'guided_scheduling.group');
+        $reply = $this->step($conversation, $app, 'quais serviços tem?')->assertJsonPath('stage', 'group_intake');
+        $this->assertSame($before, data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
+        $body = ConversationMessage::findOrFail($reply->json('reply_message_id'))->body;
+        $this->assertStringContainsString('Cabelo — R$ 40,00', $body);
+        $this->assertStringContainsString('Barba — R$ 30,00', $body);
+        $this->assertStringContainsString('Para você, posso considerar Cabelo?', $body);
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST' && str_contains($request->url(), '/appointments'));
+    }
+
     public function test_price_question_keeps_individual_service_and_professional_stage_even_if_catalog_intent(): void
     {
         [, $conversation, $app] = $this->fixture();
