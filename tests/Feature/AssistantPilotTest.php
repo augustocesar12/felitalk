@@ -72,6 +72,7 @@ final class AssistantPilotTest extends TestCase
         DB::table('assistant_configurations')->insert(['organization_id' => $organization->id, 'assistant_channel_id' => $channel->id, 'assistant_workspace_id' => $workspace, 'enabled' => true]);
         DB::table('assistant_groups')->insert(['organization_id' => $organization->id, 'assistant_channel_id' => $channel->id, 'chat_jid' => '120363000000000@g.us']);
         DB::table('assistant_user_links')->insert(['organization_id' => $organization->id, 'assistant_channel_id' => $channel->id, 'sender_jid' => '5511999999999@s.whatsapp.net']);
+
         return [$organization, $channel];
     }
 

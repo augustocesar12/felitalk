@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\Mobile\MobileOperationsController;
 use App\Http\Controllers\Api\Mobile\MobilePushDeviceController;
 use App\Http\Controllers\Api\Mobile\MobileSchedulingController;
 use App\Http\Controllers\Api\PlatformProvisioningController;
+use App\Http\Controllers\AssistantWebhookController;
 use App\Http\Controllers\ConversationAttachmentController;
 use App\Http\Controllers\ConversationAutomationController;
 use App\Http\Controllers\ConversationController;
@@ -21,7 +22,7 @@ use App\Http\Controllers\WhatsAppOnboardingController;
 use App\Http\Middleware\AuthenticateSharedGuidedTurn;
 use Illuminate\Support\Facades\Route;
 
-Route::post('webhooks/assistant/{channel}', \App\Http\Controllers\AssistantWebhookController::class)
+Route::post('webhooks/assistant/{channel}', AssistantWebhookController::class)
     ->whereUuid('channel')->middleware(['throttle:240,1', 'canonical.technical'])->name('webhooks.assistant');
 
 Route::prefix('platform/v1/provision')->middleware(['throttle:60,1', 'canonical.technical'])->group(function () {
