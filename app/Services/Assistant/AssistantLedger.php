@@ -35,7 +35,7 @@ final class AssistantLedger
         }, 3);
     }
 
-    public function candidate(int $organization, int $workspace, array $input, bool $trusted): array
+    public function candidate(int $organization, int $workspace, array $input, bool $trusted, ?int $exclude = null): array
     {
         $kind = is_string($input['kind'] ?? null) ? $input['kind'] : 'note';
         $subject = is_string($input['subject'] ?? null) ? mb_substr(trim($input['subject']), 0, 150) : null;
@@ -91,9 +91,9 @@ final class AssistantLedger
                 $order = $matches->first();
                 $related = $order->id;
                 $subject = $order->subject;
-                $reports = $this->scope($organization, $workspace)->where(['kind' => 'payment_reported', 'state' => 'posted', 'related_record_id' => $related]);
+                $reports = $this->scope($organization, $workspace)->where(['kind' => 'payment_reported', 'state' => 'posted', 'related_record_id' => $related])->when($exclude !== null, fn ($q) => $q->where('id', '!=', $exclude));
                 if ($reports->where('amount_cents', $amount)->exists() || $amount > $order->amount_cents - (int) $this->scope($organization, $workspace)
-                    ->where(['kind' => 'payment_reported', 'state' => 'posted', 'related_record_id' => $related])->sum('amount_cents')) {
+                    ->where(['kind' => 'payment_reported', 'state' => 'posted', 'related_record_id' => $related])->when($exclude !== null, fn ($q) => $q->where('id', '!=', $exclude))->sum('amount_cents')) {
                     $valid = false;
                 }
             }
@@ -159,6 +159,66 @@ final class AssistantLedger
 
             return 'Confirmação registrada. Consulte o painel para detalhes.';
         }, 3);
+    }
+
+    public function review(int $organization, int $workspace, int $recordId, int $userId, string $action, string $reason, array $candidate): bool
+    {
+        return DB::transaction(function () use ($organization, $workspace, $recordId, $userId, $action, $reason, $candidate): bool {
+            DB::table('assistant_workspaces')->where('organization_id', $organization)->where('id', $workspace)->lockForUpdate()->firstOrFail();
+            $record = $this->scope($organization, $workspace)->whereKey($recordId)->lockForUpdate()->firstOrFail();
+            $before = $record->getAttributes();
+            if (in_array($action, ['verify_payment', 'pay_supplier', 'reimburse'], true)) {
+                $kind = match ($action) {
+                    'verify_payment' => 'payment_verified', 'pay_supplier' => 'supplier_paid', 'reimburse' => 'reimbursement_paid',
+                };
+                if ($record->state !== 'posted' || ! $record->amount_cents
+                    || ($kind === 'payment_verified' && $record->kind !== 'payment_reported')
+                    || ($kind !== 'payment_verified' && $record->kind !== 'expense')
+                    || ($kind === 'supplier_paid' && data_get($record->details, 'supplier_paid'))
+                    || ($kind === 'reimbursement_paid' && (data_get($record->details, 'payer') !== 'member' || ! data_get($record->details, 'supplier_paid')))
+                    || $this->scope($organization, $workspace)->where(['related_record_id' => $record->id, 'kind' => $kind, 'state' => 'posted'])->exists()) {
+                    return false;
+                }
+                $new = AssistantRecord::query()->create([
+                    'organization_id' => $organization, 'assistant_workspace_id' => $workspace,
+                    'assistant_message_id' => $record->assistant_message_id,
+                    'ordinal' => 1 + (int) AssistantRecord::query()->where('assistant_message_id', $record->assistant_message_id)->max('ordinal'),
+                    'kind' => $kind, 'state' => 'posted', 'subject' => $record->subject,
+                    'related_record_id' => $record->id, 'amount_cents' => $record->amount_cents,
+                ]);
+                $this->revision($new, [], $userId, $reason);
+
+                return true;
+            }
+            if (! in_array($record->kind, ['order', 'expense', 'payment_reported', 'note'], true) || $record->state === 'void'
+                || $this->scope($organization, $workspace)->where('related_record_id', $record->id)->where('state', 'posted')->exists()) {
+                return false;
+            }
+            if ($action === 'void') {
+                $record->update(['state' => 'void']);
+            } elseif ($action === 'save') {
+                $attributes = $this->candidate($organization, $workspace, $candidate, true, $record->id);
+                if ($attributes['state'] !== 'posted') {
+                    return false;
+                }
+                $record->update($attributes);
+            } else {
+                return false;
+            }
+            $this->revision($record, $before, $userId, $reason);
+
+            return true;
+        }, 3);
+    }
+
+    private function revision(AssistantRecord $record, array $before, int $userId, string $reason): void
+    {
+        DB::table('assistant_record_revisions')->insert([
+            'organization_id' => $record->organization_id, 'assistant_record_id' => $record->id,
+            'actor' => 'user:'.$userId, 'reason' => $reason,
+            'before' => json_encode($before, JSON_THROW_ON_ERROR), 'after' => json_encode($record->getAttributes(), JSON_THROW_ON_ERROR),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
     }
 
     public function summary(int $organization, int $workspace): array

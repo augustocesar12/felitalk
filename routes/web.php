@@ -3,6 +3,7 @@
 use App\Http\Controllers\AbacatePayWebhookController;
 use App\Http\Controllers\AdminServerMetricsController;
 use App\Http\Controllers\AsaasWebhookController;
+use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AttendantSettingsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ContactSettingsController;
@@ -159,6 +160,10 @@ Route::middleware(['auth', 'verified'])->prefix('onboarding')->name('onboarding.
 });
 
 Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
+    Route::get('/assistant', [AssistantController::class, 'index'])->name('assistant.index');
+    Route::post('/assistant/records/{record}/review', [AssistantController::class, 'review'])
+        ->whereNumber('record')->name('assistant.review');
+    Route::get('/assistant/export', [AssistantController::class, 'export'])->name('assistant.export');
     Route::prefix('customer-companies')->name('customer-companies.')->group(function () {
         Route::get('/', [CustomerCompanyController::class, 'index'])->name('index');
         Route::get('/create', [CustomerCompanyController::class, 'create'])->name('create');
