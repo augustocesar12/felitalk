@@ -15,7 +15,7 @@ final class AssistantTransport
 
     public function reply(AssistantMessage $message, string $text): void
     {
-        if (! config('assistant.processing_enabled') || ($message->is_group && ! $message->mentions_bot)) {
+        if ($message->assistant_history_import_id || ! config('assistant.processing_enabled') || ($message->is_group && ! $message->mentions_bot)) {
             return;
         }
         $channel = AssistantChannel::query()->find($message->assistant_channel_id);

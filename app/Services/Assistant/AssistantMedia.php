@@ -45,12 +45,52 @@ final class AssistantMedia
             throw new RuntimeException('assistant_media_download');
         }
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($binary);
-        $allowed = match ($kind) {
-            'imageMessage' => ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'],
-            'documentMessage' => ['application/pdf' => 'pdf'],
-            'audioMessage' => ['audio/ogg' => 'ogg', 'application/ogg' => 'ogg', 'audio/mpeg' => 'mp3', 'audio/mp4' => 'm4a'],
-            default => [],
-        };
+        if (! match ($kind) {
+            'imageMessage' => str_starts_with($mime, 'image/'),
+            'documentMessage' => $mime === 'application/pdf',
+            'audioMessage' => str_starts_with($mime, 'audio/') || $mime === 'application/ogg',
+            default => false,
+        }) {
+            throw new RuntimeException('assistant_media_type');
+        }
+        $mime = $this->storeEvidence($message, $binary);
+        $extension = $this->allowedMime()[$mime];
+
+        return $this->transcribe($message, $binary, $mime, $extension, $kind);
+    }
+
+    public function extractStored(AssistantMessage $message): string
+    {
+        if (! config('assistant.media_enabled')) {
+            throw new RuntimeException('assistant_media_disabled');
+        }
+        $attachment = DB::table('assistant_attachments')->where('organization_id', $message->organization_id)
+            ->where('assistant_message_id', $message->id)->firstOrFail();
+        $binary = $this->storage->diskFor($attachment->storage_disk)->get($attachment->storage_path);
+        if (! is_string($binary) || strlen($binary) > config('assistant.max_media_bytes')
+            || ! hash_equals($attachment->sha256, hash('sha256', $binary))) {
+            throw new RuntimeException('assistant_media_integrity');
+        }
+        $mime = $attachment->mime_type;
+        $extension = $this->allowedMime()[$mime] ?? throw new RuntimeException('assistant_media_type');
+        $kind = str_starts_with($mime, 'image/') ? 'imageMessage' : ($mime === 'application/pdf' ? 'documentMessage' : 'audioMessage');
+
+        return $this->transcribe($message, $binary, $mime, $extension, $kind);
+    }
+
+    private function allowedMime(): array
+    {
+        return ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf',
+            'audio/ogg' => 'ogg', 'application/ogg' => 'ogg', 'audio/mpeg' => 'mp3', 'audio/mp4' => 'm4a'];
+    }
+
+    public function storeEvidence(AssistantMessage $message, string $binary): string
+    {
+        if (! config('assistant.media_enabled') || $binary === '' || strlen($binary) > config('assistant.max_media_bytes')) {
+            throw new RuntimeException('assistant_media_size_or_disabled');
+        }
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($binary);
+        $allowed = $this->allowedMime();
         if (! isset($allowed[$mime])) {
             throw new RuntimeException('assistant_media_type');
         }
@@ -59,7 +99,7 @@ final class AssistantMedia
         $bytes = strlen($binary);
         // Compare only within the operational tenant. A duplicate attachment cannot create a second posting.
         $duplicate = DB::table('assistant_attachments')->where('organization_id', $message->organization_id)->where('sha256', $hash)->exists();
-        if ($duplicate) {
+        if ($duplicate && ! $message->assistant_history_import_id) {
             throw new RuntimeException('assistant_media_possible_duplicate');
         }
         $uuid = $this->quota->reserve((int) $message->organization_id, $bytes);
@@ -81,11 +121,16 @@ final class AssistantMedia
             $this->quota->release((int) $message->organization_id, $bytes);
             throw $exception;
         }
+        return $mime;
+    }
+
+    private function transcribe(AssistantMessage $message, string $binary, string $mime, string $extension, string $kind): string
+    {
         $api = Http::baseUrl((string) config('services.openai.base_url'))->withToken((string) config('services.openai.api_key'))
             ->acceptJson()->connectTimeout(5)->timeout(45);
         if ($kind === 'audioMessage') {
             $model = (string) config('services.openai.transcription_model');
-            $response = $api->attach('file', $binary, 'evidence.'.$allowed[$mime], ['Content-Type' => $mime])
+            $response = $api->attach('file', $binary, 'evidence.'.$extension, ['Content-Type' => $mime])
                 ->post('audio/transcriptions', ['model' => $model, 'language' => 'pt', 'response_format' => 'json']);
             $text = $response->json('text');
         } else {

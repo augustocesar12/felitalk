@@ -36,7 +36,7 @@ class ProcessAssistantMessage implements ShouldQueue
             return;
         }
         $message = AssistantMessage::query()->find($this->messageId);
-        if (! $message || ! in_array($message->state, ['received', 'choice_required', 'choice_saved'], true)) {
+        if (! $message || $message->assistant_history_import_id || ! in_array($message->state, ['received', 'choice_required', 'choice_saved'], true)) {
             return;
         }
         $channel = AssistantChannel::query()->find($message->assistant_channel_id);
@@ -85,7 +85,7 @@ class ProcessAssistantMessage implements ShouldQueue
                 if (preg_match('/^(resumo(?: de hoje| da operação)?|gera(?:r)? um resumo|pend[eê]ncias|como estamos(?: at[eé] agora)?)[?!. ]*$/iuD', $body) && (! $message->is_group || $message->mentions_bot)) {
                     $transport->reply($message, $ledger->report((int) $message->organization_id, (int) $message->assistant_workspace_id));
                 } elseif (preg_match('/^(conferir|fornecedor pago|reembolsar)\s+#(\d+)$/iuD', $body, $command)) {
-                    if (in_array($actor->role, ['reviewer', 'admin'], true)) {
+                    if ((! $message->is_group || $message->mentions_bot) && in_array($actor->role, ['reviewer', 'admin'], true)) {
                         $transport->reply($message, $ledger->confirm($message, mb_strtolower($command[1]), (int) $command[2]));
                     }
                 } else {

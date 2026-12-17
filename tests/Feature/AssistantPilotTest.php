@@ -115,6 +115,42 @@ final class AssistantPilotTest extends TestCase
         $this->assertSame(0, $ledger->summary($organization->id + 1, $message->assistant_workspace_id)['orders']);
     }
 
+    public function test_history_import_is_idempotent_and_never_runs_the_live_pipeline(): void
+    {
+        Queue::fake();
+        \Illuminate\Support\Facades\Http::fake();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        config(['app.url' => 'http://localhost', 'assistant.auto_post_enabled' => true]);
+        [$organization, $channel] = $this->fixture();
+        $user = \App\Models\User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin', 'is_active' => true]);
+        $workspace = DB::table('assistant_configurations')->where('organization_id', $organization->id)->value('assistant_workspace_id');
+        $text = "01/01/2025 08:00 - Maria: Pedido de 2 pizzas\n01/01/2025 08:01 - Maria: conferir #1";
+        for ($i = 0; $i < 2; $i++) {
+            $path = 'assistant-history/test-'.$i.'.txt';
+            \Illuminate\Support\Facades\Storage::disk('local')->put($path, $text);
+            $batch = DB::table('assistant_history_imports')->insertGetId([
+                'organization_id' => $organization->id, 'assistant_workspace_id' => $workspace,
+                'assistant_channel_id' => $channel->id, 'user_id' => $user->id, 'chat_jid' => '120363000000000@g.us',
+                'upload_path' => $path, 'state' => 'queued',
+            ]);
+            $job = new \App\Jobs\ImportAssistantHistory($batch);
+            app()->call([$job, 'handle']);
+            $this->assertDatabaseHas('assistant_history_imports', ['id' => $batch, 'state' => 'completed']);
+        }
+        $this->assertDatabaseCount('assistant_messages', 2);
+        $message = AssistantMessage::query()->firstOrFail();
+        $this->assertEquals('Maria', $message->historical_sender);
+        $this->assertEquals('historical', $message->state);
+        $this->assertFalse($message->mentions_bot);
+        app(\App\Services\Assistant\AssistantTransport::class)->reply($message, 'não enviar');
+
+        $this->assertDatabaseCount('assistant_records', 0);
+        $this->assertDatabaseCount('assistant_outbox', 0);
+        $this->assertDatabaseCount('conversations', 0);
+        Queue::assertNotPushed(ProcessAssistantMessage::class);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     private function fixture(): array
     {
         $organization = Organization::query()->create(['name' => 'Assistant test', 'is_active' => true,

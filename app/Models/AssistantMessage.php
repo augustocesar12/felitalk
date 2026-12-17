@@ -12,6 +12,7 @@ class AssistantMessage extends Model
 
     protected function casts(): array
     {
-        return ['body' => 'encrypted', 'media' => 'encrypted:array', 'is_group' => 'boolean', 'mentions_bot' => 'boolean'];
+        return ['body' => 'encrypted', 'media' => 'encrypted:array', 'is_group' => 'boolean', 'mentions_bot' => 'boolean',
+            'historical_at' => 'datetime', 'historical_sender' => 'encrypted', 'historical_attachment_name' => 'encrypted'];
     }
 }

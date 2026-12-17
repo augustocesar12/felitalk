@@ -2,7 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\AnalyzeAssistantHistory;
+use App\Jobs\ImportAssistantHistory;
 use App\Models\AssistantMessage;
+use App\Services\Storage\AttachmentStorageService;
+use Illuminate\Support\Facades\Storage;
+use Throwable;
 use App\Services\Assistant\AssistantAccess;
 use App\Services\Assistant\AssistantLedger;
 use Illuminate\Http\Request;
@@ -41,10 +46,106 @@ final class AssistantController extends Controller
             $data['summary'] = $ledger->summary($organization, $workspace);
             $data['messages'] = AssistantMessage::query()->where('organization_id', $organization)->where('assistant_workspace_id', $workspace)
                 ->whereIn('state', ['pending', 'blocked'])->latest('id')->limit(20)->get();
-            $data['revisions'] = DB::table('assistant_record_revisions')->where('organization_id', $organization)->latest('id')->limit(30)->get();
+            $data['revisions'] = DB::table('assistant_record_revisions as r')->join('assistant_records as a', 'a.id', '=', 'r.assistant_record_id')
+                ->where('r.organization_id', $organization)->where('a.organization_id', $organization)
+                ->where('a.assistant_workspace_id', $workspace)->select('r.*')->latest('r.id')->limit(30)->get();
         }
 
         return view('assistant.index', $data);
+    }
+
+    public function history(Request $request, AssistantAccess $access)
+    {
+        $organization = $this->organization($request, $access);
+        $configuration = $this->configuration($organization);
+        abort_unless($configuration, 404);
+        $groups = DB::table('assistant_groups')->where('organization_id', $organization)
+            ->where('assistant_channel_id', $configuration->assistant_channel_id)->where('is_active', true)->get();
+        $imports = DB::table('assistant_history_imports')->where('organization_id', $organization)
+            ->where('assistant_workspace_id', $configuration->assistant_workspace_id)->latest('id')->limit(10)->get();
+        $messages = AssistantMessage::query()->where('organization_id', $organization)
+            ->where('assistant_workspace_id', $configuration->assistant_workspace_id)->whereNotNull('assistant_history_import_id')
+            ->orderByDesc('historical_at')->orderByDesc('id')->paginate(25);
+        $attachments = DB::table('assistant_attachments')->where('organization_id', $organization)
+            ->whereIn('assistant_message_id', $messages->pluck('id'))->get()->keyBy('assistant_message_id');
+
+        return view('assistant.history', compact('configuration', 'groups', 'imports', 'messages', 'attachments'));
+    }
+
+    public function importHistory(Request $request, AssistantAccess $access)
+    {
+        $organization = $this->organization($request, $access);
+        $configuration = $this->configuration($organization);
+        abort_unless($configuration, 404);
+        $data = $request->validate(['group' => ['required', 'string', 'max:100'], 'archive' => ['required', 'file', 'max:51200'],
+            'confirm_group' => ['accepted']]);
+        abort_unless($access->group($organization, (int) $configuration->assistant_channel_id, $data['group']), 403);
+        $file = $data['archive'];
+        $ext = strtolower($file->getClientOriginalExtension());
+        if (! in_array($ext, ['txt', 'zip'], true) || ($ext === 'txt' && $file->getSize() > 5 * 1024 * 1024)
+            || ($ext === 'zip' && ! class_exists(\ZipArchive::class))) {
+            throw ValidationException::withMessages(['archive' => 'Envie TXT de até 5 MB ou ZIP de até 50 MB (requer extensão ZIP do PHP).']);
+        }
+        $path = $file->storeAs('assistant-history/'.$organization, (string) \Illuminate\Support\Str::uuid().'.'.$ext, 'local');
+        abort_unless(is_string($path), 500);
+        try {
+            $id = DB::transaction(function () use ($organization, $configuration, $data, $path, $request) {
+                DB::table('assistant_configurations')->where('id', $configuration->id)->lockForUpdate()->firstOrFail();
+                if (DB::table('assistant_history_imports')->where('organization_id', $organization)->whereIn('state', ['queued', 'processing'])->exists()) {
+                    throw ValidationException::withMessages(['archive' => 'Já existe uma importação em andamento.']);
+                }
+
+                return DB::table('assistant_history_imports')->insertGetId(['organization_id' => $organization,
+                    'assistant_workspace_id' => $configuration->assistant_workspace_id, 'assistant_channel_id' => $configuration->assistant_channel_id,
+                    'user_id' => $request->user()->id, 'chat_jid' => $data['group'], 'upload_path' => $path,
+                    'state' => 'queued', 'created_at' => now(), 'updated_at' => now()]);
+            });
+            ImportAssistantHistory::dispatch($id);
+        } catch (Throwable $e) {
+            Storage::disk('local')->delete($path);
+            if (isset($id)) {
+                DB::table('assistant_history_imports')->where('id', $id)->where('state', 'queued')->update(['state' => 'failed']);
+            }
+            throw $e;
+        }
+
+        return back()->with('success', 'Importação enfileirada. Nenhuma mensagem será enviada.');
+    }
+
+    public function analyzeHistory(Request $request, int $message, AssistantAccess $access)
+    {
+        $organization = $this->organization($request, $access);
+        $configuration = $this->configuration($organization);
+        abort_unless($configuration && $configuration->enabled && config('assistant.processing_enabled'), 403);
+        $row = AssistantMessage::query()->where('organization_id', $organization)
+            ->where('assistant_workspace_id', $configuration->assistant_workspace_id)->whereNotNull('assistant_history_import_id')->findOrFail($message);
+        abort_unless($row->historical_sender && $row->error_code !== 'history_media_missing'
+            && $access->group($organization, (int) $configuration->assistant_channel_id, $row->chat_jid), 403);
+        if (AssistantMessage::query()->whereKey($row->id)->where('state', 'historical')->update(['state' => 'history_queued']) === 1) {
+            try {
+                AnalyzeAssistantHistory::dispatch($row->id, $request->user()->id);
+            } catch (Throwable $e) {
+                $row->update(['state' => 'historical', 'error_code' => 'history_analysis_failed']);
+                throw $e;
+            }
+        }
+
+        return back()->with('success', 'Análise solicitada. Os registros serão disponibilizados para conferência.');
+    }
+
+    public function historyAttachment(Request $request, int $message, AssistantAccess $access, AttachmentStorageService $storage)
+    {
+        $organization = $this->organization($request, $access);
+        $configuration = $this->configuration($organization);
+        abort_unless($configuration, 404);
+        $row = AssistantMessage::query()->where('organization_id', $organization)
+            ->where('assistant_workspace_id', $configuration->assistant_workspace_id)->whereNotNull('assistant_history_import_id')->findOrFail($message);
+        $attachment = DB::table('assistant_attachments')->where('organization_id', $organization)
+            ->where('assistant_message_id', $row->id)->firstOrFail();
+
+        return $storage->diskFor($attachment->storage_disk)->download($attachment->storage_path,
+            'evidencia-'.$row->id.'.'.pathinfo($attachment->storage_path, PATHINFO_EXTENSION),
+            ['Content-Type' => 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff']);
     }
 
     public function review(Request $request, int $record, AssistantAccess $access, AssistantLedger $ledger)

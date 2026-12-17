@@ -224,7 +224,7 @@ class EvolutionGoService
                 ?? $message['documentMessage']['mimetype']
                 ?? null,
             'from_me' => (bool) ($key['fromMe'] ?? $key['IsFromMe'] ?? $data['fromMe'] ?? $data['IsFromMe'] ?? $payload['fromMe'] ?? false),
-            'is_group' => (bool) ($data['isGroup'] ?? $data['IsGroup'] ?? str_contains((string) ($remoteJid ?? ''), '@g.us')),
+            'is_group' => $this->isGroupPayload($payload),
             'is_channel' => $isChannel,
             'is_broadcast' => $isBroadcast,
             'received_at' => now(),
@@ -302,7 +302,7 @@ class EvolutionGoService
             'media_url' => $mediaUrl,
             'media_mime_type' => $mimeType,
             'from_me' => (bool) ($info['IsFromMe'] ?? $info['isFromMe'] ?? false),
-            'is_group' => (bool) ($info['IsGroup'] ?? $info['isGroup'] ?? str_contains($sender, '@g.us')),
+            'is_group' => $this->isGroupPayload($payload),
             'is_channel' => $isChannel,
             'is_broadcast' => $isBroadcast,
             'received_at' => isset($info['Timestamp']) || isset($info['timestamp'])
@@ -603,6 +603,35 @@ class EvolutionGoService
         }
 
         return $this->decodeMediaBodyToBinary($response->body());
+    }
+
+    // The conversation JID is authoritative even when the provider reports IsGroup=false
+    // or the normalized sender is the individual participant.
+    public function isGroupPayload(array $payload): bool
+    {
+        $data = $payload['data'] ?? $payload;
+        $data = is_array($data) ? $data : [];
+        $info = $data['Info'] ?? $data['info'] ?? [];
+        $info = is_array($info) ? $info : [];
+        $message = $data['message'] ?? $data['Message'] ?? [];
+        $message = is_array($message) ? $message : [];
+        $key = $data['key'] ?? $message['key'] ?? [];
+        $key = is_array($key) ? $key : [];
+
+        foreach ([$data, $info, $key, $payload] as $node) {
+            foreach (['isGroup', 'IsGroup'] as $flag) {
+                if (filter_var($node[$flag] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                    return true;
+                }
+            }
+            foreach (['Chat', 'chat', 'remoteJid', 'remoteJID', 'jid', 'from', 'sender', 'Sender', 'participant'] as $field) {
+                if (is_string($node[$field] ?? null) && str_ends_with(strtolower(trim($node[$field])), '@g.us')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public function shouldProcessIncomingMessage(array $messageData): bool

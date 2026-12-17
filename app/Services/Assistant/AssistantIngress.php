@@ -87,7 +87,7 @@ final class AssistantIngress
                         return null;
                     }
                     $count = AssistantMessage::query()->where('organization_id', $config->organization_id)
-                        ->where('created_at', '>=', now()->startOfDay())->count();
+                        ->whereNull('assistant_history_import_id')->where('created_at', '>=', now()->startOfDay())->count();
                     if ($count >= $this->limits->limit((int) $config->organization_id, 'assistant_daily_messages', 'max_daily_messages')) {
                         return null;
                     }

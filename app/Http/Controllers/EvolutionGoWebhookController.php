@@ -77,6 +77,12 @@ class EvolutionGoWebhookController extends Controller
                 return $this->handleNativeGoLifecycleEvent($request, $payload, $eventName);
             }
 
+            // Attendance never accepts groups, including status updates. The assistant
+            // uses its own authenticated webhook and group allowlist.
+            if ($this->evolutionGoService->isGroupPayload($payload)) {
+                return response()->json(['success' => true, 'ignored' => true, 'reason' => 'group']);
+            }
+
             if (in_array($eventName, ['messagesupdate', 'messageupdate'], true)) {
                 return $this->handleMessageStatusWebhook($payload);
             }
