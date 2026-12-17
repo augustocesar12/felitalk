@@ -10,7 +10,7 @@
     @if($errors->any())<div class="alert alert-danger">{{ $errors->first() }}</div>@endif
     <div class="card mb-3"><div class="card-body">
         <h2 class="h6">Importar exportação do WhatsApp</h2>
-        <p class="text-muted">Selecione o grupo autorizado e envie o TXT ou ZIP exportado com as mídias. O histórico não dispara mensagens nem confirma pagamentos. A análise é solicitada individualmente e gera registros para revisão.</p>
+        <p class="text-muted">Selecione o grupo autorizado e envie o TXT ou ZIP exportado com as mídias. O histórico não dispara mensagens nem confirma pagamentos. A análise é solicitada individualmente ou em lotes de até 10 mensagens e gera registros para revisão.</p>
         <form method="post" action="{{ route('assistant.history.import') }}" enctype="multipart/form-data" class="row g-3">
             @csrf
             <div class="col-md-5"><label for="group" class="form-label">Grupo de origem</label>
@@ -40,6 +40,17 @@
     </div></div>
     <div class="card"><div class="card-body">
         <h2 class="h6">Mensagens históricas</h2>
+        @if($configuration->enabled && config('assistant.processing_enabled') && $groups->isNotEmpty())
+            <form method="post" action="{{ route('assistant.history.analyze-batch') }}" class="row g-2 align-items-end mb-3">
+                @csrf
+                <div class="col-md-6"><label for="batch_group" class="form-label">Grupo para análise</label>
+                    <select class="form-select" id="batch_group" name="group" required>
+                        @foreach($groups as $group)<option value="{{ $group->chat_jid }}">{{ $group->chat_jid }}</option>@endforeach
+                    </select>
+                </div>
+                <div class="col-auto"><button class="btn btn-outline-primary">Analisar próximas 10 mensagens</button></div>
+            </form>
+        @endif
         @forelse($messages as $message)
             <div class="border-bottom py-3">
                 <div class="d-flex flex-wrap justify-content-between gap-2"><strong>{{ $message->historical_sender ?? 'Aviso do grupo' }}</strong><span class="small text-muted">{{ $message->historical_at?->format('d/m/Y H:i:s') }} · #{{ $message->id }}</span></div>

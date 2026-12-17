@@ -170,6 +170,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
         ->whereNumber('record')->name('assistant.review');
     Route::get('/assistant/history', [AssistantController::class, 'history'])->name('assistant.history');
     Route::post('/assistant/history/import', [AssistantController::class, 'importHistory'])->middleware('throttle:4,1')->name('assistant.history.import');
+    Route::post('/assistant/history/analyze-batch', [AssistantController::class, 'analyzeHistoryBatch'])->middleware('throttle:4,1')->name('assistant.history.analyze-batch');
     Route::post('/assistant/history/{message}/analyze', [AssistantController::class, 'analyzeHistory'])->whereNumber('message')->middleware('throttle:30,1')->name('assistant.history.analyze');
     Route::get('/assistant/history/{message}/attachment', [AssistantController::class, 'historyAttachment'])->whereNumber('message')->name('assistant.history.attachment');
     Route::get('/assistant/export', [AssistantController::class, 'export'])->name('assistant.export');

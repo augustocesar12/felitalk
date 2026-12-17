@@ -8,7 +8,7 @@ class AssistantMessage extends Model
 {
     protected $guarded = ['id'];
 
-    protected $hidden = ['body', 'media'];
+    protected $hidden = ['body', 'media', 'historical_sender', 'historical_attachment_name'];
 
     protected function casts(): array
     {

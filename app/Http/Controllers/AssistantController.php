@@ -119,7 +119,7 @@ final class AssistantController extends Controller
         abort_unless($configuration && $configuration->enabled && config('assistant.processing_enabled'), 403);
         $row = AssistantMessage::query()->where('organization_id', $organization)
             ->where('assistant_workspace_id', $configuration->assistant_workspace_id)->whereNotNull('assistant_history_import_id')->findOrFail($message);
-        abort_unless($row->historical_sender && $row->error_code !== 'history_media_missing'
+        abort_unless((int) $row->assistant_channel_id === (int) $configuration->assistant_channel_id && $row->historical_sender && $row->error_code !== 'history_media_missing'
             && $access->group($organization, (int) $configuration->assistant_channel_id, $row->chat_jid), 403);
         if (AssistantMessage::query()->whereKey($row->id)->where('state', 'historical')->update(['state' => 'history_queued']) === 1) {
             try {
@@ -131,6 +131,37 @@ final class AssistantController extends Controller
         }
 
         return back()->with('success', 'Análise solicitada. Os registros serão disponibilizados para conferência.');
+    }
+
+    public function analyzeHistoryBatch(Request $request, AssistantAccess $access)
+    {
+        $organization = $this->organization($request, $access);
+        $configuration = $this->configuration($organization);
+        abort_unless($configuration && $configuration->enabled && config('assistant.processing_enabled'), 403);
+        $data = $request->validate(['group' => ['required', 'string', 'max:100']]);
+        abort_unless($access->group($organization, (int) $configuration->assistant_channel_id, $data['group']), 403);
+
+        // Explicit, small batches keep the AI budget and review queue manageable.
+        $rows = AssistantMessage::query()->where('organization_id', $organization)
+            ->where('assistant_workspace_id', $configuration->assistant_workspace_id)
+            ->where('assistant_channel_id', $configuration->assistant_channel_id)
+            ->where('chat_jid', $data['group'])->whereNotNull('assistant_history_import_id')
+            ->where('state', 'historical')->whereNotNull('historical_sender')
+            ->whereNull('error_code')->orderBy('historical_at')->orderBy('id')->limit(10)->get();
+        $count = 0;
+        foreach ($rows as $row) {
+            if (AssistantMessage::query()->whereKey($row->id)->where('state', 'historical')->update(['state' => 'history_queued']) !== 1) {
+                continue;
+            }
+            try {
+                AnalyzeAssistantHistory::dispatch($row->id, $request->user()->id);
+                $count++;
+            } catch (Throwable) {
+                $row->update(['state' => 'historical', 'error_code' => 'history_analysis_failed']);
+            }
+        }
+
+        return back()->with('success', $count.' mensagem(ns) enfileirada(s) para análise e revisão.');
     }
 
     public function historyAttachment(Request $request, int $message, AssistantAccess $access, AttachmentStorageService $storage)

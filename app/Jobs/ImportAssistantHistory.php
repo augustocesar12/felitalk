@@ -101,7 +101,7 @@ class ImportAssistantHistory implements ShouldQueue
             $firstLive = AssistantMessage::query()->where('organization_id', $batch->organization_id)
                 ->where('assistant_workspace_id', $batch->assistant_workspace_id)->where('chat_jid', $batch->chat_jid)
                 ->whereNull('assistant_history_import_id')->oldest('created_at')->value('created_at');
-            $cutoff = $firstLive ? \Carbon\CarbonImmutable::parse($firstLive)->startOfMinute() : now();
+            $cutoff = $firstLive ? \Carbon\CarbonImmutable::parse($firstLive)->startOfMinute() : now()->startOfMinute();
             $linked = [];
             foreach ($rows as $row) {
                 if (microtime(true) - $started > 125) {
@@ -119,12 +119,15 @@ class ImportAssistantHistory implements ShouldQueue
                     'provider_message_id' => 'history-'.$key, 'chat_jid' => $batch->chat_jid, 'sender_jid' => '',
                     'is_group' => true, 'mentions_bot' => false, 'body' => $row['body'], 'state' => 'historical',
                     'historical_at' => $row['at']->setTimezone(config('app.timezone')), 'historical_sender' => $row['sender'],
-                    'historical_attachment_name' => $row['attachment'], 'error_code' => $row['missing_media'] ? 'history_media_missing' : null,
+                    'historical_attachment_name' => $row['attachment'], 'error_code' => ($row['missing_media'] || $row['attachment'] !== null) ? 'history_media_missing' : null,
                 ]);
                 $counts[$message->wasRecentlyCreated ? 'imported' : 'duplicates']++;
                 if ($row['attachment'] !== null) {
                     $linked[$row['attachment']] = true;
                     if (DB::table('assistant_attachments')->where('assistant_message_id', $message->id)->exists()) {
+                        if ($message->error_code === 'history_media_missing') {
+                            $message->update(['error_code' => null]);
+                        }
                         continue;
                     }
                     try {

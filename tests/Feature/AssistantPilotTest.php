@@ -151,6 +151,39 @@ final class AssistantPilotTest extends TestCase
         \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 
+    public function test_zip_import_marks_unavailable_media_and_never_treats_it_as_verified(): void
+    {
+        if (! class_exists(\ZipArchive::class)) {
+            $this->markTestSkipped('PHP zip not available.');
+        }
+        Queue::fake();
+        config(['app.url' => 'http://localhost', 'assistant.media_enabled' => false]);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        [$organization, $channel] = $this->fixture();
+        $user = \App\Models\User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin', 'is_active' => true]);
+        $workspace = DB::table('assistant_configurations')->where('organization_id', $organization->id)->value('assistant_workspace_id');
+        $path = 'history-test.zip';
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open($disk->path($path), \ZipArchive::CREATE));
+        $zip->addFromString('Conversa.txt', "01/01/2025 08:00 - Maria: comprovante.pdf (arquivo anexado)\n01/01/2025 08:01 - Maria: pago");
+        $zip->addFromString('comprovante.pdf', '%PDF-1.4 fake');
+        $zip->close();
+        $batch = DB::table('assistant_history_imports')->insertGetId([
+            'organization_id' => $organization->id, 'assistant_workspace_id' => $workspace,
+            'assistant_channel_id' => $channel->id, 'user_id' => $user->id, 'chat_jid' => '120363000000000@g.us',
+            'upload_path' => $path, 'state' => 'queued',
+        ]);
+        app()->call([new \App\Jobs\ImportAssistantHistory($batch), 'handle']);
+        $this->assertDatabaseHas('assistant_history_imports', ['id' => $batch, 'state' => 'partial']);
+        $this->assertDatabaseHas('assistant_messages', ['assistant_history_import_id' => $batch, 'error_code' => 'history_media_missing']);
+        $this->assertDatabaseCount('assistant_messages', 2);
+        $this->assertDatabaseCount('assistant_records', 0);
+        $this->assertDatabaseCount('assistant_attachments', 0);
+        $this->assertDatabaseCount('assistant_outbox', 0);
+        $disk->assertMissing($path);
+    }
+
     private function fixture(): array
     {
         $organization = Organization::query()->create(['name' => 'Assistant test', 'is_active' => true,
