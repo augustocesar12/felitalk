@@ -6,7 +6,9 @@ use App\Models\ConversationAttachment;
 use App\Models\Organization;
 use App\Services\Storage\StorageQuotaService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 
 class StorageReconcileCommand extends Command
@@ -39,6 +41,9 @@ class StorageReconcileCommand extends Command
                     ->sum('file_size');
                 $pendingDeletion = $quotaService->pendingDeletionBytes((int) $organization->id);
                 $calculated += $pendingDeletion;
+                if (Schema::hasTable('assistant_attachments')) {
+                    $calculated += (int) DB::table('assistant_attachments')->where('organization_id', $organization->id)->sum('file_size');
+                }
                 $result = $quotaService->reconcile((int) $organization->id, $calculated);
                 $difference = $result['calculated_bytes'] - $result['previous_bytes'];
 
