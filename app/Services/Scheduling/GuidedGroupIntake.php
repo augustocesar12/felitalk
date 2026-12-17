@@ -9,6 +9,8 @@ final class GuidedGroupIntake
 {
     public const STAGE = 'group_intake';
 
+    private const SERVICE_MENU_LIMIT = 12;
+
     public function __construct(private readonly GuidedMessageInterpreter $interpreter) {}
 
     public function candidate(string $text): bool
@@ -215,12 +217,13 @@ final class GuidedGroupIntake
             // A standalone rejection before a comma is conversational, not a service.
             // Keep the remaining text intact so unknown services still block selection.
             $serviceAnswer = preg_replace('/^nao\s*[,;:]\s*/u', '', $answer, 1);
+            $numbered = preg_match('/^\d+(?:\s*(?:,|e|\+)\s*\d+)*$/u', $serviceAnswer) === 1;
             $services = in_array(trim($answer, '!.?'), ['sim', 'isso', 'confirmo', 'pode ser'], true)
                 ? $request['suggested_services']
-                : $this->services($serviceAnswer, $group['catalog']);
+                : ($numbered ? $this->numberedServices($serviceAnswer, $group['catalog']) : $this->services($serviceAnswer, $group['catalog']));
             if ($services === []) {
                 // Suggestions are explicitly confirmed by the customer on a later turn.
-                if ($catalogSuggestions !== [] && ! in_array(trim($answer, '!.?'), ['sim', 'isso', 'confirmo', 'pode ser', 'nao'], true)) {
+                if (! $numbered && $catalogSuggestions !== [] && ! in_array(trim($answer, '!.?'), ['sim', 'isso', 'confirmo', 'pode ser', 'nao'], true)) {
                     $request['suggested_services'] = $catalogSuggestions;
                     $request['ai_catalog_suggested'] = true;
                 }
@@ -256,9 +259,7 @@ final class GuidedGroupIntake
         $reply = match ($group['step']) {
             'same_day' => 'Entendi, vamos organizar um atendimento por vez. Vocês preferem marcar para o mesmo dia?',
             'shared_date' => 'Qual dia você prefere?',
-            'service' => $request['suggested_services'] !== []
-                ? 'Para '.$request['beneficiary']['label'].', posso considerar '.$this->names($request['suggested_services']).'?'
-                : 'Qual serviço ou quais serviços você deseja para '.$request['beneficiary']['label'].'?',
+            'service' => $this->servicePrompt($request, $group['catalog']),
             'individual_date' => 'Qual dia você prefere para '.$request['beneficiary']['label'].'?',
             'beneficiary_name' => 'Qual é o nome de '.$request['beneficiary']['label'].' para a equipe identificar o cadastro correto?',
             'relationship' => "Como prefere organizar os horários?\n1. Um depois do outro\n2. Ao mesmo tempo (um serviço por pessoa)\n3. Horários independentes",
@@ -267,6 +268,51 @@ final class GuidedGroupIntake
         };
 
         return ['reply' => $reply, 'handoff' => $group['step'] === 'complete'];
+    }
+
+    private function servicePrompt(array $request, array $catalog): string
+    {
+        $suggested = $request['suggested_services'] !== [];
+        $question = $suggested
+            ? 'Para '.$request['beneficiary']['label'].', posso considerar '.$this->names($request['suggested_services']).'?'
+            : 'Qual serviço ou quais serviços você deseja para '.$request['beneficiary']['label'].'?';
+
+        $options = array_values(array_slice($catalog, 0, self::SERVICE_MENU_LIMIT));
+        if ($options === []) {
+            return $question."\n\nNão encontrei serviços no catálogo. Digite ATENDENTE para receber ajuda.";
+        }
+
+        $lines = [];
+        foreach ($options as $index => $service) {
+            $lines[] = ($index + 1).'. '.$service['name'];
+        }
+        $instructions = $suggested ? 'Responda SIM para aceitar a sugestão, ou escolha ' : 'Escolha ';
+        $instructions .= 'pelo número ou nome do serviço. Para mais de um, informe os números separados por vírgula.';
+        if (count($catalog) > self::SERVICE_MENU_LIMIT) {
+            $instructions .= ' Para outros serviços, informe o nome completo.';
+        }
+
+        return $question."\n\n*Serviços disponíveis:*\n".implode("\n", $lines)."\n\n".$instructions;
+    }
+
+    private function numberedServices(string $answer, array $catalog): array
+    {
+        $options = array_values(array_slice($catalog, 0, self::SERVICE_MENU_LIMIT));
+        $numbers = preg_split('/\s*(?:,|e|\+)\s*/u', $answer) ?: [];
+        if ($numbers === [] || count($numbers) > 5) {
+            return [];
+        }
+        $selected = [];
+        foreach ($numbers as $number) {
+            $index = (int) $number - 1;
+            $item = isset($options[$index]) ? $this->catalogItem($options[$index]) : null;
+            if ($item === null || isset($selected[(string) $item['id']])) {
+                return [];
+            }
+            $selected[(string) $item['id']] = $item;
+        }
+
+        return array_values($selected);
     }
 
     /** Explicit, target-scoped edits while collecting; never modifies a booking. */

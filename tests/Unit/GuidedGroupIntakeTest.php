@@ -170,4 +170,47 @@ final class GuidedGroupIntakeTest extends TestCase
         $this->assertSame('cancelled', $state['group']['status']);
         $this->assertSame('idle', $state['stage']);
     }
+
+    public function test_generic_service_answer_repeats_catalog_instead_of_selecting(): void
+    {
+        $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
+        $catalog = [['id' => 5, 'name' => 'Serviço 1'], ['id' => 9, 'name' => 'Serviço 2']];
+        $state = $intake->start('Quero marcar para mim e para meu filho', $catalog, 42);
+        $this->assertNotNull($state);
+        $now = CarbonImmutable::parse('2026-12-17 09:00:00', 'America/Sao_Paulo');
+        $turn = $intake->advance($state, 'Não, dias diferentes', $now);
+        $this->assertStringContainsString('1. Serviço 1', $turn['reply']);
+        $this->assertStringContainsString('2. Serviço 2', $turn['reply']);
+
+        $turn = $intake->advance($state, 'serviço', $now);
+        $this->assertStringContainsString('1. Serviço 1', $turn['reply']);
+        $this->assertSame('service', $state['group']['step']);
+        $this->assertSame([], $state['group']['requests'][0]['services']);
+
+        $turn = $intake->advance($state, '1', $now);
+        $this->assertSame('individual_date', $state['group']['step']);
+        $this->assertSame([5], array_column($state['group']['requests'][0]['services'], 'id'));
+        $this->assertSame([], $state['group']['requests'][1]['services']);
+    }
+
+    public function test_numbered_choices_are_atomic_and_limited_to_displayed_catalog(): void
+    {
+        $intake = new GuidedGroupIntake(new GuidedMessageInterpreter);
+        $catalog = array_map(fn (int $id) => ['id' => $id + 100, 'name' => 'Serviço '.$id], range(1, 13));
+        $state = $intake->start('Quero marcar para mim e para meu filho', $catalog, 42);
+        $this->assertNotNull($state);
+        $now = CarbonImmutable::parse('2026-12-17 09:00:00', 'America/Sao_Paulo');
+        $intake->advance($state, 'Não, dias diferentes', $now);
+        foreach (['13', '1, 99', '1, 1', '1, 2, 3, 4, 5, 6'] as $invalid) {
+            $turn = $intake->advance($state, $invalid, $now, [['id' => 101, 'name' => 'Serviço 1']]);
+            $this->assertSame([], $state['group']['requests'][0]['services'], $invalid);
+            $this->assertSame('service', $state['group']['step'], $invalid);
+            $this->assertStringContainsString('12. Serviço 12', $turn['reply']);
+            $this->assertStringNotContainsString('13. Serviço 13', $turn['reply']);
+        }
+
+        $intake->advance($state, '1, 2', $now);
+        $this->assertSame([101, 102], array_column($state['group']['requests'][0]['services'], 'id'));
+        $this->assertSame([], $state['group']['requests'][1]['services']);
+    }
 }
