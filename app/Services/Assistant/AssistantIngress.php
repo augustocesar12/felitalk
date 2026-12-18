@@ -49,16 +49,22 @@ final class AssistantIngress
                 'assistant_channel_id' => $channel->id, 'chat_jid' => $event->chat, 'is_active' => true,
             ])->first();
             if (! $group) {
+                AssistantIngressDiagnostics::rejected((int) $channel->id, 'group_not_authorized');
+
                 return;
             }
             $config = $this->access->configuration((int) $group->organization_id, $channel);
             $link = $this->access->link((int) $group->organization_id, $channel->id, $event->sender);
             if (! $config || ! $link) {
+                AssistantIngressDiagnostics::rejected((int) $channel->id, ! $config ? 'configuration_unavailable' : 'sender_not_authorized');
+
                 return;
             }
         } else {
             $choices = $this->choices($channel, $event->sender);
             if ($choices === []) {
+                AssistantIngressDiagnostics::rejected((int) $channel->id, 'sender_not_authorized');
+
                 return;
             }
             if (preg_match('/^empresa\s+(\d+)$/iD', trim($event->body), $match) && isset($choices[(int) $match[1]])) {
