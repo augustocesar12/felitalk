@@ -7,10 +7,11 @@ use App\Jobs\ImportAssistantHistory;
 use App\Models\AssistantMessage;
 use App\Services\Assistant\AssistantAccess;
 use App\Services\Assistant\AssistantLedger;
+use App\Services\Assistant\AssistantPizzaOrders;
 use App\Services\Storage\AttachmentStorageService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -209,7 +210,7 @@ final class AssistantController extends Controller
             'effective_from' => ['required_with:price_cents', 'nullable', 'date_format:Y-m-d'],
             'is_active' => ['required', 'boolean'],
         ]);
-        $key = \App\Services\Assistant\AssistantPizzaOrders::key($data['name']);
+        $key = AssistantPizzaOrders::key($data['name']);
         if ($key === '' || mb_strlen($key) > 100) {
             throw ValidationException::withMessages(['name' => 'Nome de produto inválido.']);
         }
@@ -296,4 +297,3 @@ final class AssistantController extends Controller
         }, 'assistant-registros.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }
-
