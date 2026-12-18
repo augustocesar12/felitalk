@@ -189,6 +189,83 @@ final class AssistantPilotTest extends TestCase
         $disk->assertMissing($path);
     }
 
+    public function test_pizza_orders_count_without_inventing_prices_and_respect_catalog_dates(): void
+    {
+        Queue::fake();
+        [$organization, $channel] = $this->fixture();
+        $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
+        $message = AssistantMessage::query()->firstOrFail();
+        $message->update(['body' => 'Caio Marcatto 1 de calabresa']);
+        $pizza = app(\App\Services\Assistant\AssistantPizzaOrders::class);
+        $ledger = app(AssistantLedger::class);
+        $rows = $pizza->extract($message);
+        $this->assertCount(1, $rows);
+        $ledger->ingest($message, $rows, true);
+        $this->assertDatabaseHas('assistant_records', ['assistant_message_id' => $message->id, 'state' => 'posted', 'amount_cents' => null, 'quantity' => 1]);
+        $this->assertSame(1, $ledger->summary($organization->id, $message->assistant_workspace_id)['unpriced_orders']);
+
+        DB::table('assistant_catalog_items')->insert([
+            'organization_id' => $organization->id, 'assistant_workspace_id' => $message->assistant_workspace_id,
+            'name' => 'calabresa', 'name_key' => 'calabresa', 'unit_price_cents' => 4000,
+            'effective_from' => now()->addDay()->toDateString(), 'is_active' => true,
+        ]);
+        $this->assertNull($pizza->price($organization->id, $message->assistant_workspace_id, 'calabresa', now()));
+        $this->assertNull($pizza->price($organization->id + 1, $message->assistant_workspace_id, 'calabresa', now()->addDays(2)));
+        $this->assertSame(4000, $pizza->price($organization->id, $message->assistant_workspace_id, 'calabresa', now()->addDays(2)));
+    }
+
+    public function test_recipe_and_shopping_lists_never_count_as_orders(): void
+    {
+        Queue::fake();
+        [$organization, $channel] = $this->fixture();
+        $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
+        $message = AssistantMessage::query()->firstOrFail();
+        $message->update(['body' => "Massas\nEmbalagens papelão\nGeralmente 1 saquinho de molho para 2 pizzas\n200g de mussarela\n150g de calabresa"]);
+        $this->assertSame([], app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message));
+        app(AssistantLedger::class)->ingest($message, [], true);
+        $this->assertDatabaseCount('assistant_records', 0);
+    }
+
+    public function test_explicit_addition_uses_only_same_author_and_chat(): void
+    {
+        Queue::fake();
+        [$organization, $channel] = $this->fixture();
+        $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
+        $first = AssistantMessage::query()->firstOrFail();
+        $first->update(['body' => 'Eu 1 de calabresa']);
+        $next = $first->replicate();
+        $next->event_key = hash('sha256', 'next');
+        $next->provider_message_id = 'next';
+        $next->body = 'Mais 1';
+        $next->save();
+        $pizza = app(\App\Services\Assistant\AssistantPizzaOrders::class);
+        $rows = $pizza->extract($next);
+        $this->assertSame('calabresa', $rows[0]['items'][0]['flavor']);
+        $this->assertSame(1, $rows[0]['items'][0]['quantity']);
+        $next->update(['sender_jid' => '5511888888888@s.whatsapp.net']);
+        $this->assertNull($pizza->extract($next));
+    }
+
+    public function test_catalog_application_is_audited_and_does_not_change_priced_orders(): void
+    {
+        Queue::fake();
+        [$organization, $channel] = $this->fixture();
+        $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
+        $message = AssistantMessage::query()->firstOrFail();
+        $message->update(['body' => 'Eu 2 de calabresa']);
+        $ledger = app(AssistantLedger::class);
+        $ledger->ingest($message, app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message), true);
+        DB::table('assistant_catalog_items')->insert([
+            'organization_id' => $organization->id, 'assistant_workspace_id' => $message->assistant_workspace_id,
+            'name' => 'calabresa', 'name_key' => 'calabresa', 'unit_price_cents' => 4000,
+            'effective_from' => now()->subDay()->toDateString(), 'is_active' => true,
+        ]);
+        $this->assertSame(1, $ledger->applyCatalogPrices($organization->id, $message->assistant_workspace_id, 1));
+        $this->assertSame(0, $ledger->applyCatalogPrices($organization->id, $message->assistant_workspace_id, 1));
+        $this->assertDatabaseHas('assistant_records', ['assistant_message_id' => $message->id, 'amount_cents' => 8000]);
+        $this->assertDatabaseCount('assistant_record_revisions', 1);
+    }
+
     private function fixture(): array
     {
         $organization = Organization::query()->create(['name' => 'Assistant test', 'is_active' => true,
@@ -215,3 +292,4 @@ final class AssistantPilotTest extends TestCase
         ]];
     }
 }
+
