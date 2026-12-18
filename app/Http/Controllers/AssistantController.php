@@ -158,7 +158,7 @@ final class AssistantController extends Controller
                             $q->whereNull('error_code')->orWhere('error_code', 'history_analysis_failed');
                         });
                     })->orWhere(function ($q) {
-                        $q->where('state', 'history_analyzed')->whereExists(function ($q) {
+                        $q->whereIn('state', ['history_analyzed', 'history_reanalyzed'])->whereExists(function ($q) {
                             $q->selectRaw('1')->from('assistant_records as r')
                                 ->whereColumn('r.assistant_message_id', 'assistant_messages.id')->where('r.state', 'pending');
                         })->whereNotExists(function ($q) {
@@ -168,7 +168,7 @@ final class AssistantController extends Controller
                     });
                 })->orderBy('historical_at')->orderBy('id')->limit(200)->lockForUpdate()->get();
             foreach ($rows as $row) {
-                $row->update(['state' => $row->state === 'history_analyzed' ? 'history_requeued' : 'history_queued',
+                $row->update(['state' => in_array($row->state, ['history_analyzed', 'history_reanalyzed'], true) ? 'history_requeued' : 'history_queued',
                     'error_code' => null]);
             }
 
@@ -297,3 +297,4 @@ final class AssistantController extends Controller
         }, 'assistant-registros.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }
+
