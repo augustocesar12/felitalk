@@ -10,7 +10,7 @@
     @if($errors->any())<div class="alert alert-danger">{{ $errors->first() }}</div>@endif
     <div class="card mb-3"><div class="card-body">
         <h2 class="h6">Importar exportação do WhatsApp</h2>
-        <p class="text-muted">Selecione o grupo autorizado e envie o TXT ou ZIP exportado com as mídias. O histórico não dispara mensagens nem confirma pagamentos. A análise é solicitada individualmente ou em lotes de até 10 mensagens e gera registros para revisão.</p>
+        <p class="text-muted">Selecione o grupo autorizado e envie o TXT ou ZIP exportado com as mídias. O histórico não dispara mensagens nem confirma pagamentos. A análise em lote processa até 200 mensagens em ordem cronológica. Pedidos explícitos podem ser registrados automaticamente. Casos ambíguos permanecem para revisão.</p>
         <form method="post" action="{{ route('assistant.history.import') }}" enctype="multipart/form-data" class="row g-3">
             @csrf
             <div class="col-md-5"><label for="group" class="form-label">Grupo de origem</label>
@@ -48,7 +48,7 @@
                         @foreach($groups as $group)<option value="{{ $group->chat_jid }}">{{ $group->chat_jid }}</option>@endforeach
                     </select>
                 </div>
-                <div class="col-auto"><button class="btn btn-outline-primary">Analisar próximas 10 mensagens</button></div>
+                <div class="col-auto"><button class="btn btn-outline-primary">Analisar histórico (até 200)</button></div>
             </form>
         @endif
         @forelse($messages as $message)
@@ -59,11 +59,12 @@
                 @if($message->error_code === 'history_media_missing')<p class="text-danger small mb-0">Mídia ausente ou não aceita.</p>@elseif($message->error_code)<p class="text-warning small mb-0">Análise não concluída; tente novamente.</p>@endif
                 @if($message->state === 'historical' && $message->historical_sender && $message->error_code !== 'history_media_missing' && $configuration->enabled && config('assistant.processing_enabled'))
                     <form method="post" action="{{ route('assistant.history.analyze', $message->id) }}" class="mt-2">@csrf<button class="btn btn-sm btn-primary">Analisar para revisão</button></form>
-                @elseif($message->state === 'history_analyzed')<span class="badge bg-success mt-2">Analisada</span>
-                @elseif(in_array($message->state, ['history_queued','history_processing']))<span class="badge bg-info mt-2">Análise em andamento</span>@endif
+                @elseif(in_array($message->state, ['history_analyzed','history_reanalyzed']))<span class="badge bg-success mt-2">Analisada</span>
+                @elseif(in_array($message->state, ['history_queued','history_requeued','history_processing']))<span class="badge bg-info mt-2">Análise em andamento</span>@endif
             </div>
         @empty<p class="text-muted mb-0">Nenhuma mensagem importada.</p>@endforelse
         {{ $messages->links() }}
     </div></div>
 </div>
 @endsection
+
