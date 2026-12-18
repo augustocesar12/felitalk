@@ -49,16 +49,22 @@ final class AssistantIngress
                 'assistant_channel_id' => $channel->id, 'chat_jid' => $event->chat, 'is_active' => true,
             ])->first();
             if (! $group) {
+                AssistantIngressDiagnostics::rejected((int) $channel->id, 'group_not_authorized');
+
                 return;
             }
             $config = $this->access->configuration((int) $group->organization_id, $channel);
             $link = $this->access->link((int) $group->organization_id, $channel->id, $event->sender);
             if (! $config || ! $link) {
+                AssistantIngressDiagnostics::rejected((int) $channel->id, ! $config ? 'configuration_unavailable' : 'sender_not_authorized');
+
                 return;
             }
         } else {
             $choices = $this->choices($channel, $event->sender);
             if ($choices === []) {
+                AssistantIngressDiagnostics::rejected((int) $channel->id, 'sender_not_authorized');
+
                 return;
             }
             if (preg_match('/^empresa\s+(\d+)$/iD', trim($event->body), $match) && isset($choices[(int) $match[1]])) {
@@ -84,11 +90,15 @@ final class AssistantIngress
                     $locked = DB::table('assistant_configurations')->where('id', $config->id)->lockForUpdate()->first();
                     if (! $locked?->enabled || (int) $locked->assistant_channel_id !== (int) $channel->id
                         || (int) $locked->assistant_workspace_id !== (int) $config->assistant_workspace_id) {
+                        AssistantIngressDiagnostics::rejected((int) $channel->id, 'configuration_changed');
+
                         return null;
                     }
                     $count = AssistantMessage::query()->where('organization_id', $config->organization_id)
                         ->whereNull('assistant_history_import_id')->where('created_at', '>=', now()->startOfDay())->count();
                     if ($count >= $this->limits->limit((int) $config->organization_id, 'assistant_daily_messages', 'max_daily_messages')) {
+                        AssistantIngressDiagnostics::rejected((int) $channel->id, 'daily_limit');
+
                         return null;
                     }
                 }
