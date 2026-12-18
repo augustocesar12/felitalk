@@ -28,6 +28,7 @@ final class AssistantWebhookController extends Controller
         }
         if ($access->usableChannel($instance) === false) {
             AssistantIngressDiagnostics::rejected((int) $instance->id, 'channel_unusable');
+
             return response()->json(['ignored' => true]);
         }
         if ($event = AssistantEnvelope::parse($request->all(), (string) $instance->bot_jid)) {
