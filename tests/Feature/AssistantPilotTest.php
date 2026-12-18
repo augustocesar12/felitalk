@@ -11,6 +11,7 @@ use App\Models\OrganizationLicense;
 use App\Models\User;
 use App\Services\Assistant\AssistantAccess;
 use App\Services\Assistant\AssistantLedger;
+use App\Services\Assistant\AssistantPizzaOrders;
 use App\Services\Assistant\AssistantTransport;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -196,7 +197,7 @@ final class AssistantPilotTest extends TestCase
         $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
         $message = AssistantMessage::query()->firstOrFail();
         $message->update(['body' => 'Caio Marcatto 1 de calabresa']);
-        $pizza = app(\App\Services\Assistant\AssistantPizzaOrders::class);
+        $pizza = app(AssistantPizzaOrders::class);
         $ledger = app(AssistantLedger::class);
         $rows = $pizza->extract($message);
         $this->assertCount(1, $rows);
@@ -221,7 +222,7 @@ final class AssistantPilotTest extends TestCase
         $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
         $message = AssistantMessage::query()->firstOrFail();
         $message->update(['body' => "Massas\nEmbalagens papelão\nGeralmente 1 saquinho de molho para 2 pizzas\n200g de mussarela\n150g de calabresa"]);
-        $this->assertSame([], app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message));
+        $this->assertSame([], app(AssistantPizzaOrders::class)->extract($message));
         app(AssistantLedger::class)->ingest($message, [], true);
         $this->assertDatabaseCount('assistant_records', 0);
     }
@@ -238,7 +239,7 @@ final class AssistantPilotTest extends TestCase
         $next->provider_message_id = 'next';
         $next->body = 'Mais 1';
         $next->save();
-        $pizza = app(\App\Services\Assistant\AssistantPizzaOrders::class);
+        $pizza = app(AssistantPizzaOrders::class);
         $rows = $pizza->extract($next);
         $this->assertSame('calabresa', $rows[0]['items'][0]['flavor']);
         $this->assertSame(1, $rows[0]['items'][0]['quantity']);
@@ -254,7 +255,7 @@ final class AssistantPilotTest extends TestCase
         $message = AssistantMessage::query()->firstOrFail();
         $message->update(['body' => 'Eu 2 de calabresa']);
         $ledger = app(AssistantLedger::class);
-        $ledger->ingest($message, app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message), true);
+        $ledger->ingest($message, app(AssistantPizzaOrders::class)->extract($message), true);
         DB::table('assistant_catalog_items')->insert([
             'organization_id' => $organization->id, 'assistant_workspace_id' => $message->assistant_workspace_id,
             'name' => 'calabresa', 'name_key' => 'calabresa', 'unit_price_cents' => 4000,
@@ -292,4 +293,3 @@ final class AssistantPilotTest extends TestCase
         ]];
     }
 }
-
