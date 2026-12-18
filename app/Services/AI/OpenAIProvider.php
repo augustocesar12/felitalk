@@ -37,7 +37,19 @@ final class OpenAIProvider implements AIProvider
         if (! is_array($json)) {
             throw new RuntimeException('AI provider returned invalid JSON.');
         }
-        $text = (string) ($json['output_text'] ?? data_get($json, 'output.0.content.0.text', ''));
+        $text = is_string($json['output_text'] ?? null) ? $json['output_text'] : '';
+        if ($text === '') {
+            foreach ($json['output'] ?? [] as $item) {
+                if (($item['type'] ?? null) !== 'message') {
+                    continue;
+                }
+                foreach ($item['content'] ?? [] as $content) {
+                    if (($content['type'] ?? null) === 'output_text' && is_string($content['text'] ?? null)) {
+                        $text .= $content['text'];
+                    }
+                }
+            }
+        }
         $output = json_decode($text, true);
         if (! is_array($output)) {
             throw new RuntimeException('AI provider returned an invalid structured output.');
