@@ -3,6 +3,7 @@
 return [
     'enabled' => (bool) env('ASSISTANT_ENABLED', false),
     'ingress_diagnostics' => (bool) env('ASSISTANT_INGRESS_DIAGNOSTICS', false),
+    'ai_model' => env('ASSISTANT_AI_MODEL', 'gpt-6-luna'),
     'processing_enabled' => (bool) env('ASSISTANT_PROCESSING_ENABLED', false),
     'dedicated_enabled' => (bool) env('ASSISTANT_DEDICATED_ENABLED', false),
     'auto_post_enabled' => (bool) env('ASSISTANT_AUTO_POST_ENABLED', false),
