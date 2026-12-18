@@ -39,6 +39,20 @@
                 <button class="btn btn-outline-secondary">Aplicar preços vigentes aos pedidos sem preço</button>
             </form>
         </div></details>
+        @if($summary['rosters'])
+        <div class="card mb-3"><div class="card-body">
+            <h2 class="h6">Listas de compras para conciliação</h2>
+            <p class="text-muted small">Estas listas são informativas. As quantidades não são somadas aos pedidos. A correspondência usa o nome no mesmo grupo e operação.</p>
+            @foreach($summary['rosters'] as $roster)
+                <details class="border rounded p-2 mb-2">
+                    <summary>Lista #{{ $roster['id'] }} · {{ $roster['total'] }} pizza(s) informada(s) @if($roster['stated_total'] !== null) · Total declarado {{ $roster['stated_total'] }} @endif</summary>
+                    <table class="table table-sm mt-2"><thead><tr><th>Nome</th><th>Lista</th><th>Pedidos por nome</th></tr></thead><tbody>
+                    @foreach($roster['entries'] as $entry)<tr><td>{{ $entry['subject'] }}</td><td>{{ $entry['quantity'] }}</td><td>{{ $entry['matched'] ?? 'Nome repetido' }}</td></tr>@endforeach
+                    </tbody></table>
+                </details>
+            @endforeach
+        </div></div>
+        @endif
         <div class="card mb-3"><div class="card-body">
             <h2 class="h6">Produção por sabor</h2>
             @forelse($summary['flavors'] as $flavor => $qty)
@@ -91,4 +105,5 @@
     @endif
 </div>
 @endsection
+
 
