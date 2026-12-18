@@ -2,16 +2,21 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ImportAssistantHistory;
 use App\Jobs\ProcessAssistantMessage;
 use App\Models\AssistantChannel;
 use App\Models\AssistantMessage;
 use App\Models\Organization;
 use App\Models\OrganizationLicense;
+use App\Models\User;
 use App\Services\Assistant\AssistantAccess;
 use App\Services\Assistant\AssistantLedger;
+use App\Services\Assistant\AssistantTransport;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -113,6 +118,75 @@ final class AssistantPilotTest extends TestCase
         $this->assertSame(8000, $summary['receivable']);
         $this->assertEquals(2, $summary['quantity']);
         $this->assertSame(0, $ledger->summary($organization->id + 1, $message->assistant_workspace_id)['orders']);
+    }
+
+    public function test_history_import_is_idempotent_and_never_runs_the_live_pipeline(): void
+    {
+        Queue::fake();
+        Http::fake();
+        Storage::fake('local');
+        config(['app.url' => 'http://localhost', 'assistant.auto_post_enabled' => true]);
+        [$organization, $channel] = $this->fixture();
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin', 'is_active' => true]);
+        $workspace = DB::table('assistant_configurations')->where('organization_id', $organization->id)->value('assistant_workspace_id');
+        $text = "01/01/2025 08:00 - Maria: Pedido de 2 pizzas\n01/01/2025 08:01 - Maria: conferir #1";
+        for ($i = 0; $i < 2; $i++) {
+            $path = 'assistant-history/test-'.$i.'.txt';
+            Storage::disk('local')->put($path, $text);
+            $batch = DB::table('assistant_history_imports')->insertGetId([
+                'organization_id' => $organization->id, 'assistant_workspace_id' => $workspace,
+                'assistant_channel_id' => $channel->id, 'user_id' => $user->id, 'chat_jid' => '120363000000000@g.us',
+                'upload_path' => $path, 'state' => 'queued',
+            ]);
+            $job = new ImportAssistantHistory($batch);
+            app()->call([$job, 'handle']);
+            $this->assertDatabaseHas('assistant_history_imports', ['id' => $batch, 'state' => 'completed']);
+        }
+        $this->assertDatabaseCount('assistant_messages', 2);
+        $message = AssistantMessage::query()->firstOrFail();
+        $this->assertEquals('Maria', $message->historical_sender);
+        $this->assertEquals('historical', $message->state);
+        $this->assertFalse($message->mentions_bot);
+        app(AssistantTransport::class)->reply($message, 'não enviar');
+
+        $this->assertDatabaseCount('assistant_records', 0);
+        $this->assertDatabaseCount('assistant_outbox', 0);
+        $this->assertDatabaseCount('conversations', 0);
+        Queue::assertNotPushed(ProcessAssistantMessage::class);
+        Http::assertNothingSent();
+    }
+
+    public function test_zip_import_marks_unavailable_media_and_never_treats_it_as_verified(): void
+    {
+        if (! class_exists(\ZipArchive::class)) {
+            $this->markTestSkipped('PHP zip not available.');
+        }
+        Queue::fake();
+        config(['app.url' => 'http://localhost', 'assistant.media_enabled' => false]);
+        Storage::fake('local');
+        [$organization, $channel] = $this->fixture();
+        $user = User::factory()->create(['organization_id' => $organization->id, 'role' => 'admin', 'is_active' => true]);
+        $workspace = DB::table('assistant_configurations')->where('organization_id', $organization->id)->value('assistant_workspace_id');
+        $path = 'history-test.zip';
+        $disk = Storage::disk('local');
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open($disk->path($path), \ZipArchive::CREATE));
+        $zip->addFromString('Conversa.txt', "01/01/2025 08:00 - Maria: comprovante.pdf (arquivo anexado)\n01/01/2025 08:01 - Maria: pago");
+        $zip->addFromString('comprovante.pdf', '%PDF-1.4 fake');
+        $zip->close();
+        $batch = DB::table('assistant_history_imports')->insertGetId([
+            'organization_id' => $organization->id, 'assistant_workspace_id' => $workspace,
+            'assistant_channel_id' => $channel->id, 'user_id' => $user->id, 'chat_jid' => '120363000000000@g.us',
+            'upload_path' => $path, 'state' => 'queued',
+        ]);
+        app()->call([new ImportAssistantHistory($batch), 'handle']);
+        $this->assertDatabaseHas('assistant_history_imports', ['id' => $batch, 'state' => 'partial']);
+        $this->assertDatabaseHas('assistant_messages', ['assistant_history_import_id' => $batch, 'error_code' => 'history_media_missing']);
+        $this->assertDatabaseCount('assistant_messages', 2);
+        $this->assertDatabaseCount('assistant_records', 0);
+        $this->assertDatabaseCount('assistant_attachments', 0);
+        $this->assertDatabaseCount('assistant_outbox', 0);
+        $disk->assertMissing($path);
     }
 
     private function fixture(): array

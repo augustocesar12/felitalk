@@ -1,13 +1,12 @@
 @extends('layouts.painel')
 @section('title', 'Assistente FeliTalk')
 @section('content')
-<div class="mb-3"><a class="btn btn-outline-primary" href="{{ route('assistant.setup') }}">Configurar assistente</a></div>
 <div class="container-fluid py-3">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div><h1 class="h4 mb-1">Assistente FeliTalk</h1><p class="text-muted mb-0">{{ $configuration?->workspace_name ?? 'Configure sua operação' }}</p></div>
         <div class="d-flex gap-2">
             @if(Route::has('assistant.setup'))<a class="btn btn-outline-primary" href="{{ route('assistant.setup') }}">Configurar</a>@endif
-            @if($configuration)<a class="btn btn-outline-secondary" href="{{ route('assistant.export') }}">Exportar CSV</a>@endif
+            @if($configuration)<a class="btn btn-outline-primary" href="{{ route('assistant.history') }}">Histórico e importação</a><a class="btn btn-outline-secondary" href="{{ route('assistant.export') }}">Exportar CSV</a>@endif
         </div>
     </div>
     @if(session('success'))<div class="alert alert-success">{{ session('success') }}</div>@endif

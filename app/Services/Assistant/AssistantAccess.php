@@ -51,7 +51,7 @@ final class AssistantAccess
             && filled($channel->remote_instance_id) && filled($channel->provider_token) && filled($channel->bot_jid)
             && (($channel->mode === 'shared' && $channel->organization_id === null)
                 || ($channel->mode === 'dedicated' && config('assistant.dedicated_enabled') && $channel->organization_id !== null))
-            && ! WhatsappInstance::query()->where(function ($query) use ($channel) {
+            && ! WhatsappInstance::withoutGlobalScopes()->where(function ($query) use ($channel) {
                 $query->where('remote_instance_id', $channel->remote_instance_id)->orWhere('instance_key', $channel->remote_instance_id);
             })->exists();
     }
