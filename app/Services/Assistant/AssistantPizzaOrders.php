@@ -127,10 +127,12 @@ final class AssistantPizzaOrders
             $key = self::key($line);
             if (preg_match('/(?:quem ja comprou|lista (?:de |dos )?compr|compraram (?:as )?pizzas)/u', $key)) {
                 $header = true;
+
                 continue;
             }
             if (preg_match('/^(\d{1,4})\s+total[.! ]*$/u', $key, $m)) {
                 $stated = (int) $m[1];
+
                 continue;
             }
             if (! preg_match('/^(.{2,100}?)\s*[-–]\s*(\d{1,2})[.! ]*$/u', $line, $m)
@@ -210,4 +212,3 @@ final class AssistantPizzaOrders
         return $value === null ? null : (int) $value;
     }
 }
-
