@@ -15,19 +15,33 @@ final class AssistantLedger
         return AssistantRecord::query()->where('organization_id', $organization)->where('assistant_workspace_id', $workspace);
     }
 
-    public function ingest(AssistantMessage $message, array $candidates, bool $trusted): int
+    public function ingest(AssistantMessage $message, array $candidates, bool $trusted, bool $reclassify = false): int
     {
-        return DB::transaction(function () use ($message, $candidates, $trusted): int {
+        return DB::transaction(function () use ($message, $candidates, $trusted, $reclassify): int {
             DB::table('assistant_workspaces')->where('id', $message->assistant_workspace_id)->where('organization_id', $message->organization_id)->lockForUpdate()->firstOrFail();
             $posted = 0;
+            if ($reclassify && $trusted && $candidates === [] && app(AssistantPizzaOrders::class)->isInstruction(AssistantPizzaOrders::key((string) $message->body))) {
+                foreach (AssistantRecord::query()->where('assistant_message_id', $message->id)->where('state', 'pending')->get() as $old) {
+                    $this->systemRevision($old, ['state' => 'void']);
+                }
+            }
+            if ($reclassify && $trusted && $candidates !== []) {
+                foreach (AssistantRecord::query()->where('assistant_message_id', $message->id)->where('state', 'pending')
+                    ->where('ordinal', '>=', count($candidates))->get() as $old) {
+                    $this->systemRevision($old, ['state' => 'void']);
+                }
+            }
             foreach (array_slice($candidates, 0, 20) as $ordinal => $candidate) {
                 if (! is_array($candidate)) {
                     continue;
                 }
-                $attributes = $this->candidate((int) $message->organization_id, (int) $message->assistant_workspace_id, $candidate, $trusted);
+                $attributes = $this->candidate((int) $message->organization_id, (int) $message->assistant_workspace_id, $candidate, $trusted, null, $message);
                 $record = AssistantRecord::query()->firstOrCreate(['assistant_message_id' => $message->id, 'ordinal' => $ordinal], [
                     'organization_id' => $message->organization_id, 'assistant_workspace_id' => $message->assistant_workspace_id, ...$attributes,
                 ]);
+                if ($reclassify && $trusted && $record->state === 'pending' && $attributes['state'] === 'posted') {
+                    $this->systemRevision($record, $attributes);
+                }
                 $posted += $record->state === 'posted' ? 1 : 0;
             }
 
@@ -35,7 +49,7 @@ final class AssistantLedger
         }, 3);
     }
 
-    public function candidate(int $organization, int $workspace, array $input, bool $trusted, ?int $exclude = null): array
+    public function candidate(int $organization, int $workspace, array $input, bool $trusted, ?int $exclude = null, ?AssistantMessage $message = null): array
     {
         $kind = is_string($input['kind'] ?? null) ? $input['kind'] : 'note';
         $subject = is_string($input['subject'] ?? null) ? mb_substr(trim($input['subject']), 0, 150) : null;
@@ -49,6 +63,7 @@ final class AssistantLedger
             $normalized = [];
             $amount = 0;
             $quantity = 0;
+            $unpriced = false;
             if (! is_array($items) || $items === [] || count($items) > 30) {
                 $valid = false;
             } else {
@@ -60,12 +75,20 @@ final class AssistantLedger
                     $flavor = is_string($item['flavor'] ?? null) ? mb_substr(trim($item['flavor']), 0, 100) : '';
                     $qty = $this->positive($item['quantity'] ?? null, 10000);
                     $price = $this->positive($item['unit_price_cents'] ?? null, 1000000);
-                    if ($flavor === '' || ! $qty || ! $price) {
+                    if (! $price && $message) {
+                        $price = app(AssistantPizzaOrders::class)->price($organization, $workspace, $flavor,
+                            $message->assistant_history_import_id ? $message->historical_at : $message->created_at);
+                    }
+                    if ($flavor === '' || ! $qty) {
                         $valid = false;
                         break;
                     }
                     $quantity += $qty;
-                    $amount += $qty * $price;
+                    if ($price === null) {
+                        $unpriced = true;
+                    } else {
+                        $amount += $qty * $price;
+                    }
                     if ($amount > 100000000 || $quantity > 10000) {
                         $valid = false;
                         break;
@@ -74,6 +97,10 @@ final class AssistantLedger
                 }
             }
             $details['items'] = $normalized;
+            $details['price_pending'] = $unpriced;
+            if ($unpriced) {
+                $amount = null;
+            }
         } elseif ($kind === 'payment_reported') {
             $valid = $valid && $amount !== null;
             $target = $this->scope($organization, $workspace)->where('kind', 'order')->where('state', 'posted');
@@ -211,6 +238,18 @@ final class AssistantLedger
         }, 3);
     }
 
+    private function systemRevision(AssistantRecord $record, array $attributes): void
+    {
+        $before = $record->getAttributes();
+        $record->update($attributes);
+        DB::table('assistant_record_revisions')->insert([
+            'organization_id' => $record->organization_id, 'assistant_record_id' => $record->id,
+            'actor' => 'system:history-reclassification', 'reason' => 'Reclassificação conservadora do histórico',
+            'before' => json_encode($before, JSON_THROW_ON_ERROR), 'after' => json_encode($record->getAttributes(), JSON_THROW_ON_ERROR),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
     private function revision(AssistantRecord $record, array $before, int $userId, string $reason): void
     {
         DB::table('assistant_record_revisions')->insert([
@@ -219,6 +258,53 @@ final class AssistantLedger
             'before' => json_encode($before, JSON_THROW_ON_ERROR), 'after' => json_encode($record->getAttributes(), JSON_THROW_ON_ERROR),
             'created_at' => now(), 'updated_at' => now(),
         ]);
+    }
+
+    public function applyCatalogPrices(int $organization, int $workspace, int $user): int
+    {
+        return DB::transaction(function () use ($organization, $workspace, $user) {
+            DB::table('assistant_workspaces')->where('organization_id', $organization)->where('id', $workspace)->lockForUpdate()->firstOrFail();
+            $count = 0;
+            $catalog = app(AssistantPizzaOrders::class);
+            foreach ($this->scope($organization, $workspace)->where('kind', 'order')->where('state', 'posted')
+                ->whereNull('amount_cents')->get() as $record) {
+                // Do not change amounts once related financial records exist.
+                if ($this->scope($organization, $workspace)->where('related_record_id', $record->id)->where('state', 'posted')->exists()) {
+                    continue;
+                }
+                $message = AssistantMessage::query()->where('organization_id', $organization)
+                    ->where('assistant_workspace_id', $workspace)->find($record->assistant_message_id);
+                if (! $message) {
+                    continue;
+                }
+                $date = $message->assistant_history_import_id ? $message->historical_at : $message->created_at;
+                $details = $record->details ?? [];
+                $items = $details['items'] ?? [];
+                $total = 0;
+                $complete = $items !== [];
+                foreach ($items as &$item) {
+                    $price = $item['unit_price_cents'] ?? $catalog->price($organization, $workspace, $item['flavor'], $date);
+                    if (! $price || empty($item['quantity'])) {
+                        $complete = false;
+                        break;
+                    }
+                    $item['unit_price_cents'] = $price;
+                    $total += $price * $item['quantity'];
+                }
+                unset($item);
+                if (! $complete || $total > 100000000) {
+                    continue;
+                }
+                $before = $record->getAttributes();
+                $details['items'] = $items;
+                $details['price_pending'] = false;
+                $record->update(['amount_cents' => $total, 'details' => $details]);
+                $this->revision($record, $before, $user, 'Aplicação de preços vigentes do catálogo');
+                $count++;
+            }
+
+            return $count;
+        }, 3);
     }
 
     public function summary(int $organization, int $workspace): array
@@ -242,6 +328,7 @@ final class AssistantLedger
 
         return [
             'quantity' => $orders->sum('quantity'), 'flavors' => $flavors,
+            'unpriced_orders' => $orders->filter(fn ($order) => data_get($order->details, 'price_pending', false))->count(),
             'orders' => (int) ($totals['order'] ?? 0), 'reported' => (int) ($totals['payment_reported'] ?? 0),
             'verified' => (int) ($totals['payment_verified'] ?? 0), 'expenses' => (int) ($totals['expense'] ?? 0),
             'receivable' => max(0, (int) ($totals['order'] ?? 0) - (int) ($totals['payment_verified'] ?? 0)),
