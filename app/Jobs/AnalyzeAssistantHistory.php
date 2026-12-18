@@ -32,10 +32,11 @@ class AnalyzeAssistantHistory implements ShouldQueue
     public function handle(AssistantAccess $access, AssistantInterpreter $interpreter, AssistantLedger $ledger, AssistantMedia $media): void
     {
         $message = AssistantMessage::query()->whereNotNull('assistant_history_import_id')->find($this->messageId);
-        if (! $message || AssistantMessage::query()->whereKey($message->id)->where('state', 'history_queued')
+        if (! $message || AssistantMessage::query()->whereKey($message->id)->whereIn('state', ['history_queued', 'history_requeued'])
             ->update(['state' => 'history_processing']) !== 1) {
             return;
         }
+        $reclassify = $message->state === 'history_requeued';
         $lock = Cache::lock('assistant:tenant:'.$message->organization_id, 200);
         $locked = false;
         try {
@@ -50,20 +51,32 @@ class AnalyzeAssistantHistory implements ShouldQueue
                 || ! $message->historical_sender || $message->error_code === 'history_media_missing') {
                 throw new RuntimeException('history_analysis_blocked');
             }
-            // Historical names are labels, not authenticated identities. No command parser,
-            // no participant privileges, no transport and no automatic ledger posting.
+            // Historical names are labels only. No command parser, privileges or transport.
+            // Only the conservative order grammar can be trusted for automatic posting.
             $source = 'Autor no arquivo: '.$message->historical_sender."\nData: ".$message->historical_at."\n".$message->body;
             if (DB::table('assistant_attachments')->where('assistant_message_id', $message->id)->where('organization_id', $message->organization_id)->exists()) {
                 $interpreter->assertBudget($message);
                 $source .= "\nAnexo transcrito (não confiável):\n".$media->extractStored($message);
             }
-            [$candidates] = $interpreter->interpret($message, $source);
+            if ($reclassify) {
+                $candidates = app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message);
+                if ($candidates === null || DB::table('assistant_attachments')->where('assistant_message_id', $message->id)->exists()) {
+                    $message->update(['state' => 'history_reanalyzed', 'error_code' => null]);
+
+                    return;
+                }
+                $trusted = true;
+            } else {
+                [$candidates, $trusted] = $interpreter->interpret($message, $source);
+            }
+            // Only deterministic orders or instruction lists are eligible for historical auto-posting.
+            $trusted = $trusted && app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message) !== null;
             if (! config('assistant.processing_enabled') || ! $access->configuration((int) $message->organization_id, $channel)
                 || ! $access->group((int) $message->organization_id, $channel->id, $message->chat_jid)) {
                 throw new RuntimeException('history_analysis_revoked');
             }
-            $ledger->ingest($message, $candidates, false);
-            $message->update(['state' => 'history_analyzed', 'error_code' => null]);
+            $ledger->ingest($message, $candidates, $trusted && config('assistant.auto_post_enabled'), $reclassify);
+            $message->update(['state' => $reclassify ? 'history_reanalyzed' : 'history_analyzed', 'error_code' => null]);
         } catch (Throwable) {
             $message->update(['state' => 'historical', 'error_code' => $message->error_code === 'history_media_missing' ? 'history_media_missing' : 'history_analysis_failed']);
         } finally {
@@ -76,6 +89,7 @@ class AnalyzeAssistantHistory implements ShouldQueue
     public function failed(?Throwable $exception): void
     {
         AssistantMessage::query()->whereKey($this->messageId)->whereNotNull('assistant_history_import_id')
-            ->whereIn('state', ['history_queued', 'history_processing'])->update(['state' => 'historical', 'error_code' => 'history_analysis_failed']);
+            ->whereIn('state', ['history_queued', 'history_requeued', 'history_processing'])->update(['state' => 'historical', 'error_code' => 'history_analysis_failed']);
     }
 }
+
