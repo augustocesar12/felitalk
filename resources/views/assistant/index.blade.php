@@ -21,6 +21,24 @@
                 <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body"><p class="small text-muted mb-1">{{ $label }}</p><div class="h5 mb-0">{{ in_array($key, ['quantity','pending']) ? $summary[$key] : $money($summary[$key]) }}</div></div></div></div>
             @endforeach
         </div>
+        @if($summary['unpriced_orders'])<div class="alert alert-warning">{{ $summary['unpriced_orders'] }} pedido(s) com preço pendente. Os valores financeiros exibidos são parciais.</div>@endif
+        <details class="card mb-3"><div class="card-body">
+            <summary class="h6">Catálogo e preços</summary>
+            <p class="small text-muted">Informe o preço unitário em centavos e a data inicial de vigência. Preços anteriores à vigência permanecem pendentes. Para alterar um produto, envie o mesmo nome.</p>
+            @foreach($catalog as $item)<p class="small mb-1">{{ $item->name }} · {{ $item->unit_price_cents === null ? 'Sem preço' : $money($item->unit_price_cents) }} · {{ $item->effective_from ?? 'Sem vigência' }} · {{ $item->is_active ? 'Ativo' : 'Inativo' }} · {{ implode(', ', json_decode($item->aliases ?? '[]', true) ?: []) }}</p>@endforeach
+            <form method="post" action="{{ route('assistant.catalog') }}" class="row g-2 mt-2">
+                @csrf
+                <div class="col-md-3"><label class="form-label">Produto</label><input name="name" class="form-control" required maxlength="100"></div>
+                <div class="col-md-3"><label class="form-label">Nomes alternativos separados por vírgula</label><input name="aliases" class="form-control"></div>
+                <div class="col-md-2"><label class="form-label">Preço em centavos</label><input type="number" min="1" name="price_cents" class="form-control"></div>
+                <div class="col-md-2"><label class="form-label">Vigente desde</label><input type="date" name="effective_from" class="form-control" value="{{ now()->toDateString() }}"></div>
+                <div class="col-md-2"><label class="form-label">Ativo</label><select name="is_active" class="form-select"><option value="1">Sim</option><option value="0">Não</option></select></div>
+                <div class="col-12"><button class="btn btn-outline-primary">Salvar produto</button></div>
+            </form>
+            <form method="post" action="{{ route('assistant.catalog.apply') }}" class="mt-2">@csrf
+                <button class="btn btn-outline-secondary">Aplicar preços vigentes aos pedidos sem preço</button>
+            </form>
+        </div></details>
         <div class="card mb-3"><div class="card-body">
             <h2 class="h6">Produção por sabor</h2>
             @forelse($summary['flavors'] as $flavor => $qty)
@@ -73,3 +91,4 @@
     @endif
 </div>
 @endsection
+
