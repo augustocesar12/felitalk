@@ -101,6 +101,23 @@ final class AssistantLedger
             if ($unpriced) {
                 $amount = null;
             }
+        } elseif ($kind === 'roster') {
+            $entries = $input['entries'] ?? [];
+            $valid = $valid && is_array($entries) && count($entries) > 0 && count($entries) <= 200;
+            $details['entries'] = [];
+            if ($valid) {
+                foreach ($entries as $entry) {
+                    $name = is_string($entry['subject'] ?? null) ? trim($entry['subject']) : '';
+                    $qty = $this->positive($entry['quantity'] ?? null, 50);
+                    if ($name === '' || mb_strlen($name) > 100 || ! $qty) {
+                        $valid = false;
+                        break;
+                    }
+                    $details['entries'][] = ['subject' => $name, 'quantity' => $qty];
+                }
+            }
+            $details['stated_total'] = $this->positive($input['stated_total'] ?? null, 10000);
+            $amount = null;
         } elseif ($kind === 'payment_reported') {
             $valid = $valid && $amount !== null;
             $target = $this->scope($organization, $workspace)->where('kind', 'order')->where('state', 'posted');
@@ -307,6 +324,36 @@ final class AssistantLedger
         }, 3);
     }
 
+    private function rosterComparisons(int $organization, int $workspace): array
+    {
+        $result = [];
+        foreach ($this->scope($organization, $workspace)->where('kind', 'roster')->where('state', 'posted')->latest('id')->limit(20)->get() as $roster) {
+            $message = AssistantMessage::query()->where('organization_id', $organization)
+                ->where('assistant_workspace_id', $workspace)->find($roster->assistant_message_id);
+            if (! $message) {
+                continue;
+            }
+            $messages = AssistantMessage::query()->select('id')->where('organization_id', $organization)
+                ->where('assistant_workspace_id', $workspace)->where('assistant_channel_id', $message->assistant_channel_id)
+                ->where('chat_jid', $message->chat_jid);
+            $orders = $this->scope($organization, $workspace)->where('kind', 'order')->where('state', 'posted')
+                ->whereIn('assistant_message_id', $messages)->get(['subject', 'quantity']);
+            $byName = $orders->groupBy(fn ($order) => AssistantPizzaOrders::key((string) $order->subject));
+            $entries = $roster->details['entries'] ?? [];
+            $names = collect($entries)->countBy(fn ($entry) => AssistantPizzaOrders::key($entry['subject']));
+            $lines = [];
+            foreach ($entries as $entry) {
+                $key = AssistantPizzaOrders::key($entry['subject']);
+                $ambiguous = ($names[$key] ?? 0) > 1;
+                $lines[] = [...$entry, 'matched' => $ambiguous ? null : (int) ($byName->get($key)?->sum('quantity') ?? 0)];
+            }
+            $result[] = ['id' => $roster->id, 'message_id' => $message->id, 'entries' => $lines,
+                'total' => array_sum(array_column($entries, 'quantity')), 'stated_total' => $roster->details['stated_total'] ?? null];
+        }
+
+        return $result;
+    }
+
     public function summary(int $organization, int $workspace): array
     {
         $scope = $this->scope($organization, $workspace);
@@ -328,6 +375,7 @@ final class AssistantLedger
 
         return [
             'quantity' => $orders->sum('quantity'), 'flavors' => $flavors,
+            'rosters' => $this->rosterComparisons($organization, $workspace),
             'unpriced_orders' => $orders->filter(fn ($order) => data_get($order->details, 'price_pending', false))->count(),
             'orders' => (int) ($totals['order'] ?? 0), 'reported' => (int) ($totals['payment_reported'] ?? 0),
             'verified' => (int) ($totals['payment_verified'] ?? 0), 'expenses' => (int) ($totals['expense'] ?? 0),
@@ -351,3 +399,4 @@ final class AssistantLedger
         ]);
     }
 }
+
