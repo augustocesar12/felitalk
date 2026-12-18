@@ -10,6 +10,7 @@ use App\Services\Assistant\AssistantLedger;
 use App\Services\Storage\AttachmentStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -45,6 +46,8 @@ final class AssistantController extends Controller
             $data['records'] = $query->when($filter['state'] ?? null, fn ($q, $v) => $q->where('state', $v))
                 ->when($filter['kind'] ?? null, fn ($q, $v) => $q->where('kind', $v))->latest('id')->paginate(25)->withQueryString();
             $data['summary'] = $ledger->summary($organization, $workspace);
+            $data['catalog'] = DB::table('assistant_catalog_items')->where('organization_id', $organization)
+                ->where('assistant_workspace_id', $workspace)->orderBy('name')->get();
             $data['messages'] = AssistantMessage::query()->where('organization_id', $organization)->where('assistant_workspace_id', $workspace)
                 ->whereIn('state', ['pending', 'blocked'])->latest('id')->limit(20)->get();
             $data['revisions'] = DB::table('assistant_record_revisions as r')->join('assistant_records as a', 'a.id', '=', 'r.assistant_record_id')
@@ -142,27 +145,84 @@ final class AssistantController extends Controller
         $data = $request->validate(['group' => ['required', 'string', 'max:100']]);
         abort_unless($access->group($organization, (int) $configuration->assistant_channel_id, $data['group']), 403);
 
-        // Explicit, small batches keep the AI budget and review queue manageable.
-        $rows = AssistantMessage::query()->where('organization_id', $organization)
-            ->where('assistant_workspace_id', $configuration->assistant_workspace_id)
-            ->where('assistant_channel_id', $configuration->assistant_channel_id)
-            ->where('chat_jid', $data['group'])->whereNotNull('assistant_history_import_id')
-            ->where('state', 'historical')->whereNotNull('historical_sender')
-            ->whereNull('error_code')->orderBy('historical_at')->orderBy('id')->limit(10)->get();
-        $count = 0;
-        foreach ($rows as $row) {
-            if (AssistantMessage::query()->whereKey($row->id)->where('state', 'historical')->update(['state' => 'history_queued']) !== 1) {
-                continue;
+        // Claim messages in chronological order. A chain preserves ordering across workers.
+        $rows = DB::transaction(function () use ($organization, $configuration, $data) {
+            $rows = AssistantMessage::query()->where('organization_id', $organization)
+                ->where('assistant_workspace_id', $configuration->assistant_workspace_id)
+                ->where('assistant_channel_id', $configuration->assistant_channel_id)
+                ->where('chat_jid', $data['group'])->whereNotNull('assistant_history_import_id')
+                ->whereNotNull('historical_sender')->where(function ($q) {
+                    $q->where(function ($q) {
+                        $q->where('state', 'historical')->where(function ($q) {
+                            $q->whereNull('error_code')->orWhere('error_code', 'history_analysis_failed');
+                        });
+                    })->orWhere(function ($q) {
+                        $q->where('state', 'history_analyzed')->whereExists(function ($q) {
+                            $q->selectRaw('1')->from('assistant_records as r')
+                                ->whereColumn('r.assistant_message_id', 'assistant_messages.id')->where('r.state', 'pending');
+                        })->whereNotExists(function ($q) {
+                            $q->selectRaw('1')->from('assistant_records as r')
+                                ->whereColumn('r.assistant_message_id', 'assistant_messages.id')->where('r.state', 'posted');
+                        });
+                    });
+                })->orderBy('historical_at')->orderBy('id')->limit(200)->lockForUpdate()->get();
+            foreach ($rows as $row) {
+                $row->update(['state' => $row->state === 'history_analyzed' ? 'history_requeued' : 'history_queued',
+                    'error_code' => null]);
             }
+
+            return $rows;
+        }, 3);
+        if ($rows->isNotEmpty()) {
             try {
-                AnalyzeAssistantHistory::dispatch($row->id, $request->user()->id);
-                $count++;
-            } catch (Throwable) {
-                $row->update(['state' => 'historical', 'error_code' => 'history_analysis_failed']);
+                Bus::chain($rows->map(fn ($row) => new AnalyzeAssistantHistory($row->id, $request->user()->id))->all())
+                    ->onQueue('assistant')->dispatch();
+            } catch (Throwable $e) {
+                AssistantMessage::query()->whereIn('id', $rows->pluck('id'))->where('organization_id', $organization)
+                    ->whereIn('state', ['history_queued', 'history_requeued'])->update(['state' => 'historical', 'error_code' => 'history_analysis_failed']);
+                throw $e;
             }
         }
 
-        return back()->with('success', $count.' mensagem(ns) enfileirada(s) para análise e revisão.');
+        return back()->with('success', $rows->count().' mensagem(ns) enfileirada(s) em ordem cronológica.');
+    }
+
+    public function applyCatalogPrices(Request $request, AssistantAccess $access, AssistantLedger $ledger)
+    {
+        $organization = $this->organization($request, $access);
+        $config = $this->configuration($organization);
+        abort_unless($config, 404);
+        $count = $ledger->applyCatalogPrices($organization, (int) $config->assistant_workspace_id, (int) $request->user()->id);
+
+        return back()->with('success', $count.' pedido(s) atualizado(s) com preços vigentes.');
+    }
+
+    public function saveCatalog(Request $request, AssistantAccess $access)
+    {
+        $organization = $this->organization($request, $access);
+        $config = $this->configuration($organization);
+        abort_unless($config, 404);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'aliases' => ['nullable', 'string', 'max:500'],
+            'price_cents' => ['nullable', 'integer', 'min:1', 'max:1000000'],
+            'effective_from' => ['required_with:price_cents', 'nullable', 'date_format:Y-m-d'],
+            'is_active' => ['required', 'boolean'],
+        ]);
+        $key = \App\Services\Assistant\AssistantPizzaOrders::key($data['name']);
+        if ($key === '' || mb_strlen($key) > 100) {
+            throw ValidationException::withMessages(['name' => 'Nome de produto inválido.']);
+        }
+        $aliases = array_values(array_filter(array_map('trim', explode(',', $data['aliases'] ?? '')), fn ($v) => $v !== ''));
+        DB::table('assistant_catalog_items')->updateOrInsert([
+            'organization_id' => $organization, 'assistant_workspace_id' => $config->assistant_workspace_id, 'name_key' => $key,
+        ], [
+            'name' => trim($data['name']), 'aliases' => json_encode($aliases, JSON_THROW_ON_ERROR),
+            'unit_price_cents' => $data['price_cents'] ?? null, 'effective_from' => $data['effective_from'] ?? null,
+            'is_active' => $data['is_active'], 'updated_at' => now(), 'created_at' => now(),
+        ]);
+
+        return back()->with('success', 'Produto salvo no catálogo.');
     }
 
     public function historyAttachment(Request $request, int $message, AssistantAccess $access, AttachmentStorageService $storage)
@@ -205,10 +265,10 @@ final class AssistantController extends Controller
         $candidate['items'] = [];
         foreach (preg_split('/\r?\n/', $data['items'] ?? '', -1, PREG_SPLIT_NO_EMPTY) as $line) {
             $parts = explode('|', $line);
-            if (count($parts) !== 3 || ! ctype_digit(trim($parts[1])) || ! ctype_digit(trim($parts[2]))) {
+            if (count($parts) !== 3 || ! ctype_digit(trim($parts[1])) || (trim($parts[2]) !== '' && ! ctype_digit(trim($parts[2])))) {
                 throw ValidationException::withMessages(['items' => 'Use sabor|quantidade|preço em centavos, um por linha.']);
             }
-            $candidate['items'][] = ['flavor' => trim($parts[0]), 'quantity' => (int) trim($parts[1]), 'unit_price_cents' => (int) trim($parts[2])];
+            $candidate['items'][] = ['flavor' => trim($parts[0]), 'quantity' => (int) trim($parts[1]), 'unit_price_cents' => trim($parts[2]) === '' ? null : (int) trim($parts[2])];
         }
         $ok = $ledger->review($organization, (int) $config->assistant_workspace_id, $record, (int) $request->user()->id,
             $data['action'], $data['reason'], $candidate);
@@ -236,3 +296,4 @@ final class AssistantController extends Controller
         }, 'assistant-registros.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }
+
