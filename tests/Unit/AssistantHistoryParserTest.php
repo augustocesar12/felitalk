@@ -54,6 +54,22 @@ final class AssistantHistoryParserTest extends TestCase
         (new AssistantHistoryParser)->parse('[17/12/26, 13:05:00 PM] Ana: pedido', 'America/Sao_Paulo');
     }
 
+    public function test_month_first_export_is_detected_for_all_dates(): void
+    {
+        $rows = (new AssistantHistoryParser)->parse(
+            "[12/17/26, 10:50:03 AM] Ana: primeiro\n[1/2/27, 12:03:04 PM] João: segundo",
+            'America/Sao_Paulo'
+        );
+        $this->assertSame('2026-12-17T10:50:03-03:00', $rows[0]['at']->format('c'));
+        $this->assertSame('2027-01-02T12:03:04-03:00', $rows[1]['at']->format('c'));
+    }
+
+    public function test_mixed_date_orders_are_rejected(): void
+    {
+        $this->expectException(RuntimeException::class);
+        (new AssistantHistoryParser)->parse("12/17/26 10:00 - Ana: ok\n17/12/26 11:00 - Ana: ok", 'America/Sao_Paulo');
+    }
+
     public function test_invalid_dates_are_rejected(): void
     {
         $this->expectException(RuntimeException::class);
