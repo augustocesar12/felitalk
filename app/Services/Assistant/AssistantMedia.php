@@ -121,6 +121,7 @@ final class AssistantMedia
             $this->quota->release((int) $message->organization_id, $bytes);
             throw $exception;
         }
+
         return $mime;
     }
 

@@ -21,6 +21,7 @@ class AnalyzeAssistantHistory implements ShouldQueue
     use Queueable;
 
     public int $tries = 1;
+
     public int $timeout = 180;
 
     public function __construct(public int $messageId, public int $userId)

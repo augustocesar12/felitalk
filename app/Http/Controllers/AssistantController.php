@@ -5,15 +5,16 @@ namespace App\Http\Controllers;
 use App\Jobs\AnalyzeAssistantHistory;
 use App\Jobs\ImportAssistantHistory;
 use App\Models\AssistantMessage;
-use App\Services\Storage\AttachmentStorageService;
-use Illuminate\Support\Facades\Storage;
-use Throwable;
 use App\Services\Assistant\AssistantAccess;
 use App\Services\Assistant\AssistantLedger;
+use App\Services\Storage\AttachmentStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 final class AssistantController extends Controller
 {
@@ -86,7 +87,7 @@ final class AssistantController extends Controller
             || ($ext === 'zip' && ! class_exists(\ZipArchive::class))) {
             throw ValidationException::withMessages(['archive' => 'Envie TXT de até 5 MB ou ZIP de até 50 MB (requer extensão ZIP do PHP).']);
         }
-        $path = $file->storeAs('assistant-history/'.$organization, (string) \Illuminate\Support\Str::uuid().'.'.$ext, 'local');
+        $path = $file->storeAs('assistant-history/'.$organization, (string) Str::uuid().'.'.$ext, 'local');
         abort_unless(is_string($path), 500);
         try {
             $id = DB::transaction(function () use ($organization, $configuration, $data, $path, $request) {

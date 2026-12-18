@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Organization;
+use App\Models\WhatsappInstance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -13,8 +15,8 @@ final class AssistantAttendanceGroupIsolationTest extends TestCase
     public function test_group_chat_is_blocked_even_with_individual_sender_and_false_or_missing_flag(): void
     {
         config(['services.evolution_go.webhook_secret' => 'test-webhook-secret']);
-        $organization = \App\Models\Organization::query()->create(['name' => 'Attendance group test', 'is_active' => true]);
-        \App\Models\WhatsappInstance::query()->create(['organization_id' => $organization->id,
+        $organization = Organization::query()->create(['name' => 'Attendance group test', 'is_active' => true]);
+        WhatsappInstance::query()->create(['organization_id' => $organization->id,
             'name' => 'School', 'provider' => 'evolution_go', 'instance_key' => 'school-main',
             'base_url' => 'https://evolution.example.test', 'api_key' => 'secret', 'status' => 'connected', 'is_active' => true]);
         Http::fake();
@@ -40,5 +42,4 @@ final class AssistantAttendanceGroupIsolationTest extends TestCase
         $this->assertDatabaseCount('conversation_messages', 0);
         Http::assertNothingSent();
     }
-
 }
