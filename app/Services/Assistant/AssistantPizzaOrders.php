@@ -12,6 +12,7 @@ final class AssistantPizzaOrders
         'calabresa', 'presunto', 'mussarela', 'muçarela', 'mozarela', 'portuguesa',
         'frango', 'frango com catupiry', 'marguerita', 'marguerita', 'pepperoni',
         'quatro queijos', '4 queijos', 'bacon', 'palmito', 'napolitana',
+        'presunto e queijo', 'presunto e mussarela',
     ];
 
     public static function key(string $value): string
@@ -26,41 +27,72 @@ final class AssistantPizzaOrders
         if ($this->isInstruction(self::key($body))) {
             return [];
         }
-        if ($body === '' || mb_strlen($body) > 500 || preg_match('/[\r\n]/', $body)) {
+        if ($body === '' || mb_strlen($body) > 12000) {
             return null;
         }
-        $text = self::key($body);
-        if ($this->isInstruction($text)) {
-            return [];
+        $roster = $this->roster($body);
+        if ($roster !== null) {
+            return [['kind' => 'roster', 'subject' => 'Lista de compras informadas',
+                'entries' => $roster['entries'], 'stated_total' => $roster['stated_total'],
+                'description' => 'Lista para conciliação, sem lançamento de vendas.', 'evidence' => $body]];
         }
+        $text = implode("\n", array_map(self::key(...), preg_split('/\R/u', $body)));
         $flavors = $this->flavors((int) $message->organization_id, (int) $message->assistant_workspace_id);
         $pattern = implode('|', array_map(fn ($s) => preg_quote($s, '~'), array_keys($flavors)));
-        $item = '(\d{1,2})\s+(?:(?:de|pizza(?:s)?\s+de)\s+)?('.$pattern.')';
-        $parts = preg_split('/\s*(?:,|\be\b|\+)\s*(?=\d)/u', $text);
+
+        // Explicit half-and-half orders retain the quantity without inventing flavors.
+        if (preg_match('~^([a-z][a-z .,-]{1,80}?)\s+(\d{1,2})\s+pizza(?:s)?\s+(?:feito\s+)?1/2\s*(?:a|e|/)\s*1/2[.! ]*$~u', $text, $half)
+            && (int) $half[2] >= 1 && (int) $half[2] <= 50) {
+            return [['kind' => 'order', 'subject' => trim($half[1]),
+                'items' => [['flavor' => 'Meio a meio (sabores pendentes)', 'quantity' => (int) $half[2], 'unit_price_cents' => null]],
+                'description' => 'Sabores do meio a meio não informados.', 'evidence' => $body]];
+        }
+
+        // A message can contain an instruction line and a single order on the next line.
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\R/u', $text)), fn ($line) => $line !== ''));
+        $lines = array_values(array_filter($lines, fn ($line) => ! preg_match('/^(?:anota(?:r)? (?:na|em) (?:planilha|lista)(?: por favor)?|por favor)[.! ]*$/u', $line)));
+        if (count($lines) > 2 || $lines === []) {
+            return null;
+        }
+        if (count($lines) === 2 && preg_match('~^([a-z][a-z .,()-]{1,80})$~u', $lines[0])) {
+            $text = $lines[0].' '.$lines[1];
+        } elseif (count($lines) === 1) {
+            $text = $lines[0];
+        } else {
+            return null;
+        }
+        $itemPattern = '(\d{1,2})\s+(?:(?:de|pizza(?:s)?\s+de)\s+)?('.$pattern.')';
+        // Locate complete items, preferring the longest configured flavor.
+        preg_match_all('~(?<![\pL\d/])'.$itemPattern.'(?![\pL\d/])~u', $text, $matches, PREG_OFFSET_CAPTURE);
         $subject = null;
         $items = [];
-        foreach ($parts as $index => $part) {
-            $prefix = $index === 0 ? '(?:(?<subject>[a-z][a-z .,]{1,80}?)(?:\s+ped(?:iu|iram|e)|\s*[:,-])?\s+)?' : '';
-            if (! preg_match('~^'.$prefix.$item.'[.! ]*$~u', $part, $m)) {
-                $items = [];
-                break;
-            }
+        $end = 0;
+        foreach ($matches[0] as $index => [$match, $offset]) {
+            $between = trim(substr($text, $end, $offset - $end));
             if ($index === 0) {
-                $subject = trim($m['subject'] ?? '');
-                $qty = (int) $m[2];
-                $flavor = $m[3];
-            } else {
-                $qty = (int) $m[1];
-                $flavor = $m[2];
-            }
-            if ($qty < 1 || $qty > 50) {
+                $subject = trim((string) preg_replace('/\s+ped(?:iu|iram|e)$/u', '', $between), " \t:,-");
+                if ($subject !== '' && ! preg_match('/^[a-z][a-z .,()\-]{1,100}$/u', $subject)) {
+                    return null;
+                }
+            } elseif (! preg_match('/^(?:,|e|\+)?$/u', $between)) {
                 return null;
             }
-            $items[] = ['flavor' => $flavors[$flavor], 'quantity' => $qty, 'unit_price_cents' => null];
+            $qty = (int) $matches[1][$index][0];
+            if ($qty < 1 || $qty > 50 || count($items) >= 20) {
+                return null;
+            }
+            $items[] = ['flavor' => $flavors[$matches[2][$index][0]], 'quantity' => $qty, 'unit_price_cents' => null];
+            $end = $offset + strlen($match);
         }
-        if ($items === []) {
-            // A short, explicit addition can inherit the flavor from the same author's
-            // immediately preceding order within 30 minutes.
+        if ($items !== []) {
+            $suffix = trim(substr($text, $end), " \t.!,-");
+            if ($suffix !== '') {
+                if ($subject || ! preg_match('/^[a-z][a-z .,()\-]{1,100}$/u', $suffix)) {
+                    return null;
+                }
+                $subject = (string) preg_replace('/\s+minh[ao] (?:mae|pai|tio|tia|filho|filha)$/u', '', $suffix);
+            }
+        } else {
             if (! preg_match('/^mais\s+(\d{1,2})(?:\s+unidades?)?[.! ]*$/', $text, $m) || (int) $m[1] < 1 || (int) $m[1] > 50) {
                 return null;
             }
@@ -80,6 +112,39 @@ final class AssistantPizzaOrders
 
         return [['kind' => 'order', 'subject' => $subject, 'items' => $items,
             'description' => 'Pedido identificado no texto', 'evidence' => $body]];
+    }
+
+    private function roster(string $body): ?array
+    {
+        $entries = [];
+        $stated = null;
+        $header = false;
+        foreach (preg_split('/\R/u', $body) as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            $key = self::key($line);
+            if (preg_match('/(?:quem ja comprou|lista (?:de |dos )?compr|compraram (?:as )?pizzas)/u', $key)) {
+                $header = true;
+                continue;
+            }
+            if (preg_match('/^(\d{1,4})\s+total[.! ]*$/u', $key, $m)) {
+                $stated = (int) $m[1];
+                continue;
+            }
+            if (! preg_match('/^(.{2,100}?)\s*[-–]\s*(\d{1,2})[.! ]*$/u', $line, $m)
+                || (int) $m[2] < 1 || (int) $m[2] > 50
+                || ! preg_match('/^[\pL][\pL .(),&\-]+$/u', trim($m[1]))) {
+                return null;
+            }
+            $entries[] = ['subject' => trim($m[1]), 'quantity' => (int) $m[2]];
+        }
+        if ($entries === [] || count($entries) > 200 || (! $header && $stated === null && count($entries) < 2)) {
+            return null;
+        }
+
+        return ['entries' => $entries, 'stated_total' => $stated];
     }
 
     public function isInstruction(string $text): bool
@@ -145,3 +210,4 @@ final class AssistantPizzaOrders
         return $value === null ? null : (int) $value;
     }
 }
+
