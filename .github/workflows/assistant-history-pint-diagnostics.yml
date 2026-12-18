@@ -1,0 +1,32 @@
+name: Assistant history Pint diagnostics
+on:
+  push:
+    branches: [ci/assistant-history-pint-diagnostics]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ebf83d3e6140f9f2631827df19534aec8a5ffbb4
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, zip
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - name: Display formatting-only patch
+        env:
+          BASE_SHA: c4acd7827fef870542b566cb23e50ba0f0de5b65
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t files < <(git diff --name-only -z --diff-filter=ACMR "$BASE_SHA" HEAD -- '*.php')
+          vendor/bin/pint "${files[@]}"
+          git --no-pager diff --no-color -- "${files[@]}"
+          vendor/bin/pint --test "${files[@]}"
+          for file in "${files[@]}"; do php -l "$file"; done
