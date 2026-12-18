@@ -17,22 +17,36 @@ final class AssistantHistoryParser
         $rows = [];
         $current = null;
         foreach (explode("\n", rtrim($text, "\n")) as $line) {
-            if (preg_match('/^\[?(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\]?(?:\s+-)?\s+(.*)$/uD', $line, $match)) {
+            // WhatsApp exports may use a bracketed 12-hour clock (AM/PM).
+            if (preg_match('/^\s*\[?(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap]\.?m\.?))?\]?(?:\s+-)?\s+(.*)$/iuD', $line, $match)) {
                 if ($current !== null) {
                     $rows[] = $current;
                 }
                 $year = (int) $match[3];
                 $year += $year < 100 ? 2000 : 0;
-                if (! checkdate((int) $match[2], (int) $match[1], $year) || (int) $match[4] > 23 || (int) $match[5] > 59 || (int) ($match[6] ?: 0) > 59) {
+                $hour = (int) $match[4];
+                $period = strtolower(str_replace('.', '', $match[7] ?? ''));
+                if ($period !== '') {
+                    if ($hour < 1 || $hour > 12) {
+                        throw new RuntimeException('history_date');
+                    }
+                    $hour = ($hour % 12) + ($period === 'pm' ? 12 : 0);
+                }
+                if (! checkdate((int) $match[2], (int) $match[1], $year) || $hour > 23 || (int) $match[5] > 59 || (int) ($match[6] ?: 0) > 59) {
                     throw new RuntimeException('history_date');
                 }
-                $date = CarbonImmutable::create($year, (int) $match[2], (int) $match[1], (int) $match[4], (int) $match[5], (int) ($match[6] ?: 0), $timezone);
-                $parts = explode(': ', $match[7], 2);
+                $date = CarbonImmutable::create($year, (int) $match[2], (int) $match[1], $hour, (int) $match[5], (int) ($match[6] ?: 0), $timezone);
+                $parts = explode(': ', $match[8], 2);
                 $current = ['at' => $date, 'sender' => count($parts) === 2 ? $parts[0] : null,
                     'body' => count($parts) === 2 ? $parts[1] : $parts[0]];
             } elseif ($current !== null) {
                 $current['body'] .= "\n".$line;
             } elseif (trim($line) !== '') {
+                // Accept the standard WhatsApp encryption banner before the first timestamp.
+                if (preg_match('/^(?:as mensagens e as ligações|as mensagens e chamadas|as mensagens e as chamadas|messages and calls|messages and calls are)\b/iu', trim($line))
+                    && preg_match('/criptografia|criptografadas|encryption|encrypted/iu', $line)) {
+                    continue;
+                }
                 throw new RuntimeException('history_format');
             }
         }
