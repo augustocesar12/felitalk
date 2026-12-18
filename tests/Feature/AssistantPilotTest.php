@@ -273,7 +273,7 @@ final class AssistantPilotTest extends TestCase
         [$organization, $channel] = $this->fixture();
         $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
         $message = AssistantMessage::query()->firstOrFail();
-        $pizza = app(\App\Services\Assistant\AssistantPizzaOrders::class);
+        $pizza = app(AssistantPizzaOrders::class);
         foreach ([
             "Anota na planilha por favor\n1 presunto e queijo Márcia minha mãe" => ['presunto e queijo'],
             "José Roberto tio\n1 calabresa" => ['calabresa'],
@@ -300,7 +300,7 @@ final class AssistantPilotTest extends TestCase
             ['kind' => 'order', 'subject' => 'Ana', 'items' => [['flavor' => null, 'quantity' => 3]]],
             ['kind' => 'order', 'subject' => 'Bruno', 'items' => [['flavor' => null, 'quantity' => 1]]],
         ], false);
-        $rows = app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message);
+        $rows = app(AssistantPizzaOrders::class)->extract($message);
         $this->assertSame('roster', $rows[0]['kind']);
         $ledger->ingest($message, $rows, true, true);
         $ledger->ingest($message, $rows, true, true);
@@ -337,4 +337,3 @@ final class AssistantPilotTest extends TestCase
         ]];
     }
 }
-
