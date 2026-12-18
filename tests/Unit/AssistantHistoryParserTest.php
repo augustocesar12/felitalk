@@ -33,7 +33,7 @@ final class AssistantHistoryParserTest extends TestCase
     {
         $text = "As mensagens e as ligações são protegidas com a criptografia de ponta a ponta.\n".
             "[17/12/26, 12:01:02 AM] Ana: primeiro\n[17/12/26, 12:03:04 PM] João: segundo\n".
-            "[17/12/26, 1:05:00 pm] Ana: terceiro";
+            '[17/12/26, 1:05:00 pm] Ana: terceiro';
         $rows = (new AssistantHistoryParser)->parse($text, 'America/Sao_Paulo');
         $this->assertCount(3, $rows);
         $this->assertSame('00:01:02', $rows[0]['at']->format('H:i:s'));
