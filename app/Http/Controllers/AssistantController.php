@@ -297,4 +297,3 @@ final class AssistantController extends Controller
         }, 'assistant-registros.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }
-
