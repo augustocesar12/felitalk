@@ -90,11 +90,15 @@ final class AssistantIngress
                     $locked = DB::table('assistant_configurations')->where('id', $config->id)->lockForUpdate()->first();
                     if (! $locked?->enabled || (int) $locked->assistant_channel_id !== (int) $channel->id
                         || (int) $locked->assistant_workspace_id !== (int) $config->assistant_workspace_id) {
+                        AssistantIngressDiagnostics::rejected((int) $channel->id, 'configuration_changed');
+
                         return null;
                     }
                     $count = AssistantMessage::query()->where('organization_id', $config->organization_id)
                         ->whereNull('assistant_history_import_id')->where('created_at', '>=', now()->startOfDay())->count();
                     if ($count >= $this->limits->limit((int) $config->organization_id, 'assistant_daily_messages', 'max_daily_messages')) {
+                        AssistantIngressDiagnostics::rejected((int) $channel->id, 'daily_limit');
+
                         return null;
                     }
                 }
