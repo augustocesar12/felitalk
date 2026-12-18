@@ -14,6 +14,7 @@ final class AssistantHistoryParser
             throw new RuntimeException('history_encoding');
         }
         $text = str_replace(["\r\n", "\r", "\u{FEFF}", "\u{200E}", "\u{200F}"], ["\n", "\n", '', '', ''], $text);
+        $monthFirst = $this->monthFirst($text);
         $rows = [];
         $current = null;
         foreach (explode("\n", rtrim($text, "\n")) as $line) {
@@ -24,6 +25,8 @@ final class AssistantHistoryParser
                 }
                 $year = (int) $match[3];
                 $year += $year < 100 ? 2000 : 0;
+                $day = (int) $match[$monthFirst ? 2 : 1];
+                $month = (int) $match[$monthFirst ? 1 : 2];
                 $hour = (int) $match[4];
                 $period = strtolower(str_replace('.', '', $match[7] ?? ''));
                 if ($period !== '') {
@@ -32,10 +35,10 @@ final class AssistantHistoryParser
                     }
                     $hour = ($hour % 12) + ($period === 'pm' ? 12 : 0);
                 }
-                if (! checkdate((int) $match[2], (int) $match[1], $year) || $hour > 23 || (int) $match[5] > 59 || (int) ($match[6] ?: 0) > 59) {
+                if (! checkdate($month, $day, $year) || $hour > 23 || (int) $match[5] > 59 || (int) ($match[6] ?: 0) > 59) {
                     throw new RuntimeException('history_date');
                 }
-                $date = CarbonImmutable::create($year, (int) $match[2], (int) $match[1], $hour, (int) $match[5], (int) ($match[6] ?: 0), $timezone);
+                $date = CarbonImmutable::create($year, $month, $day, $hour, (int) $match[5], (int) ($match[6] ?: 0), $timezone);
                 $parts = explode(': ', $match[8], 2);
                 $current = ['at' => $date, 'sender' => count($parts) === 2 ? $parts[0] : null,
                     'body' => count($parts) === 2 ? $parts[1] : $parts[0]];
@@ -74,5 +77,31 @@ final class AssistantHistoryParser
         unset($row);
 
         return $rows;
+    }
+
+    private function monthFirst(string $text): bool
+    {
+        $monthFirst = false;
+        $dayFirst = false;
+        foreach (explode("\n", $text) as $line) {
+            if (! preg_match('/^\s*\[?(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4}),?\s+\d{1,2}:\d{2}/u', $line, $match)) {
+                continue;
+            }
+            $year = (int) $match[3];
+            $year += $year < 100 ? 2000 : 0;
+            $dmy = checkdate((int) $match[2], (int) $match[1], $year);
+            $mdy = checkdate((int) $match[1], (int) $match[2], $year);
+            if (! $dmy && ! $mdy) {
+                throw new RuntimeException('history_date');
+            }
+            $monthFirst = $monthFirst || ($mdy && ! $dmy);
+            $dayFirst = $dayFirst || ($dmy && ! $mdy);
+            if ($monthFirst && $dayFirst) {
+                throw new RuntimeException('history_date_order');
+            }
+        }
+
+        // Preserve the existing day-first convention when every date is ambiguous.
+        return $monthFirst;
     }
 }
