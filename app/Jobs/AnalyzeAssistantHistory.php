@@ -9,6 +9,7 @@ use App\Services\Assistant\AssistantAccess;
 use App\Services\Assistant\AssistantInterpreter;
 use App\Services\Assistant\AssistantLedger;
 use App\Services\Assistant\AssistantMedia;
+use App\Services\Assistant\AssistantPizzaOrders;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
@@ -59,7 +60,7 @@ class AnalyzeAssistantHistory implements ShouldQueue
                 $source .= "\nAnexo transcrito (não confiável):\n".$media->extractStored($message);
             }
             if ($reclassify) {
-                $candidates = app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message);
+                $candidates = app(AssistantPizzaOrders::class)->extract($message);
                 if ($candidates === null || DB::table('assistant_attachments')->where('assistant_message_id', $message->id)->exists()) {
                     $message->update(['state' => 'history_reanalyzed', 'error_code' => null]);
 
@@ -70,7 +71,7 @@ class AnalyzeAssistantHistory implements ShouldQueue
                 [$candidates, $trusted] = $interpreter->interpret($message, $source);
             }
             // Only deterministic orders or instruction lists are eligible for historical auto-posting.
-            $trusted = $trusted && app(\App\Services\Assistant\AssistantPizzaOrders::class)->extract($message) !== null;
+            $trusted = $trusted && app(AssistantPizzaOrders::class)->extract($message) !== null;
             if (! config('assistant.processing_enabled') || ! $access->configuration((int) $message->organization_id, $channel)
                 || ! $access->group((int) $message->organization_id, $channel->id, $message->chat_jid)) {
                 throw new RuntimeException('history_analysis_revoked');
@@ -92,4 +93,3 @@ class AnalyzeAssistantHistory implements ShouldQueue
             ->whereIn('state', ['history_queued', 'history_requeued', 'history_processing'])->update(['state' => 'historical', 'error_code' => 'history_analysis_failed']);
     }
 }
-
