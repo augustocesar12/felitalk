@@ -6,6 +6,7 @@ use App\Models\AssistantChannel;
 use App\Services\Assistant\AssistantAccess;
 use App\Services\Assistant\AssistantEnvelope;
 use App\Services\Assistant\AssistantIngress;
+use App\Services\Assistant\AssistantIngressDiagnostics;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -26,10 +27,14 @@ final class AssistantWebhookController extends Controller
             abort(401);
         }
         if (! $access->usableChannel($instance)) {
+            AssistantIngressDiagnostics::rejected((int) $instance->id, 'channel_unusable');
             return response()->json(['ignored' => true]);
         }
         if ($event = AssistantEnvelope::parse($request->all(), (string) $instance->bot_jid)) {
             $ingress->accept($instance, $event);
+        } else {
+            AssistantIngressDiagnostics::rejected((int) $instance->id, 'envelope_rejected',
+                AssistantIngressDiagnostics::envelopeSummary($request->all()));
         }
 
         return response()->json(['ok' => true]);
