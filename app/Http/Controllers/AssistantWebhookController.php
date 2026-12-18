@@ -31,11 +31,12 @@ final class AssistantWebhookController extends Controller
 
             return response()->json(['ignored' => true]);
         }
-        if ($event = AssistantEnvelope::parse($request->all(), (string) $instance->bot_jid)) {
+        $reason = null;
+        if ($event = AssistantEnvelope::parse($request->all(), (string) $instance->bot_jid, $reason)) {
             $ingress->accept($instance, $event);
         } else {
             AssistantIngressDiagnostics::rejected((int) $instance->id, 'envelope_rejected',
-                AssistantIngressDiagnostics::envelopeSummary($request->all()));
+                ['parser_reason' => $reason] + AssistantIngressDiagnostics::envelopeSummary($request->all()));
         }
 
         return response()->json(['ok' => true]);
