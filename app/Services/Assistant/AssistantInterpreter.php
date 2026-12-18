@@ -8,6 +8,7 @@ use App\Models\AssistantMessage;
 use App\Models\Organization;
 use App\Services\AI\AIProviderRegistry;
 use App\Services\Billing\CommercialEntitlementService;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 final class AssistantInterpreter
@@ -60,7 +61,7 @@ final class AssistantInterpreter
     public function interpret(AssistantMessage $message, string $source): array
     {
         $pizza = app(AssistantPizzaOrders::class)->extract($message);
-        if ($pizza !== null && ! $message->media && ! \Illuminate\Support\Facades\DB::table('assistant_attachments')
+        if ($pizza !== null && ! $message->media && ! DB::table('assistant_attachments')
             ->where('organization_id', $message->organization_id)->where('assistant_message_id', $message->id)->exists()) {
             return [$pizza, true];
         }
@@ -101,4 +102,3 @@ PROMPT;
         return [$rows, $trusted];
     }
 }
-
