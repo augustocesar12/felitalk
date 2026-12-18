@@ -93,4 +93,3 @@ class AnalyzeAssistantHistory implements ShouldQueue
             ->whereIn('state', ['history_queued', 'history_requeued', 'history_processing'])->update(['state' => 'historical', 'error_code' => 'history_analysis_failed']);
     }
 }
-
