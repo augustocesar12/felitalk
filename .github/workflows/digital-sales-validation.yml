@@ -38,8 +38,3 @@ jobs:
           cp .env.example .env
           php artisan key:generate
       - run: php artisan test --filter=DigitalSalesTest
-      - name: Preview PHP formatting
-        if: always()
-        run: |
-          vendor/bin/pint app/Http/Controllers/Api/Mobile/MobileDigitalSalesController.php app/Http/Controllers/AsaasWebhookController.php app/Http/Controllers/DigitalIntegrationController.php app/Http/Controllers/DigitalSalesController.php app/Services/DigitalSales/DigitalAsaasService.php routes/digital-api.php tests/Feature/DigitalSalesTest.php
-          git diff -- app/Http/Controllers/Api/Mobile/MobileDigitalSalesController.php app/Http/Controllers/AsaasWebhookController.php app/Http/Controllers/DigitalIntegrationController.php app/Http/Controllers/DigitalSalesController.php app/Services/DigitalSales/DigitalAsaasService.php routes/digital-api.php tests/Feature/DigitalSalesTest.php

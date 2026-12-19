@@ -2,17 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendDigitalAccessEmail;
 use App\Models\Department;
 use App\Models\DigitalAccessGrant;
-use App\Models\Organization;
 use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
-use App\Services\DigitalSales\DigitalCatalogService;
+use App\Models\Organization;
 use App\Services\DigitalSales\DigitalAsaasService;
-use App\Jobs\SendDigitalAccessEmail;
+use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\Features\EntitlementService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\View\View;
@@ -37,7 +38,7 @@ class DigitalSalesController extends Controller
         $id = $this->organizationId($request);
 
         return view('digital-sales.index', [
-            'knowledge' => \Illuminate\Support\Facades\DB::table('digital_knowledge_entries')
+            'knowledge' => DB::table('digital_knowledge_entries')
                 ->where('organization_id', $id)->orderBy('id')->get(),
             'departments' => Department::where('organization_id', $id)->where('payment_enabled', true)
                 ->where('payment_provider', 'asaas')->get()->filter(fn ($department) => $department->paymentProviderIsValidated()),
@@ -52,7 +53,7 @@ class DigitalSalesController extends Controller
         $id = $this->organizationId($request);
         $data = $request->validate(['question' => ['required', 'string', 'max:255'],
             'answer' => ['required', 'string', 'max:10000']]);
-        \Illuminate\Support\Facades\DB::table('digital_knowledge_entries')->insert([
+        DB::table('digital_knowledge_entries')->insert([
             'organization_id' => $id, 'question' => $data['question'], 'answer' => $data['answer'],
             'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
         ]);
@@ -63,7 +64,7 @@ class DigitalSalesController extends Controller
     public function toggleKnowledge(Request $request, int $entry): RedirectResponse
     {
         $id = $this->organizationId($request);
-        $query = \Illuminate\Support\Facades\DB::table('digital_knowledge_entries')->where('organization_id', $id)->where('id', $entry);
+        $query = DB::table('digital_knowledge_entries')->where('organization_id', $id)->where('id', $entry);
         $record = $query->first();
         abort_unless($record, 404);
         $query->update(['is_active' => ! $record->is_active, 'updated_at' => now()]);
@@ -135,7 +136,7 @@ class DigitalSalesController extends Controller
         $sale = DigitalOrder::where('organization_id', $id)->findOrFail($order);
         abort_unless($sale->status === 'paid', 409);
         // A new email can be requested after the previous signed links expire.
-        \Illuminate\Support\Facades\DB::transaction(function () use ($sale) {
+        DB::transaction(function () use ($sale) {
             $locked = DigitalOrder::whereKey($sale->id)->lockForUpdate()->firstOrFail();
             $locked->update(['access_email_sent_at' => null]);
             SendDigitalAccessEmail::dispatch($locked->id)->afterCommit();

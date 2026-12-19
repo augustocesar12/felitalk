@@ -67,6 +67,7 @@ class DigitalIntegrationController extends Controller
                 ->where('integration_key', $requestKey)->first();
             if ($existing) {
                 abort_unless(hash_equals((string) $existing->request_fingerprint, $fingerprint), 409);
+
                 return $existing;
             }
             $order = $catalog->createOrder((int) $client->organization_id, null, [

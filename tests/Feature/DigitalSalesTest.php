@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Jobs\SendDigitalAccessEmail;
 use App\Models\Department;
 use App\Models\DigitalAccessGrant;
-use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Models\Organization;
 use App\Models\User;

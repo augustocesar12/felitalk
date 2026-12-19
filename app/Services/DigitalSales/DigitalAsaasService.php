@@ -48,6 +48,7 @@ final readonly class DigitalAsaasService
             throw new RuntimeException('Departamento inválido.');
         }
         $settings = $this->settings($department);
+
         return Cache::lock('digital-charge:'.$order->id, 90)->block(5, function () use ($order, $department, $document, $settings) {
             $order->refresh();
             if ($order->provider_payment_id) {
@@ -136,6 +137,7 @@ final readonly class DigitalAsaasService
                 if (in_array($status, ['REFUNDED', 'REFUND_REQUESTED', 'REFUND_IN_PROGRESS', 'CHARGEBACK_REQUESTED', 'CHARGEBACK_DISPUTE', 'AWAITING_CHARGEBACK_REVERSAL'], true)) {
                     $locked->update(['status' => 'reversed']);
                     DigitalAccessGrant::where('digital_order_id', $locked->id)->whereNull('revoked_at')->update(['revoked_at' => now()]);
+
                     return;
                 }
                 if (! in_array($status, ['CONFIRMED', 'RECEIVED'], true) || $locked->status === 'reversed') {
