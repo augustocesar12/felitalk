@@ -61,3 +61,16 @@ O gateway implementado nesta etapa é Asaas. InfinitePay e Meta seguem como
 integrações futuras. A configuração Evolution usa os canais existentes do FeliTalk.
 A implantação de um fluxo de atendimento completo com IA e transcrição exige
 homologação do fluxo chamador e das credenciais da empresa.
+
+### Interpretação com IA
+
+Importe também digital-sales-interpretation-1.0.0.json. Configure as duas URLs
+do FeliTalk e o Client ID nos nós Catálogo e Respostas. Selecione a credencial
+Header Auth do FeliTalk nesses nós e uma credencial Authorization Bearer da
+OpenAI no nó OpenAI. O chamador fornece message_text, incluindo a transcrição
+de áudio obtida no fluxo existente. A saída contém intenção, IDs válidos,
+resposta sugerida e indicação de atendimento humano.
+
+O chamador deve tratar falhas HTTP e indisponibilidade de IA como encaminhamento
+humano. Confirme produtos e dados com o comprador antes de chamar o subworkflow
+de pedido. Configure os webhooks de atendimento pelo registro existente no painel.

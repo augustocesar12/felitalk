@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Department;
 use App\Models\DigitalAccessGrant;
+use App\Models\Organization;
 use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Services\DigitalSales\DigitalCatalogService;
@@ -23,7 +24,7 @@ class DigitalSalesController extends Controller
     {
         $user = $request->user();
         abort_unless($user && $user->isAdmin() && $user->organization_id, 403);
-        $organization = $user->organization;
+        $organization = Organization::find($user->organization_id);
         abort_unless($organization && $organization->is_active
             && $organization->isCommerciallyAuthorized()
             && app(EntitlementService::class)->allows($organization, 'digital_sales'), 403);

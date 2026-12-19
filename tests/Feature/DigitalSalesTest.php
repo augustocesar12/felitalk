@@ -9,7 +9,6 @@ use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Models\Organization;
 use App\Models\User;
-use App\Services\DigitalSales\DigitalAsaasService;
 use App\Services\DigitalSales\DigitalCatalogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
