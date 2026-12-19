@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Mobile;
 
 use App\Http\Controllers\Controller;
+use App\Models\ConversationMessage;
 use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Services\DigitalSales\DigitalAutomationSettings;
@@ -19,7 +20,7 @@ class MobileDigitalChatSaleController extends Controller
         $orders = DigitalOrder::where('organization_id', $chat->organization_id)
             ->where('conversation_id', $chat->id)->where('contact_id', $chat->contact_id)
             ->latest('id')->limit(20)->get(['id', 'status', 'total_cents', 'access_message_id']);
-        $messages = \App\Models\ConversationMessage::where('organization_id', $chat->organization_id)
+        $messages = ConversationMessage::where('organization_id', $chat->organization_id)
             ->whereIn('id', $orders->pluck('access_message_id')->filter())->pluck('status', 'id');
 
         return response()->json([

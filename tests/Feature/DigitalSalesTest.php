@@ -3,12 +3,18 @@
 namespace Tests\Feature;
 
 use App\Jobs\SendDigitalAccessEmail;
+use App\Jobs\SendDigitalChatAccess;
+use App\Models\Contact;
+use App\Models\Conversation;
 use App\Models\Department;
 use App\Models\DigitalAccessGrant;
 use App\Models\DigitalProduct;
 use App\Models\Organization;
 use App\Models\User;
+use App\Models\WhatsappInstance;
+use App\Services\DigitalSales\DigitalAutomationSettings;
 use App\Services\DigitalSales\DigitalCatalogService;
+use App\Services\DigitalSales\DigitalChatSaleService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -39,7 +45,7 @@ class DigitalSalesTest extends TestCase
     {
         $org = $this->organization();
         $other = $this->organization();
-        $settings = app(\App\Services\DigitalSales\DigitalAutomationSettings::class);
+        $settings = app(DigitalAutomationSettings::class);
         $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
 
         $this->assertFalse($settings->enabled($org));
@@ -60,6 +66,36 @@ class DigitalSalesTest extends TestCase
         $this->assertNull($order->buyer_email);
         $this->assertSame('pending', $order->status);
         $this->assertDatabaseCount('digital_access_grants', 0);
+    }
+
+    public function test_chat_confirmation_creates_access_and_queues_one_message(): void
+    {
+        Queue::fake();
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $department = Department::create(['organization_id' => $org->id, 'name' => 'Atendimento',
+            'slug' => 'atendimento', 'is_default' => true, 'is_active' => true]);
+        $instance = WhatsappInstance::create(['organization_id' => $org->id, 'name' => 'Canal',
+            'provider' => 'evolution_go', 'instance_key' => 'digital-test', 'base_url' => 'https://example.test',
+            'api_key' => 'test', 'status' => 'connected', 'is_active' => true]);
+        $contact = Contact::create(['organization_id' => $org->id, 'name' => 'Cliente',
+            'phone' => '5511999999999']);
+        $chat = Conversation::create(['organization_id' => $org->id,
+            'whatsapp_instance_id' => $instance->id, 'contact_id' => $contact->id,
+            'current_department_id' => $department->id, 'status' => 'open', 'origin' => 'whatsapp']);
+        $product = $this->product($org);
+        $sales = app(DigitalChatSaleService::class);
+        $order = $sales->create($user, $chat, [$product->id], 'test-request-key-123');
+        $this->assertNull($order->buyer_email);
+        $this->assertDatabaseCount('digital_access_grants', 0);
+
+        $paid = $sales->confirm($user, $chat, $order->id, 'Pix conferido');
+        $again = $sales->confirm($user, $chat, $order->id, 'Pix conferido');
+        $this->assertSame('paid', $paid->status);
+        $this->assertSame($paid->access_message_id, $again->access_message_id);
+        $this->assertDatabaseCount('digital_access_grants', 1);
+        $this->assertDatabaseHas('digital_orders', ['id' => $order->id, 'payment_confirmed_by' => $user->id]);
+        Queue::assertPushed(SendDigitalChatAccess::class, 1);
     }
 
     public function test_upload_reserves_quota_and_stores_private_tenant_key(): void
