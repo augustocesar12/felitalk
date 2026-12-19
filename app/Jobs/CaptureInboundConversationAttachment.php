@@ -34,13 +34,13 @@ class CaptureInboundConversationAttachment implements ShouldQueue
         $tenantContext->run($this->organizationId, function () use ($service): void {
             $message = ConversationMessage::query()
                 ->where('organization_id', $this->organizationId)
-                ->where('direction', 'inbound')
                 ->whereHas('conversation', fn ($query) => $query->where('organization_id', $this->organizationId))
                 ->where(fn ($query) => $query->whereNull('whatsapp_instance_id')
                     ->orWhereHas('whatsappInstance', fn ($instance) => $instance->where('organization_id', $this->organizationId)))
                 ->find($this->messageId);
 
-            if (! $message) {
+            if (! $message || ($message->direction !== 'inbound'
+                && ! ($message->direction === 'outbound' && data_get($message->payload, 'source') === 'whatsapp_external'))) {
                 return;
             }
             if ($message->whatsappInstance && ! app(MessagingAccessPolicy::class)->allows($message->whatsappInstance)) {

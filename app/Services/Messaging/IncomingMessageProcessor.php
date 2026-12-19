@@ -14,6 +14,7 @@ use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\ConversationService;
 use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\ExternalWhatsAppMessageService;
 use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
@@ -40,6 +41,12 @@ class IncomingMessageProcessor
     public function process(ConversationMessage $message, array $messageData): void
     {
         $this->attachmentService->queueInboundCapture($message);
+
+        if (ExternalWhatsAppMessageService::humanHandoffActive($message->conversation()->first())) {
+            $this->notifyPortalAboutNewArrivalIfNeeded($message->conversation);
+
+            return;
+        }
         $organization = $message->conversation->organization;
         if (! $organization->hasFeature('conversations') || ($organization->settings['automation_engine'] ?? 'internal') === 'external') {
             $this->notifyPortalAboutNewArrivalIfNeeded($message->conversation);

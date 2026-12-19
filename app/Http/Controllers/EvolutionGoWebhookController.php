@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SyncEvolutionExternalMessage;
 use App\Models\Conversation;
 use App\Models\WhatsappInstance;
 use App\Services\Customers\ConversationCompanyResolver;
@@ -20,6 +21,7 @@ use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoConnectionStateService;
 use App\Services\WhatsApp\EvolutionGoProvisioningService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\ExternalWhatsAppMessageService;
 use App\Services\WhatsApp\InternalServiceFlowService;
 use App\Services\WhatsApp\KeywordRoutingService;
 use App\Services\WhatsApp\MessageService;
@@ -165,12 +167,20 @@ class EvolutionGoWebhookController extends Controller
                 ]);
             }
 
-            if ($messageData['from_me'] || $messageData['is_group']) {
-                return response()->json([
-                    'success' => true,
-                    'ignored' => true,
-                    'reason' => $messageData['from_me'] ? 'from_me' : 'group',
-                ]);
+            if ($messageData['is_group']) {
+                return response()->json(['success' => true, 'ignored' => true, 'reason' => 'group']);
+            }
+
+            if ($messageData['from_me']) {
+                if (app(ExternalWhatsAppMessageService::class)->sync($instance, $messageData)) {
+                    return response()->json(['success' => true, 'external_outbound' => true]);
+                }
+
+                // An in-flight FeliTalk send may not have persisted its provider ID yet.
+                SyncEvolutionExternalMessage::dispatch((int) $instance->organization_id, (int) $instance->id, $messageData)
+                    ->delay(now()->addSeconds(15))->afterCommit();
+
+                return response()->json(['success' => true, 'queued' => true]);
             }
 
             try {

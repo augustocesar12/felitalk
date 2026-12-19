@@ -19,12 +19,14 @@ use App\Models\StaffMember;
 use App\Models\User;
 use App\Models\WhatsappInstance;
 use App\Notifications\PortalAlertNotification;
+use App\Services\Messaging\OutboundDispatchService;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\Messaging\OutboundMessagePurpose;
 use App\Services\Messaging\OutboundMessageSource;
 use App\Services\WhatsApp\ConversationAttachmentService;
 use App\Services\WhatsApp\DepartmentSelectionService;
 use App\Services\WhatsApp\EvolutionGoService;
+use App\Services\WhatsApp\ExternalWhatsAppMessageService;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -1351,35 +1353,88 @@ class EvolutionGoWebhookTest extends TestCase
         $this->assertFalse(ConversationEvent::query()->where('event_type', 'conversation.auto_routed_department')->exists());
     }
 
-    public function test_auto_reply_is_not_sent_for_from_me_or_group_messages(): void
+    public function test_linked_device_message_is_recorded_once_and_pauses_automation(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        Http::fake();
+        $payload = $this->payload(['messageId' => 'MSG-FROM-ME', 'fromMe' => true, 'body' => 'Vou ajudar.']);
+
+        $this->postJson('/webhooks/evolution-go', $payload, $this->headers())
+            ->assertOk()->assertJson(['success' => true, 'external_outbound' => true]);
+        $this->postJson('/webhooks/evolution-go', $payload, $this->headers())
+            ->assertOk()->assertJson(['duplicate' => true]);
+
+        $this->assertDatabaseHas('conversation_messages', [
+            'organization_id' => $instance->organization_id,
+            'whatsapp_instance_id' => $instance->id,
+            'external_message_id' => 'MSG-FROM-ME',
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'status' => 'sent',
+            'body' => 'Vou ajudar.',
+        ]);
+        $conversation = Conversation::where('organization_id', $instance->organization_id)->firstOrFail();
+        $this->assertTrue($conversation->requires_human);
+        $this->assertFalse($conversation->bot_enabled);
+        $this->assertTrue(ExternalWhatsAppMessageService::humanHandoffActive($conversation));
+        $this->assertSame(1, ConversationMessage::count());
+        $automated = app(OutboundIntentService::class)->createSystemText(
+            $conversation, 'Resposta automática', OutboundMessageSource::Automation, OutboundMessagePurpose::Routing,
+        );
+        app(OutboundDispatchService::class)->dispatch($automated);
+        $this->assertSame('suppressed', $automated->fresh()->status);
+        Http::assertNothingSent();
+    }
+
+    public function test_linked_device_echo_does_not_duplicate_a_felitalk_message(): void
+    {
+        $instance = $this->createWhatsappInstance();
+        $this->postJson('/webhooks/evolution-go', $this->payload(), $this->headers())->assertOk();
+        $conversation = Conversation::where('organization_id', $instance->organization_id)->firstOrFail();
+        ConversationMessage::create([
+            'organization_id' => $instance->organization_id,
+            'conversation_id' => $conversation->id,
+            'whatsapp_instance_id' => $instance->id,
+            'external_message_id' => 'PANEL-ECHO',
+            'direction' => 'outbound',
+            'sender_type' => 'attendant',
+            'message_type' => 'text',
+            'body' => 'Resposta do painel',
+            'status' => 'sent',
+        ]);
+        $count = ConversationMessage::where('direction', 'outbound')->count();
+
+        $this->postJson('/webhooks/evolution-go', $this->payload([
+            'messageId' => 'PANEL-ECHO', 'fromMe' => true, 'body' => 'Resposta do painel',
+        ]), $this->headers())->assertOk()->assertJson(['duplicate' => true]);
+        $this->assertSame($count, ConversationMessage::where('direction', 'outbound')->count());
+    }
+
+    public function test_native_linked_device_uses_chat_recipient_instead_of_own_sender(): void
+    {
+        $parsed = app(EvolutionGoService::class)->parseIncomingMessage([
+            'instanceId' => 'school-main',
+            'data' => [
+                'Info' => [
+                    'ID' => 'NATIVE-OUT', 'IsFromMe' => true,
+                    'Sender' => '5511888888888@s.whatsapp.net',
+                    'Chat' => '5511999999999@s.whatsapp.net',
+                ],
+                'Message' => ['conversation' => 'Olá'],
+            ],
+        ]);
+        $this->assertTrue($parsed['from_me']);
+        $this->assertSame('5511999999999', $parsed['phone']);
+    }
+
+    public function test_group_messages_are_still_ignored(): void
     {
         $this->createWhatsappInstance();
-
         Http::fake();
-
         $this->postJson('/webhooks/evolution-go', $this->payload([
-            'messageId' => 'MSG-FROM-ME',
-            'fromMe' => true,
-        ]), $this->headers())->assertOk()
-            ->assertJson([
-                'success' => true,
-                'ignored' => true,
-                'reason' => 'from_me',
-            ]);
-
-        $this->postJson('/webhooks/evolution-go', $this->payload([
-            'messageId' => 'MSG-GROUP',
-            'remoteJid' => '120363123456789@g.us',
-        ]), $this->headers())->assertOk()
-            ->assertJson([
-                'success' => true,
-                'ignored' => true,
-                'reason' => 'group',
-            ]);
-
-        $this->assertSame(0, Conversation::query()->count());
-        $this->assertFalse(ConversationEvent::query()->where('event_type', 'auto_reply.sent')->exists());
-        $this->assertSame(0, ConversationMessage::query()->where('sender_type', 'system')->count());
+            'messageId' => 'MSG-GROUP', 'remoteJid' => '120363123456789@g.us',
+        ]), $this->headers())->assertOk()->assertJson(['ignored' => true, 'reason' => 'group']);
+        $this->assertSame(0, Conversation::count());
         Http::assertNothingSent();
     }
 
