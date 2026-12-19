@@ -14,11 +14,12 @@ use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\Features\EntitlementService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
-
 
 class DigitalSalesController extends Controller
 {
@@ -115,7 +116,7 @@ class DigitalSalesController extends Controller
             $data['price_cents'] = ((int) $parts[0] * 100) + (int) str_pad($parts[1] ?? '', 2, '0');
         }
         if ($data['price_cents'] < 1) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['price' => 'Informe um preço maior que zero.']);
+            throw ValidationException::withMessages(['price' => 'Informe um preço maior que zero.']);
         }
 
         return $data;
@@ -250,7 +251,7 @@ class DigitalSalesController extends Controller
                 ->where('digital_products.kind', 'file')->get()->map(fn ($file) => [
                     'name' => $file->name,
                     'url' => URL::temporarySignedRoute('digital-sales.bundle-file',
-                        \Illuminate\Support\Carbon::createFromTimestamp((int) request()->query('expires')),
+                        Carbon::createFromTimestamp((int) request()->query('expires')),
                         ['grant' => $grant, 'product' => $file->id]),
                 ]);
 

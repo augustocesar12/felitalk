@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class DigitalSalesTest extends TestCase
@@ -175,6 +176,7 @@ class DigitalSalesTest extends TestCase
         $this->assertSame('reversed', $order->fresh()->status);
         $this->assertNotNull(DigitalAccessGrant::firstOrFail()->revoked_at);
     }
+
     public function test_bundle_sells_at_its_own_price_and_grants_only_its_files(): void
     {
         Storage::fake('r2');
@@ -219,15 +221,14 @@ class DigitalSalesTest extends TestCase
             $catalog->createBundle($org->id, ['name' => 'Inválido', 'price_cents' => 100],
                 [$first->id, $foreign->id]);
             $this->fail('Um arquivo de outra empresa foi aceito.');
-        } catch (\Illuminate\Validation\ValidationException $e) {
+        } catch (ValidationException $e) {
             $this->assertArrayHasKey('components', $e->errors());
         }
         $bundle = $catalog->createBundle($org->id, ['name' => 'Combo', 'price_cents' => 3000],
             [$first->id, $second->id]);
         $catalog->createOrder($org->id, null, ['name' => 'Cliente'], [$bundle->id]);
         $third = $this->product($org);
-        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $this->expectException(ValidationException::class);
         $catalog->updateProduct($org->id, $bundle->id, ['name' => 'Combo'], [$first->id, $third->id]);
     }
-
 }

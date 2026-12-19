@@ -7,9 +7,11 @@ use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Services\Storage\StorageQuotaService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
@@ -96,7 +98,7 @@ final readonly class DigitalCatalogService
         $found = DigitalProduct::where('organization_id', $organizationId)->where('kind', 'file')
             ->where('is_active', true)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
         if (count($ids) < 2 || $found->count() !== count($ids)) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'components' => 'Selecione pelo menos dois arquivos ativos desta empresa.',
             ]);
         }
@@ -120,7 +122,7 @@ final readonly class DigitalCatalogService
                     $used = DB::table('digital_order_items')->where('digital_product_id', $productId)->exists()
                         || DB::table('digital_access_grants')->where('digital_product_id', $productId)->exists();
                     if ($used) {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
+                        throw ValidationException::withMessages([
                             'components' => 'A composição de um combo já utilizado não pode ser alterada. Cadastre um novo combo.',
                         ]);
                     }
@@ -128,7 +130,7 @@ final readonly class DigitalCatalogService
                     $product->components()->sync($this->positions($ids));
                 }
             }
-            $product->update(\Illuminate\Support\Arr::only($data, ['name', 'description', 'price_cents', 'is_active']));
+            $product->update(Arr::only($data, ['name', 'description', 'price_cents', 'is_active']));
 
             return $product;
         });
