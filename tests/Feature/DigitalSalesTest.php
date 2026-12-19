@@ -175,4 +175,59 @@ class DigitalSalesTest extends TestCase
         $this->assertSame('reversed', $order->fresh()->status);
         $this->assertNotNull(DigitalAccessGrant::firstOrFail()->revoked_at);
     }
+    public function test_bundle_sells_at_its_own_price_and_grants_only_its_files(): void
+    {
+        Storage::fake('r2');
+        $org = $this->organization();
+        $first = $this->product($org);
+        $second = DigitalProduct::create(['organization_id' => $org->id, 'kind' => 'file',
+            'name' => 'Segundo PDF', 'price_cents' => 1800, 'storage_disk' => 'r2',
+            'storage_path' => 'test/second.pdf', 'size_bytes' => 4, 'is_active' => true]);
+        $other = $this->product($this->organization());
+        Storage::disk('r2')->put('test/book.pdf', '%PDF first');
+        Storage::disk('r2')->put('test/second.pdf', '%PDF second');
+        $catalog = app(DigitalCatalogService::class);
+        $bundle = $catalog->createBundle($org->id, ['name' => 'Combo', 'price_cents' => 3000],
+            [$first->id, $second->id]);
+        $order = $catalog->createOrder($org->id, null,
+            ['name' => 'Cliente', 'email' => 'cliente@example.test'], [$bundle->id]);
+        $this->assertSame(3000, $order->total_cents);
+        $this->assertCount(1, $order->items);
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $grant = $catalog->grantCourtesy($org->id, $user->id, $bundle->id, 'a@example.test', 'Teste', null);
+        $expires = now()->addMinutes(10);
+        $url = URL::temporarySignedRoute('digital-sales.download', $expires, ['grant' => $grant->public_id]);
+        $this->get($url)->assertOk()->assertSee('Segundo PDF');
+        $fileUrl = URL::temporarySignedRoute('digital-sales.bundle-file', $expires,
+            ['grant' => $grant->public_id, 'product' => $second->id]);
+        $this->get($fileUrl)->assertOk();
+        $foreignUrl = URL::temporarySignedRoute('digital-sales.bundle-file', $expires,
+            ['grant' => $grant->public_id, 'product' => $other->id]);
+        $this->get($foreignUrl)->assertNotFound();
+        $grant->update(['revoked_at' => now()]);
+        $this->get($fileUrl)->assertStatus(410);
+    }
+
+    public function test_bundle_components_are_tenant_scoped_and_frozen_after_use(): void
+    {
+        $org = $this->organization();
+        $first = $this->product($org);
+        $second = $this->product($org);
+        $foreign = $this->product($this->organization());
+        $catalog = app(DigitalCatalogService::class);
+        try {
+            $catalog->createBundle($org->id, ['name' => 'Inválido', 'price_cents' => 100],
+                [$first->id, $foreign->id]);
+            $this->fail('Um arquivo de outra empresa foi aceito.');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->assertArrayHasKey('components', $e->errors());
+        }
+        $bundle = $catalog->createBundle($org->id, ['name' => 'Combo', 'price_cents' => 3000],
+            [$first->id, $second->id]);
+        $catalog->createOrder($org->id, null, ['name' => 'Cliente'], [$bundle->id]);
+        $third = $this->product($org);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $catalog->updateProduct($org->id, $bundle->id, ['name' => 'Combo'], [$first->id, $third->id]);
+    }
+
 }

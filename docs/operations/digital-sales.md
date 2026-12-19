@@ -95,3 +95,16 @@ pedido e cobrança também exigem essa habilitação. O fluxo pai deve aplicar
 a condição antes de responder ou executar ações de vendas. Outros fluxos de
 atendimento permanecem independentes. Desabilitar a opção não desliga um
 workflow já publicado no n8n nem interrompe mensagens já enviadas.
+
+## Catálogo e combos
+
+Na tela Vendas digitais, cadastre cada PDF como produto. Em **Novo produto ou combo**,
+selecione Combo, escolha pelo menos dois PDFs ativos da empresa e informe o preço do conjunto.
+O comprador recebe um link para uma página com os arquivos individuais. Links expiram e
+respeitam a revogação do acesso. Combos reutilizam os arquivos existentes no armazenamento.
+
+É possível editar nome, descrição e preço no catálogo e editar respostas da base.
+A composição do combo pode ser alterada até o primeiro pedido ou cortesia. Depois disso,
+cadastre um novo combo para preservar o acesso contratado. A edição de produto não substitui o PDF.
+Pedidos pagos preservam os valores registrados no pedido. As tabelas oferecem busca e paginação
+local para o catálogo e para os últimos 100 pedidos e acessos.

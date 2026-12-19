@@ -33,6 +33,7 @@ final readonly class DigitalCatalogService
             return DB::transaction(function () use ($organizationId, $data, $disk, $path, $bytes) {
                 $product = DigitalProduct::create([
                     'organization_id' => $organizationId,
+                    'kind' => 'file',
                     'name' => $data['name'],
                     'description' => $data['description'] ?? null,
                     'price_cents' => $data['price_cents'],
@@ -56,6 +57,81 @@ final readonly class DigitalCatalogService
             $this->quota->release($organizationId, $bytes);
             throw $e;
         }
+    }
+
+    public function createBundle(int $organizationId, array $data, array $componentIds): DigitalProduct
+    {
+        return DB::transaction(function () use ($organizationId, $data, $componentIds) {
+            $ids = $this->validateComponents($organizationId, $componentIds);
+            $bundle = DigitalProduct::create([
+                'organization_id' => $organizationId,
+                'kind' => 'bundle',
+                'name' => $data['name'],
+                'description' => $data['description'] ?? null,
+                'price_cents' => $data['price_cents'],
+                'storage_disk' => (string) config('digital_sales.disk', 'r2'),
+                'storage_path' => '',
+                'size_bytes' => 0,
+                'is_active' => true,
+            ]);
+            $bundle->components()->sync($this->positions($ids));
+
+            return $bundle;
+        });
+    }
+
+    private function positions(array $ids): array
+    {
+        $positions = [];
+        foreach ($ids as $position => $id) {
+            $positions[$id] = ['position' => $position];
+        }
+
+        return $positions;
+    }
+
+    private function validateComponents(int $organizationId, array $componentIds): array
+    {
+        $ids = array_values(array_unique($componentIds));
+        $found = DigitalProduct::where('organization_id', $organizationId)->where('kind', 'file')
+            ->where('is_active', true)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+        if (count($ids) < 2 || $found->count() !== count($ids)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'components' => 'Selecione pelo menos dois arquivos ativos desta empresa.',
+            ]);
+        }
+
+        return $ids;
+    }
+
+    public function updateProduct(int $organizationId, int $productId, array $data, ?array $components): DigitalProduct
+    {
+        return DB::transaction(function () use ($organizationId, $productId, $data, $components) {
+            $product = DigitalProduct::where('organization_id', $organizationId)
+                ->lockForUpdate()->findOrFail($productId);
+            if ($product->isBundle() && $components !== null) {
+                $current = $product->components()->pluck('digital_products.id')->map(fn ($id) => (int) $id)->all();
+                $requested = array_map('intval', array_values($components));
+                $currentSet = $current;
+                $requestedSet = $requested;
+                sort($currentSet);
+                sort($requestedSet);
+                if ($currentSet !== $requestedSet) {
+                    $used = DB::table('digital_order_items')->where('digital_product_id', $productId)->exists()
+                        || DB::table('digital_access_grants')->where('digital_product_id', $productId)->exists();
+                    if ($used) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'components' => 'A composição de um combo já utilizado não pode ser alterada. Cadastre um novo combo.',
+                        ]);
+                    }
+                    $ids = $this->validateComponents($organizationId, $requested);
+                    $product->components()->sync($this->positions($ids));
+                }
+            }
+            $product->update(\Illuminate\Support\Arr::only($data, ['name', 'description', 'price_cents', 'is_active']));
+
+            return $product;
+        });
     }
 
     public function createOrder(int $organizationId, ?int $userId, array $buyer, array $productIds): DigitalOrder
@@ -91,18 +167,20 @@ final readonly class DigitalCatalogService
 
     public function grantCourtesy(int $organizationId, int $userId, int $productId, string $email, string $reason, ?string $expiresAt): DigitalAccessGrant
     {
-        $product = DigitalProduct::query()->where('organization_id', $organizationId)
-            ->where('is_active', true)->findOrFail($productId);
+        return DB::transaction(function () use ($organizationId, $userId, $productId, $email, $reason, $expiresAt) {
+            $product = DigitalProduct::query()->where('organization_id', $organizationId)
+                ->where('is_active', true)->lockForUpdate()->findOrFail($productId);
 
-        return DigitalAccessGrant::create([
-            'public_id' => (string) Str::uuid(),
-            'organization_id' => $organizationId,
-            'digital_product_id' => $product->id,
-            'granted_by' => $userId,
-            'buyer_email' => mb_strtolower(trim($email)),
-            'source' => 'courtesy',
-            'reason' => $reason,
-            'expires_at' => $expiresAt,
-        ]);
+            return DigitalAccessGrant::create([
+                'public_id' => (string) Str::uuid(),
+                'organization_id' => $organizationId,
+                'digital_product_id' => $product->id,
+                'granted_by' => $userId,
+                'buyer_email' => mb_strtolower(trim($email)),
+                'source' => 'courtesy',
+                'reason' => $reason,
+                'expires_at' => $expiresAt,
+            ]);
+        });
     }
 }
