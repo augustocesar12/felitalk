@@ -62,7 +62,7 @@ class AnalyzeAssistantHistory implements ShouldQueue
             if ($reclassify) {
                 $candidates = app(AssistantPizzaOrders::class)->extract($message);
                 if ($candidates === null || DB::table('assistant_attachments')->where('assistant_message_id', $message->id)->exists()) {
-                    $message->update(['state' => 'history_reanalyzed', 'error_code' => null]);
+                    $message->update(['state' => 'history_v2_analyzed', 'error_code' => null]);
 
                     return;
                 }
@@ -77,7 +77,7 @@ class AnalyzeAssistantHistory implements ShouldQueue
                 throw new RuntimeException('history_analysis_revoked');
             }
             $ledger->ingest($message, $candidates, $trusted && config('assistant.auto_post_enabled'), $reclassify);
-            $message->update(['state' => $reclassify ? 'history_reanalyzed' : 'history_analyzed', 'error_code' => null]);
+            $message->update(['state' => $reclassify ? 'history_v2_analyzed' : 'history_analyzed', 'error_code' => null]);
         } catch (Throwable) {
             $message->update(['state' => 'historical', 'error_code' => $message->error_code === 'history_media_missing' ? 'history_media_missing' : 'history_analysis_failed']);
         } finally {

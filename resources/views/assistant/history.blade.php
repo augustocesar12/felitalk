@@ -59,7 +59,7 @@
                 @if($message->error_code === 'history_media_missing')<p class="text-danger small mb-0">Mídia ausente ou não aceita.</p>@elseif($message->error_code)<p class="text-warning small mb-0">Análise não concluída; tente novamente.</p>@endif
                 @if($message->state === 'historical' && $message->historical_sender && $message->error_code !== 'history_media_missing' && $configuration->enabled && config('assistant.processing_enabled'))
                     <form method="post" action="{{ route('assistant.history.analyze', $message->id) }}" class="mt-2">@csrf<button class="btn btn-sm btn-primary">Analisar para revisão</button></form>
-                @elseif(in_array($message->state, ['history_analyzed','history_reanalyzed']))<span class="badge bg-success mt-2">Analisada</span>
+                @elseif(in_array($message->state, ['history_analyzed','history_reanalyzed','history_v2_analyzed']))<span class="badge bg-success mt-2">Analisada</span>
                 @elseif(in_array($message->state, ['history_queued','history_requeued','history_processing']))<span class="badge bg-info mt-2">Análise em andamento</span>@endif
             </div>
         @empty<p class="text-muted mb-0">Nenhuma mensagem importada.</p>@endforelse
@@ -67,4 +67,5 @@
     </div></div>
 </div>
 @endsection
+
 

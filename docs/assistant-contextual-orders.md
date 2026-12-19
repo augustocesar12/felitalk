@@ -17,3 +17,10 @@ O histórico nunca envia mensagens ao WhatsApp nem confirma pagamentos. O regist
 ## Publicação
 
 Execute as migrações antes de abrir o painel atualizado. Atualize o cache de configuração e reinicie os workers da aplicação conforme o processo de deploy. Valide primeiro em ambiente de teste com um pedido, uma receita e um pedido sem preço. Confira os registros e os totais antes de habilitar o lançamento automático.
+
+
+## Pedidos em duas linhas e listas
+
+O reconhecimento aceita sabores compostos, nomes antes ou depois dos itens e pedidos em duas linhas. Pedidos meio a meio sem sabores informados mantêm a quantidade e sinalizam o sabor pendente. Listas com nomes e quantidades são exibidas para conciliação, fora dos totais de vendas. O painel compara nomes exatos com pedidos lançados no mesmo grupo e operação. Listas repetidas são fotografias independentes e não são somadas entre si.
+
+Depois de publicar esta versão, execute a análise em lote novamente para reclassificar pendências antigas. A reanálise preserva lançamentos já publicados e registra revisões automáticas. Itens não reconhecidos continuam pendentes.

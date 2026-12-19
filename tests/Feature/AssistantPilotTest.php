@@ -267,6 +267,50 @@ final class AssistantPilotTest extends TestCase
         $this->assertDatabaseCount('assistant_record_revisions', 1);
     }
 
+    public function test_pizza_examples_recognize_compound_flavors_and_multiline_orders(): void
+    {
+        Queue::fake();
+        [$organization, $channel] = $this->fixture();
+        $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
+        $message = AssistantMessage::query()->firstOrFail();
+        $pizza = app(AssistantPizzaOrders::class);
+        foreach ([
+            "Anota na planilha por favor\n1 presunto e queijo Márcia minha mãe" => ['presunto e queijo'],
+            "José Roberto tio\n1 calabresa" => ['calabresa'],
+            'Rui 1 de calabresa e 1 de presunto e mussarela' => ['calabresa', 'presunto e mussarela'],
+            'Lucia Airton 1 de calabresa 1 de presunto e mussarela' => ['calabresa', 'presunto e mussarela'],
+            'Ketlin Renato 1 pizza feito 1/2 a 1/2' => ['Meio a meio (sabores pendentes)'],
+        ] as $body => $expected) {
+            $message->update(['body' => $body]);
+            $result = $pizza->extract($message);
+            $this->assertNotNull($result, $body);
+            $this->assertSame($expected, array_column($result[0]['items'], 'flavor'), $body);
+        }
+    }
+
+    public function test_roster_reclassification_does_not_add_sales_or_duplicate_entries(): void
+    {
+        Queue::fake();
+        [$organization, $channel] = $this->fixture();
+        $this->postJson('/api/webhooks/assistant/'.$channel->public_id, $this->payload($channel))->assertOk();
+        $message = AssistantMessage::query()->firstOrFail();
+        $message->update(['body' => "Vou enviar aqui quem já comprou as pizzas.\nAna - 3\nBruno - 1"]);
+        $ledger = app(AssistantLedger::class);
+        $ledger->ingest($message, [
+            ['kind' => 'order', 'subject' => 'Ana', 'items' => [['flavor' => null, 'quantity' => 3]]],
+            ['kind' => 'order', 'subject' => 'Bruno', 'items' => [['flavor' => null, 'quantity' => 1]]],
+        ], false);
+        $rows = app(AssistantPizzaOrders::class)->extract($message);
+        $this->assertSame('roster', $rows[0]['kind']);
+        $ledger->ingest($message, $rows, true, true);
+        $ledger->ingest($message, $rows, true, true);
+        $summary = $ledger->summary($organization->id, $message->assistant_workspace_id);
+        $this->assertEquals(0, $summary['quantity']);
+        $this->assertSame(4, $summary['rosters'][0]['total']);
+        $this->assertDatabaseHas('assistant_records', ['assistant_message_id' => $message->id, 'kind' => 'roster', 'state' => 'posted']);
+        $this->assertDatabaseHas('assistant_records', ['assistant_message_id' => $message->id, 'state' => 'void']);
+    }
+
     private function fixture(): array
     {
         $organization = Organization::query()->create(['name' => 'Assistant test', 'is_active' => true,
