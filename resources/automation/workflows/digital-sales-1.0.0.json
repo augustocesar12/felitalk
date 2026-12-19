@@ -1,0 +1,95 @@
+{
+  "name": "FeliTalk Vendas Digitais - integração",
+  "nodes": [
+    {
+      "id": "trigger",
+      "name": "Entrada do fluxo",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "prepare",
+      "name": "Configurar e validar ação",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst base = 'https://CONFIGURE-FELITALK-HOST';\nconst clientId = 'CONFIGURE-CLIENT-ID';\nif (base.includes('CONFIGURE') || clientId.includes('CONFIGURE')) throw new Error('Configure base e clientId neste nó.');\nconst root = base.replace(/\\/$/, '') + '/api/v1/integrations/digital-sales';\nlet method = 'GET', path, body = {};\nswitch (input.action) {\n  case 'catalog': path = '/catalog'; break;\n  case 'knowledge': path = '/knowledge'; break;\n  case 'order':\n    if (input.confirmed !== true || !input.idempotency_key) throw new Error('Confirmação e chave de idempotência obrigatórias.');\n    method = 'POST'; path = '/orders';\n    body = {buyer_name: input.buyer_name, buyer_email: input.buyer_email, buyer_phone: input.buyer_phone,\n      conversation_id: input.conversation_id, products: input.products};\n    break;\n  case 'charge':\n    if (input.confirmed !== true || !/^[0-9a-f-]{36}$/i.test(input.order_id || '')) throw new Error('Pedido confirmado obrigatório.');\n    method = 'POST'; path = '/orders/' + input.order_id + '/charge';\n    body = {department_id: input.department_id, document: input.document};\n    break;\n  default: throw new Error('Ação inválida.');\n}\nreturn [{json: {url: root + path, method, body, clientId, idempotencyKey: input.idempotency_key || 'read'}}];"
+      }
+    },
+    {
+      "id": "http",
+      "name": "Consultar FeliTalk",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        0
+      ],
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Client-Id",
+              "value": "={{ $json.clientId }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotencyKey }}"
+            }
+          ]
+        },
+        "sendBody": "={{ $json.method === 'POST' }}",
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Entrada do fluxo": {
+      "main": [
+        [
+          {
+            "node": "Configurar e validar ação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configurar e validar ação": {
+      "main": [
+        [
+          {
+            "node": "Consultar FeliTalk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "active": false
+}

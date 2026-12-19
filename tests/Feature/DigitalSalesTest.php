@@ -1,0 +1,117 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\SendDigitalAccessEmail;
+use App\Models\Department;
+use App\Models\DigitalAccessGrant;
+use App\Models\DigitalOrder;
+use App\Models\DigitalProduct;
+use App\Models\Organization;
+use App\Models\User;
+use App\Services\DigitalSales\DigitalAsaasService;
+use App\Services\DigitalSales\DigitalCatalogService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class DigitalSalesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function organization(): Organization
+    {
+        return Organization::create(['name' => 'Empresa '.Str::random(6), 'is_active' => true,
+            'settings' => ['feature_entitlements' => ['digital_sales' => true]]]);
+    }
+
+    private function product(Organization $organization): DigitalProduct
+    {
+        return DigitalProduct::create(['organization_id' => $organization->id, 'name' => 'Apostila',
+            'price_cents' => 2500, 'storage_disk' => 'r2', 'storage_path' => 'test/book.pdf',
+            'size_bytes' => 4, 'is_active' => true]);
+    }
+
+    public function test_upload_reserves_quota_and_stores_private_tenant_key(): void
+    {
+        Storage::fake('r2');
+        config(['digital_sales.disk' => 'r2', 'storage_quota.enabled' => false]);
+        $org = $this->organization();
+        $product = app(DigitalCatalogService::class)->createProduct($org->id,
+            ['name' => 'Apostila', 'price_cents' => 2500], UploadedFile::fake()->create('book.pdf', 1, 'application/pdf'));
+        Storage::disk('r2')->assertExists($product->storage_path);
+        $this->assertStringContainsString('/digital-products/', $product->storage_path);
+        $this->assertDatabaseHas('organization_storage_usages', ['organization_id' => $org->id, 'used_bytes' => 1024]);
+    }
+
+    public function test_manual_order_cannot_include_another_tenants_product(): void
+    {
+        $org = $this->organization();
+        $foreign = $this->product($this->organization());
+        $this->expectException(\RuntimeException::class);
+        app(DigitalCatalogService::class)->createOrder($org->id, null,
+            ['name' => 'Cliente', 'email' => 'cliente@example.test'], [$foreign->id]);
+    }
+
+    public function test_courtesy_has_no_payment_and_revoked_links_do_not_work(): void
+    {
+        Storage::fake('r2');
+        Storage::disk('r2')->put('test/book.pdf', '%PDF');
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $product = $this->product($org);
+        $grant = app(DigitalCatalogService::class)->grantCourtesy($org->id, $user->id, $product->id,
+            'Cliente@example.test', 'Cortesia comercial', null);
+        $this->assertDatabaseCount('digital_orders', 0);
+        $url = URL::temporarySignedRoute('digital-sales.download', now()->addMinutes(10), ['grant' => $grant->public_id]);
+        $this->get($url)->assertOk();
+        $grant->update(['revoked_at' => now()]);
+        $this->get($url)->assertStatus(410);
+    }
+
+    public function test_admin_cannot_revoke_foreign_grants_and_disabled_feature_is_denied(): void
+    {
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $other = $this->organization();
+        $product = $this->product($other);
+        $grant = DigitalAccessGrant::create(['public_id' => (string) Str::uuid(), 'organization_id' => $other->id,
+            'digital_product_id' => $product->id, 'buyer_email' => 'a@example.test', 'source' => 'courtesy']);
+        $this->actingAs($user)->post(route('digital-sales.grants.revoke', $grant->id))->assertNotFound();
+        $org->update(['settings' => ['feature_entitlements' => ['digital_sales' => false]]]);
+        $this->actingAs($user)->get(route('digital-sales.index'))->assertForbidden();
+    }
+
+    public function test_asaas_webhook_checks_secret_and_grants_once_then_revokes_on_refund(): void
+    {
+        Queue::fake();
+        $org = $this->organization();
+        $product = $this->product($org);
+        $order = app(DigitalCatalogService::class)->createOrder($org->id, null,
+            ['name' => 'Cliente', 'email' => 'cliente@example.test'], [$product->id]);
+        $department = Department::create(['organization_id' => $org->id, 'name' => 'Financeiro', 'slug' => 'financeiro',
+            'payment_enabled' => true, 'payment_provider' => 'asaas',
+            'payment_settings' => ['environment' => 'sandbox', 'last_test_status' => 'success', 'validated_at' => now()->toISOString()],
+            'payment_credentials' => ['api_key' => 'test-key', 'webhook_secret' => str_repeat('s', 40)]]);
+        $order->update(['payment_department_id' => $department->id, 'payment_provider' => 'asaas', 'provider_payment_id' => 'pay_test']);
+        $reference = 'digital-'.$order->public_id;
+        Http::fake(['*/payments/pay_test' => Http::sequence()
+            ->push(['id' => 'pay_test', 'externalReference' => $reference, 'value' => 25, 'status' => 'CONFIRMED'])
+            ->push(['id' => 'pay_test', 'externalReference' => $reference, 'value' => 25, 'status' => 'RECEIVED'])
+            ->push(['id' => 'pay_test', 'externalReference' => $reference, 'value' => 25, 'status' => 'REFUNDED'])]);
+        $payload = ['payment' => ['id' => 'pay_test', 'externalReference' => $reference]];
+        $this->postJson('/webhooks/asaas', $payload, ['asaas-access-token' => 'wrong'])->assertForbidden();
+        $this->postJson('/webhooks/asaas', $payload, ['asaas-access-token' => str_repeat('s', 40)])->assertOk();
+        $this->postJson('/webhooks/asaas', $payload, ['asaas-access-token' => str_repeat('s', 40)])->assertOk();
+        $this->assertDatabaseCount('digital_access_grants', 1);
+        Queue::assertPushed(SendDigitalAccessEmail::class, 1);
+        $this->postJson('/webhooks/asaas', $payload, ['asaas-access-token' => str_repeat('s', 40)])->assertOk();
+        $this->assertSame('reversed', $order->fresh()->status);
+        $this->assertNotNull(DigitalAccessGrant::firstOrFail()->revoked_at);
+    }
+}

@@ -1,0 +1,63 @@
+# Vendas de materiais digitais
+
+## Escopo inicial
+
+O módulo usa o catálogo e o armazenamento privado existentes do FeliTalk. O prefixo
+é isolado por UUID de armazenamento da organização e os bytes entram na quota.
+A implementação usa o bucket configurado no disco Laravel, sem criar buckets físicos.
+O cadastro de produtos, respostas aprovadas e gestão financeira ficam no painel web.
+O aplicativo oferece pedidos manuais, cobrança, cortesias e consulta de catálogo.
+
+## Ativação
+
+1. Publique o catálogo de entitlement digital_sales no ERPRO e contrate/libere a
+   capacidade para a organização. A licença precisa estar sincronizada no FeliTalk.
+   Não existe liberação automática para todas as empresas.
+2. Configure o disco privado r2 e a quota de armazenamento. DIGITAL_SALES_DISK
+   usa r2 por padrão. Ajuste limites de upload do PHP e Nginx para o tamanho dos PDFs.
+3. Configure e valide a conta Asaas no departamento existente. Configure um segredo
+   de webhook de pelo menos 32 caracteres. O webhook já utilizado pelo departamento
+   em /webhooks/asaas reconhece referências digital-. O endpoint alternativo é
+   /api/webhooks/digital-sales/asaas. Use os mesmos eventos de pagamento e estorno.
+4. Configure o envio de e-mail e a fila Laravel. O comprador recebe links temporários
+   após confirmação do Asaas. O portal /digital-portal/empresa/{id} permite solicitar
+   um novo acesso por e-mail. A cortesia gera acesso sem cobrança.
+5. Cadastre os PDFs e respostas no menu Vendas digitais. O link de cortesia pode
+   ser copiado pelo administrador. Não use telefone como senha do PDF.
+6. Para o app, mantenha a permissão mobile.access e o acesso móvel existentes.
+   A navegação de agenda continua dependente do entitlement da agenda.
+
+## n8n
+
+Importe resources/automation/workflows/digital-sales-1.0.0.json como subworkflow.
+No nó de configuração, informe a origem HTTPS do FeliTalk e o Client ID da aplicação
+de integração. No nó HTTP, selecione uma credencial Header Auth com nome Authorization
+e valor Bearer seguido do segredo. Crie a aplicação no painel de automações da empresa,
+com read e, apenas se necessário, digital:write. Nunca coloque o segredo no JSON.
+
+O subworkflow recebe action com catalog, knowledge, order ou charge. Para order,
+envie confirmed=true, idempotency_key estável, buyer_name, buyer_email, products
+com IDs do catálogo e conversation_id opcional. Para charge, envie confirmed=true,
+order_id (public_id retornado), department_id e document. Use o mesmo identificador
+de idempotência para repetir o mesmo pedido. O backend valida organização, valores
+e permissões. O subworkflow não envia mensagens e não recebe webhooks de pagamento.
+
+No fluxo de atendimento existente, consulte catálogo e respostas antes de chamar
+a IA. Use a transcrição existente para áudios e solicite confirmação explícita
+antes de criar pedidos. Respostas da base são dados de referência. Se faltar uma
+resposta, encaminhe para uma pessoa. Nunca permita que o modelo escolha preço,
+empresa, credenciais ou confirme pagamento. Configure no n8n a retenção de dados
+sensíveis de execução. O perfil do catálogo permanece em rascunho até homologação.
+A ativação e o vínculo do webhook de atendimento continuam pelo painel existente.
+
+## Validação
+
+Execute php artisan test --filter=DigitalSalesTest. Valide em sandbox o pagamento,
+o estorno, a repetição de webhooks, o envio de e-mail e o download. Teste também
+cota, exclusão de organização e expiração de links. Nenhum pagamento real ou
+publicação em produção é efetuado pela migração.
+
+O gateway implementado nesta etapa é Asaas. InfinitePay e Meta seguem como
+integrações futuras. A configuração Evolution usa os canais existentes do FeliTalk.
+A implantação de um fluxo de atendimento completo com IA e transcrição exige
+homologação do fluxo chamador e das credenciais da empresa.

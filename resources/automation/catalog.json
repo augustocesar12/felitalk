@@ -116,6 +116,41 @@
       },
       "release_notes": "Roteamento e transferência por departamento; não exige agenda. Workflow e contrato operacional aguardam homologação.",
       "artifact": null
+    },
+    {
+      "slug": "digital_sales",
+      "title": "Vendas de materiais digitais",
+      "version": "1.0.0",
+      "status": "draft",
+      "niches": [
+        "apostilas_digitais"
+      ],
+      "required_entitlements": [
+        "attendance",
+        "automation",
+        "digital_sales"
+      ],
+      "optional_entitlements": [
+        "ai",
+        "audio_transcription",
+        "payments"
+      ],
+      "events": [
+        "message.received",
+        "message.transcribed"
+      ],
+      "engine": "external",
+      "parameters": {
+        "mode": {
+          "type": "enum",
+          "values": [
+            "shadow",
+            "assisted"
+          ]
+        }
+      },
+      "artifact": null,
+      "release_notes": "Subfluxo de integração em resources/automation/workflows/digital-sales-1.0.0.json. Importação e homologação manuais."
     }
   ]
 }

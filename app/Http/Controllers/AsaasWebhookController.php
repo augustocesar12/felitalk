@@ -12,6 +12,9 @@ class AsaasWebhookController extends Controller
 {
     public function handle(Request $request, AsaasService $asaas): JsonResponse
     {
+        if (str_starts_with((string) $request->input('payment.externalReference', ''), 'digital-')) {
+            return app(DigitalAsaasWebhookController::class)($request, app(\App\Services\DigitalSales\DigitalAsaasService::class));
+        }
         $providerId = trim((string) $request->input('payment.id'));
         $externalReference = trim((string) $request->input('payment.externalReference'));
         if ($providerId === '' && $externalReference === '') {

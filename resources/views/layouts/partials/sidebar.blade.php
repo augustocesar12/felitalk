@@ -100,6 +100,13 @@
             @endif
         @endif
 
+        @if($user?->isAdmin() && $organization && app(\App\Services\Features\EntitlementService::class)->allows($organization, 'digital_sales'))
+            <div class="nav-section-label">Vendas</div>
+            <a href="{{ route('digital-sales.index') }}" class="sidebar-link {{ request()->routeIs('digital-sales.*') ? 'active' : '' }}">
+                <i class="bi bi-file-earmark-pdf"></i><span>Vendas digitais</span>
+            </a>
+        @endif
+
         @if($canAccessTickets || $canAccessInventory || $canAccessEventSales || $canAccessManualEventSales)
             <div class="nav-section-label">Aplicativos</div>
             @if($canAccessTickets)

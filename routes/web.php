@@ -67,6 +67,7 @@ use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/embed.php';
 require __DIR__.'/platform.php';
+require __DIR__.'/digital-sales.php';
 
 Route::get('/', function () {
     if (auth()->guest()) {
@@ -421,3 +422,5 @@ Route::middleware(['auth', 'verified', 'tenant'])->group(function () {
             ->middleware('throttle:5,1')->name('disconnect-meta');
     });
 });
+
+require __DIR__.'/digital-portal.php';
