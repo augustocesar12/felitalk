@@ -50,7 +50,6 @@ final class OutboundDispatchService
             return;
         }
 
-
         try {
             $decision = $this->governor->evaluate($intent);
         } catch (Throwable $exception) {
