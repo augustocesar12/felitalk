@@ -1,0 +1,40 @@
+name: Digital sales validation
+on:
+  pull_request:
+    paths:
+      - 'app/**/Digital*'
+      - 'app/**/MobileDigitalSalesController.php'
+      - 'app/**/SendDigital*'
+      - 'app/Services/Storage/AttachmentDeletionService.php'
+      - 'app/Console/Commands/StorageReconcileCommand.php'
+      - 'database/migrations/*digital_sales*'
+      - 'routes/digital-*.php'
+      - 'tests/Feature/DigitalSalesTest.php'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  digital-sales:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      EVENT_ENGINE_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, zip
+          coverage: none
+      - run: |
+          composer install --no-interaction --prefer-dist
+          cp .env.example .env
+          php artisan key:generate
+      - run: php artisan test --filter=DigitalSalesTest

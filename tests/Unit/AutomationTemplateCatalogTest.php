@@ -11,7 +11,8 @@ final class AutomationTemplateCatalogTest extends TestCase
     {
         $catalog = app(AutomationTemplateCatalog::class);
         $profiles = $catalog->profiles();
-        $this->assertCount(2, $profiles);
+        $this->assertCount(3, $profiles);
+        $this->assertSame('digital_sales', $catalog->profiles('apostilas_digitais')[0]['slug']);
         $this->assertSame($catalog->profiles('barbearia'), $catalog->profiles('manicure'));
         $this->assertSame($catalog->profiles('barbearia'), $catalog->profiles('salao'));
         $this->assertSame('department_triage', $catalog->profiles('contabilidade')[0]['slug']);

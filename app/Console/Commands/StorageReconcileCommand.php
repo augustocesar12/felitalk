@@ -39,6 +39,9 @@ class StorageReconcileCommand extends Command
                 $calculated = (int) ConversationAttachment::query()
                     ->where('organization_id', $organization->id)
                     ->sum('file_size');
+                if (Schema::hasTable('digital_products')) {
+                    $calculated += (int) DB::table('digital_products')->where('organization_id', $organization->id)->sum('size_bytes');
+                }
                 $pendingDeletion = $quotaService->pendingDeletionBytes((int) $organization->id);
                 $calculated += $pendingDeletion;
                 if (Schema::hasTable('assistant_attachments')) {

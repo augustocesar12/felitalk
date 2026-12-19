@@ -22,7 +22,7 @@ use Illuminate\Validation\ValidationException;
 
 class PlatformAutomationController extends Controller
 {
-    private const PERMISSIONS = ['read', 'messages:send', 'crm:write'];
+    private const PERMISSIONS = ['read', 'messages:send', 'crm:write', 'digital:write'];
 
     public function index(AutomationEndpointPolicy $policy, Request $request, AutomationTemplateCatalog $catalog)
     {

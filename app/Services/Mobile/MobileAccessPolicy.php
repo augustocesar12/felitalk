@@ -65,6 +65,7 @@ final readonly class MobileAccessPolicy
             'ai',
             'audio_transcription',
             'payments',
+            'digital_sales',
             'whatsapp_meta',
             'evolution',
         ])->mapWithKeys(fn (string $capability): array => [

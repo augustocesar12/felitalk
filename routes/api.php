@@ -128,3 +128,6 @@ Route::prefix('v1/mobile')->group(function () {
         });
     });
 });
+
+require __DIR__.'/digital-api.php';
+require __DIR__.'/digital-mobile.php';

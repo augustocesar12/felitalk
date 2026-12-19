@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Jobs\ProcessAsaasWebhook;
 use App\Models\ConversationPayment;
+use App\Services\DigitalSales\DigitalAsaasService;
 use App\Services\Payments\AsaasService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,6 +13,9 @@ class AsaasWebhookController extends Controller
 {
     public function handle(Request $request, AsaasService $asaas): JsonResponse
     {
+        if (str_starts_with((string) $request->input('payment.externalReference', ''), 'digital-')) {
+            return app(DigitalAsaasWebhookController::class)($request, app(DigitalAsaasService::class));
+        }
         $providerId = trim((string) $request->input('payment.id'));
         $externalReference = trim((string) $request->input('payment.externalReference'));
         if ($providerId === '' && $externalReference === '') {

@@ -11,6 +11,7 @@ use App\Models\Organization;
 use App\Models\OrganizationStorageUsage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 class AttachmentDeletionService
@@ -62,11 +63,15 @@ class AttachmentDeletionService
     {
         $usage = OrganizationStorageUsage::query()->where('organization_id', $organization->id)->first();
         $storageUuid = $usage?->storage_uuid;
+        $digitalDisks = Schema::hasTable('digital_products')
+            ? DB::table('digital_products')->where('organization_id', $organization->id)->distinct()->pluck('storage_disk')
+            : collect();
         $disks = ConversationAttachment::query()
             ->where('organization_id', $organization->id)
             ->distinct()
             ->pluck('storage_disk')
             ->filter()
+            ->merge($digitalDisks)
             ->push((string) config('attachments.disk', 'local'))
             ->unique()
             ->values();
