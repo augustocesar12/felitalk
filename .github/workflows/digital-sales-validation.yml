@@ -8,6 +8,9 @@ on:
       - 'app/Services/Storage/AttachmentDeletionService.php'
       - 'app/Console/Commands/StorageReconcileCommand.php'
       - 'database/migrations/*digital_sales*'
+      - 'database/migrations/*digital_product*'
+      - 'resources/views/digital-sales/**'
+      - '.github/workflows/digital-sales-validation.yml'
       - 'routes/digital-*.php'
       - 'tests/Feature/DigitalSalesTest.php'
   workflow_dispatch:
