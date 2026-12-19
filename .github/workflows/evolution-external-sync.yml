@@ -39,4 +39,8 @@ jobs:
           php artisan key:generate
       - run: php artisan test --filter='linked_device|group_messages_are_still_ignored' tests/Feature/EvolutionGoWebhookTest.php
       - run: |
+          vendor/bin/pint app/Services/Messaging/OutboundDispatchService.php
+          git diff -- app/Services/Messaging/OutboundDispatchService.php
+          git restore app/Services/Messaging/OutboundDispatchService.php
+      - run: |
           vendor/bin/pint --test app/Http/Controllers/EvolutionGoWebhookController.php app/Jobs/SyncEvolutionExternalMessage.php app/Jobs/CaptureInboundConversationAttachment.php app/Services/WhatsApp/EvolutionGoService.php app/Services/WhatsApp/ExternalWhatsAppMessageService.php app/Services/Messaging/IncomingMessageProcessor.php app/Services/Messaging/OutboundDispatchService.php tests/Feature/EvolutionGoWebhookTest.php
