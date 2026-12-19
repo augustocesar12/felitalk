@@ -148,6 +148,14 @@ class EvolutionGoService
         ];
         $remoteJid = $this->selectSenderJid($jidCandidates);
 
+        $fromMe = (bool) ($key['fromMe'] ?? $key['IsFromMe'] ?? $data['fromMe'] ?? $data['IsFromMe'] ?? $payload['fromMe'] ?? false);
+        if ($fromMe) {
+            $remoteJid = $this->selectOutgoingRecipientJid([
+                $key['remoteJid'] ?? null, $key['remoteJID'] ?? null,
+                $data['remoteJid'] ?? null, $data['remoteJID'] ?? null,
+                $data['recipientAlt'] ?? null, $data['phone'] ?? null,
+            ]);
+        }
         $phone = $this->normalizePhone((string) ($remoteJid ?? ''));
         $isChannel = $this->containsJid($jidCandidates, fn (string $jid) => $this->isChannelJid($jid));
         $isBroadcast = $this->containsJid($jidCandidates, fn (string $jid) => $this->isBroadcastJid($jid));
@@ -251,7 +259,14 @@ class EvolutionGoService
             $data['chat'] ?? null,
             $data['phone'] ?? null,
         ];
-        $sender = $this->selectSenderJid($jidCandidates);
+        $fromMe = (bool) ($info['IsFromMe'] ?? $info['isFromMe'] ?? false);
+        $sender = $fromMe
+            ? $this->selectOutgoingRecipientJid([
+                $info['Chat'] ?? null, $info['chat'] ?? null,
+                $info['RecipientAlt'] ?? null, $info['recipientAlt'] ?? null,
+                $data['chat'] ?? null, $data['phone'] ?? null,
+            ])
+            : $this->selectSenderJid($jidCandidates);
         $phone = $this->normalizePhone($sender);
         $isChannel = $this->containsJid($jidCandidates, fn (string $jid) => $this->isChannelJid($jid));
         $isBroadcast = $this->containsJid($jidCandidates, fn (string $jid) => $this->isBroadcastJid($jid));
@@ -668,6 +683,22 @@ class EvolutionGoService
         return (string) ($jids->first(fn (string $jid) => preg_match('/@(s\.whatsapp\.net|c\.us)$/i', $jid) === 1)
             ?? $jids->first()
             ?? '');
+    }
+
+    /** @param array<int, mixed> $candidates */
+    private function selectOutgoingRecipientJid(array $candidates): string
+    {
+        foreach ($candidates as $candidate) {
+            if (! is_string($candidate)) {
+                continue;
+            }
+            $jid = preg_replace('/:\d+(?=@)/', '', trim($candidate)) ?? '';
+            if (preg_match('/^\+?\d{8,15}(@s\.whatsapp\.net|@c\.us)?$/iD', $jid)) {
+                return $jid;
+            }
+        }
+
+        return '';
     }
 
     private function isChannelJid(?string $jid): bool

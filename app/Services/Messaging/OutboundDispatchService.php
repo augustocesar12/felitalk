@@ -4,6 +4,7 @@ namespace App\Services\Messaging;
 
 use App\Models\Conversation;
 use App\Models\ConversationMessage;
+use App\Services\WhatsApp\ExternalWhatsAppMessageService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use LogicException;
@@ -36,6 +37,19 @@ final class OutboundDispatchService
         }
 
         $intent = OutboundMessageIntent::fromMessage($message);
+        if ($intent->source !== OutboundMessageSource::Human
+            && ExternalWhatsAppMessageService::humanHandoffActive($message->conversation()->first())) {
+            $message->forceFill([
+                'status' => 'suppressed',
+                'governor_status' => GovernorStatus::Suppressed->value,
+                'governor_reason_code' => GovernorReasonCode::HumanPrecedence->value,
+                'governor_policy_version' => GovernorPolicyVersion::CURRENT,
+                'governed_at' => now(),
+            ])->save();
+
+            return;
+        }
+
 
         try {
             $decision = $this->governor->evaluate($intent);

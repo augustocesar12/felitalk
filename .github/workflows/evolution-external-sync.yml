@@ -1,0 +1,42 @@
+name: Evolution external sync
+on:
+  pull_request:
+    paths:
+      - 'app/Http/Controllers/EvolutionGoWebhookController.php'
+      - 'app/Jobs/SyncEvolutionExternalMessage.php'
+      - 'app/Jobs/CaptureInboundConversationAttachment.php'
+      - 'app/Services/WhatsApp/EvolutionGoService.php'
+      - 'app/Services/WhatsApp/ExternalWhatsAppMessageService.php'
+      - 'app/Services/Messaging/IncomingMessageProcessor.php'
+      - 'app/Services/Messaging/OutboundDispatchService.php'
+      - 'tests/Feature/EvolutionGoWebhookTest.php'
+      - '.github/workflows/evolution-external-sync.yml'
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      EVENT_ENGINE_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, zip
+          coverage: none
+      - run: |
+          composer install --no-interaction --prefer-dist
+          cp .env.example .env
+          php artisan key:generate
+      - run: php artisan test --filter='linked_device|group_messages_are_still_ignored' tests/Feature/EvolutionGoWebhookTest.php
+      - run: |
+          vendor/bin/pint --test app/Http/Controllers/EvolutionGoWebhookController.php app/Jobs/SyncEvolutionExternalMessage.php app/Jobs/CaptureInboundConversationAttachment.php app/Services/WhatsApp/EvolutionGoService.php app/Services/WhatsApp/ExternalWhatsAppMessageService.php app/Services/Messaging/IncomingMessageProcessor.php app/Services/Messaging/OutboundDispatchService.php tests/Feature/EvolutionGoWebhookTest.php
