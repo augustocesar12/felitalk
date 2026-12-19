@@ -1,0 +1,51 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Conversation;
+use App\Models\ConversationMessage;
+use App\Models\Department;
+use App\Models\DigitalProduct;
+use App\Models\DomainEvent;
+use App\Models\Organization;
+use App\Models\User;
+use App\Models\WhatsappInstance;
+use App\Services\DigitalSales\DigitalChatSaleService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+class DigitalQuickSaleTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_confirmed_sale_records_send_event_once(): void
+    {
+        config(['event_engine.enabled' => true]);
+        Queue::fake();
+        $org = Organization::create(['name' => 'Empresa', 'is_active' => true,
+            'settings' => ['feature_entitlements' => ['digital_sales' => true]]]);
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $department = Department::create(['organization_id' => $org->id, 'name' => 'Atendimento',
+            'slug' => 'atendimento', 'is_default' => true, 'is_active' => true]);
+        $instance = WhatsappInstance::create(['organization_id' => $org->id, 'name' => 'Canal',
+            'provider' => 'evolution_go', 'instance_key' => 'quick-sale-test', 'base_url' => 'https://example.test',
+            'api_key' => 'test', 'status' => 'connected', 'is_active' => true]);
+        $contact = Contact::create(['organization_id' => $org->id, 'name' => 'Cliente', 'phone' => '5511999999999']);
+        $chat = Conversation::create(['organization_id' => $org->id, 'whatsapp_instance_id' => $instance->id,
+            'contact_id' => $contact->id, 'current_department_id' => $department->id, 'status' => 'open', 'origin' => 'whatsapp']);
+        $product = DigitalProduct::create(['organization_id' => $org->id, 'name' => 'Apostila',
+            'price_cents' => 2500, 'storage_disk' => 'r2', 'storage_path' => 'test/book.pdf', 'size_bytes' => 4, 'is_active' => true]);
+        $sales = app(DigitalChatSaleService::class);
+        $order = $sales->sellConfirmed($user, $chat, [$product->id], 'quick-sale-key-12345', 'Pix');
+        $again = $sales->sellConfirmed($user, $chat, [$product->id], 'quick-sale-key-12345', 'Pix');
+        $this->assertSame($order->id, $again->id);
+        $this->assertSame('paid', $order->status);
+        $this->assertNotNull($order->access_message_id);
+        $this->assertSame(1, ConversationMessage::where('organization_id', $org->id)->where('conversation_id', $chat->id)
+            ->where('direction', 'outbound')->count());
+        $this->assertSame(1, DomainEvent::where('organization_id', $org->id)->where('type', 'message.send_requested')
+            ->where('deduplication_key', $org->id.':send:'.$order->access_message_id.':0')->count());
+    }
+}

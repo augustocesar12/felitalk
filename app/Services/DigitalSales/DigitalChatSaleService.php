@@ -4,8 +4,10 @@ namespace App\Services\DigitalSales;
 
 use App\Jobs\SendDigitalChatAccess;
 use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Models\DigitalAccessGrant;
 use App\Models\DigitalOrder;
+use App\Models\DomainEvent;
 use App\Models\User;
 use App\Services\Features\EntitlementService;
 use App\Services\Messaging\MessagingAccessPolicy;
@@ -72,6 +74,37 @@ final readonly class DigitalChatSaleService
         });
     }
 
+    public function sellConfirmed(User $user, Conversation $conversation, array $products, string $key, ?string $reference): DigitalOrder
+    {
+        return DB::transaction(function () use ($user, $conversation, $products, $key, $reference) {
+            $order = $this->create($user, $conversation, $products, $key);
+
+            return $this->confirm($user, $conversation, $order->id, $reference);
+        });
+    }
+
+    public function requestMissingDelivery(User $user, Conversation $conversation, int $orderId): void
+    {
+        DB::transaction(function () use ($user, $conversation, $orderId) {
+            $order = DigitalOrder::where('organization_id', $user->organization_id)
+                ->where('conversation_id', $conversation->id)->where('contact_id', $conversation->contact_id)
+                ->where('status', 'paid')->where('payment_provider', 'manual')
+                ->lockForUpdate()->findOrFail($orderId);
+            $message = ConversationMessage::where('organization_id', $user->organization_id)
+                ->where('conversation_id', $conversation->id)->lockForUpdate()->findOrFail($order->access_message_id);
+            $key = $user->organization_id.':send:'.$message->id.':'.($message->payload['retry_count'] ?? 0);
+            abort_unless($message->status === 'pending' && (int) $message->send_attempts === 0
+                && ! DomainEvent::where('organization_id', $user->organization_id)
+                    ->where('deduplication_key', $key)->exists(), 409,
+                'O envio já foi solicitado ou exige análise da equipe.');
+            if (config('event_engine.enabled')) {
+                $this->outbound->request($message);
+            } else {
+                SendDigitalChatAccess::dispatch((int) $user->organization_id, $message->id)->afterCommit();
+            }
+        });
+    }
+
     public function confirm(User $user, Conversation $conversation, int $orderId, ?string $reference): DigitalOrder
     {
         return DB::transaction(function () use ($user, $conversation, $orderId, $reference) {
@@ -112,7 +145,13 @@ final readonly class DigitalChatSaleService
                 'manual_payment_reference' => $reference,
                 'access_message_id' => $message->id,
             ]);
-            SendDigitalChatAccess::dispatch((int) $user->organization_id, $message->id)->afterCommit();
+            if (config('event_engine.enabled')) {
+                // Persist the send event with the order and grant. The event engine
+                // dispatches it after commit and can recover a missed queue dispatch.
+                $this->outbound->request($message);
+            } else {
+                SendDigitalChatAccess::dispatch((int) $user->organization_id, $message->id)->afterCommit();
+            }
 
             return $order;
         });

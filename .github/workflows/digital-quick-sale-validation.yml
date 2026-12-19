@@ -1,0 +1,36 @@
+name: Digital quick sale validation
+on:
+  pull_request:
+    paths:
+      - 'app/Services/DigitalSales/DigitalChatSaleService.php'
+      - 'app/Http/Controllers/Api/Mobile/MobileDigitalChatSaleController.php'
+      - 'routes/digital-mobile.php'
+      - 'tests/Feature/DigitalQuickSaleTest.php'
+      - '.github/workflows/digital-quick-sale-validation.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, zip
+          coverage: none
+      - run: |
+          composer install --no-interaction --prefer-dist
+          cp .env.example .env
+          php artisan key:generate
+      - run: vendor/bin/pint --test app/Services/DigitalSales/DigitalChatSaleService.php app/Http/Controllers/Api/Mobile/MobileDigitalChatSaleController.php routes/digital-mobile.php tests/Feature/DigitalQuickSaleTest.php
+      - run: php artisan test --filter=DigitalQuickSaleTest
