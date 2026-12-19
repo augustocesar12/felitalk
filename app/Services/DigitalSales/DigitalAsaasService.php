@@ -50,17 +50,24 @@ final readonly class DigitalAsaasService
         $settings = $this->settings($department);
 
         return Cache::lock('digital-charge:'.$order->id, 90)->block(5, function () use ($order, $department, $document, $settings) {
-            $order->refresh();
+            $order = DB::transaction(function () use ($order, $department) {
+                $locked = DigitalOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                if ($locked->provider_payment_id) {
+                    return $locked;
+                }
+                if ($locked->status !== 'pending' || ! $locked->buyer_email) {
+                    throw new RuntimeException('Pedido indisponível para cobrança Asaas.');
+                }
+                if ($locked->payment_department_id && (int) $locked->payment_department_id !== (int) $department->id) {
+                    throw new RuntimeException('Pedido já vinculado a outro departamento.');
+                }
+                $locked->update(['payment_department_id' => $department->id, 'payment_provider' => 'asaas']);
+
+                return $locked;
+            });
             if ($order->provider_payment_id) {
                 return $order;
             }
-            if ($order->status !== 'pending') {
-                throw new RuntimeException('Pedido indisponível para cobrança.');
-            }
-            if ($order->payment_department_id && (int) $order->payment_department_id !== (int) $department->id) {
-                throw new RuntimeException('Pedido já vinculado a outro departamento.');
-            }
-            $order->update(['payment_department_id' => $department->id, 'payment_provider' => 'asaas']);
             $reference = 'digital-'.$order->public_id;
             // Recover a charge created before a network timeout.
             $lookup = $this->client($settings)->get($settings['base_url'].'/payments', ['externalReference' => $reference, 'limit' => 2]);

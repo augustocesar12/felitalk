@@ -127,6 +127,80 @@
       "parameters": {
         "jsCode": "const response = $input.first().json;\nconst catalog = $('Catálogo').first().json.data || [];\nconst content = (response.output || []).flatMap(x => x.content || []).find(x => x.type === 'output_text');\nif (!content) return [{json:{intent:'unclear',product_ids:[],answer:'',needs_human:true}}];\nlet result;\ntry { result = JSON.parse(content.text); } catch { return [{json:{intent:'unclear',product_ids:[],answer:'',needs_human:true}}]; }\nconst valid = new Set(catalog.map(p => Number(p.id)));\nif (!Array.isArray(result.product_ids) || result.product_ids.some(id => !valid.has(id))) {\n  return [{json:{intent:'unclear',product_ids:[],answer:'',needs_human:true}}];\n}\nreturn [{json:result}];"
       }
+    },
+    {
+      "id": "52160b89-a7ce-4002-93c8-06b1ea5dcff3",
+      "name": "Estado da automação",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -80,
+        0
+      ],
+      "parameters": {
+        "url": "https://CONFIGURE_FELITALK_HOST/api/v1/integrations/digital-sales/state",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Client-Id",
+              "value": "CONFIGURE_CLIENT_ID"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1f1dbb9f-0ab7-461d-a0f9-028518764366",
+              "leftValue": "={{ $json.enabled }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e1db6375-3dc9-4d56-af81-084335dca9bb",
+      "name": "Automação habilitada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{intent:'human',product_ids:[],answer:'',needs_human:true,automation_enabled:false}}];"
+      },
+      "id": "fbc3c937-ca36-432b-984c-04531f692af0",
+      "name": "Atendimento manual",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        220
+      ]
     }
   ],
   "connections": {
@@ -145,7 +219,7 @@
       "main": [
         [
           {
-            "node": "Catálogo",
+            "node": "Estado da automação",
             "type": "main",
             "index": 0
           }
@@ -190,6 +264,35 @@
         [
           {
             "node": "Validar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Estado da automação": {
+      "main": [
+        [
+          {
+            "node": "Automação habilitada?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Automação habilitada?": {
+      "main": [
+        [
+          {
+            "node": "Catálogo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Atendimento manual",
             "type": "main",
             "index": 0
           }

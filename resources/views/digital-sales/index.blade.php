@@ -12,6 +12,16 @@
     </div>
 @endif
 <div class="erpro-card mb-3">
+    <h2>Atendimento automático</h2>
+    <p>Com a automação desligada, a equipe pode vender pela conversa no aplicativo.</p>
+    <form method="POST" action="{{ route('digital-sales.automation') }}">
+        @csrf
+        <input type="hidden" name="enabled" value="0">
+        <label><input type="checkbox" name="enabled" value="1" @checked($automationEnabled)> Habilitar integração automática de vendas</label>
+        <button class="btn btn-primary">Salvar</button>
+    </form>
+</div>
+<div class="erpro-card mb-3">
     <h2>Cadastrar apostila</h2>
     <form method="POST" enctype="multipart/form-data" action="{{ route('digital-sales.products.store') }}" class="row g-3">
         @csrf

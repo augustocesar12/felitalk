@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'verified', 'tenant'])->prefix('digital-sales')->name('digital-sales.')->group(function () {
     Route::get('/', [DigitalSalesController::class, 'index'])->name('index');
+    Route::post('/automation', [DigitalSalesController::class, 'automation'])->name('automation');
     Route::post('/knowledge', [DigitalSalesController::class, 'knowledge'])->name('knowledge.store');
     Route::post('/knowledge/{entry}/toggle', [DigitalSalesController::class, 'toggleKnowledge'])->whereNumber('entry')->name('knowledge.toggle');
     Route::post('/products', [DigitalSalesController::class, 'product'])->name('products.store');

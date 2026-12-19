@@ -72,7 +72,7 @@ final readonly class DigitalCatalogService
                 'organization_id' => $organizationId,
                 'created_by' => $userId,
                 'buyer_name' => $buyer['name'],
-                'buyer_email' => mb_strtolower(trim($buyer['email'])),
+                'buyer_email' => isset($buyer['email']) && trim($buyer['email']) !== '' ? mb_strtolower(trim($buyer['email'])) : null,
                 'buyer_phone' => $buyer['phone'] ?? null,
                 'status' => 'pending',
                 'total_cents' => $products->sum('price_cents'),

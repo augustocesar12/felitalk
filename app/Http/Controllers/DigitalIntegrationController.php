@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Services\DigitalSales\DigitalAsaasService;
+use App\Services\DigitalSales\DigitalAutomationSettings;
 use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\Features\EntitlementService;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,18 @@ class DigitalIntegrationController extends Controller
         abort_unless($client && in_array($permission, $client->permissions ?? [], true)
             && app(EntitlementService::class)->allows($client->organization, 'digital_sales'), 403);
 
+        abort_unless(app(DigitalAutomationSettings::class)->enabled($client->organization), 403, 'Automação de vendas digitais desativada.');
+
         return $client;
+    }
+
+    public function state(Request $request): JsonResponse
+    {
+        $client = $request->attributes->get('integration_application');
+        abort_unless($client && in_array('read', $client->permissions ?? [], true)
+            && app(EntitlementService::class)->allows($client->organization, 'digital_sales'), 403);
+
+        return response()->json(['enabled' => app(DigitalAutomationSettings::class)->enabled($client->organization)]);
     }
 
     public function catalog(Request $request): JsonResponse

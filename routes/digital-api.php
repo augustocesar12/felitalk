@@ -9,6 +9,7 @@ Route::post('/webhooks/digital-sales/asaas', DigitalAsaasWebhookController::clas
 
 Route::prefix('v1/integrations/digital-sales')->middleware(['throttle:60,1', 'integration'])->group(function () {
     Route::get('/knowledge', [DigitalIntegrationController::class, 'knowledge']);
+    Route::get('/state', [DigitalIntegrationController::class, 'state']);
     Route::get('/catalog', [DigitalIntegrationController::class, 'catalog']);
     Route::post('/orders', [DigitalIntegrationController::class, 'order']);
     Route::post('/orders/{order}/charge', [DigitalIntegrationController::class, 'charge'])->whereUuid('order');

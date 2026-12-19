@@ -9,6 +9,7 @@ use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Models\Organization;
 use App\Services\DigitalSales\DigitalAsaasService;
+use App\Services\DigitalSales\DigitalAutomationSettings;
 use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\Features\EntitlementService;
 use Illuminate\Http\RedirectResponse;
@@ -38,6 +39,7 @@ class DigitalSalesController extends Controller
         $id = $this->organizationId($request);
 
         return view('digital-sales.index', [
+            'automationEnabled' => app(DigitalAutomationSettings::class)->enabled(Organization::findOrFail($id)),
             'knowledge' => DB::table('digital_knowledge_entries')
                 ->where('organization_id', $id)->orderBy('id')->get(),
             'departments' => Department::where('organization_id', $id)->where('payment_enabled', true)
@@ -46,6 +48,15 @@ class DigitalSalesController extends Controller
             'orders' => DigitalOrder::where('organization_id', $id)->latest('id')->limit(100)->get(),
             'grants' => DigitalAccessGrant::where('organization_id', $id)->latest('id')->limit(100)->get(),
         ]);
+    }
+
+    public function automation(Request $request, DigitalAutomationSettings $settings): RedirectResponse
+    {
+        $id = $this->organizationId($request);
+        $data = $request->validate(['enabled' => ['required', 'boolean']]);
+        $settings->update($id, $request->user()->id, (bool) $data['enabled']);
+
+        return back()->with('status', 'Configuração de atendimento automático atualizada.');
     }
 
     public function knowledge(Request $request): RedirectResponse
@@ -134,7 +145,7 @@ class DigitalSalesController extends Controller
     {
         $id = $this->organizationId($request);
         $sale = DigitalOrder::where('organization_id', $id)->findOrFail($order);
-        abort_unless($sale->status === 'paid', 409);
+        abort_unless($sale->status === 'paid' && $sale->buyer_email, 409);
         // A new email can be requested after the previous signed links expire.
         DB::transaction(function () use ($sale) {
             $locked = DigitalOrder::whereKey($sale->id)->lockForUpdate()->firstOrFail();

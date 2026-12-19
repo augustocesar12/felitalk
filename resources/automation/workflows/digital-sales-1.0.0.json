@@ -22,7 +22,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const input = $input.first().json;\nconst base = 'https://CONFIGURE-FELITALK-HOST';\nconst clientId = 'CONFIGURE-CLIENT-ID';\nif (base.includes('CONFIGURE') || clientId.includes('CONFIGURE')) throw new Error('Configure base e clientId neste nó.');\nconst root = base.replace(/\\/$/, '') + '/api/v1/integrations/digital-sales';\nlet method = 'GET', path, body = {};\nswitch (input.action) {\n  case 'catalog': path = '/catalog'; break;\n  case 'knowledge': path = '/knowledge'; break;\n  case 'order':\n    if (input.confirmed !== true || !input.idempotency_key) throw new Error('Confirmação e chave de idempotência obrigatórias.');\n    method = 'POST'; path = '/orders';\n    body = {buyer_name: input.buyer_name, buyer_email: input.buyer_email, buyer_phone: input.buyer_phone,\n      conversation_id: input.conversation_id, products: input.products};\n    break;\n  case 'charge':\n    if (input.confirmed !== true || !/^[0-9a-f-]{36}$/i.test(input.order_id || '')) throw new Error('Pedido confirmado obrigatório.');\n    method = 'POST'; path = '/orders/' + input.order_id + '/charge';\n    body = {department_id: input.department_id, document: input.document};\n    break;\n  default: throw new Error('Ação inválida.');\n}\nreturn [{json: {url: root + path, method, body, clientId, idempotencyKey: input.idempotency_key || 'read'}}];"
+        "jsCode": "const input = $input.first().json;\nconst base = 'https://CONFIGURE-FELITALK-HOST';\nconst clientId = 'CONFIGURE-CLIENT-ID';\nif (base.includes('CONFIGURE') || clientId.includes('CONFIGURE')) throw new Error('Configure base e clientId neste nó.');\nconst root = base.replace(/\\/$/, '') + '/api/v1/integrations/digital-sales';\nlet method = 'GET', path, body = {};\nswitch (input.action) {\n  case 'catalog': path = '/catalog'; break;\n  case 'knowledge': path = '/knowledge'; break;\n  case 'order':\n    if (input.confirmed !== true || !input.idempotency_key) throw new Error('Confirmação e chave de idempotência obrigatórias.');\n    method = 'POST'; path = '/orders';\n    body = {buyer_name: input.buyer_name, buyer_email: input.buyer_email, buyer_phone: input.buyer_phone,\n      conversation_id: input.conversation_id, products: input.products};\n    break;\n  case 'charge':\n    if (input.confirmed !== true || !/^[0-9a-f-]{36}$/i.test(input.order_id || '')) throw new Error('Pedido confirmado obrigatório.');\n    method = 'POST'; path = '/orders/' + input.order_id + '/charge';\n    body = {department_id: input.department_id, document: input.document};\n    break;\n  default: throw new Error('Ação inválida.');\n}\nreturn [{json: {root, url: root + path, method, body, clientId, idempotencyKey: input.idempotency_key || 'read'}}];"
       }
     },
     {
@@ -31,7 +31,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        500,
+        1220,
         0
       ],
       "parameters": {
@@ -60,6 +60,102 @@
           "timeout": 30000
         }
       }
+    },
+    {
+      "id": "52605704-7f38-4940-a379-e3e1cdf91540",
+      "name": "Estado da automação",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.root + '/state' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Client-Id",
+              "value": "={{ $json.clientId }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotencyKey }}"
+            }
+          ]
+        },
+        "sendBody": false,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "128c3832-7da8-4b52-9ae0-d0d8168c609c",
+              "leftValue": "={{ $json.enabled }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0ad95030-27b8-40e2-832a-9be3c98770c7",
+      "name": "Automação habilitada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json: $('Configurar e validar ação').first().json}];"
+      },
+      "id": "0504892b-4e8c-47ea-9c1a-4cb82b6daf09",
+      "name": "Restaurar ação",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{automation_enabled:false,needs_human:true}}];"
+      },
+      "id": "92a3779f-eb75-4e88-a495-028e99e516b1",
+      "name": "Atendimento manual",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        220
+      ]
     }
   ],
   "connections": {
@@ -75,6 +171,46 @@
       ]
     },
     "Configurar e validar ação": {
+      "main": [
+        [
+          {
+            "node": "Estado da automação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Estado da automação": {
+      "main": [
+        [
+          {
+            "node": "Automação habilitada?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Automação habilitada?": {
+      "main": [
+        [
+          {
+            "node": "Restaurar ação",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Atendimento manual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restaurar ação": {
       "main": [
         [
           {

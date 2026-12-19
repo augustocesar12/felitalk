@@ -35,6 +35,33 @@ class DigitalSalesTest extends TestCase
             'size_bytes' => 4, 'is_active' => true]);
     }
 
+    public function test_automation_is_opt_in_per_organization(): void
+    {
+        $org = $this->organization();
+        $other = $this->organization();
+        $settings = app(\App\Services\DigitalSales\DigitalAutomationSettings::class);
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+
+        $this->assertFalse($settings->enabled($org));
+        $settings->update($org->id, $user->id, true);
+        $this->assertTrue($settings->enabled($org->fresh()));
+        $this->assertFalse($settings->enabled($other->fresh()));
+        $settings->update($org->id, $user->id, false);
+        $this->assertFalse($settings->enabled($org->fresh()));
+    }
+
+    public function test_chat_order_can_be_created_without_email_and_has_no_access_before_payment(): void
+    {
+        $org = $this->organization();
+        $product = $this->product($org);
+        $order = app(DigitalCatalogService::class)->createOrder($org->id, null,
+            ['name' => 'Contato', 'phone' => '5511999999999'], [$product->id]);
+
+        $this->assertNull($order->buyer_email);
+        $this->assertSame('pending', $order->status);
+        $this->assertDatabaseCount('digital_access_grants', 0);
+    }
+
     public function test_upload_reserves_quota_and_stores_private_tenant_key(): void
     {
         Storage::fake('r2');

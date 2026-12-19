@@ -74,3 +74,24 @@ resposta sugerida e indicação de atendimento humano.
 O chamador deve tratar falhas HTTP e indisponibilidade de IA como encaminhamento
 humano. Confirme produtos e dados com o comprador antes de chamar o subworkflow
 de pedido. Configure os webhooks de atendimento pelo registro existente no painel.
+
+## Venda pelo WhatsApp e automação opcional
+
+A automação de vendas começa desligada. Em Vendas digitais, o administrador
+pode habilitá-la por empresa no painel web ou no aplicativo. O atendimento
+humano continua disponível nos dois modos.
+
+No aplicativo, abra a conversa WhatsApp, toque no ícone de venda, selecione os
+materiais e crie o pedido. Confira o pagamento fora do sistema e confirme no
+pedido. A confirmação registra o usuário e a data, cria os acessos e coloca a
+mensagem com os links na fila de envio pelo canal da conversa. Confira o estado
+da mensagem no histórico. Links temporários usam a validade configurada em
+DIGITAL_SALES_LINK_MINUTES. Nenhum e-mail é obrigatório na venda pela conversa.
+
+A integração n8n consulta GET /api/v1/integrations/digital-sales/state com
+credencial de leitura. Use um nó IF para seguir o fluxo de vendas somente
+quando enabled for true. As rotas específicas de catálogo, conhecimento,
+pedido e cobrança também exigem essa habilitação. O fluxo pai deve aplicar
+a condição antes de responder ou executar ações de vendas. Outros fluxos de
+atendimento permanecem independentes. Desabilitar a opção não desliga um
+workflow já publicado no n8n nem interrompe mensagens já enviadas.
