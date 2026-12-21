@@ -177,7 +177,20 @@ class DigitalSalesTest extends TestCase
         $this->withSession($this->portalSession($org, 'outro@example.test'))->get($url)->assertNotFound();
         $this->withSession($this->portalSession($this->organization(), 'cliente@example.test'))->get($url)->assertNotFound();
         $response = $this->withSession($this->portalSession($org, 'cliente@example.test'))->get($url)->assertOk();
-        $this->assertNotSame($this->pdf(), $response->streamedContent());
+        $body = $response->streamedContent();
+        $this->assertNotSame($this->pdf(), $body);
+        $response->assertHeader('Accept-Ranges', 'bytes')->assertHeader('Content-Length', (string) strlen($body));
+        $partial = $this->get($url, ['Range' => 'bytes=0-31'])->assertStatus(206)
+            ->assertHeader('Content-Range', 'bytes 0-31/'.strlen($body))
+            ->assertHeader('Content-Length', '32');
+        $this->assertSame(substr($body, 0, 32), $partial->streamedContent());
+        $suffix = $this->get($url, ['Range' => 'bytes=-16'])->assertStatus(206);
+        $this->assertSame(substr($body, -16), $suffix->streamedContent());
+        $this->get($url, ['Range' => 'bytes='.strlen($body).'-'])->assertStatus(416)
+            ->assertHeader('Content-Range', 'bytes */'.strlen($body));
+        $this->withSession($this->portalSession($org, 'outro@example.test'))
+            ->get($url, ['Range' => 'bytes=0-31'])->assertNotFound();
+        $this->withSession($this->portalSession($org, 'cliente@example.test'));
         Storage::disk('r2')->assertExists('test/book.pdf');
         $this->assertSame($this->pdf(), Storage::disk('r2')->get('test/book.pdf'));
         $grant->update(['revoked_at' => now()]);
