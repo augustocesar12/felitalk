@@ -4,6 +4,9 @@ use App\Http\Controllers\DigitalPortalController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('digital-portal')->name('digital-portal.')->group(function () {
+    Route::get('/acesso-direto', [DigitalPortalController::class, 'direct'])->name('direct');
+    Route::post('/acesso-direto', [DigitalPortalController::class, 'directConsume'])
+        ->middleware('throttle:20,1')->name('direct.consume');
     Route::get('/empresa/{organization}', [DigitalPortalController::class, 'login'])->whereNumber('organization')->name('login');
     Route::post('/empresa/{organization}', [DigitalPortalController::class, 'requestLink'])
         ->whereNumber('organization')->middleware('throttle:10,1')->name('request');

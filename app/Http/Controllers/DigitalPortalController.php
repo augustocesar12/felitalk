@@ -26,6 +26,41 @@ class DigitalPortalController extends Controller
             ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
+    public function direct()
+    {
+        return response()->view('digital-portal.direct-login')
+            ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    public function directConsume(Request $request, DigitalPortalAccess $portal)
+    {
+        $data = $request->validate([
+            'token' => ['required', 'string', 'regex:/^[A-Za-z0-9]{64}$/D'],
+            'email' => ['required', 'email', 'max:255'],
+        ]);
+        $key = 'direct-login:'.hash('sha256', $data['token'].':'.$request->ip());
+        abort_if(RateLimiter::tooManyAttempts($key, 5), 429);
+        RateLimiter::hit($key, 900);
+        $link = DB::table('digital_buyer_links')->where('token_hash', hash('sha256', $data['token']))
+            ->whereNull('revoked_at')->first();
+        $grant = $link ? DigitalAccessGrant::where('organization_id', $link->organization_id)
+            ->find($link->digital_access_grant_id) : null;
+        $email = mb_strtolower(trim($data['email']));
+        abort_unless($grant && hash_equals(mb_strtolower((string) $grant->buyer_email), $email)
+            && Organization::whereKey($grant->organization_id)->where('is_active', true)->exists()
+            && $portal->usable($grant), 403, 'Não foi possível validar o acesso.');
+        RateLimiter::clear($key);
+        $request->session()->regenerate();
+        $request->session()->put('digital_portal', [
+            'organization_id' => $grant->organization_id,
+            'email' => $email,
+            'expires_at' => now()->addMinutes(max(1, (int) config('digital_sales.portal_session_minutes')))->timestamp,
+            'buyer_link_id' => $link->id,
+        ]);
+
+        return redirect()->route('digital-portal.materials');
+    }
+
     public function requestLink(Request $request, int $organization)
     {
         $data = $request->validate(['email' => ['required', 'email', 'max:255']]);

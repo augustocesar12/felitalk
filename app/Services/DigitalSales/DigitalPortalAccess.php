@@ -6,12 +6,19 @@ use App\Models\DigitalAccessGrant;
 use App\Models\DigitalOrder;
 use App\Models\Organization;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class DigitalPortalAccess
 {
     public function hasSession(Request $request): bool
     {
         $session = $request->session()->get('digital_portal');
+
+        if (is_array($session) && isset($session['buyer_link_id'])
+            && ! DB::table('digital_buyer_links')->where('id', $session['buyer_link_id'])
+                ->where('organization_id', $session['organization_id'] ?? null)->whereNull('revoked_at')->exists()) {
+            return false;
+        }
 
         return is_array($session) && isset($session['organization_id'], $session['email'], $session['expires_at'])
             && is_string($session['email']) && filter_var($session['email'], FILTER_VALIDATE_EMAIL)
