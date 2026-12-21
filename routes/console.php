@@ -1,11 +1,5 @@
 <?php
 
-use App\Services\Operations\ReadinessProbe;
-use App\Services\Realtime\RealtimeLatencyReport;
-
-require __DIR__.'/event-engine.php';
-require __DIR__.'/platform-console.php';
-
 use App\Jobs\ProcessConversationAttachmentOcr;
 use App\Jobs\ProcessConversationAudioTranscription;
 use App\Jobs\RecordWorkerHeartbeat;
@@ -17,14 +11,20 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Services\AI\ConversationAttachmentOcrService;
 use App\Services\AI\ConversationAudioTranscriptionService;
+use App\Services\DigitalSales\DigitalPdfWatermark;
 use App\Services\Events\EventCartService;
+use App\Services\Operations\ReadinessProbe;
 use App\Services\Privacy\ContactAnonymizationService;
+use App\Services\Realtime\RealtimeLatencyReport;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+
+require __DIR__.'/event-engine.php';
+require __DIR__.'/platform-console.php';
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -61,7 +61,7 @@ Artisan::command('integrations:create {organization} {name} {origin} {--manage}'
     $origin = rtrim($this->argument('origin'), '/');
     $valid = preg_match('~^https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$~D', $origin)
         || (app()->environment('local', 'testing') && preg_match('~^http://(localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$~D', $origin));
-    if (! $valid) {
+    if ($valid === false) {
         $this->error('Informe uma origem HTTPS exata, sem caminho ou curingas.');
 
         return 1;
@@ -133,7 +133,7 @@ Artisan::command('licensing:refresh-events {--limit=100}', function (): int {
 
     foreach ($events as $event) {
         $licenseId = $event->organization?->license?->id;
-        if (! $licenseId) {
+        if (empty($licenseId)) {
             $event->update(['status' => 'license_binding_missing']);
 
             continue;
@@ -151,10 +151,10 @@ Artisan::command('licensing:refresh-events {--limit=100}', function (): int {
 
 Schedule::command('licensing:refresh-events')->everyMinute()->withoutOverlapping();
 foreach (['event_worker', 'realtime_worker', 'automation_worker', 'background_worker', 'payment_worker', 'transcription_worker'] as $worker) {
-    if ($worker === 'realtime_worker' && ! config('realtime.broadcast_enabled', false)) {
+    if ($worker === 'realtime_worker' && (bool) config('realtime.broadcast_enabled', false) === false) {
         continue;
     }
-    if (in_array($worker, ['background_worker', 'payment_worker', 'transcription_worker'], true) && ! config('health.readiness.'.$worker)) {
+    if (in_array($worker, ['background_worker', 'payment_worker', 'transcription_worker'], true) && (bool) config('health.readiness.'.$worker) === false) {
         continue;
     }
     Schedule::job(new RecordWorkerHeartbeat($worker))
@@ -185,13 +185,13 @@ Artisan::command('privacy:anonymize-retained-contacts {--organization_id=} {--da
 })->purpose('Anonimiza contatos cujo historico encerrado ultrapassou a politica de retencao.');
 
 Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dry-run} {--reprocess}', function (ConversationAttachmentOcrService $ocrService) {
-    if (! Schema::hasTable('conversation_attachment_ocr_results')) {
+    if (Schema::hasTable('conversation_attachment_ocr_results') === false) {
         $this->error('Tabela de OCR ainda nao existe. Rode as migrations antes de enfileirar OCR.');
 
         return 1;
     }
 
-    if (! $ocrService->isConfigured() && ! $this->option('dry-run')) {
+    if ($ocrService->isConfigured() === false && (bool) $this->option('dry-run') === false) {
         $this->error('OCR OpenAI desativado ou sem OPENAI_API_KEY. Configure antes de enfileirar.');
 
         return 1;
@@ -213,7 +213,7 @@ Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dr
                         ->where('mime_type', 'like', 'application/pdf%');
                 });
         })
-        ->when(! $reprocess, function ($query) {
+        ->when($reprocess === false, function ($query) {
             $query->whereDoesntHave('ocrResult');
         })
         ->latest('id')
@@ -238,13 +238,13 @@ Artisan::command('attachments:queue-ocr {--organization_id=} {--limit=500} {--dr
 })->purpose('Enfileira OCR OpenAI para anexos recebidos elegiveis que ainda nao foram processados.');
 
 Artisan::command('attachments:queue-transcriptions {--organization_id=} {--limit=500} {--dry-run} {--reprocess}', function (ConversationAudioTranscriptionService $transcriptionService) {
-    if (! Schema::hasTable('conversation_attachment_transcriptions')) {
+    if (Schema::hasTable('conversation_attachment_transcriptions') === false) {
         $this->error('Tabela de transcricoes ainda nao existe. Rode as migrations antes de enfileirar.');
 
         return 1;
     }
 
-    if (! $transcriptionService->isConfigured() && ! $this->option('dry-run')) {
+    if ($transcriptionService->isConfigured() === false && (bool) $this->option('dry-run') === false) {
         $this->error('Transcricao OpenAI desativada ou sem OPENAI_API_KEY. Configure antes de enfileirar.');
 
         return 1;
@@ -259,7 +259,7 @@ Artisan::command('attachments:queue-transcriptions {--organization_id=} {--limit
         ->where('direction', 'inbound')
         ->where('media_type', 'audio')
         ->when($organizationId, fn ($query) => $query->where('organization_id', (int) $organizationId))
-        ->when(! $reprocess, fn ($query) => $query->whereDoesntHave('transcription'))
+        ->when($reprocess === false, fn ($query) => $query->whereDoesntHave('transcription'))
         ->latest('id')
         ->limit($limit)
         ->get()
@@ -280,3 +280,9 @@ Artisan::command('attachments:queue-transcriptions {--organization_id=} {--limit
 
     return 0;
 })->purpose('Enfileira a transcricao OpenAI de audios recebidos, inclusive para processamento retroativo.');
+
+Artisan::command('digital-sales:prune-watermarks', function (DigitalPdfWatermark $watermark) {
+    $this->info('PDFs temporários removidos: '.$watermark->prune());
+})->purpose('Remove PDFs personalizados expirados do cache privado.');
+
+Schedule::command('digital-sales:prune-watermarks')->hourly()->withoutOverlapping();

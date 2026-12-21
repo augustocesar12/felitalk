@@ -68,6 +68,11 @@ jobs:
           composer check-platform-reqs
           npm ci
           cp .env.example .env
+      - name: Install PDF test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/felitalk-pdf"
+          "$RUNNER_TEMP/felitalk-pdf/bin/python" -m pip install -r scripts/digital-sales/requirements.txt
+          echo "$RUNNER_TEMP/felitalk-pdf/bin" >> "$GITHUB_PATH"
       - name: Formatting and PHP lint
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

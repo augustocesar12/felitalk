@@ -11,7 +11,6 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\URL;
 
 class SendDigitalAccessEmail implements ShouldQueue
 {
@@ -25,7 +24,7 @@ class SendDigitalAccessEmail implements ShouldQueue
     {
         Cache::lock('digital-email:'.$this->orderId, 90)->block(5, function () {
             $order = DigitalOrder::findOrFail($this->orderId);
-            if ($order->status !== 'paid' || $order->access_email_sent_at) {
+            if ($order->status !== 'paid' || $order->access_email_sent_at || ! filter_var($order->buyer_email, FILTER_VALIDATE_EMAIL)) {
                 return;
             }
             $grants = DigitalAccessGrant::where('organization_id', $order->organization_id)
@@ -33,9 +32,7 @@ class SendDigitalAccessEmail implements ShouldQueue
             if ($grants->isEmpty()) {
                 return;
             }
-            $links = $grants->map(fn ($grant) => URL::temporarySignedRoute('digital-sales.download',
-                now()->addMinutes(max(1, (int) config('digital_sales.download_link_minutes'))),
-                ['grant' => $grant->public_id]))->all();
+            $links = [route('digital-portal.login', ['organization' => $order->organization_id])];
             Mail::send('emails.digital-access', ['order' => $order, 'links' => $links], function ($message) use ($order) {
                 $message->to($order->buyer_email)->subject('Acesso aos seus materiais digitais');
             });
