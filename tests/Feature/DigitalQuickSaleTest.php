@@ -45,6 +45,33 @@ class DigitalQuickSaleTest extends TestCase
         $this->assertNotNull($order->access_message_id);
         $this->assertSame(1, ConversationMessage::where('organization_id', $org->id)->where('conversation_id', $chat->id)
             ->where('direction', 'outbound')->count());
+        $suggestions = $sales->buyerSuggestions($chat);
+        $this->assertNull($suggestions['email']);
+        $contact->update(['email' => 'cliente@example.test']);
+        $chat->unsetRelation('contact');
+        $this->assertSame('cliente@example.test', $sales->buyerSuggestions($chat)['email']);
+        ConversationMessage::create([
+            'organization_id' => $org->id, 'conversation_id' => $chat->id,
+            'department_id' => $department->id, 'direction' => 'inbound', 'sender_type' => 'contact',
+            'message_type' => 'text', 'body' => 'Meu e-mail é comprador@example.test', 'status' => 'received',
+        ]);
+        $suggestions = $sales->buyerSuggestions($chat);
+        $this->assertNull($suggestions['email']);
+        $this->assertContains('comprador@example.test', $suggestions['emails']);
+        $this->assertContains('cliente@example.test', $suggestions['emails']);
+
+        $assisted = $sales->sellConfirmed($user, $chat, [$product->id], 'assisted-sale-key-12345', 'Pix', [
+            'name' => 'Cliente confirmado',
+            'email' => 'comprador@example.test',
+        ]);
+        $this->assertSame('comprador@example.test', $assisted->buyer_email);
+        $this->assertSame('Cliente confirmado', $assisted->buyer_name);
+        $this->assertStringContainsString(route('digital-portal.login', ['organization' => $org->id]),
+            ConversationMessage::findOrFail($assisted->access_message_id)->body);
+        $this->assertStringNotContainsString('/digital-download/',
+            ConversationMessage::findOrFail($assisted->access_message_id)->body);
+        $this->assertSame('cliente@example.test', $contact->fresh()->email);
+
         $this->assertSame(1, DomainEvent::where('organization_id', $org->id)->where('type', 'message.send_requested')
             ->where('deduplication_key', $org->id.':send:'.$order->access_message_id.':0')->count());
 
@@ -54,7 +81,7 @@ class DigitalQuickSaleTest extends TestCase
         $this->assertSame($message->id, $repeated->id);
         $this->assertSame($message->id, $order->fresh()->access_message_id);
         $this->assertSame('paid', $order->fresh()->status);
-        $this->assertSame(2, ConversationMessage::where('organization_id', $org->id)
+        $this->assertSame(3, ConversationMessage::where('organization_id', $org->id)
             ->where('conversation_id', $chat->id)->where('direction', 'outbound')->count());
     }
 }
