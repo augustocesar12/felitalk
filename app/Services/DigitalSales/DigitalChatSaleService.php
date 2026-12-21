@@ -83,6 +83,50 @@ final readonly class DigitalChatSaleService
         });
     }
 
+    public function reissue(User $user, Conversation $conversation, int $orderId, string $requestKey): ConversationMessage
+    {
+        return DB::transaction(function () use ($user, $conversation, $orderId, $requestKey) {
+            $order = DigitalOrder::where('organization_id', $user->organization_id)
+                ->where('conversation_id', $conversation->id)->where('contact_id', $conversation->contact_id)
+                ->where('status', 'paid')->lockForUpdate()->findOrFail($orderId);
+            $key = 'digital-reissue:'.$order->public_id.':'.$requestKey;
+            $existing = ConversationMessage::where('organization_id', $user->organization_id)
+                ->where('whatsapp_instance_id', $conversation->whatsapp_instance_id)
+                ->where('conversation_id', $conversation->id)
+                ->where('idempotency_key', 'application:'.hash('sha256', $key))->first();
+            if ($existing) {
+                return $existing;
+            }
+            $previous = ConversationMessage::where('organization_id', $user->organization_id)
+                ->where('conversation_id', $conversation->id)->find($order->access_message_id);
+            abort_unless($previous && in_array($previous->status, ['sent', 'delivered', 'read'], true), 409,
+                'O envio anterior ainda precisa ser concluído ou analisado.');
+            $grants = DigitalAccessGrant::where('organization_id', $user->organization_id)
+                ->where('digital_order_id', $order->id)->lockForUpdate()->get()->keyBy('digital_product_id');
+            $items = $order->items()->get();
+            abort_if($items->isEmpty(), 409, 'Pedido sem produtos.');
+            $lines = ['Segue um novo acesso aos seus materiais digitais.', ''];
+            foreach ($items as $item) {
+                $grant = $grants->get($item->digital_product_id);
+                abort_unless($grant && $grant->isUsable(), 410, 'Acesso expirado ou revogado.');
+                $url = URL::temporarySignedRoute('digital-sales.download',
+                    now()->addMinutes(max(1, (int) config('digital_sales.download_link_minutes'))),
+                    ['grant' => $grant->public_id]);
+                $lines[] = $item->product_name."\n".$url;
+                $lines[] = '';
+            }
+            $message = $this->outbound->createHumanText($conversation, $user, implode("\n", $lines), null, $key);
+            $order->update(['access_message_id' => $message->id]);
+            if (config('event_engine.enabled')) {
+                $this->outbound->request($message);
+            } else {
+                SendDigitalChatAccess::dispatch((int) $user->organization_id, $message->id)->afterCommit();
+            }
+
+            return $message;
+        });
+    }
+
     public function requestMissingDelivery(User $user, Conversation $conversation, int $orderId): void
     {
         DB::transaction(function () use ($user, $conversation, $orderId) {
