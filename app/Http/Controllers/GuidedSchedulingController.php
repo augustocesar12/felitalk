@@ -183,9 +183,10 @@ final class GuidedSchedulingController extends Controller
             $handoffAfterReply = false;
             $groupIntake = app(GuidedGroupIntake::class);
             $groupEnabled = data_get($conversation->organization->settings, 'services_automation.group_intake_enabled') === true;
+            $singleOnly = data_get($conversation->organization->settings, 'services_automation.individual_only_v1_enabled') === true;
             $newGroup = null;
             $proposal = data_get($interpretation, 'group_semantics');
-            $semanticGroupEnabled = $groupEnabled && data_get($conversation->organization->settings, 'services_automation.group_semantic_v2_enabled') === true;
+            $semanticGroupEnabled = ! $singleOnly && $groupEnabled && data_get($conversation->organization->settings, 'services_automation.group_semantic_v2_enabled') === true;
             $semanticReview = false;
             if ($semanticGroupEnabled && $proposal !== null && ! $human && ! $consult && ! $catalog
                 && in_array($stage, ['idle', 'home'], true) && $structuredIntent === 'scheduling') {
@@ -196,14 +197,22 @@ final class GuidedSchedulingController extends Controller
                 $semanticReview = $newGroup === null;
             }
             if ($newGroup === null && ! $semanticReview && $groupEnabled && ! $human && ! $consult && ! $catalog && in_array($stage, ['idle', 'home'], true)
-                && $groupIntake->candidate($semanticText)) {
+                && ! $singleOnly && $groupIntake->candidate($semanticText)) {
                 $newGroup = $groupIntake->start($semanticText, $this->options($conversation, 'services'), (int) $message->id);
             }
             $consultation = app(GuidedSchedulingConsultation::class);
             $aiCatalogQuestion = GuidedCatalogSuggestions::enabled((array) $conversation->organization->settings)
                 && $structuredIntent === 'catalog' && in_array($stage, ['service', 'professional', 'date', 'date_alternative', 'slot', 'confirm', 'resume', 'group_intake'], true)
                 && ($stage !== GuidedGroupIntake::STAGE || data_get($state, 'group.status') === 'collecting');
-            if (! $human && ! $consult && ($stage !== GuidedGroupIntake::STAGE || $groupEnabled)
+            $multipleRequest = $singleOnly && in_array($stage, ['idle', 'home'], true)
+                && ! $human && ! $consult && ! $catalog
+                && ($groupIntake->explicitGroup($semanticText)
+                    || (isset($data['expected_context_version']) && (int) $data['expected_context_version'] === $contextVersion
+                        && $structuredIntent === 'scheduling' && count((array) data_get($proposal, 'requests', [])) > 1));
+            if ($multipleRequest) {
+                $state = ['stage' => 'idle'];
+                $reply = 'No momento, consigo agendar uma pessoa por vez. Envie um novo pedido para a primeira pessoa. Nenhum horário foi reservado.';
+            } elseif (! $human && ! $consult && ($stage !== GuidedGroupIntake::STAGE || $groupEnabled)
                 && ($consultation->supports($state, $semanticText) || $aiCatalogQuestion)
                 && ! filled(data_get($message->payload, 'interactive_reply.id'))) {
                 try {
