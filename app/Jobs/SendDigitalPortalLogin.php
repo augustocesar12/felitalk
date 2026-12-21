@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\DigitalAccessGrant;
+use App\Services\DigitalSales\DigitalPortalAccess;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -22,7 +23,8 @@ class SendDigitalPortalLogin implements ShouldQueue
     {
         $exists = DigitalAccessGrant::where('organization_id', $this->organizationId)
             ->where('buyer_email', $this->email)->whereNull('revoked_at')
-            ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->exists();
+            ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get()
+            ->contains(fn ($grant) => app(DigitalPortalAccess::class)->usable($grant));
         if (! $exists) {
             return;
         }

@@ -14,7 +14,6 @@ use App\Services\Messaging\MessagingAccessPolicy;
 use App\Services\Messaging\OutboundIntentService;
 use App\Services\WhatsApp\ConversationPermissionService;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 
 final readonly class DigitalChatSaleService
@@ -134,6 +133,7 @@ final readonly class DigitalChatSaleService
                 ->where('conversation_id', $conversation->id)->find($order->access_message_id);
             abort_unless($previous && in_array($previous->status, ['sent', 'delivered', 'read'], true), 409,
                 'O envio anterior ainda precisa ser concluído ou analisado.');
+            abort_unless(filter_var($order->buyer_email, FILTER_VALIDATE_EMAIL), 409, 'Vincule o e-mail do comprador antes de reenviar o acesso.');
             $grants = DigitalAccessGrant::where('organization_id', $user->organization_id)
                 ->where('digital_order_id', $order->id)->lockForUpdate()->get()->keyBy('digital_product_id');
             $items = $order->items()->get();
@@ -141,13 +141,12 @@ final readonly class DigitalChatSaleService
             $lines = ['Segue um novo acesso aos seus materiais digitais.', ''];
             foreach ($items as $item) {
                 $grant = $grants->get($item->digital_product_id);
-                abort_unless($grant && $grant->isUsable(), 410, 'Acesso expirado ou revogado.');
-                $url = URL::temporarySignedRoute('digital-sales.download',
-                    now()->addMinutes(max(1, (int) config('digital_sales.download_link_minutes'))),
-                    ['grant' => $grant->public_id]);
-                $lines[] = $item->product_name."\n".$url;
-                $lines[] = '';
+                abort_unless($grant && $grant->buyer_email === $order->buyer_email && app(DigitalPortalAccess::class)->usable($grant), 410, 'Acesso expirado ou revogado.');
+                $lines[] = $item->product_name;
             }
+            $lines[] = '';
+            $lines[] = 'Acesse com o e-mail informado na compra:';
+            $lines[] = route('digital-portal.login', ['organization' => $order->organization_id]);
             $message = $this->outbound->createHumanText($conversation, $user, implode("\n", $lines), null, $key);
             $order->update(['access_message_id' => $message->id]);
             if (config('event_engine.enabled')) {
@@ -193,9 +192,10 @@ final readonly class DigitalChatSaleService
             }
             abort_unless($order->status === 'pending' && ! $order->payment_provider
                 && ! $order->provider_payment_id && ! $order->payment_department_id, 409, 'Pedido já vinculado a uma cobrança.');
+            abort_unless(filter_var($order->buyer_email, FILTER_VALIDATE_EMAIL), 422, 'Confirme o e-mail do comprador antes de liberar os materiais.');
             $lines = ['Pagamento confirmado. Seus materiais digitais estão disponíveis.', ''];
             foreach ($order->items as $item) {
-                $grant = DigitalAccessGrant::firstOrCreate([
+                DigitalAccessGrant::firstOrCreate([
                     'digital_order_id' => $order->id,
                     'digital_product_id' => $item->digital_product_id,
                 ], [
@@ -205,24 +205,11 @@ final readonly class DigitalChatSaleService
                     'granted_by' => $user->id,
                     'source' => 'purchase',
                 ]);
-                if ($order->buyer_email) {
-                    $lines[] = $item->product_name;
-
-                    continue;
-                }
-                $url = URL::temporarySignedRoute('digital-sales.download',
-                    now()->addMinutes(max(1, (int) config('digital_sales.download_link_minutes'))),
-                    ['grant' => $grant->public_id]);
-                $lines[] = $item->product_name."\n".$url;
-                $lines[] = '';
+                $lines[] = $item->product_name;
             }
             abort_if(count($order->items) === 0, 409);
-            if ($order->buyer_email) {
-                $lines[] = 'Acesse seus materiais com o e-mail informado na compra:';
-                $lines[] = route('digital-portal.login', ['organization' => $order->organization_id]);
-            } else {
-                $lines[] = 'Os links são temporários. Se precisar de um novo link, fale com a nossa equipe.';
-            }
+            $lines[] = 'Acesse seus materiais com o e-mail informado na compra:';
+            $lines[] = route('digital-portal.login', ['organization' => $order->organization_id]);
             $message = $this->outbound->createHumanText($conversation, $user, implode("\n", $lines), null, 'digital-sale:'.$order->public_id);
             $order->update([
                 'status' => 'paid',

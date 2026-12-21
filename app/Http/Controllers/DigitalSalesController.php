@@ -13,13 +13,12 @@ use App\Services\DigitalSales\DigitalAsaasService;
 use App\Services\DigitalSales\DigitalAutomationSettings;
 use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\DigitalSales\DigitalChatSaleService;
+use App\Services\DigitalSales\DigitalPdfWatermark;
+use App\Services\DigitalSales\DigitalPortalAccess;
 use App\Services\Features\EntitlementService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -270,11 +269,12 @@ class DigitalSalesController extends Controller
         $data = $request->validate([
             'product' => ['required', 'integer'],
             'email' => ['required', 'email', 'max:255'],
+            'buyer_name' => ['nullable', 'string', 'max:255'],
             'reason' => ['required', 'string', 'max:1000'],
             'expires_at' => ['nullable', 'date', 'after:now'],
         ]);
         $catalog->grantCourtesy($id, $request->user()->id, $data['product'],
-            $data['email'], $data['reason'], $data['expires_at'] ?? null);
+            $data['email'], $data['reason'], $data['expires_at'] ?? null, $data['buyer_name'] ?? null);
 
         return back()->with('status', 'Cortesia concedida.');
     }
@@ -288,68 +288,75 @@ class DigitalSalesController extends Controller
         return back()->with('status', 'Acesso revogado.');
     }
 
+    public function bindEmail(Request $request, int $order): RedirectResponse
+    {
+        $id = $this->organizationId($request);
+        $data = $request->validate(['buyer_email' => ['required', 'email', 'max:255'], 'confirmed' => ['accepted']]);
+        DB::transaction(function () use ($id, $order, $data, $request) {
+            $sale = DigitalOrder::where('organization_id', $id)->lockForUpdate()->findOrFail($order);
+            abort_unless(in_array($sale->status, ['pending', 'paid'], true) && ! $sale->buyer_email, 409);
+            $email = mb_strtolower(trim($data['buyer_email']));
+            $sale->update(['buyer_email' => $email]);
+            DigitalAccessGrant::where('organization_id', $id)->where('digital_order_id', $sale->id)
+                ->whereNull('buyer_email')->update(['buyer_email' => $email]);
+            if ($sale->status === 'paid') {
+                SendDigitalAccessEmail::dispatch($sale->id)->afterCommit();
+            }
+            \Illuminate\Support\Facades\Log::info('Digital order email bound', [
+                'organization_id' => $id, 'order_id' => $sale->id, 'user_id' => $request->user()->id,
+            ]);
+        });
+
+        return back()->with('status', 'E-mail vinculado ao pedido.');
+    }
+
     public function link(Request $request, int $grant): RedirectResponse
     {
         $id = $this->organizationId($request);
         $access = DigitalAccessGrant::where('organization_id', $id)->findOrFail($grant);
         abort_unless($access->isUsable(), 410);
-        $url = URL::temporarySignedRoute('digital-sales.download',
-            now()->addMinutes(max(1, (int) config('digital_sales.download_link_minutes'))),
-            ['grant' => $access->public_id]);
+        abort_unless(filter_var($access->buyer_email, FILTER_VALIDATE_EMAIL), 409, 'Vincule o e-mail do comprador ao pedido.');
+        $url = route('digital-portal.login', ['organization' => $id]);
 
         return back()->with('download_link', $url);
     }
 
-    public function download(string $grant)
+    public function download(Request $request, string $grant, DigitalPortalAccess $portal, DigitalPdfWatermark $watermark)
     {
         $access = DigitalAccessGrant::where('public_id', $grant)->firstOrFail();
-        abort_unless($access->isUsable(), 410);
-        $product = DigitalProduct::where('organization_id', $access->organization_id)
-            ->findOrFail($access->digital_product_id);
+        if (! $portal->hasSession($request)) {
+            return redirect()->route('digital-portal.login', ['organization' => $access->organization_id])
+                ->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
+        }
+        $portal->authorize($request, $access);
+        $product = DigitalProduct::where('organization_id', $access->organization_id)->findOrFail($access->digital_product_id);
         if ($product->isBundle()) {
             $files = $product->components()->where('digital_products.organization_id', $access->organization_id)
                 ->where('digital_products.kind', 'file')->get()->map(fn ($file) => [
                     'name' => $file->name,
-                    'url' => URL::temporarySignedRoute('digital-sales.bundle-file',
-                        Carbon::createFromTimestamp((int) request()->query('expires')),
-                        ['grant' => $grant, 'product' => $file->id]),
+                    'url' => route('digital-sales.bundle-file', ['grant' => $grant, 'product' => $file->id]),
                 ]);
 
             return response()->view('digital-sales.bundle-download', ['name' => $product->name, 'files' => $files])
                 ->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
         }
 
-        return $this->streamProduct($product);
+        return $watermark->download($access, $product);
     }
 
-    public function bundleFile(string $grant, int $product)
+    public function bundleFile(Request $request, string $grant, int $product, DigitalPortalAccess $portal, DigitalPdfWatermark $watermark)
     {
         $access = DigitalAccessGrant::where('public_id', $grant)->firstOrFail();
-        abort_unless($access->isUsable(), 410);
-        $bundle = DigitalProduct::where('organization_id', $access->organization_id)
-            ->findOrFail($access->digital_product_id);
+        if (! $portal->hasSession($request)) {
+            return redirect()->route('digital-portal.login', ['organization' => $access->organization_id])
+                ->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
+        }
+        $portal->authorize($request, $access);
+        $bundle = DigitalProduct::where('organization_id', $access->organization_id)->findOrFail($access->digital_product_id);
         abort_unless($bundle->isBundle(), 404);
         $file = $bundle->components()->where('digital_products.organization_id', $access->organization_id)
             ->where('digital_products.kind', 'file')->where('digital_products.id', $product)->firstOrFail();
 
-        return $this->streamProduct($file);
-    }
-
-    private function streamProduct(DigitalProduct $product)
-    {
-        $stream = Storage::disk($product->storage_disk)->readStream($product->storage_path);
-        abort_unless(is_resource($stream), 404);
-
-        return response()->streamDownload(function () use ($stream) {
-            try {
-                fpassthru($stream);
-            } finally {
-                fclose($stream);
-            }
-        }, 'apostila-'.$product->id.'.pdf', [
-            'Content-Type' => 'application/pdf',
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
+        return $watermark->download($access, $file);
     }
 }

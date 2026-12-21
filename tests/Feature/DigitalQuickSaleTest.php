@@ -38,8 +38,8 @@ class DigitalQuickSaleTest extends TestCase
         $product = DigitalProduct::create(['organization_id' => $org->id, 'name' => 'Apostila',
             'price_cents' => 2500, 'storage_disk' => 'r2', 'storage_path' => 'test/book.pdf', 'size_bytes' => 4, 'is_active' => true]);
         $sales = app(DigitalChatSaleService::class);
-        $order = $sales->sellConfirmed($user, $chat, [$product->id], 'quick-sale-key-12345', 'Pix');
-        $again = $sales->sellConfirmed($user, $chat, [$product->id], 'quick-sale-key-12345', 'Pix');
+        $order = $sales->sellConfirmed($user, $chat, [$product->id], 'quick-sale-key-12345', 'Pix', ['name' => 'Cliente', 'email' => 'original@example.test']);
+        $again = $sales->sellConfirmed($user, $chat, [$product->id], 'quick-sale-key-12345', 'Pix', ['name' => 'Cliente', 'email' => 'original@example.test']);
         $this->assertSame($order->id, $again->id);
         $this->assertSame('paid', $order->status);
         $this->assertNotNull($order->access_message_id);
@@ -79,6 +79,8 @@ class DigitalQuickSaleTest extends TestCase
         $message = $sales->reissue($user, $chat, $order->id, 'reissue-key-123456');
         $repeated = $sales->reissue($user, $chat, $order->id, 'reissue-key-123456');
         $this->assertSame($message->id, $repeated->id);
+        $this->assertStringContainsString(route('digital-portal.login', ['organization' => $org->id]), $message->body);
+        $this->assertStringNotContainsString('/digital-download/', $message->body);
         $this->assertSame($message->id, $order->fresh()->access_message_id);
         $this->assertSame('paid', $order->fresh()->status);
         $this->assertSame(3, ConversationMessage::where('organization_id', $org->id)

@@ -9,13 +9,17 @@ use App\Models\Organization;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Support\Facades\URL;
+use App\Services\DigitalSales\DigitalPortalAccess;
 
 class DigitalPortalController extends Controller
 {
-    public function login(int $organization)
+    public function login(Request $request, int $organization, DigitalPortalAccess $portal)
     {
         $org = Organization::where('is_active', true)->findOrFail($organization);
+
+        if ($portal->hasSession($request) && (int) $request->session()->get('digital_portal.organization_id') === $organization) {
+            return redirect()->route('digital-portal.materials');
+        }
 
         return response()->view('digital-portal.login', ['organization' => $org])
             ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
@@ -55,25 +59,26 @@ class DigitalPortalController extends Controller
         $request->session()->regenerate();
         $request->session()->put('digital_portal', [
             'organization_id' => $record->organization_id, 'email' => $record->buyer_email,
+            'expires_at' => now()->addMinutes(max(1, (int) config('digital_sales.portal_session_minutes')))->timestamp,
         ]);
 
         return redirect()->route('digital-portal.materials');
     }
 
-    public function materials(Request $request)
+    public function materials(Request $request, DigitalPortalAccess $portal)
     {
         $session = $request->session()->get('digital_portal');
-        abort_unless(is_array($session), 403);
+        abort_unless($portal->hasSession($request), 403);
         $id = $session['organization_id'];
         abort_unless(Organization::where('is_active', true)->whereKey($id)->exists(), 403);
         $grants = DigitalAccessGrant::where('organization_id', $id)->where('buyer_email', $session['email'])
-            ->whereNull('revoked_at')->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get();
+            ->whereNull('revoked_at')->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get()
+            ->filter(fn ($grant) => $portal->usable($grant));
         $products = DigitalProduct::where('organization_id', $id)
             ->whereIn('id', $grants->pluck('digital_product_id'))->get()->keyBy('id');
         $links = $grants->filter(fn ($g) => $products->has($g->digital_product_id))->map(fn ($g) => [
             'name' => $products[$g->digital_product_id]->name,
-            'url' => URL::temporarySignedRoute('digital-sales.download',
-                now()->addMinutes(max(1, (int) config('digital_sales.download_link_minutes'))), ['grant' => $g->public_id]),
+            'url' => route('digital-sales.download', ['grant' => $g->public_id]),
         ]);
 
         return response()->view('digital-portal.materials', compact('links'))

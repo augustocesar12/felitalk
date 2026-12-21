@@ -42,6 +42,17 @@ class DigitalSalesTest extends TestCase
             'size_bytes' => 4, 'is_active' => true]);
     }
 
+    private function pdf(): string
+    {
+        return base64_decode('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNTk1IDg0MiBdCi9QYXJlbnQgMiAwIFIKPj4KZW5kb2JqCnhyZWYKMCA1CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAxNSAwMDAwMCBuIAowMDAwMDAwMDU0IDAwMDAwIG4gCjAwMDAwMDAxMTMgMDAwMDAgbiAKMDAwMDAwMDE2MiAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9TaXplIDUKL1Jvb3QgMyAwIFIKL0luZm8gMSAwIFIKPj4Kc3RhcnR4cmVmCjI1NgolJUVPRgo=');
+    }
+
+    private function portalSession(Organization $org, string $email): array
+    {
+        return ['digital_portal' => ['organization_id' => $org->id, 'email' => $email,
+            'expires_at' => now()->addHour()->timestamp]];
+    }
+
     public function test_automation_is_opt_in_per_organization(): void
     {
         $org = $this->organization();
@@ -90,6 +101,14 @@ class DigitalSalesTest extends TestCase
         $this->assertNull($order->buyer_email);
         $this->assertDatabaseCount('digital_access_grants', 0);
 
+        try {
+            $sales->confirm($user, $chat, $order->id, 'Pix conferido');
+            $this->fail('Pagamento sem e-mail liberou acesso.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(422, $exception->getStatusCode());
+        }
+        $this->assertDatabaseCount('digital_access_grants', 0);
+        $order->update(['buyer_email' => 'cliente@example.test']);
         $paid = $sales->confirm($user, $chat, $order->id, 'Pix conferido');
         $again = $sales->confirm($user, $chat, $order->id, 'Pix conferido');
         $this->assertSame('paid', $paid->status);
@@ -123,7 +142,7 @@ class DigitalSalesTest extends TestCase
     public function test_courtesy_has_no_payment_and_revoked_links_do_not_work(): void
     {
         Storage::fake('r2');
-        Storage::disk('r2')->put('test/book.pdf', '%PDF');
+        Storage::disk('r2')->put('test/book.pdf', $this->pdf());
         $org = $this->organization();
         $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
         $product = $this->product($org);
@@ -131,9 +150,36 @@ class DigitalSalesTest extends TestCase
             'Cliente@example.test', 'Cortesia comercial', null);
         $this->assertDatabaseCount('digital_orders', 0);
         $url = URL::temporarySignedRoute('digital-sales.download', now()->addMinutes(10), ['grant' => $grant->public_id]);
-        $this->get($url)->assertOk();
+        $this->get($url)->assertRedirect(route('digital-portal.login', ['organization' => $org->id]));
+        $this->withSession($this->portalSession($org, 'outro@example.test'))->get($url)->assertNotFound();
+        $this->withSession($this->portalSession($this->organization(), 'cliente@example.test'))->get($url)->assertNotFound();
+        $response = $this->withSession($this->portalSession($org, 'cliente@example.test'))->get($url)->assertOk();
+        $this->assertNotSame($this->pdf(), $response->streamedContent());
+        Storage::disk('r2')->assertExists('test/book.pdf');
+        $this->assertSame($this->pdf(), Storage::disk('r2')->get('test/book.pdf'));
         $grant->update(['revoked_at' => now()]);
         $this->get($url)->assertStatus(410);
+    }
+
+    public function test_portal_token_single_use_and_session_required_for_permanent_link(): void
+    {
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $grant = app(DigitalCatalogService::class)->grantCourtesy($org->id, $user->id, $this->product($org)->id,
+            'cliente@example.test', 'Cortesia', null, 'Cliente');
+        $token = Str::random(64);
+        \Illuminate\Support\Facades\DB::table('digital_portal_tokens')->insert([
+            'organization_id' => $org->id, 'buyer_email' => 'cliente@example.test',
+            'token_hash' => hash('sha256', $token), 'expires_at' => now()->addMinutes(15),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->post(route('digital-portal.consume', $token))->assertRedirect(route('digital-portal.materials'));
+        $this->get(route('digital-portal.materials'))->assertOk()->assertSee(route('digital-sales.download', $grant->public_id));
+        $this->post(route('digital-portal.consume', $token))->assertStatus(410);
+        $this->withSession(['digital_portal' => ['organization_id' => $org->id,
+            'email' => 'cliente@example.test', 'expires_at' => now()->subMinute()->timestamp]])
+            ->get(route('digital-sales.download', $grant->public_id))
+            ->assertRedirect(route('digital-portal.login', ['organization' => $org->id]));
     }
 
     public function test_admin_cannot_revoke_foreign_grants_and_disabled_feature_is_denied(): void
@@ -186,8 +232,8 @@ class DigitalSalesTest extends TestCase
             'name' => 'Segundo PDF', 'price_cents' => 1800, 'storage_disk' => 'r2',
             'storage_path' => 'test/second.pdf', 'size_bytes' => 4, 'is_active' => true]);
         $other = $this->product($this->organization());
-        Storage::disk('r2')->put('test/book.pdf', '%PDF first');
-        Storage::disk('r2')->put('test/second.pdf', '%PDF second');
+        Storage::disk('r2')->put('test/book.pdf', $this->pdf());
+        Storage::disk('r2')->put('test/second.pdf', $this->pdf());
         $catalog = app(DigitalCatalogService::class);
         $bundle = $catalog->createBundle($org->id, ['name' => 'Combo', 'price_cents' => 3000],
             [$first->id, $second->id]);
@@ -199,10 +245,10 @@ class DigitalSalesTest extends TestCase
         $grant = $catalog->grantCourtesy($org->id, $user->id, $bundle->id, 'a@example.test', 'Teste', null);
         $expires = now()->addMinutes(10);
         $url = URL::temporarySignedRoute('digital-sales.download', $expires, ['grant' => $grant->public_id]);
-        $this->get($url)->assertOk()->assertSee('Segundo PDF');
+        $this->withSession($this->portalSession($org, 'a@example.test'))->get($url)->assertOk()->assertSee('Segundo PDF');
         $fileUrl = URL::temporarySignedRoute('digital-sales.bundle-file', $expires,
             ['grant' => $grant->public_id, 'product' => $second->id]);
-        $this->get($fileUrl)->assertOk();
+        $this->get($fileUrl)->assertOk()->streamedContent();
         $foreignUrl = URL::temporarySignedRoute('digital-sales.bundle-file', $expires,
             ['grant' => $grant->public_id, 'product' => $other->id]);
         $this->get($foreignUrl)->assertNotFound();

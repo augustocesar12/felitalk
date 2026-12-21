@@ -167,9 +167,9 @@ final readonly class DigitalCatalogService
         });
     }
 
-    public function grantCourtesy(int $organizationId, int $userId, int $productId, string $email, string $reason, ?string $expiresAt): DigitalAccessGrant
+    public function grantCourtesy(int $organizationId, int $userId, int $productId, string $email, string $reason, ?string $expiresAt, ?string $buyerName = null): DigitalAccessGrant
     {
-        return DB::transaction(function () use ($organizationId, $userId, $productId, $email, $reason, $expiresAt) {
+        return DB::transaction(function () use ($organizationId, $userId, $productId, $email, $reason, $expiresAt, $buyerName) {
             $product = DigitalProduct::query()->where('organization_id', $organizationId)
                 ->where('is_active', true)->lockForUpdate()->findOrFail($productId);
 
@@ -180,6 +180,7 @@ final readonly class DigitalCatalogService
                 'granted_by' => $userId,
                 'buyer_email' => mb_strtolower(trim($email)),
                 'source' => 'courtesy',
+                'buyer_name' => $buyerName ? trim($buyerName) : null,
                 'reason' => $reason,
                 'expires_at' => $expiresAt,
             ]);

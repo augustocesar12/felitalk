@@ -1,0 +1,44 @@
+<?php
+
+namespace App\Services\DigitalSales;
+
+use App\Models\DigitalAccessGrant;
+use App\Models\DigitalOrder;
+use App\Models\Organization;
+use Illuminate\Http\Request;
+
+class DigitalPortalAccess
+{
+    public function hasSession(Request $request): bool
+    {
+        $session = $request->session()->get('digital_portal');
+
+        return is_array($session) && isset($session['organization_id'], $session['email'], $session['expires_at'])
+            && is_string($session['email']) && filter_var($session['email'], FILTER_VALIDATE_EMAIL)
+            && (int) $session['expires_at'] > now()->timestamp;
+    }
+
+    public function usable(DigitalAccessGrant $grant): bool
+    {
+        if (! $grant->isUsable() || ! filter_var($grant->buyer_email, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+        if ($grant->source === 'courtesy') {
+            return true;
+        }
+
+        return $grant->source === 'purchase' && DigitalOrder::where('organization_id', $grant->organization_id)
+            ->whereKey($grant->digital_order_id)->where('status', 'paid')
+            ->where('buyer_email', $grant->buyer_email)->exists();
+    }
+
+    public function authorize(Request $request, DigitalAccessGrant $grant): void
+    {
+        abort_unless($this->hasSession($request), 403);
+        $session = $request->session()->get('digital_portal');
+        abort_unless((int) $session['organization_id'] === (int) $grant->organization_id
+            && hash_equals(mb_strtolower((string) $grant->buyer_email), mb_strtolower($session['email'])), 404);
+        abort_unless(Organization::where('is_active', true)->whereKey($grant->organization_id)->exists(), 403);
+        abort_unless($this->usable($grant), 410);
+    }
+}

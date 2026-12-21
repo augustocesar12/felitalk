@@ -19,10 +19,10 @@ O aplicativo oferece pedidos manuais, cobrança, cortesias e consulta de catálo
    de webhook de pelo menos 32 caracteres. O webhook já utilizado pelo departamento
    em /webhooks/asaas reconhece referências digital-. O endpoint alternativo é
    /api/webhooks/digital-sales/asaas. Use os mesmos eventos de pagamento e estorno.
-4. Configure o envio de e-mail e a fila Laravel. O comprador recebe links temporários
+4. Configure o envio de e-mail e a fila Laravel. O comprador recebe o endereço permanente do portal
    após confirmação do Asaas. O portal /digital-portal/empresa/{id} permite solicitar
    um novo acesso por e-mail. A cortesia gera acesso sem cobrança.
-5. Cadastre os PDFs e respostas no menu Vendas digitais. O link de cortesia pode
+5. Cadastre os PDFs e respostas no menu Vendas digitais. O endereço do portal para cortesia pode
    ser copiado pelo administrador. Não use telefone como senha do PDF.
 6. Para o app, mantenha a permissão mobile.access e o acesso móvel existentes.
    A navegação de agenda continua dependente do entitlement da agenda.
@@ -85,8 +85,7 @@ No aplicativo, abra a conversa WhatsApp, toque no ícone de venda, selecione os
 materiais e crie o pedido. Confira o pagamento fora do sistema e confirme no
 pedido. A confirmação registra o usuário e a data, cria os acessos e coloca a
 mensagem com os links na fila de envio pelo canal da conversa. Confira o estado
-da mensagem no histórico. Links temporários usam a validade configurada em
-DIGITAL_SALES_LINK_MINUTES. Nenhum e-mail é obrigatório na venda pela conversa.
+da mensagem no histórico. A confirmação exige o e-mail do comprador. Vendas sem e-mail podem ser mantidas como pendentes e vinculadas pelo administrador em Pedidos.
 
 A integração n8n consulta GET /api/v1/integrations/digital-sales/state com
 credencial de leitura. Use um nó IF para seguir o fluxo de vendas somente
@@ -100,11 +99,43 @@ workflow já publicado no n8n nem interrompe mensagens já enviadas.
 
 Na tela Vendas digitais, cadastre cada PDF como produto. Em **Novo produto ou combo**,
 selecione Combo, escolha pelo menos dois PDFs ativos da empresa e informe o preço do conjunto.
-O comprador recebe um link para uma página com os arquivos individuais. Links expiram e
-respeitam a revogação do acesso. Combos reutilizam os arquivos existentes no armazenamento.
+O comprador recebe um link para uma página com os arquivos individuais. O portal é permanente, e cada download verifica a sessão do titular e a revogação do acesso. Combos reutilizam os arquivos existentes no armazenamento.
 
 É possível editar nome, descrição e preço no catálogo e editar respostas da base.
 A composição do combo pode ser alterada até o primeiro pedido ou cortesia. Depois disso,
 cadastre um novo combo para preservar o acesso contratado. A edição de produto não substitui o PDF.
 Pedidos pagos preservam os valores registrados no pedido. As tabelas oferecem busca e paginação
 local para o catálogo e para os últimos 100 pedidos e acessos.
+
+
+## Portal protegido e marca d'água individual (issue #171)
+
+- Endereço permanente: `/digital-portal/empresa/{id}`. O comprador informa seu e-mail e recebe um link de autenticação de uso único, válido por 15 minutos. A sessão tem limite absoluto configurável (12 horas por padrão). O endereço do portal não vence.
+- Cada abertura de PDF e de arquivo de combo verifica organização, e-mail autenticado, grant ativo e, em compras, pedido pago. Links antigos para `/digital-download/` redirecionam ao portal quando não existe sessão. Não existe fallback para o original sem marca.
+- Pedidos legados sem e-mail: um administrador deve conferir o e-mail e vinculá-lo uma única vez no painel Vendas digitais → Pedidos. Um pedido pago recebe envio de acesso por e-mail. O sistema não cria uma nova cobrança. O app anterior pode criar um pedido sem e-mail, mas sua confirmação será bloqueada até o vínculo.
+- O PDF original permanece privado no R2. O derivado tem identificação do titular, data da compra/liberação, pedido/cortesia, marca diagonal sobreposta e identificação nas duas laterais da página. Cortesias antigas sem nome e clientes de versões antigas do app usam o e-mail como identificação. No novo formulário web informe o nome do beneficiário.
+- O cache local privado fica em `storage/app/private/digital-watermarks`, é separado por grant e versão do produto e usa TTL de 24h e limite global de 512 MiB por padrão. Não entra na quota de objetos R2, pois é temporário. O scheduler remove artefatos expirados a cada hora. A sessão e o grant são validados antes e após a geração. Não exponha esse diretório no Nginx. Uma geração simultânea recebe 503 para limitar recursos deste piloto.
+- PDF protegido por senha, inválido ou com mais de mil páginas falha de forma segura. O subprocesso Linux tem limite de memória (768 MiB), arquivo (128 MiB) e timeout. Em caso de falha, o usuário recebe mensagem genérica e o original nunca é entregue. A marca d'água é rastreabilidade, não DRM.
+
+### Pré-requisitos da VPS antes do deploy
+
+Instale o ambiente Python fora de `current` (por exemplo, em `/opt/felitalk-pdf`), com Python 3.12 e as dependências fixadas neste PR. Use um checkout revisado desta versão para o arquivo de requisitos.
+
+```bash
+python3 -m venv /opt/felitalk-pdf
+/opt/felitalk-pdf/bin/python -m pip install -r scripts/digital-sales/requirements.txt
+/opt/felitalk-pdf/bin/python -m unittest discover -s scripts/digital-sales -p 'test_*.py'
+sudo -u www /opt/felitalk-pdf/bin/python -c 'import pypdf, reportlab'
+```
+
+Configuração no .env compartilhado (preserve as demais variáveis):
+
+```dotenv
+DIGITAL_SALES_WATERMARK_PYTHON=/opt/felitalk-pdf/bin/python
+DIGITAL_SALES_WATERMARK_CACHE_MB=512
+DIGITAL_SALES_WATERMARK_CACHE_MINUTES=1440
+DIGITAL_SALES_WATERMARK_TIMEOUT=45
+DIGITAL_SALES_SESSION_MINUTES=720
+```
+
+Confirme que `proc_open` está permitido para o PHP-FPM que serve o site, que o usuário www pode executar o interpretador e gravar no storage privado compartilhado, que a sessão e o SMTP/fila estão operacionais e que o timeout HTTP/PHP permite a geração. Não desabilite globalmente outras restrições de execução. Execute a migration pelo fluxo normal de deploy. Homologue com a empresa 9: pedido, cortesia, combo, login, acesso sem sessão, e-mail errado, expiração, estorno, dois compradores distintos, PDF real visualizado/impresso, arquivo grande, cache e falha do executor. Não publique antes de validar essas condições.
