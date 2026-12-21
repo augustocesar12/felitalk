@@ -280,3 +280,9 @@ Artisan::command('attachments:queue-transcriptions {--organization_id=} {--limit
 
     return 0;
 })->purpose('Enfileira a transcricao OpenAI de audios recebidos, inclusive para processamento retroativo.');
+
+Artisan::command('digital-sales:prune-watermarks', function (\App\Services\DigitalSales\DigitalPdfWatermark $watermark) {
+    $this->info('PDFs temporários removidos: '.$watermark->prune());
+})->purpose('Remove PDFs personalizados expirados do cache privado.');
+
+Schedule::command('digital-sales:prune-watermarks')->hourly()->withoutOverlapping();
