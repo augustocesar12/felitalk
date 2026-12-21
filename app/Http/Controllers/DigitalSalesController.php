@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\SendDigitalAccessEmail;
+use App\Models\Conversation;
 use App\Models\Department;
 use App\Models\DigitalAccessGrant;
 use App\Models\DigitalOrder;
@@ -11,15 +12,18 @@ use App\Models\Organization;
 use App\Services\DigitalSales\DigitalAsaasService;
 use App\Services\DigitalSales\DigitalAutomationSettings;
 use App\Services\DigitalSales\DigitalCatalogService;
+use App\Services\DigitalSales\DigitalChatSaleService;
 use App\Services\Features\EntitlementService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class DigitalSalesController extends Controller
 {
@@ -49,6 +53,62 @@ class DigitalSalesController extends Controller
             'orders' => DigitalOrder::where('organization_id', $id)->latest('id')->limit(100)->get(),
             'grants' => DigitalAccessGrant::where('organization_id', $id)->latest('id')->limit(100)->get(),
         ]);
+    }
+
+    public function assistedSale(Request $request, DigitalChatSaleService $sales): View
+    {
+        $id = $this->organizationId($request);
+        $data = $request->validate(['q' => ['nullable', 'string', 'max:100'], 'conversation' => ['nullable', 'integer']]);
+        $search = trim($data['q'] ?? '');
+        $query = Conversation::where('organization_id', $id)->where('origin', 'whatsapp');
+        if ($search !== '') {
+            $query->whereHas('contact', fn ($contact) => $contact->where('organization_id', $id)
+                ->where(fn ($q) => $q->where('name', 'like', '%'.$search.'%')->orWhere('phone', 'like', '%'.$search.'%')));
+        }
+        $chats = $query->latest('id')->limit(50)->get()->map(function ($chat) use ($sales, $request) {
+            try {
+                return $sales->authorize($request->user(), $chat->id);
+            } catch (HttpExceptionInterface $exception) {
+                if (! in_array($exception->getStatusCode(), [403, 404, 409], true)) {
+                    throw $exception;
+                }
+
+                return null;
+            }
+        })->filter();
+        $selected = isset($data['conversation']) ? $sales->authorize($request->user(), $data['conversation']) : null;
+
+        return view('digital-sales.assisted-sale', [
+            'chats' => $chats,
+            'selected' => $selected,
+            'suggestions' => $selected ? $sales->buyerSuggestions($selected) : [],
+            'products' => DigitalProduct::where('organization_id', $id)->where('is_active', true)->orderBy('name')->get(),
+            'search' => $search,
+            'attempt' => (string) Str::uuid(),
+        ]);
+    }
+
+    public function releaseAssistedSale(Request $request, DigitalChatSaleService $sales): RedirectResponse
+    {
+        $this->organizationId($request);
+        $data = $request->validate([
+            'conversation' => ['required', 'integer'],
+            'buyer_name' => ['required', 'string', 'max:255'],
+            'buyer_email' => ['required', 'email', 'max:255'],
+            'products' => ['required', 'array', 'min:1', 'max:100'],
+            'products.*' => ['required', 'integer', 'distinct'],
+            'attempt' => ['required', 'uuid'],
+            'confirmed' => ['accepted'],
+            'reference' => ['nullable', 'string', 'max:255'],
+        ]);
+        $chat = $sales->authorize($request->user(), $data['conversation']);
+        $order = $sales->sellConfirmed($request->user(), $chat, $data['products'], $data['attempt'],
+            $data['reference'] ?? null, [
+                'name' => trim($data['buyer_name']),
+                'email' => mb_strtolower(trim($data['buyer_email'])),
+            ]);
+
+        return redirect()->route('digital-sales.index')->with('status', 'Pedido #'.$order->id.' confirmado. Envio de acesso solicitado.');
     }
 
     public function automation(Request $request, DigitalAutomationSettings $settings): RedirectResponse
