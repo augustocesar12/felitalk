@@ -8,7 +8,7 @@
 @if(session('status')) <div class="alert alert-success">{{ session('status') }}</div> @endif
 @if($errors->any()) <div class="alert alert-danger">{{ $errors->first() }}</div> @endif
 @if(session('download_link'))
-    <div class="alert alert-info">Link temporário para compartilhar
+    <div class="alert alert-info">Link permanente do portal para compartilhar
         <input class="form-control" readonly value="{{ session('download_link') }}">
     </div>
 @endif
@@ -80,6 +80,13 @@
                 @foreach($orders as $order)
                     <tr><td>#{{ $order->id }}</td><td>{{ $order->buyer_name }}</td><td>R$ {{ number_format($order->total_cents / 100, 2, ',', '.') }}</td>
                     <td>{{ ['pending' => 'Pendente', 'paid' => 'Pago', 'reversed' => 'Estornado'][$order->status] ?? $order->status }}</td><td>
+                    @if(!$order->buyer_email && in_array($order->status, ['pending', 'paid'], true))
+                        <form method="POST" action="{{ route('digital-sales.orders.bind-email', $order->id) }}" class="d-flex flex-wrap gap-1 mb-2">@csrf
+                            <input type="email" name="buyer_email" class="form-control form-control-sm" placeholder="E-mail confirmado" required>
+                            <label class="small"><input type="checkbox" name="confirmed" value="1" required> Conferi com o comprador</label>
+                            <button class="btn btn-sm btn-outline-primary">Vincular e-mail</button>
+                        </form>
+                    @endif
                     @if($order->status === 'pending' && $order->payment_url)
                         <a class="btn btn-sm btn-outline-primary" href="{{ $order->payment_url }}" target="_blank" rel="noopener noreferrer">Abrir cobrança</a>
                     @elseif($order->status === 'pending' && !$order->payment_provider)
@@ -104,6 +111,7 @@
             <h2>Acessos e cortesias</h2>
             <button class="btn btn-outline-primary mb-3" type="button" data-bs-toggle="collapse" data-bs-target="#courtesyForm">Conceder cortesia</button>
             <form id="courtesyForm" class="collapse row g-3 mb-3" method="POST" action="{{ route('digital-sales.courtesies.store') }}">@csrf
+                <div class="col-md-4"><label class="form-label">Nome do beneficiário</label><input class="form-control" name="buyer_name" required maxlength="255"></div>
                 <div class="col-md-4"><label class="form-label">Produto ou combo</label><select class="form-select" name="product" required>
                 @foreach($products->where('is_active', true) as $p)<option value="{{ $p->id }}">{{ $p->name }}</option>@endforeach</select></div>
                 <div class="col-md-4"><label class="form-label">E-mail</label><input class="form-control" type="email" name="email" required></div>
