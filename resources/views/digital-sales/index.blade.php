@@ -61,6 +61,7 @@
         <section class="tab-pane fade" id="pane-orders" role="tabpanel" aria-labelledby="tab-orders">
             <h2>Pedidos</h2>
             <div class="mb-3">
+                <a class="btn btn-primary" href="{{ route('digital-sales.assisted-sale') }}">Liberar venda de uma conversa</a>
                 <button class="btn btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#manualOrder">Nova venda manual</button>
                 <form id="manualOrder" class="collapse row g-3 mt-2" method="POST" action="{{ route('digital-sales.orders.store') }}">
                     @csrf
