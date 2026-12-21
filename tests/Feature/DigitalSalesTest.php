@@ -223,6 +223,26 @@ class DigitalSalesTest extends TestCase
         $this->get($url)->assertStatus(410);
     }
 
+    public function test_pdf_failure_pauses_requeue_and_shows_friendly_error(): void
+    {
+        Storage::fake('r2');
+        Queue::fake();
+        config(['digital_sales.watermark_async' => true, 'queue.default' => 'database', 'cache.default' => 'array']);
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $product = $this->product($org);
+        $grant = app(DigitalCatalogService::class)->grantCourtesy($org->id, $user->id, $product->id,
+            'cliente@example.test', 'Cortesia', null, 'Cliente');
+        $job = new PrepareDigitalPdf($org->id, $grant->id, $product->id);
+        $job->failed(new RuntimeException('error without sensitive details'));
+        $url = route('digital-sales.download', ['grant' => $grant->public_id]);
+
+        $this->withSession($this->portalSession($org, 'cliente@example.test'))->get($url)
+            ->assertStatus(503)->assertSee('Não foi possível preparar seu material')->assertHeader('Retry-After', '600');
+        Queue::assertNothingPushed();
+        $this->withSession($this->portalSession($org, 'outro@example.test'))->get($url)->assertNotFound();
+    }
+
     public function test_pdf_job_revalidates_revocation_before_preparing(): void
     {
         $org = $this->organization();

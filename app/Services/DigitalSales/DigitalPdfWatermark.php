@@ -6,6 +6,7 @@ use App\Jobs\PrepareDigitalPdf;
 use App\Models\DigitalAccessGrant;
 use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Process\Process;
@@ -215,6 +216,14 @@ class DigitalPdfWatermark
             if (! is_resource($stream) && config('digital_sales.watermark_async')) {
                 // A synchronous queue would run the job in PHP-FPM and defeat isolation.
                 abort_if(config('queue.default') === 'sync', 503, 'A preparação de materiais está temporariamente indisponível.');
+                $job = new PrepareDigitalPdf((int) $grant->organization_id, (int) $grant->id, (int) $product->id);
+                if (Cache::has($job->statusKey())) {
+                    return response()->view('digital-portal.preparation-failed', [], 503, [
+                        'Cache-Control' => 'private, no-store',
+                        'Referrer-Policy' => 'no-referrer',
+                        'Retry-After' => '600',
+                    ]);
+                }
                 PrepareDigitalPdf::dispatch((int) $grant->organization_id, (int) $grant->id, (int) $product->id)
                     ->onQueue((string) config('digital_sales.watermark_queue', 'digital-pdf'));
 
