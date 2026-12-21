@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\DigitalAccessGrant;
+use App\Services\DigitalSales\DigitalBuyerIdentity;
 use App\Services\DigitalSales\DigitalPortalAccess;
 use App\Services\Mail\InstanceMailService;
 use Illuminate\Bus\Queueable;
@@ -22,6 +23,9 @@ class SendDigitalPortalLogin implements ShouldQueue
 
     public function handle(InstanceMailService $mail): void
     {
+        if (app(DigitalBuyerIdentity::class)->account($this->organizationId, $this->email)) {
+            return;
+        }
         $exists = DigitalAccessGrant::where('organization_id', $this->organizationId)
             ->where('buyer_email', $this->email)->whereNull('revoked_at')
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get()

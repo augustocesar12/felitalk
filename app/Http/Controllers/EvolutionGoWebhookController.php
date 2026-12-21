@@ -6,6 +6,7 @@ use App\Jobs\SyncEvolutionExternalMessage;
 use App\Models\Conversation;
 use App\Models\WhatsappInstance;
 use App\Services\Customers\ConversationCompanyResolver;
+use App\Services\DigitalSales\DigitalBuyerOtp;
 use App\Services\Events\EventSalesFlowService;
 use App\Services\Messaging\DomainEventBus;
 use App\Services\Messaging\MessagingAccessPolicy;
@@ -172,6 +173,10 @@ class EvolutionGoWebhookController extends Controller
             }
 
             if ($messageData['from_me']) {
+                if (app(DigitalBuyerOtp::class)->matchesEcho($instance, $messageData)) {
+                    return response()->json(['success' => true, 'ignored' => true]);
+                }
+
                 if (app(ExternalWhatsAppMessageService::class)->sync($instance, $messageData)) {
                     return response()->json(['success' => true, 'external_outbound' => true]);
                 }

@@ -7,7 +7,9 @@ use App\Models\DigitalAccessGrant;
 use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Models\Organization;
+use App\Services\DigitalSales\DigitalBuyerIdentity;
 use App\Services\DigitalSales\DigitalPortalAccess;
+use App\Support\PhoneNumber;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -56,6 +58,21 @@ class DigitalPortalController extends Controller
                 'loginError' => 'Não foi possível validar o acesso. Confira os dados ou fale com a empresa.',
             ], 403)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
         }
+        $identity = app(DigitalBuyerIdentity::class);
+        if ($identity->account((int) $grant->organization_id, $email)) {
+            return redirect()->route('digital-portal.buyer.password', $grant->organization_id)->withInput(['email' => $email]);
+        }
+        if ($identity->enabled((int) $grant->organization_id) && $identity->recoveryDestination($grant)) {
+            abort_unless($identity->activationGrant($link->id, $grant->organization_id, $email), 410, 'Solicite um novo convite à empresa.');
+            $request->session()->regenerate();
+            $request->session()->forget('digital_portal');
+            $request->session()->put('digital_buyer_activation', [
+                'link' => $link->id, 'organization' => (int) $grant->organization_id,
+                'email' => $email, 'expires' => now()->addMinutes(15)->timestamp,
+            ]);
+
+            return redirect()->route('digital-portal.buyer.activate', $grant->organization_id);
+        }
         RateLimiter::clear($key);
         RateLimiter::clear($tokenKey);
         $request->session()->regenerate();
@@ -100,6 +117,9 @@ class DigitalPortalController extends Controller
 
             return $record;
         });
+        if (app(DigitalBuyerIdentity::class)->account($record->organization_id, $record->buyer_email)) {
+            return redirect()->route('digital-portal.buyer.password', $record->organization_id);
+        }
         $request->session()->regenerate();
         $request->session()->put('digital_portal', [
             'organization_id' => $record->organization_id, 'email' => $record->buyer_email,
@@ -117,7 +137,7 @@ class DigitalPortalController extends Controller
         $organization = Organization::where('is_active', true)->findOrFail($id);
         $grants = DigitalAccessGrant::where('organization_id', $id)->where('buyer_email', $session['email'])
             ->whereNull('revoked_at')->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get()
-            ->filter(fn ($grant) => $portal->usable($grant));
+            ->filter(fn ($grant) => $portal->usable($grant) && $portal->matchesBuyer($grant));
         $products = DigitalProduct::where('organization_id', $id)
             ->whereIn('id', $grants->pluck('digital_product_id'))
             ->with(['components' => fn ($q) => $q->where('digital_products.organization_id', $id)
@@ -155,7 +175,10 @@ class DigitalPortalController extends Controller
                 return $link;
             })->filter(fn ($link) => $matches($link['name']) || count($link['children']) > 0)->values();
         }
+        $account = app(DigitalBuyerIdentity::class)->account($id, $session['email']);
         $orders = DigitalOrder::where('organization_id', $id)->where('buyer_email', $session['email'])
+            ->when($account, fn ($q) => $q->whereIn('id', DigitalOrder::where('organization_id', $id)->where('buyer_email', $session['email'])
+                ->get()->filter(fn ($order) => PhoneNumber::normalize($order->buyer_phone) === $account->phone)->pluck('id')))
             ->with('items')->latest('id')->paginate(15, ['*'], 'history')->withQueryString();
 
         return response()->view('digital-portal.materials', compact('organization', 'links', 'search', 'selected', 'orders', 'files'))
@@ -164,9 +187,10 @@ class DigitalPortalController extends Controller
 
     public function logout(Request $request)
     {
-        $request->session()->forget('digital_portal');
+        $org = $request->session()->get('digital_portal.organization_id');
+        $request->session()->forget(['digital_portal', 'digital_buyer_activation', 'digital_buyer_reset']);
         $request->session()->regenerate();
 
-        return redirect('/');
+        return $org ? redirect()->route('digital-portal.login', $org) : redirect('/');
     }
 }

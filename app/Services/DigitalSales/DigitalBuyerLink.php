@@ -11,6 +11,9 @@ class DigitalBuyerLink
     public function issue(DigitalAccessGrant $grant): string
     {
         abort_unless(app(DigitalPortalAccess::class)->usable($grant), 410);
+        if (app(DigitalBuyerIdentity::class)->account((int) $grant->organization_id, (string) $grant->buyer_email)) {
+            return route('digital-portal.buyer.password', $grant->organization_id);
+        }
         $token = Str::random(64);
         DB::table('digital_buyer_links')->insert([
             'organization_id' => $grant->organization_id,
