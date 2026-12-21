@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Jobs\SendDigitalPortalLogin;
 use App\Models\DigitalAccessGrant;
+use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
 use App\Models\Organization;
 use App\Services\DigitalSales\DigitalPortalAccess;
@@ -70,18 +71,51 @@ class DigitalPortalController extends Controller
         $session = $request->session()->get('digital_portal');
         abort_unless($portal->hasSession($request), 403);
         $id = $session['organization_id'];
-        abort_unless(Organization::where('is_active', true)->whereKey($id)->exists(), 403);
+        $organization = Organization::where('is_active', true)->findOrFail($id);
         $grants = DigitalAccessGrant::where('organization_id', $id)->where('buyer_email', $session['email'])
             ->whereNull('revoked_at')->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get()
             ->filter(fn ($grant) => $portal->usable($grant));
         $products = DigitalProduct::where('organization_id', $id)
-            ->whereIn('id', $grants->pluck('digital_product_id'))->get()->keyBy('id');
-        $links = $grants->filter(fn ($g) => $products->has($g->digital_product_id))->map(fn ($g) => [
-            'name' => $products[$g->digital_product_id]->name,
-            'url' => route('digital-sales.download', ['grant' => $g->public_id]),
-        ]);
+            ->whereIn('id', $grants->pluck('digital_product_id'))
+            ->with(['components' => fn ($q) => $q->where('digital_products.organization_id', $id)
+                ->where('digital_products.kind', 'file')])->get()->keyBy('id');
+        $links = $grants->filter(fn ($g) => $products->has($g->digital_product_id))->map(function ($g) use ($products) {
+            $product = $products[$g->digital_product_id];
+            $children = $product->isBundle() ? $product->components->map(fn ($file) => [
+                'name' => $file->name,
+                'url' => route('digital-sales.bundle-file', ['grant' => $g->public_id, 'product' => $file->id]),
+                'key' => $g->public_id.':'.$file->id,
+            ])->all() : [];
 
-        return response()->view('digital-portal.materials', compact('links'))
+            return [
+                'name' => $product->name,
+                'url' => route('digital-sales.download', ['grant' => $g->public_id]),
+                'key' => $g->public_id.':'.$product->id,
+                'bundle' => $product->isBundle(),
+                'children' => $children,
+                'date' => $g->created_at?->format('d/m/Y'),
+            ];
+        })->sortBy('name')->values();
+        $query = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'material' => ['nullable', 'string', 'max:100']]);
+        $search = trim($query['q'] ?? '');
+        // Resolve the viewer only against the authorized library, never against a
+        // URL or file path provided by the visitor.
+        $files = $links->flatMap(fn ($link) => $link['bundle'] ? $link['children'] : [$link]);
+        $selected = $files->firstWhere('key', $query['material'] ?? '');
+        if ($search !== '') {
+            $matches = fn ($name) => mb_stripos($name, $search) !== false;
+            $links = $links->map(function ($link) use ($matches) {
+                if (! $matches($link['name'])) {
+                    $link['children'] = array_values(array_filter($link['children'], fn ($child) => $matches($child['name'])));
+                }
+
+                return $link;
+            })->filter(fn ($link) => $matches($link['name']) || count($link['children']) > 0)->values();
+        }
+        $orders = DigitalOrder::where('organization_id', $id)->where('buyer_email', $session['email'])
+            ->with('items')->latest('id')->paginate(15, ['*'], 'history')->withQueryString();
+
+        return response()->view('digital-portal.materials', compact('organization', 'links', 'search', 'selected', 'orders', 'files'))
             ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
