@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'buyer_password_organizations' => env('DIGITAL_BUYER_PASSWORD_ORGANIZATIONS', ''),
     'disk' => env('DIGITAL_SALES_DISK', 'r2'),
     'max_pdf_kilobytes' => (int) env('DIGITAL_SALES_MAX_PDF_KB', 51200),
     'portal_session_minutes' => (int) env('DIGITAL_SALES_SESSION_MINUTES', 720),

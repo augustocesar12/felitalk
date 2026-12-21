@@ -16,6 +16,8 @@ on:
       - '.github/workflows/digital-sales-validation.yml'
       - 'routes/digital-*.php'
       - 'tests/Feature/DigitalSalesTest.php'
+      - 'tests/Feature/DigitalBuyer*Test.php'
+      - 'database/migrations/*digital_buyer*'
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,4 +50,4 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install -r scripts/digital-sales/requirements.txt
       - run: cd scripts/digital-sales && python3 -m unittest -v test_watermark.py
-      - run: php artisan test --filter=DigitalSalesTest
+      - run: php artisan test --filter='DigitalSalesTest|DigitalBuyerLinkTest|DigitalBuyerIdentityTest'
