@@ -197,6 +197,43 @@ class DigitalSalesTest extends TestCase
         $this->get($url)->assertStatus(410);
     }
 
+    public function test_async_pdf_requires_authorized_session_and_queues_without_running_in_web(): void
+    {
+        Storage::fake('r2');
+        Queue::fake();
+        config(['digital_sales.watermark_async' => true, 'queue.default' => 'database']);
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $product = $this->product($org);
+        $grant = app(DigitalCatalogService::class)->grantCourtesy($org->id, $user->id, $product->id,
+            'cliente@example.test', 'Cortesia', null, 'Cliente');
+        $url = route('digital-sales.download', ['grant' => $grant->public_id]);
+
+        $this->withSession($this->portalSession($org, 'outro@example.test'))->get($url)->assertNotFound();
+        Queue::assertNothingPushed();
+        $this->withSession($this->portalSession($org, 'cliente@example.test'))->get($url)
+            ->assertStatus(202)->assertSee('Estamos preparando seu material');
+        Queue::assertPushed(\App\Jobs\PrepareDigitalPdf::class, fn ($job) =>
+            $job->organizationId === $org->id && $job->grantId === $grant->id
+            && $job->productId === $product->id && $job->queue === 'digital-pdf');
+        $grant->update(['revoked_at' => now()]);
+        $this->get($url)->assertStatus(410);
+    }
+
+    public function test_pdf_job_revalidates_revocation_before_preparing(): void
+    {
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $product = $this->product($org);
+        $grant = app(DigitalCatalogService::class)->grantCourtesy($org->id, $user->id, $product->id,
+            'cliente@example.test', 'Cortesia', null, 'Cliente');
+        $grant->update(['revoked_at' => now()]);
+        $pdf = \Mockery::mock(\App\Services\DigitalSales\DigitalPdfWatermark::class);
+        $pdf->shouldNotReceive('prepare');
+        (new \App\Jobs\PrepareDigitalPdf($org->id, $grant->id, $product->id))
+            ->handle($pdf, app(\App\Services\DigitalSales\DigitalPortalAccess::class));
+    }
+
     public function test_portal_token_single_use_and_session_required_for_permanent_link(): void
     {
         $org = $this->organization();

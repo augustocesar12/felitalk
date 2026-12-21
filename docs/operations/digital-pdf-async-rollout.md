@@ -1,0 +1,12 @@
+# Preparação assíncrona de PDFs — validação obrigatória
+
+Este incremento é desativado por padrão. Sem worker dedicado ativo e validado, não ativar a flag: compradores ficariam aguardando. O FPM compartilhado não deve receber permissão de executar processos. Nunca use QUEUE_CONNECTION=sync com a flag.
+
+- Os jobs usam exclusivamente a fila `digital-pdf`; confirmar a configuração RabbitMQ, roteamento e consumo isolado, e configurar Supervisor com um worker dedicado sob usuário autorizado. O worker DEVE iniciar o PHP com `-d swow.enable=0`, ter proc_open habilitado no CLI, acessar Python configurado e compartilhar o storage privado com o FPM. Esta instalação é responsabilidade da operação; não iniciar outro worker às cegas.
+- Exemplo a adaptar ao supervisor existente, sem credenciais: `/www/server/php/83/bin/php -d swow.enable=0 /www/wwwroot/atendimento.felitalk.com.br/current/artisan queue:work rabbitmq --queue=digital-pdf --sleep=3 --tries=2 --timeout=120`. Verificar a fila, retry_after maior que timeout, consumidores, caminhos, permissões e logs no ambiente antes de usar.
+- Confirmar cache compartilhado que suporta locks atômicos para ShouldBeUnique (não usar array/file em múltiplos hosts), R2, espaço, pypdf e reportlab. Validar configuração de PHP-FPM separada. Processos Python concorrentes limitados pelos slots existentes.
+- Após o worker e testes estarem prontos, habilitar `DIGITAL_SALES_WATERMARK_ASYNC=true`, atualizar cache de configuração conforme o deploy e reiniciar processos afetados. Fazer piloto com concessões de teste, depois expandir. Reverter flag e configuração caso necessário; o modo síncrono antigo exige proc_open no FPM e NÃO é fallback funcional na VPS relatada.
+- Observar Queue:failed, logs sanitizados Digital PDF e saturação, e tempo de geração. Verificar autorização antes e depois de revogação, isolamento, concorrência, leitura parcial, downloads e PDFs do R2, sem expor dados.
+- Esta entrega não implementa limite total de espera ou status de falha permanente; um documento que falha pode repetir preparações. Interface de download de navegador pode salvar a página HTTP 202 quando o arquivo ainda não foi gerado. Necessita correção antes de GO.
+
+Status: NO-GO até CI, revisão, homologação e worker supervisionado. A geração é uma otimização; a autorização é refeita na entrega. Revogação durante geração impede entrega futura mas não remove imediatamente a cópia temporária.
