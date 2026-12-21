@@ -10,6 +10,9 @@ use App\Services\DigitalSales\DigitalPortalAccess;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class PrepareDigitalPdf implements ShouldBeUnique, ShouldQueue
 {
@@ -26,6 +29,22 @@ class PrepareDigitalPdf implements ShouldBeUnique, ShouldQueue
     public function uniqueId(): string
     {
         return $this->organizationId.':'.$this->grantId.':'.$this->productId;
+    }
+
+    public function statusKey(): string
+    {
+        return 'digital-pdf:failure:'.hash('sha256', $this->uniqueId());
+    }
+
+    public function failed(?Throwable $exception): void
+    {
+        Cache::put($this->statusKey(), true, now()->addMinutes(10));
+        Log::warning('Digital PDF preparation failed after retries', [
+            'organization_id' => $this->organizationId,
+            'grant_id' => $this->grantId,
+            'product_id' => $this->productId,
+            'error_type' => $exception ? $exception::class : 'unknown',
+        ]);
     }
 
     public function handle(DigitalPdfWatermark $pdf, DigitalPortalAccess $access): void
@@ -47,5 +66,6 @@ class PrepareDigitalPdf implements ShouldBeUnique, ShouldQueue
         }
 
         $pdf->prepare($grant, $product);
+        Cache::forget($this->statusKey());
     }
 }
