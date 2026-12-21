@@ -42,6 +42,32 @@ class InstanceMailService
             && filled($instance->mail_password);
     }
 
+    /**
+     * Send a transactional customer email without falling back to a log-only transport.
+     */
+    public function sendDigitalRecipient(int $organizationId, string $email, string $name, string $subject, string $html): void
+    {
+        if ($this->platformBrevoMailService->isConfigured()) {
+            $this->platformBrevoMailService->send($email, $name, $subject, $html);
+
+            return;
+        }
+
+        $instance = $this->preferredInstanceForOrganization($organizationId);
+        if ($instance) {
+            $this->sendUsingInstance($instance, $email, new RenderedTemplateMail($subject, $html, $instance->organization?->name));
+
+            return;
+        }
+
+        // Failover may silently fall back to log, so only explicit delivery transports are accepted.
+        if (in_array(config('mail.default'), ['smtp', 'sendmail', 'ses', 'postmark', 'resend'], true) === false) {
+            throw new RuntimeException('Configure o Brevo ou um transporte de e-mail real para entregar materiais digitais.');
+        }
+
+        Mail::to($email)->send(new RenderedTemplateMail($subject, $html));
+    }
+
     public function sendTestEmail(WhatsappInstance $instance, string $to): void
     {
         $this->sendUsingInstance($instance, $to, new BrevoTestMail($instance));

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\SendDigitalAccessEmail;
 use App\Jobs\SendDigitalChatAccess;
+use App\Jobs\SendDigitalPortalLogin;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\Department;
@@ -15,6 +16,7 @@ use App\Models\WhatsappInstance;
 use App\Services\DigitalSales\DigitalAutomationSettings;
 use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\DigitalSales\DigitalChatSaleService;
+use App\Services\Mail\InstanceMailService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -242,6 +244,71 @@ class DigitalSalesTest extends TestCase
         $this->postJson('/webhooks/asaas', $payload, ['asaas-access-token' => str_repeat('s', 40)])->assertOk();
         $this->assertSame('reversed', $order->fresh()->status);
         $this->assertNotNull(DigitalAccessGrant::firstOrFail()->revoked_at);
+    }
+
+    public function test_digital_mail_uses_existing_brevo_api_even_with_log_mailer(): void
+    {
+        config([
+            'mail.default' => 'log',
+            'services.brevo.api_key' => 'test-key',
+            'services.brevo.api_url' => 'https://brevo.example.test/email',
+            'services.brevo.from_address' => 'noreply@example.test',
+            'services.brevo.from_name' => 'FeliTalk',
+        ]);
+        Http::fake(['https://brevo.example.test/email' => Http::response(['messageId' => 'test-message'], 201)]);
+        $org = $this->organization();
+        $product = $this->product($org);
+        $order = app(DigitalCatalogService::class)->createOrder($org->id, null,
+            ['name' => 'Comprador confirmado', 'email' => 'cliente@example.test'], [$product->id]);
+        $order->update(['status' => 'paid', 'paid_at' => now()]);
+        DigitalAccessGrant::create([
+            'public_id' => (string) Str::uuid(), 'organization_id' => $org->id,
+            'digital_order_id' => $order->id, 'digital_product_id' => $product->id,
+            'buyer_email' => $order->buyer_email, 'source' => 'purchase',
+        ]);
+
+        $mail = app(InstanceMailService::class);
+        (new SendDigitalAccessEmail($order->id))->handle($mail);
+        $this->assertNotNull($order->fresh()->access_email_sent_at);
+        (new SendDigitalAccessEmail($order->id))->handle($mail);
+        (new SendDigitalPortalLogin($org->id, $order->buyer_email))->handle($mail);
+
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request) => $request['to'][0]['email'] === $order->buyer_email
+            && str_contains($request['htmlContent'], route('digital-portal.login', ['organization' => $org->id])));
+        Http::assertSent(fn ($request) => $request['to'][0]['email'] === $order->buyer_email
+            && str_contains($request['htmlContent'], '/digital-portal/acesso/'));
+        $this->assertDatabaseCount('digital_portal_tokens', 1);
+    }
+
+    public function test_digital_mail_without_real_transport_does_not_mark_as_sent_or_leave_login_token(): void
+    {
+        config(['mail.default' => 'log', 'services.brevo.api_key' => null]);
+        Http::fake();
+        $org = $this->organization();
+        $product = $this->product($org);
+        $order = app(DigitalCatalogService::class)->createOrder($org->id, null,
+            ['name' => 'Cliente', 'email' => 'cliente@example.test'], [$product->id]);
+        $order->update(['status' => 'paid', 'paid_at' => now()]);
+        DigitalAccessGrant::create([
+            'public_id' => (string) Str::uuid(), 'organization_id' => $org->id,
+            'digital_order_id' => $order->id, 'digital_product_id' => $product->id,
+            'buyer_email' => $order->buyer_email, 'source' => 'purchase',
+        ]);
+
+        $mail = app(InstanceMailService::class);
+        foreach ([new SendDigitalAccessEmail($order->id), new SendDigitalPortalLogin($org->id, $order->buyer_email)] as $job) {
+            try {
+                $job->handle($mail);
+                $this->fail('O mailer de log foi aceito como envio real.');
+            } catch (RuntimeException $exception) {
+                $this->assertStringContainsString('Configure o Brevo', $exception->getMessage());
+            }
+        }
+
+        $this->assertNull($order->fresh()->access_email_sent_at);
+        $this->assertDatabaseCount('digital_portal_tokens', 0);
+        Http::assertNothingSent();
     }
 
     public function test_bundle_sells_at_its_own_price_and_grants_only_its_files(): void
