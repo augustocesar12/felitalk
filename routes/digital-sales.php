@@ -20,6 +20,7 @@ Route::middleware(['auth', 'verified', 'tenant'])->prefix('digital-sales')->name
     Route::post('/orders/{order}/resend', [DigitalSalesController::class, 'resend'])->whereNumber('order')->middleware('throttle:5,1')->name('orders.resend');
     Route::post('/courtesies', [DigitalSalesController::class, 'courtesy'])->name('courtesies.store');
     Route::post('/grants/{grant}/revoke', [DigitalSalesController::class, 'revoke'])->whereNumber('grant')->name('grants.revoke');
+    Route::post('/grants/{grant}/links/revoke', [DigitalSalesController::class, 'revokeBuyerLinks'])->whereNumber('grant')->name('grants.links.revoke');
     Route::post('/grants/{grant}/link', [DigitalSalesController::class, 'link'])->whereNumber('grant')->name('grants.link');
 });
 Route::get('/digital-download/{grant}', [DigitalSalesController::class, 'download'])

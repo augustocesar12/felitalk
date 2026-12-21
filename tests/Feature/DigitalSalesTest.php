@@ -143,6 +143,9 @@ class DigitalSalesTest extends TestCase
         $this->assertDatabaseCount('digital_access_grants', 1);
         $this->assertDatabaseHas('digital_orders', ['id' => $order->id, 'payment_confirmed_by' => $user->id]);
         Queue::assertPushed(SendDigitalChatAccess::class, 1);
+        $message = DB::table('conversation_messages')->where('id', $paid->access_message_id)->value('body');
+        $this->assertStringContainsString(route('digital-portal.direct').'#', $message);
+        $this->assertDatabaseCount('digital_buyer_links', 1);
     }
 
     public function test_upload_reserves_quota_and_stores_private_tenant_key(): void

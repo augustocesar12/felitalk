@@ -128,6 +128,7 @@
                     <td>{{ $grant->source }}</td><td>{{ $grant->isUsable() ? 'Ativo' : 'Encerrado' }}</td><td>
                     @if($grant->isUsable())
                         <form class="d-inline" method="POST" action="{{ route('digital-sales.grants.link', $grant->id) }}">@csrf<button class="btn btn-sm btn-outline-primary">Gerar link</button></form>
+                        <form class="d-inline" method="POST" action="{{ route('digital-sales.grants.links.revoke', $grant->id) }}">@csrf<button class="btn btn-sm btn-outline-secondary">Revogar links</button></form>
                         <form class="d-inline" method="POST" action="{{ route('digital-sales.grants.revoke', $grant->id) }}">@csrf<button class="btn btn-sm btn-outline-danger">Revogar</button></form>
                     @endif
                     </td></tr>

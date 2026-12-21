@@ -11,6 +11,7 @@ use App\Models\DigitalProduct;
 use App\Models\Organization;
 use App\Services\DigitalSales\DigitalAsaasService;
 use App\Services\DigitalSales\DigitalAutomationSettings;
+use App\Services\DigitalSales\DigitalBuyerLink;
 use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\DigitalSales\DigitalChatSaleService;
 use App\Services\DigitalSales\DigitalPdfWatermark;
@@ -321,9 +322,18 @@ class DigitalSalesController extends Controller
         $access = DigitalAccessGrant::where('organization_id', $id)->findOrFail($grant);
         abort_unless($access->isUsable(), 410);
         abort_unless(filter_var($access->buyer_email, FILTER_VALIDATE_EMAIL), 409, 'Vincule o e-mail do comprador ao pedido.');
-        $url = route('digital-portal.login', ['organization' => $id]);
+        $url = app(DigitalBuyerLink::class)->issue($access);
 
         return back()->with('download_link', $url);
+    }
+
+    public function revokeBuyerLinks(Request $request, int $grant): RedirectResponse
+    {
+        $id = $this->organizationId($request);
+        $access = DigitalAccessGrant::where('organization_id', $id)->findOrFail($grant);
+        app(DigitalBuyerLink::class)->revokeForGrant($access);
+
+        return back()->with('status', 'Links deste acesso foram revogados. A compra continua ativa.');
     }
 
     public function download(Request $request, string $grant, DigitalPortalAccess $portal, DigitalPdfWatermark $watermark)

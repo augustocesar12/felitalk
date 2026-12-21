@@ -66,7 +66,7 @@ class DigitalQuickSaleTest extends TestCase
         ]);
         $this->assertSame('comprador@example.test', $assisted->buyer_email);
         $this->assertSame('Cliente confirmado', $assisted->buyer_name);
-        $this->assertStringContainsString(route('digital-portal.login', ['organization' => $org->id]),
+        $this->assertStringContainsString(route('digital-portal.direct').'#',
             ConversationMessage::findOrFail($assisted->access_message_id)->body);
         $this->assertStringNotContainsString('/digital-download/',
             ConversationMessage::findOrFail($assisted->access_message_id)->body);
@@ -79,7 +79,7 @@ class DigitalQuickSaleTest extends TestCase
         $message = $sales->reissue($user, $chat, $order->id, 'reissue-key-123456');
         $repeated = $sales->reissue($user, $chat, $order->id, 'reissue-key-123456');
         $this->assertSame($message->id, $repeated->id);
-        $this->assertStringContainsString(route('digital-portal.login', ['organization' => $org->id]), $message->body);
+        $this->assertStringContainsString(route('digital-portal.direct').'#', $message->body);
         $this->assertStringNotContainsString('/digital-download/', $message->body);
         $this->assertSame($message->id, $order->fresh()->access_message_id);
         $this->assertSame('paid', $order->fresh()->status);
