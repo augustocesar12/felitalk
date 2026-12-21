@@ -914,6 +914,7 @@ final class GuidedSchedulingTest extends TestCase
         $organization->update(['settings' => array_merge($organization->settings, [
             'services_automation' => ['group_intake_enabled' => true, 'individual_only_v1_enabled' => true],
         ])]);
+        $conversation->update(['requires_human' => false, 'bot_enabled' => true]);
         Http::fake([
             'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
         ]);
