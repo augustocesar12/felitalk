@@ -15,7 +15,7 @@ return new class extends Migration
             $table->string('token_hash', 64)->unique();
             $table->timestamp('revoked_at')->nullable();
             $table->timestamps();
-            $table->index(['organization_id', 'digital_access_grant_id']);
+            $table->index(['organization_id', 'digital_access_grant_id'], 'digital_buyer_links_org_grant_idx');
         });
     }
 
