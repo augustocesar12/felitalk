@@ -1,8 +1,6 @@
 <p>Olá, {{ $order->buyer_name }}.</p>
-<p>Seu pagamento foi confirmado. Use os links temporários abaixo para baixar os materiais do pedido {{ $order->public_id }}.</p>
-<ul>
+<p>Seu pagamento foi confirmado. Acesse os materiais do pedido {{ $order->public_id }} pelo portal permanente abaixo.</p>
 @foreach($links as $link)
-    <li><a href="{{ $link }}">Baixar material</a></li>
+    <p><a href="{{ $link }}">Acessar meus materiais</a></p>
 @endforeach
-</ul>
-<p>Se os links expirarem, solicite um novo acesso à equipe.</p>
+<p>Informe o e-mail utilizado na compra e confirme o acesso no seu e-mail. Guarde o endereço para acessar quando quiser.</p>
