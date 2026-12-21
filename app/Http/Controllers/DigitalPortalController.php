@@ -6,10 +6,10 @@ use App\Jobs\SendDigitalPortalLogin;
 use App\Models\DigitalAccessGrant;
 use App\Models\DigitalProduct;
 use App\Models\Organization;
+use App\Services\DigitalSales\DigitalPortalAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
-use App\Services\DigitalSales\DigitalPortalAccess;
 
 class DigitalPortalController extends Controller
 {
@@ -30,7 +30,7 @@ class DigitalPortalController extends Controller
         $data = $request->validate(['email' => ['required', 'email', 'max:255']]);
         $email = mb_strtolower(trim($data['email']));
         $key = 'digital-portal:'.hash('sha256', $organization.':'.$email);
-        if (! RateLimiter::tooManyAttempts($key, 3)
+        if (RateLimiter::tooManyAttempts($key, 3) === false
             && Organization::where('is_active', true)->whereKey($organization)->exists()) {
             RateLimiter::hit($key, 900);
             SendDigitalPortalLogin::dispatch($organization, $email);

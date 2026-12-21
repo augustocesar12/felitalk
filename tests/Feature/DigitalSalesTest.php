@@ -17,12 +17,15 @@ use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\DigitalSales\DigitalChatSaleService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class DigitalSalesTest extends TestCase
@@ -80,6 +83,24 @@ class DigitalSalesTest extends TestCase
         $this->assertDatabaseCount('digital_access_grants', 0);
     }
 
+    public function test_admin_can_confirm_legacy_buyer_name_and_email(): void
+    {
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $contact = Contact::create(['organization_id' => $org->id, 'name' => 'Apelido WhatsApp', 'phone' => '5511999999999']);
+        $order = app(DigitalCatalogService::class)->createOrder($org->id, $user->id,
+            ['name' => $contact->name, 'phone' => $contact->phone], [$this->product($org)->id]);
+        $this->actingAs($user)->post(route('digital-sales.orders.bind-email', $order->id), [
+            'buyer_name' => 'Nome confirmado',
+            'buyer_email' => 'cliente@example.test',
+            'confirmed' => true,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('Nome confirmado', $order->fresh()->buyer_name);
+        $this->assertSame('cliente@example.test', $order->fresh()->buyer_email);
+        $this->assertSame('Apelido WhatsApp', $contact->fresh()->name);
+    }
+
     public function test_chat_confirmation_creates_access_and_queues_one_message(): void
     {
         Queue::fake();
@@ -104,7 +125,7 @@ class DigitalSalesTest extends TestCase
         try {
             $sales->confirm($user, $chat, $order->id, 'Pix conferido');
             $this->fail('Pagamento sem e-mail liberou acesso.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(422, $exception->getStatusCode());
         }
         $this->assertDatabaseCount('digital_access_grants', 0);
@@ -134,7 +155,7 @@ class DigitalSalesTest extends TestCase
     {
         $org = $this->organization();
         $foreign = $this->product($this->organization());
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         app(DigitalCatalogService::class)->createOrder($org->id, null,
             ['name' => 'Cliente', 'email' => 'cliente@example.test'], [$foreign->id]);
     }
@@ -168,7 +189,7 @@ class DigitalSalesTest extends TestCase
         $grant = app(DigitalCatalogService::class)->grantCourtesy($org->id, $user->id, $this->product($org)->id,
             'cliente@example.test', 'Cortesia', null, 'Cliente');
         $token = Str::random(64);
-        \Illuminate\Support\Facades\DB::table('digital_portal_tokens')->insert([
+        DB::table('digital_portal_tokens')->insert([
             'organization_id' => $org->id, 'buyer_email' => 'cliente@example.test',
             'token_hash' => hash('sha256', $token), 'expires_at' => now()->addMinutes(15),
             'created_at' => now(), 'updated_at' => now(),

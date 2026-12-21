@@ -82,9 +82,10 @@
                     <td>{{ ['pending' => 'Pendente', 'paid' => 'Pago', 'reversed' => 'Estornado'][$order->status] ?? $order->status }}</td><td>
                     @if(!$order->buyer_email && in_array($order->status, ['pending', 'paid'], true))
                         <form method="POST" action="{{ route('digital-sales.orders.bind-email', $order->id) }}" class="d-flex flex-wrap gap-1 mb-2">@csrf
+                            <input type="text" name="buyer_name" class="form-control form-control-sm" value="{{ $order->buyer_name }}" placeholder="Nome confirmado" aria-label="Nome confirmado do comprador" required maxlength="255">
                             <input type="email" name="buyer_email" class="form-control form-control-sm" placeholder="E-mail confirmado" required>
                             <label class="small"><input type="checkbox" name="confirmed" value="1" required> Conferi com o comprador</label>
-                            <button class="btn btn-sm btn-outline-primary">Vincular e-mail</button>
+                            <button class="btn btn-sm btn-outline-primary">Confirmar dados</button>
                         </form>
                     @endif
                     @if($order->status === 'pending' && $order->payment_url)

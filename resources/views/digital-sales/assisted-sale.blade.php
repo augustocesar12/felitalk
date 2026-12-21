@@ -32,6 +32,7 @@
             <div class="col-md-6">
                 <label class="form-label" for="buyerName">Nome do comprador</label>
                 <input id="buyerName" class="form-control" name="buyer_name" value="{{ old('buyer_name', $suggestions['name']) }}" required maxlength="255">
+                <div class="form-text">Confirme o nome que aparecerá no PDF. O nome do WhatsApp é apenas uma sugestão e pode ser alterado.</div>
             </div>
             <div class="col-md-6">
                 <label class="form-label" for="buyerEmail">E-mail do comprador</label>

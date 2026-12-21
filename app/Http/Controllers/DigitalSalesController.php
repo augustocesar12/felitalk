@@ -19,6 +19,7 @@ use App\Services\Features\EntitlementService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -138,7 +139,7 @@ class DigitalSalesController extends Controller
         $query = DB::table('digital_knowledge_entries')->where('organization_id', $id)->where('id', $entry);
         $record = $query->first();
         abort_unless($record, 404);
-        $query->update(['is_active' => ! $record->is_active, 'updated_at' => now()]);
+        $query->update(['is_active' => (bool) $record->is_active === false, 'updated_at' => now()]);
 
         return back()->with('status', 'Resposta atualizada.');
     }
@@ -208,7 +209,7 @@ class DigitalSalesController extends Controller
     {
         $id = $this->organizationId($request);
         $item = DigitalProduct::where('organization_id', $id)->findOrFail($product);
-        $item->update(['is_active' => ! $item->is_active]);
+        $item->update(['is_active' => (bool) $item->is_active === false]);
 
         return back()->with('status', 'Disponibilidade atualizada.');
     }
@@ -269,7 +270,7 @@ class DigitalSalesController extends Controller
         $data = $request->validate([
             'product' => ['required', 'integer'],
             'email' => ['required', 'email', 'max:255'],
-            'buyer_name' => ['nullable', 'string', 'max:255'],
+            'buyer_name' => ['required', 'string', 'max:255'],
             'reason' => ['required', 'string', 'max:1000'],
             'expires_at' => ['nullable', 'date', 'after:now'],
         ]);
@@ -291,23 +292,27 @@ class DigitalSalesController extends Controller
     public function bindEmail(Request $request, int $order): RedirectResponse
     {
         $id = $this->organizationId($request);
-        $data = $request->validate(['buyer_email' => ['required', 'email', 'max:255'], 'confirmed' => ['accepted']]);
+        $data = $request->validate([
+            'buyer_name' => ['required', 'string', 'max:255'],
+            'buyer_email' => ['required', 'email', 'max:255'],
+            'confirmed' => ['accepted'],
+        ]);
         DB::transaction(function () use ($id, $order, $data, $request) {
             $sale = DigitalOrder::where('organization_id', $id)->lockForUpdate()->findOrFail($order);
-            abort_unless(in_array($sale->status, ['pending', 'paid'], true) && ! $sale->buyer_email, 409);
+            abort_unless(in_array($sale->status, ['pending', 'paid'], true) && empty($sale->buyer_email), 409);
             $email = mb_strtolower(trim($data['buyer_email']));
-            $sale->update(['buyer_email' => $email]);
+            $sale->update(['buyer_email' => $email, 'buyer_name' => trim($data['buyer_name'])]);
             DigitalAccessGrant::where('organization_id', $id)->where('digital_order_id', $sale->id)
                 ->whereNull('buyer_email')->update(['buyer_email' => $email]);
             if ($sale->status === 'paid') {
                 SendDigitalAccessEmail::dispatch($sale->id)->afterCommit();
             }
-            \Illuminate\Support\Facades\Log::info('Digital order email bound', [
+            Log::info('Digital order email bound', [
                 'organization_id' => $id, 'order_id' => $sale->id, 'user_id' => $request->user()->id,
             ]);
         });
 
-        return back()->with('status', 'E-mail vinculado ao pedido.');
+        return back()->with('status', 'Nome e e-mail vinculados ao pedido.');
     }
 
     public function link(Request $request, int $grant): RedirectResponse
@@ -324,7 +329,7 @@ class DigitalSalesController extends Controller
     public function download(Request $request, string $grant, DigitalPortalAccess $portal, DigitalPdfWatermark $watermark)
     {
         $access = DigitalAccessGrant::where('public_id', $grant)->firstOrFail();
-        if (! $portal->hasSession($request)) {
+        if ($portal->hasSession($request) === false) {
             return redirect()->route('digital-portal.login', ['organization' => $access->organization_id])
                 ->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
         }
@@ -347,7 +352,7 @@ class DigitalSalesController extends Controller
     public function bundleFile(Request $request, string $grant, int $product, DigitalPortalAccess $portal, DigitalPdfWatermark $watermark)
     {
         $access = DigitalAccessGrant::where('public_id', $grant)->firstOrFail();
-        if (! $portal->hasSession($request)) {
+        if ($portal->hasSession($request) === false) {
             return redirect()->route('digital-portal.login', ['organization' => $access->organization_id])
                 ->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
         }
