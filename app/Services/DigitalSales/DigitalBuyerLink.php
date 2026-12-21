@@ -22,4 +22,13 @@ class DigitalBuyerLink
 
         return route('digital-portal.direct').'#'.$token;
     }
+
+    public function revokeForGrant(DigitalAccessGrant $grant): int
+    {
+        return DB::table('digital_buyer_links')
+            ->where('organization_id', $grant->organization_id)
+            ->where('digital_access_grant_id', $grant->id)
+            ->whereNull('revoked_at')
+            ->update(['revoked_at' => now(), 'updated_at' => now()]);
+    }
 }

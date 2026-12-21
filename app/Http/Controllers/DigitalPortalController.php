@@ -39,17 +39,25 @@ class DigitalPortalController extends Controller
             'email' => ['required', 'email', 'max:255'],
         ]);
         $key = 'direct-login:'.hash('sha256', $data['token'].':'.$request->ip());
-        abort_if(RateLimiter::tooManyAttempts($key, 5), 429);
+        $tokenKey = 'direct-login-token:'.hash('sha256', $data['token']);
+        abort_if(RateLimiter::tooManyAttempts($key, 5) || RateLimiter::tooManyAttempts($tokenKey, 20), 429);
         RateLimiter::hit($key, 900);
+        RateLimiter::hit($tokenKey, 900);
         $link = DB::table('digital_buyer_links')->where('token_hash', hash('sha256', $data['token']))
             ->whereNull('revoked_at')->first();
         $grant = $link ? DigitalAccessGrant::where('organization_id', $link->organization_id)
             ->find($link->digital_access_grant_id) : null;
         $email = mb_strtolower(trim($data['email']));
-        abort_unless($grant && hash_equals(mb_strtolower((string) $grant->buyer_email), $email)
-            && Organization::whereKey($grant->organization_id)->where('is_active', true)->exists()
-            && $portal->usable($grant), 403, 'Não foi possível validar o acesso.');
+        if (! $grant || ! hash_equals(mb_strtolower((string) $grant->buyer_email), $email)
+            || ! Organization::whereKey($grant->organization_id)->where('is_active', true)->exists()
+            || ! $portal->usable($grant)) {
+            return response()->view('digital-portal.direct-login', [
+                'token' => $data['token'],
+                'loginError' => 'Não foi possível validar o acesso. Confira os dados ou fale com a empresa.',
+            ], 403)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+        }
         RateLimiter::clear($key);
+        RateLimiter::clear($tokenKey);
         $request->session()->regenerate();
         $request->session()->put('digital_portal', [
             'organization_id' => $grant->organization_id,

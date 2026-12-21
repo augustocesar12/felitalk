@@ -146,7 +146,7 @@ final readonly class DigitalChatSaleService
             }
             $lines[] = '';
             $lines[] = 'Acesse com o e-mail informado na compra:';
-            $lines[] = route('digital-portal.login', ['organization' => $order->organization_id]);
+            $lines[] = app(DigitalBuyerLink::class)->issue($grants->first());
             $message = $this->outbound->createHumanText($conversation, $user, implode("\n", $lines), null, $key);
             $order->update(['access_message_id' => $message->id]);
             if (config('event_engine.enabled')) {
@@ -208,17 +208,19 @@ final readonly class DigitalChatSaleService
                 $lines[] = $item->product_name;
             }
             abort_if(count($order->items) === 0, 409);
-            $lines[] = 'Acesse seus materiais com o e-mail informado na compra:';
-            $lines[] = route('digital-portal.login', ['organization' => $order->organization_id]);
-            $message = $this->outbound->createHumanText($conversation, $user, implode("\n", $lines), null, 'digital-sale:'.$order->public_id);
             $order->update([
                 'status' => 'paid',
                 'payment_provider' => 'manual',
                 'paid_at' => now(),
                 'payment_confirmed_by' => $user->id,
                 'manual_payment_reference' => $reference,
-                'access_message_id' => $message->id,
             ]);
+            $lines[] = 'Acesse seus materiais com o e-mail informado na compra:';
+            $anchor = DigitalAccessGrant::where('organization_id', $order->organization_id)
+                ->where('digital_order_id', $order->id)->firstOrFail();
+            $lines[] = app(DigitalBuyerLink::class)->issue($anchor);
+            $message = $this->outbound->createHumanText($conversation, $user, implode("\n", $lines), null, 'digital-sale:'.$order->public_id);
+            $order->update(['access_message_id' => $message->id]);
             if (config('event_engine.enabled')) {
                 // Persist the send event with the order and grant. The event engine
                 // dispatches it after commit and can recover a missed queue dispatch.
