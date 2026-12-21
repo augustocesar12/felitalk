@@ -213,8 +213,7 @@ class DigitalSalesTest extends TestCase
         Queue::assertNothingPushed();
         $this->withSession($this->portalSession($org, 'cliente@example.test'))->get($url)
             ->assertStatus(202)->assertSee('Estamos preparando seu material');
-        Queue::assertPushed(\App\Jobs\PrepareDigitalPdf::class, fn ($job) =>
-            $job->organizationId === $org->id && $job->grantId === $grant->id
+        Queue::assertPushed(\App\Jobs\PrepareDigitalPdf::class, fn ($job) => $job->organizationId === $org->id && $job->grantId === $grant->id
             && $job->productId === $product->id && $job->queue === 'digital-pdf');
         $grant->update(['revoked_at' => now()]);
         $this->get($url)->assertStatus(410);

@@ -142,6 +142,7 @@ class DigitalPdfWatermark
             $product->storage_disk, $product->storage_path, $product->size_bytes,
             $product->updated_at?->getTimestamp(), $identity,
         ], JSON_THROW_ON_ERROR));
+
         return [$identity, $key];
     }
 
@@ -166,6 +167,7 @@ class DigitalPdfWatermark
             } finally {
                 $this->release($metadata);
             }
+
             $slot = $this->generationSlot();
             try {
                 $stream = $this->generate($product, $identity, $path);
@@ -215,12 +217,14 @@ class DigitalPdfWatermark
                 abort_if(config('queue.default') === 'sync', 503, 'A preparação de materiais está temporariamente indisponível.');
                 PrepareDigitalPdf::dispatch((int) $grant->organization_id, (int) $grant->id, (int) $product->id)
                     ->onQueue((string) config('digital_sales.watermark_queue', 'digital-pdf'));
+
                 return response()->view('digital-portal.preparing', [], 202, [
                     'Cache-Control' => 'private, no-store',
                     'Referrer-Policy' => 'no-referrer',
                     'Retry-After' => '8',
                 ]);
             }
+
             if (! is_resource($stream)) {
                 $slot = $this->generationSlot();
                 try {
@@ -240,6 +244,7 @@ class DigitalPdfWatermark
             if (is_resource($stream)) {
                 fclose($stream);
             }
+
             throw $exception;
         } finally {
             $this->release($lock);

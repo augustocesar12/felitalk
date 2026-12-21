@@ -11,7 +11,7 @@ use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
-class PrepareDigitalPdf implements ShouldQueue, ShouldBeUnique
+class PrepareDigitalPdf implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
@@ -37,6 +37,7 @@ class PrepareDigitalPdf implements ShouldQueue, ShouldBeUnique
             || ! $access->usable($grant)) {
             return;
         }
+
         $parent = DigitalProduct::where('organization_id', $this->organizationId)->find($grant->digital_product_id);
         if (! $parent || ($parent->isBundle()
             ? ! $parent->components()->where('digital_products.organization_id', $this->organizationId)
@@ -44,6 +45,7 @@ class PrepareDigitalPdf implements ShouldQueue, ShouldBeUnique
             : (int) $parent->id !== $this->productId)) {
             return;
         }
+
         $pdf->prepare($grant, $product);
     }
 }
