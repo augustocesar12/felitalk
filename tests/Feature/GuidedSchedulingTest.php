@@ -908,6 +908,25 @@ final class GuidedSchedulingTest extends TestCase
         ], $this->headers($app))->assertOk()->assertJsonPath('block_reason', 'stale_audio');
     }
 
+    public function test_individual_only_pilot_stops_multiple_request_without_booking(): void
+    {
+        [$organization, $conversation, $app] = $this->fixture();
+        $organization->update(['settings' => array_merge($organization->settings, [
+            'services_automation' => ['group_intake_enabled' => true, 'individual_only_v1_enabled' => true],
+        ])]);
+        $conversation->update(['requires_human' => false, 'bot_enabled' => true]);
+        Http::fake([
+            'https://example.test/message/sendText/*' => fn () => Http::response(['key' => ['id' => (string) Str::uuid()]]),
+        ]);
+
+        $response = $this->step($conversation, $app, 'Queria marcar um corte de cabelo para mim e para o meu pai')
+            ->assertJsonPath('stage', 'idle');
+        $this->assertStringContainsString('uma pessoa por vez', ConversationMessage::findOrFail($response->json('reply_message_id'))->body);
+        $this->assertNull(data_get($conversation->fresh()->metadata, 'guided_scheduling.group'));
+        $this->assertFalse((bool) $conversation->fresh()->requires_human);
+        Http::assertNotSent(fn ($request) => str_ends_with(parse_url($request->url(), PHP_URL_PATH), '/appointments'));
+    }
+
     public function test_group_intake_collects_two_beneficiaries_with_shared_date_without_booking(): void
     {
         [$organization, $conversation, $app] = $this->fixture();
