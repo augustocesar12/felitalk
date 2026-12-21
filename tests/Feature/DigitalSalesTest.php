@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\PrepareDigitalPdf;
 use App\Jobs\SendDigitalAccessEmail;
 use App\Jobs\SendDigitalChatAccess;
 use App\Jobs\SendDigitalPortalLogin;
@@ -16,6 +17,8 @@ use App\Models\WhatsappInstance;
 use App\Services\DigitalSales\DigitalAutomationSettings;
 use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\DigitalSales\DigitalChatSaleService;
+use App\Services\DigitalSales\DigitalPdfWatermark;
+use App\Services\DigitalSales\DigitalPortalAccess;
 use App\Services\Mail\InstanceMailService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -26,6 +29,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Mockery;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -195,6 +199,42 @@ class DigitalSalesTest extends TestCase
         $this->assertSame($this->pdf(), Storage::disk('r2')->get('test/book.pdf'));
         $grant->update(['revoked_at' => now()]);
         $this->get($url)->assertStatus(410);
+    }
+
+    public function test_async_pdf_requires_authorized_session_and_queues_without_running_in_web(): void
+    {
+        Storage::fake('r2');
+        Queue::fake();
+        config(['digital_sales.watermark_async' => true, 'queue.default' => 'database']);
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $product = $this->product($org);
+        $grant = app(DigitalCatalogService::class)->grantCourtesy($org->id, $user->id, $product->id,
+            'cliente@example.test', 'Cortesia', null, 'Cliente');
+        $url = route('digital-sales.download', ['grant' => $grant->public_id]);
+
+        $this->withSession($this->portalSession($org, 'outro@example.test'))->get($url)->assertNotFound();
+        Queue::assertNothingPushed();
+        $this->withSession($this->portalSession($org, 'cliente@example.test'))->get($url)
+            ->assertStatus(202)->assertSee('Estamos preparando seu material');
+        Queue::assertPushed(PrepareDigitalPdf::class, fn ($job) => $job->organizationId === $org->id && $job->grantId === $grant->id
+            && $job->productId === $product->id && $job->queue === 'digital-pdf');
+        $grant->update(['revoked_at' => now()]);
+        $this->get($url)->assertStatus(410);
+    }
+
+    public function test_pdf_job_revalidates_revocation_before_preparing(): void
+    {
+        $org = $this->organization();
+        $user = User::factory()->create(['organization_id' => $org->id, 'role' => User::ROLE_ADMIN]);
+        $product = $this->product($org);
+        $grant = app(DigitalCatalogService::class)->grantCourtesy($org->id, $user->id, $product->id,
+            'cliente@example.test', 'Cortesia', null, 'Cliente');
+        $grant->update(['revoked_at' => now()]);
+        $pdf = Mockery::mock(DigitalPdfWatermark::class);
+        $pdf->shouldNotReceive('prepare');
+        (new PrepareDigitalPdf($org->id, $grant->id, $product->id))
+            ->handle($pdf, app(DigitalPortalAccess::class));
     }
 
     public function test_portal_token_single_use_and_session_required_for_permanent_link(): void

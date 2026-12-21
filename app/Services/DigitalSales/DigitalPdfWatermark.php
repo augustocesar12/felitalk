@@ -2,6 +2,7 @@
 
 namespace App\Services\DigitalSales;
 
+use App\Jobs\PrepareDigitalPdf;
 use App\Models\DigitalAccessGrant;
 use App\Models\DigitalOrder;
 use App\Models\DigitalProduct;
@@ -31,8 +32,13 @@ class DigitalPdfWatermark
         $lock = @fopen($dir.'/'.$name, 'c');
         abort_unless(is_resource($lock), 503);
         @chmod($dir.'/'.$name, 0600);
-        if (! flock($lock, LOCK_EX | ($wait ? 0 : LOCK_NB))) {
+        $wouldBlock = 0;
+        if (! flock($lock, LOCK_EX | ($wait ? 0 : LOCK_NB), $wouldBlock)) {
             fclose($lock);
+            if (! $wouldBlock) {
+                Log::error('Digital PDF lock unavailable', ['lock_type' => str_starts_with($name, 'worker-') ? 'worker' : (str_starts_with($name, 'pdf-') ? 'document' : 'metadata')]);
+                abort(503, 'Não foi possível preparar o material. Tente novamente mais tarde.');
+            }
 
             return null;
         }
@@ -122,9 +128,8 @@ class DigitalPdfWatermark
         return $removed;
     }
 
-    public function download(DigitalAccessGrant $grant, DigitalProduct $product)
+    private function identityAndKey(DigitalAccessGrant $grant, DigitalProduct $product): array
     {
-        abort_unless((int) $grant->organization_id === (int) $product->organization_id && ! $product->isBundle(), 404);
         $order = $grant->digital_order_id ? DigitalOrder::where('organization_id', $grant->organization_id)
             ->findOrFail($grant->digital_order_id) : null;
         $identity = [
@@ -137,10 +142,61 @@ class DigitalPdfWatermark
             $product->storage_disk, $product->storage_path, $product->size_bytes,
             $product->updated_at?->getTimestamp(), $identity,
         ], JSON_THROW_ON_ERROR));
+
+        return [$identity, $key];
+    }
+
+    /**
+     * Run only in the dedicated CLI worker. The worker checks access again.
+     */
+    public function prepare(DigitalAccessGrant $grant, DigitalProduct $product): void
+    {
+        [$identity, $key] = $this->identityAndKey($grant, $product);
+        $path = $this->directory().'/'.$key.'.pdf';
+        $lock = $this->lock('pdf-'.substr($key, 0, 3).'.lock');
+        abort_unless(is_resource($lock), 503);
+        try {
+            $metadata = $this->lock();
+            abort_unless(is_resource($metadata), 503);
+            try {
+                clearstatcache(true, $path);
+                $threshold = time() - max(1, (int) config('digital_sales.watermark_cache_minutes')) * 60;
+                if (is_file($path) && filemtime($path) > $threshold) {
+                    return;
+                }
+            } finally {
+                $this->release($metadata);
+            }
+
+            $slot = $this->generationSlot();
+            try {
+                $stream = $this->generate($product, $identity, $path);
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+            } finally {
+                $this->release($slot);
+            }
+        } finally {
+            $this->release($lock);
+        }
+    }
+
+    public function download(DigitalAccessGrant $grant, DigitalProduct $product)
+    {
+        abort_unless((int) $grant->organization_id === (int) $product->organization_id && ! $product->isBundle(), 404);
+        [$identity, $key] = $this->identityAndKey($grant, $product);
         $path = $this->directory().'/'.$key.'.pdf';
         // Stable striped locks avoid unbounded lock files. Only matching stripes wait
         // for generation; metadata locking is held for open/publish/prune only.
-        $lock = $this->lock('pdf-'.substr($key, 0, 3).'.lock');
+        $lock = $this->lock('pdf-'.substr($key, 0, 3).'.lock', ! config('digital_sales.watermark_async'));
+        if (! is_resource($lock) && config('digital_sales.watermark_async')) {
+            return response()->view('digital-portal.preparing', [], 202, [
+                'Cache-Control' => 'private, no-store',
+                'Referrer-Policy' => 'no-referrer',
+                'Retry-After' => '8',
+            ]);
+        }
         abort_unless(is_resource($lock), 503);
         $stream = null;
         try {
@@ -154,6 +210,19 @@ class DigitalPdfWatermark
                 }
             } finally {
                 $this->release($metadata);
+            }
+
+            if (! is_resource($stream) && config('digital_sales.watermark_async')) {
+                // A synchronous queue would run the job in PHP-FPM and defeat isolation.
+                abort_if(config('queue.default') === 'sync', 503, 'A preparação de materiais está temporariamente indisponível.');
+                PrepareDigitalPdf::dispatch((int) $grant->organization_id, (int) $grant->id, (int) $product->id)
+                    ->onQueue((string) config('digital_sales.watermark_queue', 'digital-pdf'));
+
+                return response()->view('digital-portal.preparing', [], 202, [
+                    'Cache-Control' => 'private, no-store',
+                    'Referrer-Policy' => 'no-referrer',
+                    'Retry-After' => '8',
+                ]);
             }
 
             if (! is_resource($stream)) {
@@ -175,6 +244,7 @@ class DigitalPdfWatermark
             if (is_resource($stream)) {
                 fclose($stream);
             }
+
             throw $exception;
         } finally {
             $this->release($lock);

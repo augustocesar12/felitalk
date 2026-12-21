@@ -47,7 +47,7 @@
             @if($selected)
                 <h2>{{ $selected['name'] }}</h2>
                 <div class="toolbar">
-                    <a class="button" href="{{ $selected['url'] }}" download>Baixar PDF</a>
+                    <a class="button" href="{{ $selected['url'] }}" target="_blank" rel="noopener">Abrir ou baixar PDF</a>
                     <a class="button secondary" href="{{ $selected['url'] }}" target="_blank" rel="noopener">Abrir em nova guia</a>
                 </div>
                 <iframe class="viewer" src="{{ $selected['url'] }}" title="PDF: {{ $selected['name'] }}" referrerpolicy="no-referrer"></iframe>

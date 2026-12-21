@@ -8,6 +8,8 @@ return [
     'watermark_cache_mb' => (int) env('DIGITAL_SALES_WATERMARK_CACHE_MB', 512),
     'watermark_cache_minutes' => (int) env('DIGITAL_SALES_WATERMARK_CACHE_MINUTES', 1440),
     'watermark_parallelism' => (int) env('DIGITAL_SALES_WATERMARK_PARALLELISM', 2),
+    'watermark_async' => (bool) env('DIGITAL_SALES_WATERMARK_ASYNC', false),
+    'watermark_queue' => env('DIGITAL_SALES_WATERMARK_QUEUE', 'digital-pdf'),
     'watermark_timeout' => (int) env('DIGITAL_SALES_WATERMARK_TIMEOUT', 45),
     'download_link_minutes' => (int) env('DIGITAL_SALES_LINK_MINUTES', 30),
 ];
