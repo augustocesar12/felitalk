@@ -4,14 +4,15 @@ namespace App\Jobs;
 
 use App\Models\DigitalAccessGrant;
 use App\Services\DigitalSales\DigitalPortalAccess;
+use App\Services\Mail\InstanceMailService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Throwable;
 
 class SendDigitalPortalLogin implements ShouldQueue
 {
@@ -19,7 +20,7 @@ class SendDigitalPortalLogin implements ShouldQueue
 
     public function __construct(public int $organizationId, public string $email) {}
 
-    public function handle(): void
+    public function handle(InstanceMailService $mail): void
     {
         $exists = DigitalAccessGrant::where('organization_id', $this->organizationId)
             ->where('buyer_email', $this->email)->whereNull('revoked_at')
@@ -35,8 +36,15 @@ class SendDigitalPortalLogin implements ShouldQueue
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $url = route('digital-portal.confirm', ['token' => $token]);
-        Mail::send('emails.digital-portal-login', ['url' => $url], function ($message) {
-            $message->to($this->email)->subject('Acesso aos seus materiais digitais');
-        });
+        try {
+            $mail->sendDigitalRecipient(
+                $this->organizationId, $this->email, $this->email, 'Acesso aos seus materiais digitais',
+                view('emails.digital-portal-login', ['url' => $url])->render(),
+            );
+        } catch (Throwable $exception) {
+            DB::table('digital_portal_tokens')->where('organization_id', $this->organizationId)
+                ->where('token_hash', hash('sha256', $token))->delete();
+            throw $exception;
+        }
     }
 }

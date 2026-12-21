@@ -4,13 +4,13 @@ namespace App\Jobs;
 
 use App\Models\DigitalAccessGrant;
 use App\Models\DigitalOrder;
+use App\Services\Mail\InstanceMailService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Mail;
 
 class SendDigitalAccessEmail implements ShouldQueue
 {
@@ -20,9 +20,9 @@ class SendDigitalAccessEmail implements ShouldQueue
 
     public function __construct(public int $orderId) {}
 
-    public function handle(): void
+    public function handle(InstanceMailService $mail): void
     {
-        Cache::lock('digital-email:'.$this->orderId, 90)->block(5, function () {
+        Cache::lock('digital-email:'.$this->orderId, 90)->block(5, function () use ($mail) {
             $order = DigitalOrder::findOrFail($this->orderId);
             if ($order->status !== 'paid' || $order->access_email_sent_at || ! filter_var($order->buyer_email, FILTER_VALIDATE_EMAIL)) {
                 return;
@@ -33,9 +33,10 @@ class SendDigitalAccessEmail implements ShouldQueue
                 return;
             }
             $links = [route('digital-portal.login', ['organization' => $order->organization_id])];
-            Mail::send('emails.digital-access', ['order' => $order, 'links' => $links], function ($message) use ($order) {
-                $message->to($order->buyer_email)->subject('Acesso aos seus materiais digitais');
-            });
+            $mail->sendDigitalRecipient(
+                (int) $order->organization_id, $order->buyer_email, $order->buyer_name,
+                'Acesso aos seus materiais digitais', view('emails.digital-access', ['order' => $order, 'links' => $links])->render(),
+            );
             $order->update(['access_email_sent_at' => now()]);
         });
     }
