@@ -43,12 +43,45 @@ final readonly class DigitalChatSaleService
         return $conversation;
     }
 
-    public function create(User $user, Conversation $conversation, array $products, string $key): DigitalOrder
+    /**
+     * Suggestions are unverified: only the seller can confirm the order's email.
+     */
+    public function buyerSuggestions(Conversation $conversation): array
+    {
+        $contact = $conversation->contact;
+        $emails = [];
+        if (filter_var($contact->email, FILTER_VALIDATE_EMAIL)) {
+            $emails[] = mb_strtolower(trim($contact->email));
+        }
+
+        $messages = ConversationMessage::where('organization_id', $conversation->organization_id)
+            ->where('conversation_id', $conversation->id)->where('direction', 'inbound')
+            ->whereNull('deleted_at')->where('message_type', 'text')->latest('id')->limit(60)->pluck('body');
+        foreach ($messages as $body) {
+            preg_match_all('/[A-Z0-9.!#$%&\'*+\/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', (string) $body, $matches);
+            foreach ($matches[0] as $email) {
+                if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    $emails[] = mb_strtolower($email);
+                }
+            }
+        }
+
+        $emails = array_values(array_unique($emails));
+
+        return [
+            'name' => $contact->name,
+            'phone' => $contact->phone,
+            'emails' => $emails,
+            'email' => count($emails) === 1 ? $emails[0] : null,
+        ];
+    }
+
+    public function create(User $user, Conversation $conversation, array $products, string $key, ?array $buyer = null): DigitalOrder
     {
         $requestKey = hash('sha256', 'chat:'.$user->id.':'.$conversation->id.':'.$key);
-        $fingerprint = hash('sha256', json_encode(array_values($products), JSON_THROW_ON_ERROR));
+        $fingerprint = hash('sha256', json_encode($buyer === null ? array_values($products) : [array_values($products), $buyer], JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($user, $conversation, $products, $requestKey, $fingerprint) {
+        return DB::transaction(function () use ($user, $conversation, $products, $requestKey, $fingerprint, $buyer) {
             Conversation::whereKey($conversation->id)->lockForUpdate()->firstOrFail();
             $existing = DigitalOrder::where('organization_id', $user->organization_id)
                 ->where('integration_key', $requestKey)->first();
@@ -59,8 +92,8 @@ final readonly class DigitalChatSaleService
             }
             $contact = $conversation->contact;
             $order = $this->catalog->createOrder((int) $user->organization_id, $user->id, [
-                'name' => $contact->name ?: 'Contato WhatsApp',
-                'email' => $contact->email ?? null,
+                'name' => $buyer['name'] ?? ($contact->name ?: 'Contato WhatsApp'),
+                'email' => $buyer['email'] ?? $contact->email ?? null,
                 'phone' => $contact->phone,
             ], $products);
             $order->update([
@@ -74,10 +107,10 @@ final readonly class DigitalChatSaleService
         });
     }
 
-    public function sellConfirmed(User $user, Conversation $conversation, array $products, string $key, ?string $reference): DigitalOrder
+    public function sellConfirmed(User $user, Conversation $conversation, array $products, string $key, ?string $reference, ?array $buyer = null): DigitalOrder
     {
-        return DB::transaction(function () use ($user, $conversation, $products, $key, $reference) {
-            $order = $this->create($user, $conversation, $products, $key);
+        return DB::transaction(function () use ($user, $conversation, $products, $key, $reference, $buyer) {
+            $order = $this->create($user, $conversation, $products, $key, $buyer);
 
             return $this->confirm($user, $conversation, $order->id, $reference);
         });
@@ -128,6 +161,11 @@ final readonly class DigitalChatSaleService
                     'granted_by' => $user->id,
                     'source' => 'purchase',
                 ]);
+                if ($order->buyer_email) {
+                    $lines[] = $item->product_name;
+
+                    continue;
+                }
                 $url = URL::temporarySignedRoute('digital-sales.download',
                     now()->addMinutes(max(1, (int) config('digital_sales.download_link_minutes'))),
                     ['grant' => $grant->public_id]);
@@ -135,7 +173,12 @@ final readonly class DigitalChatSaleService
                 $lines[] = '';
             }
             abort_if(count($order->items) === 0, 409);
-            $lines[] = 'Os links são temporários. Se precisar de um novo link, fale com a nossa equipe.';
+            if ($order->buyer_email) {
+                $lines[] = 'Acesse seus materiais com o e-mail informado na compra:';
+                $lines[] = route('digital-portal.login', ['organization' => $order->organization_id]);
+            } else {
+                $lines[] = 'Os links são temporários. Se precisar de um novo link, fale com a nossa equipe.';
+            }
             $message = $this->outbound->createHumanText($conversation, $user, implode("\n", $lines), null, 'digital-sale:'.$order->public_id);
             $order->update([
                 'status' => 'paid',
