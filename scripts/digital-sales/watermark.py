@@ -5,14 +5,22 @@ import math
 import sys
 from pathlib import Path
 
-from pypdf import PdfReader, PdfWriter, Transformation
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.pdfgen import canvas
-import reportlab
+try:
+    from pypdf import PdfReader, PdfWriter, Transformation
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+    import reportlab
 
-FONT = "RecipientWatermark"
-pdfmetrics.registerFont(TTFont(FONT, str(Path(reportlab.__file__).parent / "fonts" / "Vera.ttf")))
+    FONT = "RecipientWatermark"
+    pdfmetrics.registerFont(TTFont(FONT, str(Path(reportlab.__file__).parent / "fonts" / "Vera.ttf")))
+except Exception:
+    print("PDF_ERROR:DEPENDENCY", file=sys.stderr)
+    sys.exit(1)
+
+
+class UnsupportedPdf(ValueError):
+    pass
 
 
 def clean(value):
@@ -62,7 +70,7 @@ def personalize(source, destination, identity):
     with open(source, "rb") as original:
         reader = PdfReader(original)
         if reader.is_encrypted or not 1 <= len(reader.pages) <= 1000:
-            raise ValueError("Unsupported PDF")
+            raise UnsupportedPdf("Unsupported PDF")
         writer = PdfWriter()
         for original_page in reader.pages:
             page = writer.add_page(original_page)
@@ -72,7 +80,7 @@ def personalize(source, destination, identity):
             box = page.cropbox
             width, height = float(box.width), float(box.height)
             if not all(math.isfinite(n) and 24 <= n <= 20000 for n in (width, height)):
-                raise ValueError("Unsupported page size")
+                raise UnsupportedPdf("Unsupported page size")
             with overlay(width, height, name, date, reference) as stamp:
                 page.merge_transformed_page(
                     PdfReader(stamp).pages[0],
@@ -90,7 +98,16 @@ if __name__ == "__main__":
             resource.setrlimit(resource.RLIMIT_AS, (768 * 1024**2, 768 * 1024**2))
             resource.setrlimit(resource.RLIMIT_FSIZE, (128 * 1024**2, 128 * 1024**2))
         personalize(sys.argv[1], sys.argv[2], json.load(sys.stdin))
+    except UnsupportedPdf:
+        print("PDF_ERROR:UNSUPPORTED", file=sys.stderr)
+        sys.exit(1)
+    except MemoryError:
+        print("PDF_ERROR:MEMORY", file=sys.stderr)
+        sys.exit(1)
+    except OSError:
+        print("PDF_ERROR:IO", file=sys.stderr)
+        sys.exit(1)
     except Exception:
         # Keep buyer data, filesystem paths and PDF contents out of logs.
-        print("PDF personalization failed", file=sys.stderr)
+        print("PDF_ERROR:PROCESSING", file=sys.stderr)
         sys.exit(1)
