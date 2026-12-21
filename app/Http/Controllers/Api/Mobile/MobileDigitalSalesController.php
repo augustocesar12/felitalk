@@ -12,7 +12,6 @@ use App\Services\DigitalSales\DigitalCatalogService;
 use App\Services\Features\EntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\URL;
 
 class MobileDigitalSalesController extends Controller
 {
@@ -78,9 +77,8 @@ class MobileDigitalSalesController extends Controller
         $id = $this->organizationId($request);
         $access = DigitalAccessGrant::where('organization_id', $id)->findOrFail($grant);
         abort_unless($access->isUsable(), 410);
-        $url = URL::temporarySignedRoute('digital-sales.download',
-            now()->addMinutes(max(1, (int) config('digital_sales.download_link_minutes'))),
-            ['grant' => $access->public_id]);
+        abort_unless(filter_var($access->buyer_email, FILTER_VALIDATE_EMAIL), 409, 'Vincule o e-mail do comprador no painel web.');
+        $url = route('digital-portal.login', ['organization' => $id]);
 
         return response()->json(['url' => $url])->header('Cache-Control', 'no-store');
     }
@@ -89,11 +87,11 @@ class MobileDigitalSalesController extends Controller
     {
         $id = $this->organizationId($request);
         $data = $request->validate([
-            'product' => ['required', 'integer'], 'email' => ['required', 'email', 'max:255'],
+            'product' => ['required', 'integer'], 'buyer_name' => ['nullable', 'string', 'max:255'], 'email' => ['required', 'email', 'max:255'],
             'reason' => ['required', 'string', 'max:1000'], 'expires_at' => ['nullable', 'date', 'after:now'],
         ]);
         $grant = $catalog->grantCourtesy($id, $request->user()->id, $data['product'], $data['email'],
-            $data['reason'], $data['expires_at'] ?? null);
+            $data['reason'], $data['expires_at'] ?? null, $data['buyer_name'] ?? null);
 
         return response()->json(['data' => $grant->only(['id', 'source'])], 201);
     }
