@@ -15,6 +15,7 @@ Route::prefix('v1/mobile/digital-sales')->middleware(['auth:sanctum', 'mobile.pi
 
 Route::prefix('v1/mobile/digital-sales')->middleware(['auth:sanctum', 'mobile.pilot', 'throttle:60,1'])->group(function () {
     Route::get('/conversations/{conversation}', [MobileDigitalChatSaleController::class, 'index'])->whereNumber('conversation');
+    Route::post('/conversations/{conversation}/orders/{order}/reissue', [MobileDigitalChatSaleController::class, 'reissue'])->whereNumber('conversation')->whereNumber('order');
     Route::post('/conversations/{conversation}/orders/{order}/recover', [MobileDigitalChatSaleController::class, 'recover'])->whereNumber('conversation')->whereNumber('order');
     Route::post('/conversations/{conversation}/sales', [MobileDigitalChatSaleController::class, 'sell'])->whereNumber('conversation');
     Route::post('/conversations/{conversation}/orders', [MobileDigitalChatSaleController::class, 'store'])->whereNumber('conversation');

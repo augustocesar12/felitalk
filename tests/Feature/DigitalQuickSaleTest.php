@@ -74,5 +74,14 @@ class DigitalQuickSaleTest extends TestCase
 
         $this->assertSame(1, DomainEvent::where('organization_id', $org->id)->where('type', 'message.send_requested')
             ->where('deduplication_key', $org->id.':send:'.$order->access_message_id.':0')->count());
+
+        ConversationMessage::whereKey($order->access_message_id)->update(['status' => 'sent']);
+        $message = $sales->reissue($user, $chat, $order->id, 'reissue-key-123456');
+        $repeated = $sales->reissue($user, $chat, $order->id, 'reissue-key-123456');
+        $this->assertSame($message->id, $repeated->id);
+        $this->assertSame($message->id, $order->fresh()->access_message_id);
+        $this->assertSame('paid', $order->fresh()->status);
+        $this->assertSame(3, ConversationMessage::where('organization_id', $org->id)
+            ->where('conversation_id', $chat->id)->where('direction', 'outbound')->count());
     }
 }

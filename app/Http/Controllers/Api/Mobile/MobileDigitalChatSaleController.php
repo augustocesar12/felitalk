@@ -35,6 +35,7 @@ class MobileDigitalChatSaleController extends Controller
             'orders' => $orders->map(fn ($order) => [
                 'id' => $order->id, 'status' => $order->status, 'total_cents' => $order->total_cents,
                 'message_status' => $messages->get($order->access_message_id)?->status,
+                'can_reissue' => $order->status === 'paid' && in_array($messages->get($order->access_message_id)?->status, ['sent', 'delivered', 'read'], true),
                 'event_status' => $events->get($keys->get($order->access_message_id)),
                 'can_request_send' => $order->status === 'paid'
                     && $messages->get($order->access_message_id)?->status === 'pending'
@@ -55,6 +56,17 @@ class MobileDigitalChatSaleController extends Controller
         $order = $sales->create($request->user(), $chat, $data['products'], $data['request_key']);
 
         return response()->json(['data' => $order->only(['id', 'status', 'total_cents'])], 201);
+    }
+
+    public function reissue(Request $request, int $conversation, int $order, DigitalChatSaleService $sales): JsonResponse
+    {
+        $chat = $sales->authorize($request->user(), $conversation);
+        $data = $request->validate([
+            'request_key' => ['required', 'string', 'regex:/^[A-Za-z0-9_-]{16,80}$/D'],
+        ]);
+        $message = $sales->reissue($request->user(), $chat, $order, $data['request_key']);
+
+        return response()->json(['message_id' => $message->id, 'status' => $message->status]);
     }
 
     public function recover(Request $request, int $conversation, int $order, DigitalChatSaleService $sales): JsonResponse
