@@ -50,6 +50,15 @@ class DigitalQuickSaleTest extends TestCase
         $contact->update(['email' => 'cliente@example.test']);
         $chat->unsetRelation('contact');
         $this->assertSame('cliente@example.test', $sales->buyerSuggestions($chat)['email']);
+        ConversationMessage::create([
+            'organization_id' => $org->id, 'conversation_id' => $chat->id,
+            'department_id' => $department->id, 'direction' => 'inbound', 'sender_type' => 'contact',
+            'message_type' => 'text', 'body' => 'Meu e-mail é comprador@example.test', 'status' => 'received',
+        ]);
+        $suggestions = $sales->buyerSuggestions($chat);
+        $this->assertNull($suggestions['email']);
+        $this->assertContains('comprador@example.test', $suggestions['emails']);
+        $this->assertContains('cliente@example.test', $suggestions['emails']);
 
         $assisted = $sales->sellConfirmed($user, $chat, [$product->id], 'assisted-sale-key-12345', 'Pix', [
             'name' => 'Cliente confirmado',
