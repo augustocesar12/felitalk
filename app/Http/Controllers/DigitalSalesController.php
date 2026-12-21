@@ -18,7 +18,6 @@ use App\Services\DigitalSales\DigitalPdfWatermark;
 use App\Services\Features\EntitlementService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -68,7 +67,7 @@ class DigitalSalesController extends Controller
             try {
                 return $sales->authorize($request->user(), $chat->id);
             } catch (HttpExceptionInterface $exception) {
-                if (! in_array($exception->getStatusCode(), [403, 404, 409], true)) {
+                if (in_array($exception->getStatusCode(), [403, 404, 409], true) === false) {
                     throw $exception;
                 }
 
